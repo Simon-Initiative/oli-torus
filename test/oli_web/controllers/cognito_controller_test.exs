@@ -6,7 +6,7 @@ defmodule OliWeb.CognitoControllerTest do
   import Ecto.Query, only: [from: 2]
 
   alias Oli.{Accounts, Groups}
-  alias Oli.Authoring.{Clone, Course}
+  alias Oli.Authoring.Clone
   alias Oli.Delivery.Sections
 
   setup do
