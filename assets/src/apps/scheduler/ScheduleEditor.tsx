@@ -95,9 +95,9 @@ export const ScheduleEditor: React.FC<SchedulerProps> = ({
 
   const changeView = (view: ViewMode) => {
     const url = new URL(window.location.href);
-    url.pathname = `/sections/${section_slug}/preview/student_schedule`;
+    url.pathname = `/sections/${section_slug}/instructor/student_schedule`;
     if (view === ViewMode.AGENDA) {
-      url.pathname = `/sections/${section_slug}/preview`;
+      url.pathname = `/sections/${section_slug}/instructor`;
     }
     window.open(url.href, '_blank');
   };
