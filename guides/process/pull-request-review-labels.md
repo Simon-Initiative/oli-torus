@@ -102,8 +102,10 @@ Who counts:
 - `workflow_dispatch` recomputes every open PR. Run it from the Actions tab to
   backfill labels or to recover from missed events.
 - The logic lives in `.github/scripts/pr-review-labels.cjs`. It is loaded from the
-  PR's base commit, never from the PR head, so a PR cannot change the rules it is
-  labeled with; rule changes apply once merged.
+  protected default branch (`master`), never from the PR head, so a PR cannot
+  change the rules it is labeled with. This also covers PRs into integration or
+  story branches cut before the script existed, and rule changes apply to every PR
+  once merged to `master`.
 - Team membership is read with the `TEAM_MEMBERS_READ_TOKEN` secret (organization
   **Members: read**, see [Development and QA approvals](pull-request-approvals.md)).
   The default `GITHUB_TOKEN` cannot read team membership; it only writes labels.
