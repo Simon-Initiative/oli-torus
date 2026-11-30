@@ -21,7 +21,7 @@ defmodule OliWeb.Delivery.Instructor.BankSelectionManagerLiveTest do
       page_revision: page_revision
     } do
       assert PreviewRoutes.selection_path(section.slug, page_revision.slug, "selection-1") ==
-               "/sections/#{section.slug}/preview/lesson/#{page_revision.slug}/selection/selection-1"
+               "/sections/#{section.slug}/instructor/lesson/#{page_revision.slug}/selection/selection-1"
     end
 
     test "authorized preview users can open the manager shell with counts, rows, and local back behavior",

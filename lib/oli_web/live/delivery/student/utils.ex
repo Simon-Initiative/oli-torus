@@ -559,7 +559,7 @@ defmodule OliWeb.Delivery.Student.Utils do
   def section_home_path(section_slug, preview_mode \\ false)
 
   def section_home_path(section_slug, true),
-    do: ~p"/sections/#{section_slug}/preview"
+    do: ~p"/sections/#{section_slug}/instructor"
 
   def section_home_path(section_slug, _preview_mode),
     do: ~p"/sections/#{section_slug}"
@@ -571,10 +571,10 @@ defmodule OliWeb.Delivery.Student.Utils do
 
     case {preview_mode, params} do
       {true, %{} = params} when map_size(params) == 0 ->
-        ~p"/sections/#{section_slug}/preview/learn"
+        ~p"/sections/#{section_slug}/instructor/learn"
 
       {true, params} ->
-        ~p"/sections/#{section_slug}/preview/learn?#{params}"
+        ~p"/sections/#{section_slug}/instructor/learn?#{params}"
 
       {false, %{} = params} when map_size(params) == 0 ->
         ~p"/sections/#{section_slug}/learn"
@@ -685,10 +685,10 @@ defmodule OliWeb.Delivery.Student.Utils do
 
     case {preview_mode, params} do
       {true, %{} = params} when map_size(params) == 0 ->
-        ~p"/sections/#{section_slug}/preview/student_schedule"
+        ~p"/sections/#{section_slug}/instructor/student_schedule"
 
       {true, params} ->
-        ~p"/sections/#{section_slug}/preview/student_schedule?#{params}"
+        ~p"/sections/#{section_slug}/instructor/student_schedule?#{params}"
 
       {false, %{} = params} when map_size(params) == 0 ->
         ~p"/sections/#{section_slug}/student_schedule"
@@ -716,10 +716,10 @@ defmodule OliWeb.Delivery.Student.Utils do
 
     case {preview_mode, params} do
       {true, %{} = params} when map_size(params) == 0 ->
-        ~p"/sections/#{section_slug}/preview/assignments"
+        ~p"/sections/#{section_slug}/instructor/assignments"
 
       {true, params} ->
-        ~p"/sections/#{section_slug}/preview/assignments?#{params}"
+        ~p"/sections/#{section_slug}/instructor/assignments?#{params}"
 
       {false, %{} = params} when map_size(params) == 0 ->
         ~p"/sections/#{section_slug}/assignments"
@@ -736,10 +736,10 @@ defmodule OliWeb.Delivery.Student.Utils do
 
     case {preview_mode, params} do
       {true, %{} = params} when map_size(params) == 0 ->
-        ~p"/sections/#{section_slug}/preview/explorations"
+        ~p"/sections/#{section_slug}/instructor/explorations"
 
       {true, params} ->
-        ~p"/sections/#{section_slug}/preview/explorations?#{params}"
+        ~p"/sections/#{section_slug}/instructor/explorations?#{params}"
 
       {false, %{} = params} when map_size(params) == 0 ->
         ~p"/sections/#{section_slug}/explorations"
@@ -756,10 +756,10 @@ defmodule OliWeb.Delivery.Student.Utils do
 
     case {preview_mode, params} do
       {true, %{} = params} when map_size(params) == 0 ->
-        ~p"/sections/#{section_slug}/preview/practice"
+        ~p"/sections/#{section_slug}/instructor/practice"
 
       {true, params} ->
-        ~p"/sections/#{section_slug}/preview/practice?#{params}"
+        ~p"/sections/#{section_slug}/instructor/practice?#{params}"
 
       {false, %{} = params} when map_size(params) == 0 ->
         ~p"/sections/#{section_slug}/practice"

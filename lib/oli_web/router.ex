@@ -1524,7 +1524,9 @@ defmodule OliWeb.Router do
 
     # TODO: Ensure that all these liveviews actually respect preview mode flag
     ### Instructor Preview Modes
-    scope "/preview" do
+    scope "/instructor" do
+      pipe_through([:authorize_section_preview])
+
       live_session :delivery_preview,
         root_layout: {OliWeb.LayoutView, :delivery},
         layout: {OliWeb.Layouts, :student_delivery},
@@ -1534,6 +1536,7 @@ defmodule OliWeb.Router do
           OliWeb.LiveSessionPlugs.SetCtx,
           OliWeb.LiveSessionPlugs.SetSection,
           OliWeb.LiveSessionPlugs.RequireEnrollment,
+          OliWeb.LiveSessionPlugs.AuthorizeSectionPreview,
           OliWeb.LiveSessionPlugs.EnsureResearchConsent,
           OliWeb.LiveSessionPlugs.SetScheduledResourcesFlag,
           OliWeb.LiveSessionPlugs.SetBrand,
@@ -1671,7 +1674,7 @@ defmodule OliWeb.Router do
   end
 
   ### Sections - Preview
-  scope "/sections/:section_slug/preview", OliWeb do
+  scope "/sections/:section_slug/instructor", OliWeb do
     pipe_through([
       :browser,
       :require_section,
@@ -1689,6 +1692,7 @@ defmodule OliWeb.Router do
         {OliWeb.UserAuth, :ensure_authenticated},
         OliWeb.LiveSessionPlugs.SetCtx,
         OliWeb.LiveSessionPlugs.SetSection,
+        OliWeb.LiveSessionPlugs.AuthorizeSectionPreview,
         OliWeb.LiveSessionPlugs.SetBrand,
         OliWeb.LiveSessionPlugs.SetToken,
         OliWeb.LiveSessionPlugs.SetPreviewMode,
@@ -1715,6 +1719,13 @@ defmodule OliWeb.Router do
 
       get("/page/:revision_slug/page/:page", PageDeliveryController, :page_preview)
     end
+  end
+
+  ### Sections - Legacy instructor preview links
+  scope "/sections/:section_slug/preview", OliWeb do
+    pipe_through([:browser, :require_section, :authorize_section_preview])
+
+    get("/*path", LegacyInstructorPreviewController, :redirect_to_instructor)
   end
 
   scope "/sections/:section_slug", OliWeb do

@@ -25,7 +25,7 @@ defmodule Oli.Plugs.AuthorizeSectionPreview do
         redirect_path =
           conn
           |> current_path()
-          |> String.replace(~r/\/preview\/?/, "/")
+          |> String.replace(~r{^(/sections/[^/]+)/(?:preview|instructor)(?=/|\?|$)}, "\\1")
 
         conn
         |> redirect(to: redirect_path)

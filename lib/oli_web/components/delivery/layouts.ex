@@ -919,7 +919,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
          preview_return
        ) do
     if preview_mode do
-      ~p"/sections/#{section_slug}/preview?#{preview_shell_params(sidebar_expanded, preview_return)}"
+      ~p"/sections/#{section_slug}/instructor?#{preview_shell_params(sidebar_expanded, preview_return)}"
     else
       ~p"/sections/#{section_slug}?#{%{sidebar_expanded: sidebar_expanded}}"
     end
@@ -937,7 +937,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
          preview_return
        ) do
     if preview_mode do
-      ~p"/sections/#{section_slug}/preview/learn?#{preview_shell_params(sidebar_expanded, preview_return)}"
+      ~p"/sections/#{section_slug}/instructor/learn?#{preview_shell_params(sidebar_expanded, preview_return)}"
     else
       ~p"/sections/#{section_slug}/learn?#{%{sidebar_expanded: sidebar_expanded}}"
     end
@@ -955,7 +955,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
          preview_return
        ) do
     if preview_mode do
-      ~p"/sections/#{section_slug}/preview/discussions?#{preview_shell_params(sidebar_expanded, preview_return)}"
+      ~p"/sections/#{section_slug}/instructor/discussions?#{preview_shell_params(sidebar_expanded, preview_return)}"
     else
       ~p"/sections/#{section_slug}/discussions?#{%{sidebar_expanded: sidebar_expanded}}"
     end
@@ -973,7 +973,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
          preview_return
        ) do
     if preview_mode do
-      ~p"/sections/#{section_slug}/preview/assignments?#{preview_shell_params(sidebar_expanded, preview_return)}"
+      ~p"/sections/#{section_slug}/instructor/assignments?#{preview_shell_params(sidebar_expanded, preview_return)}"
     else
       ~p"/sections/#{section_slug}/assignments?#{%{sidebar_expanded: sidebar_expanded}}"
     end
@@ -991,7 +991,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
          preview_return
        ) do
     if preview_mode do
-      ~p"/sections/#{section_slug}/preview/student_schedule?#{preview_shell_params(sidebar_expanded, preview_return)}"
+      ~p"/sections/#{section_slug}/instructor/student_schedule?#{preview_shell_params(sidebar_expanded, preview_return)}"
     else
       ~p"/sections/#{section_slug}/student_schedule?#{%{sidebar_expanded: sidebar_expanded}}"
     end
@@ -1009,7 +1009,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
          preview_return
        ) do
     if preview_mode do
-      ~p"/sections/#{section_slug}/preview/explorations?#{preview_shell_params(sidebar_expanded, preview_return)}"
+      ~p"/sections/#{section_slug}/instructor/explorations?#{preview_shell_params(sidebar_expanded, preview_return)}"
     else
       ~p"/sections/#{section_slug}/explorations?#{%{sidebar_expanded: sidebar_expanded}}"
     end
@@ -1027,7 +1027,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
          preview_return
        ) do
     if preview_mode do
-      ~p"/sections/#{section_slug}/preview/practice?#{preview_shell_params(sidebar_expanded, preview_return)}"
+      ~p"/sections/#{section_slug}/instructor/practice?#{preview_shell_params(sidebar_expanded, preview_return)}"
     else
       ~p"/sections/#{section_slug}/practice?#{%{sidebar_expanded: sidebar_expanded}}"
     end
@@ -1612,7 +1612,10 @@ defmodule OliWeb.Components.Delivery.Layouts do
   defp preview_navigation_return_path(request_path, section_slug, resource_id, selected_view) do
     case URI.parse(request_path || "") do
       %URI{path: path} ->
-        if path in ["/sections/#{section_slug}/preview/learn", "/sections/#{section_slug}/learn"] do
+        if path in [
+             "/sections/#{section_slug}/instructor/learn",
+             "/sections/#{section_slug}/learn"
+           ] do
           OliWeb.Delivery.Instructor.PreviewRoutes.update_learn_path(
             request_path,
             section_slug,

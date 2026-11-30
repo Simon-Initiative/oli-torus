@@ -413,10 +413,12 @@ defmodule OliWeb.Delivery.Student.AssignmentsLiveTest do
 
     test "preview assignments keep links in preview mode", %{
       conn: conn,
+      user: user,
       section: section,
       page_1: page_1
     } do
-      {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}/preview/assignments")
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}/instructor/assignments")
 
       {:error, {:live_redirect, %{kind: :push, to: path}}} =
         view

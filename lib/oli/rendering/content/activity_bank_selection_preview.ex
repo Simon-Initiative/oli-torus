@@ -335,7 +335,7 @@ defmodule Oli.Rendering.Content.ActivityBankSelectionPreview do
       |> Map.put("request_path", request_path)
 
     path =
-      "/sections/#{section_slug}/preview/lesson/#{revision_slug}/selection/#{selection_id}"
+      "/sections/#{section_slug}/instructor/lesson/#{revision_slug}/selection/#{selection_id}"
 
     case Plug.Conn.Query.encode(params) do
       "" -> path
@@ -344,7 +344,7 @@ defmodule Oli.Rendering.Content.ActivityBankSelectionPreview do
   end
 
   defp lesson_request_path(section_slug, revision_slug, navigation_params) do
-    path = "/sections/#{section_slug}/preview/lesson/#{revision_slug}"
+    path = "/sections/#{section_slug}/instructor/lesson/#{revision_slug}"
 
     case navigation_params |> Map.take(["return_to"]) |> Plug.Conn.Query.encode() do
       "" -> path

@@ -293,7 +293,7 @@ defmodule OliWeb.Plugs.RedirectByAttemptState do
       case preview_request?(conn, section_slug) do
         true ->
           {
-            "/sections/#{section_slug}/preview/lesson/",
+            "/sections/#{section_slug}/instructor/lesson/",
             PreviewRoutes.lesson_path(section_slug, revision_slug, query_params(conn))
           }
 
@@ -323,7 +323,7 @@ defmodule OliWeb.Plugs.RedirectByAttemptState do
       case preview_request?(conn, section_slug) do
         true ->
           {
-            "/sections/#{section_slug}/preview/lesson/",
+            "/sections/#{section_slug}/instructor/lesson/",
             PreviewRoutes.lesson_path(section_slug, revision_slug, query_params(conn))
           }
 
@@ -370,7 +370,7 @@ defmodule OliWeb.Plugs.RedirectByAttemptState do
   end
 
   defp preview_request?(conn, section_slug),
-    do: String.contains?(conn.request_path, "/sections/#{section_slug}/preview")
+    do: String.contains?(conn.request_path, "/sections/#{section_slug}/instructor/")
 
   defp query_params(%{query_params: %Plug.Conn.Unfetched{}, query_string: query_string}),
     do: URI.decode_query(query_string || "")
