@@ -84,6 +84,7 @@ defmodule OliWeb.GenAI.ProvidersViewTest do
             selected: provider,
             model_names: %{},
             editing: false,
+            form_control_classes: OliWeb.GenAI.AdminComponents.form_control_classes(),
             diagnostics: %{health: %{error: nil, providers: %{88 => health}}},
             form: Phoenix.Component.to_form(Ecto.Changeset.change(provider), as: :provider)
           )
