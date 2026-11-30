@@ -121,6 +121,8 @@ Reproduce any symbol with `rg -n 'SYMBOL\s*\(' lib test`, escaping regex punctua
 - Existing test anchors: `test/oli/course_test.exs`, `test/oli/publishing_test.exs`, `test/oli/accounts/collaborator_test.exs`, `test/oli_web/controllers/collaborator_controller_test.exs`.
 - Lexical matching files: 22 lib / 72 test; symbols: `create_project`, `create_project_from_source`, `create_project_from_archive`, `publish_project`, `update_author_project`, `add_collaborator`, `remove_collaborator`. Counts are not runtime calls or exact change sizes.
 - Implementation risk: Publishing and generic project updates have broad internal use. Separate publication success from content revision bookkeeping.
+- End-to-end automation: `AutomationSetup.teardown_project/1`, run by `ProjectTeardownWorker`, permanently deletes the disposable projects that the setup API imports; it records `project_deleted` through `Oli.Authoring.Audited.record_project_teardown/2` in its deletion transaction (system actor `playwright_teardown`, source `job`).
+- Exclusion: `Oli.Seeder.ensure_published/1` (`lib/oli/utils/db_seeder.ex`) marks a publication published directly. It is a test and development seed helper that no production entry point reaches, so it records nothing.
 
 ### W10: Destructive authoring and media operations
 

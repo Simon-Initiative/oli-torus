@@ -25,8 +25,9 @@ defmodule Oli.Authoring.Audited do
 
   Removing a page, container, activity, alternatives group, or bibliography entry records
   `authoring_content_removed` (`bank_question_deleted` for a banked activity) with the previous
-  and resulting revisions; deleting media records `media_deleted` per item. Content that was
-  already deleted records nothing.
+  and resulting revisions; a curriculum removal also records `curriculum_changed` for the
+  container it left. Deleting media records `media_deleted` per item. Content that was already
+  deleted records nothing.
 
   Commands do not authorize the actor; callers keep their existing authorization. Checks that
   lived in the migrated functions (the owner cannot be removed, only project authors upgrade
@@ -36,7 +37,11 @@ defmodule Oli.Authoring.Audited do
   `Oli.Authoring.Audited` implement them, one per section below.
   """
 
-  # This configuration is what makes CI fail when a caller bypasses this facade.
+  # This configuration makes CI fail when code outside this boundary references its private
+  # modules, which hold the raw writes. It does not detect writes made through other public
+  # functions or directly through the Repo.
+  # Generic revision writers (`Resources.update_revision/2`, `ChangeTracker.track_revision/3`)
+  # stay public; see the PR-04 design ("Generic revision writers stay public").
   # Keep the boundary top-level and never export internal modules. Outgoing checks are off
   # because this boundary calls into Oli, which depends on it; incoming checks stay on.
   use Boundary, top_level?: true, exports: [], check: [out: false]
@@ -146,6 +151,18 @@ defmodule Oli.Authoring.Audited do
     do: Projects.delete_project(context, project_id)
 
   def delete_project(_context, _project_id), do: {:error, :invalid_request}
+
+  @doc """
+  Records `project_deleted` for `project`, which the caller removes permanently in its own
+  transaction: the end-to-end automation teardown deletes its disposable projects with their
+  rows. Call it inside that transaction, so the deletion and its event commit together. The
+  event keeps the project's identity after its rows are gone.
+  """
+  @spec record_project_teardown(Context.t(), %Project{}) :: :ok | {:error, command_error()}
+  def record_project_teardown(%Context{} = context, %Project{} = project),
+    do: Projects.record_teardown(context, project)
+
+  def record_project_teardown(_context, _project), do: {:error, :invalid_request}
 
   ## Project settings
 
@@ -374,8 +391,11 @@ defmodule Oli.Authoring.Audited do
 
   @doc """
   Removes a page or container from `container` and marks it as deleted, with the activities it
-  embeds, and records `authoring_content_removed` with the IDs of those activities. Fails while
-  another author holds the page's lock. Broadcasts the container after commit.
+  embeds, and records `authoring_content_removed` with the IDs of those activities, and
+  `curriculum_changed` for `container` with its children before and after, as a move does. The
+  container is locked with the page and read after the lock, so children that another author
+  changed meanwhile are kept. Fails while another author holds the page's lock. Broadcasts the
+  container, and the release of the page's lock, after commit.
   """
   @spec remove_from_curriculum(Context.t(), Revision.t(), Project.t(), Author.t(), String.t()) ::
           {:ok, Revision.t()} | {:error, command_error()}
@@ -802,8 +822,9 @@ defmodule Oli.Authoring.Audited do
   @doc """
   Creates the page of a Google Doc import in `container` from `attrs`, as `Oli.Authoring.Editing.ContainerEditor.add_new/4` does, and
   records `google_doc_imported` in the same transaction with the details `details` returns for
-  the new revision. A failed page creation records nothing; media and activities the import
-  created before stay, as before.
+  the new revision. The container update is broadcast only after the transaction commits. A
+  failed page creation records nothing; media and activities the import created before stay,
+  as before.
   """
   @spec import_google_doc_page(
           Context.t(),

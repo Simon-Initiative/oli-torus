@@ -139,7 +139,7 @@ defmodule Oli.Authoring.AuditedCurriculumTest do
       reject_audit_inserts()
 
       capture_log(fn ->
-        assert {:error, _} =
+        assert {:error, %Oli.Auditing.Error{code: :insert_failed}} =
                  Audited.move_curriculum_entry(
                    ctx.context,
                    ctx.revision1,

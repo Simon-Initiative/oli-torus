@@ -61,6 +61,9 @@ defmodule Oli.Authoring.Audited.Projects do
     end)
   end
 
+  def record_teardown(context, project),
+    do: record(context, project_event(:project_deleted, project, nil, nil))
+
   defp delete_once(_context, %Project{status: :deleted} = project), do: {:ok, project}
 
   defp delete_once(context, project) do
@@ -70,8 +73,9 @@ defmodule Oli.Authoring.Audited.Projects do
     end
   end
 
-  # Function-style transactions (the creation steps use them) compose as savepoints of an
-  # enclosing transaction, so the archive ingest can call `import_project/5` inside its own.
+  # Inside an enclosing transaction (the archive ingest calls `import_project/5` inside its own),
+  # Ecto runs this transaction inside it without a savepoint: a failure here rolls back the whole
+  # enclosing transaction.
   defp record_creation(context, event_type, build) do
     Repo.transaction(fn ->
       with {:ok, %{project: project, author_project: owner} = created} <- build.(),

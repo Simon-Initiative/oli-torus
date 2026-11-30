@@ -24,7 +24,9 @@ defmodule Oli.Experiments.Audited do
   way to change an experiment's configuration.
   """
 
-  # This configuration is what makes CI fail when a caller bypasses this facade.
+  # This configuration makes CI fail when code outside this boundary references its private
+  # modules, which hold the raw writes. It does not detect writes made through other public
+  # functions or directly through the Repo.
   # Keep the boundary top-level and never export internal modules. Outgoing checks are off
   # because this boundary calls into Oli, which depends on it; incoming checks stay on.
   use Boundary, top_level?: true, exports: [], check: [out: false]
@@ -226,9 +228,12 @@ defmodule Oli.Experiments.Audited do
   def transition_experiment(_context, _experiment_id, _action, _request),
     do: {:error, :invalid_request}
 
-  # Locks the definition, reads its state, runs `write` (its own transaction becomes a savepoint),
-  # and records the keys whose values changed. `experiment_id` is nil for a creation.
+  # Locks the definition, reads its state, runs `write` (its own transaction runs inside this one,
+  # without a savepoint), and records the keys whose values changed. `experiment_id` is nil for a
+  # creation.
   defp audited(context, experiment_id, write) do
+    Writes.drop_pending_telemetry()
+
     Repo.transaction(fn ->
       with {:ok, before} <- before_state(experiment_id),
            {:ok, result} <- write.(),
@@ -239,6 +244,11 @@ defmodule Oli.Experiments.Audited do
       else
         {:error, reason} -> Repo.rollback(reason)
       end
+    end)
+    # The writes' success telemetry is emitted only once the change and its event committed
+    |> tap(fn
+      {:ok, _result} -> Writes.emit_committed_telemetry()
+      _error -> Writes.drop_pending_telemetry()
     end)
   end
 

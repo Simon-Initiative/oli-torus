@@ -21,7 +21,13 @@ defmodule Oli.Auditing.DotPolicy do
       rule's event type and the action's position, since actions have no ID.
 
   Prompts are recorded up to #{2_000} characters; a longer prompt is cut and its entry carries
-  `"prompt_truncated" => true`.
+  `"prompt_truncated" => true`, the full prompt's length (`"prompt_length"`), and its SHA-256 in
+  lowercase hex (`"prompt_sha256"`), so an edit after the cut is still a change.
+
+  When the change record of `changes/2` would exceed #{48} KiB of JSON, its entries keep only
+  `"path"`, `"trigger_type"`, `"prompt_sha256"`, and `"prompt_length"`, with
+  `"prompt_omitted" => true`: the change is still recorded and the save never fails because of
+  the size of its evidence.
 
   Section and recommendation settings use the `Oli.Auditing.EventCatalog.Fields.dot_activation/0`
   policy. Extend that policy, and this projection for new trigger locations, instead of defining
@@ -29,6 +35,8 @@ defmodule Oli.Auditing.DotPolicy do
   """
 
   @max_prompt 2_000
+  # Keeps the change record well under the 64 KiB cap of audit changes
+  @max_changes_bytes 48 * 1024
 
   @type trigger :: %{required(String.t()) => String.t() | boolean() | nil}
 
@@ -77,13 +85,13 @@ defmodule Oli.Auditing.DotPolicy do
         %{}
 
       paths ->
-        %{
-          "triggers" => %{
-            "operation" => "set",
-            "before" => Enum.flat_map(paths, &List.wrap(Map.get(before, &1))),
-            "after" => Enum.flat_map(paths, &List.wrap(Map.get(after_state, &1)))
-          }
+        record = %{
+          "operation" => "set",
+          "before" => Enum.flat_map(paths, &List.wrap(Map.get(before, &1))),
+          "after" => Enum.flat_map(paths, &List.wrap(Map.get(after_state, &1)))
         }
+
+        %{"triggers" => within_budget(record)}
     end
   end
 
@@ -103,6 +111,36 @@ defmodule Oli.Auditing.DotPolicy do
   end
 
   def truncate_prompt(prompt), do: {prompt, false}
+
+  defp within_budget(record) do
+    case byte_size(Jason.encode!(record)) > @max_changes_bytes do
+      true ->
+        record
+        |> Map.update!("before", &Enum.map(&1, fn entry -> omit_prompt(entry) end))
+        |> Map.update!("after", &Enum.map(&1, fn entry -> omit_prompt(entry) end))
+
+      false ->
+        record
+    end
+  end
+
+  defp omit_prompt(%{"prompt_sha256" => _} = entry) do
+    entry
+    |> Map.take(~w(path trigger_type prompt_sha256 prompt_length))
+    |> Map.put("prompt_omitted", true)
+  end
+
+  defp omit_prompt(%{"prompt" => prompt} = entry) when is_binary(prompt) do
+    entry
+    |> Map.take(~w(path trigger_type))
+    |> Map.merge(%{
+      "prompt_sha256" => sha256(prompt),
+      "prompt_length" => String.length(prompt),
+      "prompt_omitted" => true
+    })
+  end
+
+  defp omit_prompt(entry), do: entry
 
   defp page_trigger(%{"trigger" => %{} = trigger}), do: [entry("page", trigger)]
   defp page_trigger(_content), do: []
@@ -215,12 +253,21 @@ defmodule Oli.Auditing.DotPolicy do
 
   defp with_prompt(entry, prompt) when is_binary(prompt) do
     case truncate_prompt(prompt) do
-      {prompt, true} -> entry |> Map.put("prompt", prompt) |> Map.put("prompt_truncated", true)
-      {prompt, false} -> Map.put(entry, "prompt", prompt)
+      {cut, true} ->
+        entry
+        |> Map.put("prompt", cut)
+        |> Map.put("prompt_truncated", true)
+        |> Map.put("prompt_length", String.length(prompt))
+        |> Map.put("prompt_sha256", sha256(prompt))
+
+      {prompt, false} ->
+        Map.put(entry, "prompt", prompt)
     end
   end
 
   defp with_prompt(entry, _prompt), do: Map.put(entry, "prompt", nil)
+
+  defp sha256(text), do: :crypto.hash(:sha256, text) |> Base.encode16(case: :lower)
 
   defp to_string_or_nil(nil), do: nil
   defp to_string_or_nil(value), do: to_string(value)

@@ -36,6 +36,35 @@ defmodule Oli.Accounts.CollaboratorTest do
       assert Repo.preload(collaborator, [:project_role]).project_role.type == "contributor"
     end
 
+    test "an addition that cannot be recorded is rolled back", %{project: project} do
+      author2 = author_fixture()
+      reject_audit_inserts()
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, %Oli.Auditing.Error{code: :insert_failed}} =
+                 Audited.add_collaborator(audit_context(), author2, project)
+      end)
+
+      refute Enum.member?(Repo.preload(project, [:authors]).authors, author2)
+    end
+
+    test "an invitation that cannot be recorded creates no account", %{project: project} do
+      reject_audit_inserts()
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, _reason} =
+                 Audited.invite_collaborator(
+                   Oli.Auditing.Context.for_actor(insert(:author), source: :ui),
+                   "Inviter Author",
+                   "inviter@gmail.com",
+                   "rejected_invitee@gmail.com",
+                   project.slug
+                 )
+      end)
+
+      refute Oli.Accounts.get_author_by_email("rejected_invitee@gmail.com")
+    end
+
     test "cannot add the same author twice", %{author: author, project: project} do
       assert {:error, _} = Audited.add_collaborator(audit_context(), author, project)
       assert collaborator_events(project) == []

@@ -18,7 +18,7 @@ columns an event sets; omitted columns are `NULL`, `{}`, or `[]`.
 | `event_type` | What happened. One of the catalog names below. |
 | `outcome` | Result: `succeeded`, `initiated`, `failed`, `canceled`, `partial`, `unknown`. |
 | `actor_type` | Who acted: `user`, `author`, `system`; `unknown` only on migrated rows without an actor. |
-| `actor_key` | System actor key when `actor_type` is `system`: `playwright_setup`, `provider_provisioning`, `scheduled_maintenance`, `unauthenticated_request`. |
+| `actor_key` | System actor key when `actor_type` is `system`: `dev_seeds`, `playwright_setup`, `playwright_teardown`, `provider_provisioning`, `scheduled_maintenance`, `unauthenticated_request`. |
 | `user_id` | Acting user, when the actor is a user. |
 | `author_id` | Acting author, when the actor is an author. |
 | `actor_snapshot` | Actor identity at the time: `id`, `name`, `email` for accounts; `key`, `label` for system actors. |
@@ -1055,7 +1055,7 @@ Example:
 
 ### `project_deleted`
 
-**Project deleted.** A project was marked deleted and hidden from authors.
+**Project deleted.** A project was marked deleted and hidden from authors, or removed permanently by the end-to-end test teardown.
 
 | Rule | Value |
 | --- | --- |

@@ -40,11 +40,15 @@ defmodule Oli.Authoring.Audited.History do
       when key in @editable_attributes do
     Repo.transaction(fn ->
       with %Revision{} = revision <- lock_revision(project, revision_id),
+           # Saving the stored value writes and records nothing. The history views decode the
+           # edited JSON, so the value has the same shape as the stored one.
+           false <- Map.get(revision, key) == value,
            {:ok, updated} <- Resources.update_revision(revision, %{key => value}),
            :ok <- record_replacement(context, project, revision, updated, "attribute_edit") do
         updated
       else
         nil -> Repo.rollback(:not_found)
+        true -> Repo.get(Revision, revision_id)
         {:error, reason} -> Repo.rollback(reason)
       end
     end)

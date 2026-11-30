@@ -39,13 +39,16 @@ defmodule OliWeb.Import.CSVImportView do
     ingest_file = ingest_file(author)
 
     if File.exists?(ingest_file) do
-      pid = self()
-      context = Oli.Auditing.Context.for_actor(author, source: :ui)
+      # The rows are processed once, by the connected view; the static render only shows the page
+      if connected?(socket) do
+        pid = self()
+        context = Oli.Auditing.Context.for_actor(author, source: :ui)
 
-      Task.async(fn ->
-        process_rows(pid, context, project, ingest_file)
-        send(pid, {:finished})
-      end)
+        Task.async(fn ->
+          process_rows(pid, context, project, ingest_file)
+          send(pid, {:finished})
+        end)
+      end
 
       {:ok,
        assign(socket,

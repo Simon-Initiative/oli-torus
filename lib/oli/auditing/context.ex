@@ -19,7 +19,9 @@ defmodule Oli.Auditing.Context do
   # link is sent to that account. The account cannot be the actor, because whoever typed the
   # email may not own it.
   @system_actors %{
+    dev_seeds: "Development seeds",
     playwright_setup: "Playwright setup",
+    playwright_teardown: "Playwright teardown",
     provider_provisioning: "Identity provider provisioning",
     scheduled_maintenance: "Scheduled maintenance",
     unauthenticated_request: "Unauthenticated request"
@@ -42,7 +44,9 @@ defmodule Oli.Auditing.Context do
 
   @type source :: :ui | :api | :mcp | :job | :scenario | :system | :application
   @type system_key ::
-          :playwright_setup
+          :dev_seeds
+          | :playwright_setup
+          | :playwright_teardown
           | :provider_provisioning
           | :scheduled_maintenance
           | :unauthenticated_request

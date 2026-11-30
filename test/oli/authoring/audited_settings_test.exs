@@ -119,7 +119,7 @@ defmodule Oli.Authoring.AuditedSettingsTest do
       reject_audit_inserts()
 
       capture_log(fn ->
-        assert {:error, _} =
+        assert {:error, %Oli.Auditing.Error{code: :insert_failed}} =
                  Audited.update_project_settings(context, project.id, %{title: "Other"}, [:title])
       end)
 
@@ -334,7 +334,7 @@ defmodule Oli.Authoring.AuditedSettingsTest do
       reject_audit_inserts()
 
       capture_log(fn ->
-        assert {:error, _} =
+        assert {:error, %Oli.Auditing.Error{code: :insert_failed}} =
                  Audited.create_alternatives_group(context, project.slug, author, %{
                    title: "Rejected",
                    content: %{"options" => []}

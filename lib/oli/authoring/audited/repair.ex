@@ -455,23 +455,13 @@ defmodule Oli.Authoring.Audited.Repair do
     end
   end
 
+  # Repairs one page and records its replacement, in one transaction. The repair itself is the
+  # raw write `repair_page_write/3`.
   defp repair_page(context, project, actor, %{page: planned_page} = work) do
     transaction_result =
       Repo.transaction(fn ->
-        with {:ok, current_page} <- validate_current_page(project.slug, planned_page),
-             {:ok, copies} <-
-               clone_sources(project.slug, actor, work.source_activity_ids, planned_page),
-             {:ok, rewritten_content} <- rewrite_page(current_page.content, copies, planned_page),
-             activity_refs <-
-               rewritten_content
-               |> Utils.activity_references()
-               |> Enum.sort(),
-             {:ok, updated_page} <-
-               ChangeTracker.track_revision(project.slug, current_page, %{
-                 content: rewritten_content,
-                 activity_refs: activity_refs,
-                 author_id: actor.id
-               }),
+        with {:ok, %{previous: current_page, revision: updated_page, copies: copies}} <-
+               repair_page_write(project, actor, work),
              :ok <- record_repair(context, project, current_page, updated_page, copies) do
           %{revision: updated_page, cloned_activity_count: map_size(copies)}
         else
@@ -489,6 +479,27 @@ defmodule Oli.Authoring.Audited.Repair do
     _exception -> {:error, page_update_failure(planned_page.resource_id)}
   catch
     _kind, _reason -> {:error, page_update_failure(planned_page.resource_id)}
+  end
+
+  # Clones the page's shared activities and rewrites the page to reference the copies. Returns
+  # the page's revision before and after, and the copies by source activity ID.
+  defp repair_page_write(project, actor, %{page: planned_page} = work) do
+    with {:ok, current_page} <- validate_current_page(project.slug, planned_page),
+         {:ok, copies} <-
+           clone_sources(project.slug, actor, work.source_activity_ids, planned_page),
+         {:ok, rewritten_content} <- rewrite_page(current_page.content, copies, planned_page),
+         activity_refs <-
+           rewritten_content
+           |> Utils.activity_references()
+           |> Enum.sort(),
+         {:ok, updated_page} <-
+           ChangeTracker.track_revision(project.slug, current_page, %{
+             content: rewritten_content,
+             activity_refs: activity_refs,
+             author_id: actor.id
+           }) do
+      {:ok, %{previous: current_page, revision: updated_page, copies: copies}}
+    end
   end
 
   defp record_repair(context, project, previous, resulting, copies) do

@@ -12,7 +12,6 @@
 
 alias Oli.Seeder
 alias Oli.Utils
-alias Oli.Authoring.Collaborators
 alias Oli.Features
 alias Oli.Accounts
 alias Oli.Accounts.{User, Author}
@@ -290,9 +289,19 @@ if Application.fetch_env!(:oli, :env) == :dev do
 
     seeds = Seeder.base_project_with_resource(admin_author)
 
-    Collaborators.add_collaborator(admin_author, seeds.project)
+    seeds_context = Oli.Auditing.Context.for_system(:dev_seeds, source: :application)
 
-    {:ok, publication} = Oli.Publishing.publish_project(seeds.project, "Initial publish", 1)
+    # The seeded project already has the admin as its owner; this keeps the earlier seeds' call,
+    # which ignores that result
+    Oli.Authoring.Audited.add_collaborator(seeds_context, admin_author, seeds.project)
+
+    {:ok, publication} =
+      Oli.Publishing.Audited.publish_project(
+        seeds_context,
+        seeds.project,
+        "Initial publish",
+        admin_author.id
+      )
 
     section_params =
       %{}

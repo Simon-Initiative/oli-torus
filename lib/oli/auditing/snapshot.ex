@@ -52,6 +52,15 @@ defmodule Oli.Auditing.Snapshot do
   def validate(_), do: {:error, "snapshot must be a map"}
 
   @doc """
+  Cuts a text value to the #{@max_value_length} characters a snapshot or reference label keeps.
+
+      iex> Oli.Auditing.Snapshot.truncate("Biology")
+      "Biology"
+  """
+  @spec truncate(String.t()) :: String.t()
+  def truncate(value) when is_binary(value), do: String.slice(value, 0, @max_value_length)
+
+  @doc """
   Builds the text indexed for search from snapshots and reference labels.
 
       iex> Oli.Auditing.Snapshot.search_text([%{"name" => "Ada", "email" => "ada@example.edu"}, %{"title" => "Biology"}])
@@ -72,7 +81,7 @@ defmodule Oli.Auditing.Snapshot do
     |> Enum.join(" ")
   end
 
-  defp snapshot_value(value) when is_binary(value), do: String.slice(value, 0, @max_value_length)
+  defp snapshot_value(value) when is_binary(value), do: truncate(value)
   defp snapshot_value(value) when is_atom(value) and not is_nil(value), do: Atom.to_string(value)
   defp snapshot_value(value) when is_integer(value), do: value
   defp snapshot_value(_), do: nil

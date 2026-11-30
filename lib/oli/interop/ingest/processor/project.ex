@@ -39,21 +39,24 @@ defmodule Oli.Interop.Ingest.Processor.Project do
           rollback_invalid_model_version(state, "_project.json", project_details)
       end
 
-    {:ok, %{project: project, publication: publication, resource_revision: root_revision}} =
-      Oli.Authoring.Audited.import_project(
-        context,
-        title,
-        author,
-        learning_model_version,
-        %{
-          description: Map.get(project_details, "description"),
-          legacy_svn_root: Map.get(project_details, "svnRoot"),
-          attributes: Map.get(project_details, "attributes"),
-          welcome_title: Map.get(project_details, "welcomeTitle"),
-          encouraging_subtitle: Map.get(project_details, "encouragingSubtitle"),
-          lo_well_formed: Map.get(project_details, "loWellFormed")
-        }
-      )
+    %{project: project, publication: publication, resource_revision: root_revision} =
+      case Oli.Authoring.Audited.import_project(
+             context,
+             title,
+             author,
+             learning_model_version,
+             %{
+               description: Map.get(project_details, "description"),
+               legacy_svn_root: Map.get(project_details, "svnRoot"),
+               attributes: Map.get(project_details, "attributes"),
+               welcome_title: Map.get(project_details, "welcomeTitle"),
+               encouraging_subtitle: Map.get(project_details, "encouragingSubtitle"),
+               lo_well_formed: Map.get(project_details, "loWellFormed")
+             }
+           ) do
+        {:ok, created} -> created
+        {:error, _reason} -> rollback_project_not_created(state)
+      end
 
     # create alternatives groups
     {:ok, legacy_to_resource_id_map} =
@@ -87,6 +90,12 @@ defmodule Oli.Interop.Ingest.Processor.Project do
         root_revision: root_revision,
         legacy_to_resource_id_map: legacy_to_resource_id_map
     }
+  end
+
+  # The project or its audit event could not be created; the ingest reports it like other
+  # archive errors and rolls back
+  defp rollback_project_not_created(state) do
+    Repo.rollback(%{state | errors: ["Could not create the project" | state.errors]})
   end
 
   defp rollback_invalid_model_version(state, file, resource) do

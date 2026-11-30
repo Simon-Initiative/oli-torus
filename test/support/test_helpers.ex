@@ -316,26 +316,6 @@ defmodule Oli.TestHelpers do
   end
 
   @doc """
-  Makes every insert into `audit_log_events` fail for the rest of the test's transaction, through
-  a trigger in `pg_temp`, so a test can check that an audited command writes nothing when its
-  event cannot be recorded.
-  """
-  def reject_audit_inserts do
-    Oli.Repo.query!("""
-    CREATE FUNCTION pg_temp.reject_audit_insert() RETURNS trigger AS $$
-    BEGIN
-      RAISE EXCEPTION 'audit insert rejected by test';
-    END;
-    $$ LANGUAGE plpgsql
-    """)
-
-    Oli.Repo.query!("""
-    CREATE TRIGGER reject_audit_insert BEFORE INSERT ON audit_log_events
-      FOR EACH ROW EXECUTE FUNCTION pg_temp.reject_audit_insert()
-    """)
-  end
-
-  @doc """
   Inserts a gating condition for test setup (a schedule gate by default), without the section
   lock, the gating index, or an audit event. Product code writes conditions through
   `Oli.Delivery.Gating.Audited`.
@@ -551,6 +531,84 @@ defmodule Oli.TestHelpers do
         """)
     end
   end
+
+  @doc """
+  Makes every audit insert in the current test's transaction fail, as a failed audit write in
+  production would. The trigger lives in the test connection's temporary schema and locks the
+  audit table until the test ends, so tests that use it run with `async: false`.
+  """
+  def reject_audit_inserts do
+    Oli.Repo.query!("""
+    CREATE FUNCTION pg_temp.reject_audit_insert() RETURNS trigger AS $$
+    BEGIN
+      RAISE EXCEPTION 'audit insert rejected by test';
+    END;
+    $$ LANGUAGE plpgsql
+    """)
+
+    Oli.Repo.query!("""
+    CREATE TRIGGER reject_audit_insert BEFORE INSERT ON audit_log_events
+      FOR EACH ROW EXECUTE FUNCTION pg_temp.reject_audit_insert()
+    """)
+  end
+
+  @doc """
+  Runs `fun` and returns `{result, locks}`: its result, and, in order, the resource IDs of each
+  statement that locked working-publication mappings
+  (`Oli.Authoring.Audited.Support.lock_working_mappings/2`), taken from the Repo's query
+  telemetry. Commands that lock the same rows in the same order cannot deadlock each other.
+  """
+  def capture_mapping_locks(fun) do
+    test_process = self()
+    handler_id = "mapping-locks-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach(
+      handler_id,
+      [:oli, :repo, :query],
+      fn _event, _measurements, %{query: query, params: params}, _config ->
+        if String.contains?(query, "FOR UPDATE OF p0") do
+          send(test_process, {:mapping_lock, List.last(params)})
+        end
+      end,
+      nil
+    )
+
+    result =
+      try do
+        fun.()
+      after
+        :telemetry.detach(handler_id)
+      end
+
+    {result, collect_mapping_locks([])}
+  end
+
+  defp collect_mapping_locks(acc) do
+    receive do
+      {:mapping_lock, resource_ids} -> collect_mapping_locks([resource_ids | acc])
+    after
+      0 -> Enum.reverse(acc)
+    end
+  end
+
+  @doc """
+  Returns `context` with an operation ID that is not a UUID, so every event built from it fails
+  validation in `Oli.Auditing.build/2`, before any SQL runs. Unlike `reject_audit_inserts/0`,
+  the database does not abort the transaction: only the command's check of the audit result
+  keeps the change from committing.
+  """
+  def invalid_audit_context(%Oli.Auditing.Context{} = context),
+    do: %{context | operation_id: "not-a-uuid"}
+
+  @doc """
+  Returns the fields stored in audit `events` (one event or a list) as plain maps, for asserting
+  that a value was not recorded. Inspecting an event itself hides its payload fields
+  (`redact: true`), so a text search over it can never find them.
+  """
+  def stored_audit_fields(events) when is_list(events),
+    do: Enum.map(events, &stored_audit_fields/1)
+
+  def stored_audit_fields(%Oli.Auditing.LogEvent{} = event), do: Map.from_struct(event)
 
   @doc """
   Returns an audit context for a new author, for tests of audited commands that do not check

@@ -10,7 +10,9 @@ defmodule Oli.MCP.Audited do
   command's transaction. Other authorization stays with the callers.
   """
 
-  # This configuration is what makes CI fail when a caller bypasses this facade.
+  # This configuration makes CI fail when code outside this boundary references its private
+  # modules, which hold the raw writes. It does not detect writes made through other public
+  # functions or directly through the Repo.
   # Keep the boundary top-level and never export internal modules. Outgoing checks are off
   # because this boundary calls into Oli, which depends on it; incoming checks stay on.
   use Boundary, top_level?: true, exports: [], check: [out: false]

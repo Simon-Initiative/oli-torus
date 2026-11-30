@@ -365,7 +365,9 @@ defmodule Oli.Authoring.Editing.ObjectiveEditorTest do
           resource_id: activity_id
         )
 
-      assert detached.changes["objectives"]["after"] == %{"1" => []}
+      assert detached.changes["objectives"]["after"] == [
+               %{"part_id" => "1", "objective_ids" => []}
+             ]
     end
 
     test "detach_objective/3 removes an objective from a banked activity", %{

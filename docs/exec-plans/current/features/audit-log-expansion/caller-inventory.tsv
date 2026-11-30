@@ -360,6 +360,7 @@ PR-04	W09	publish_project	test/oli/delivery/paywall/providers/stripe_test.exs	25
 PR-04	W09	publish_project	lib/oli/utils/db_seeder.ex	236,379,725,773,804,1212,1219
 PR-04	W09	publish_project	lib/oli/utils/seeder/project.ex	442
 PR-04	W09	publish_project	lib/oli/automation_setup.ex	46,246,250,251
+PR-04	W09	record_project_teardown	lib/oli/automation_setup.ex	141
 PR-04	W09	publish_project	test/scenarios/lti_external_tool/remix_test.exs	308
 PR-04	W09	publish_project	test/scenarios/lti_external_tool/deep_linking_test.exs	169,260
 PR-04	W09	publish_project	test/scenarios/lti_external_tool/authoring_save_test.exs	194

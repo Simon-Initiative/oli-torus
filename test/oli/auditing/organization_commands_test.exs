@@ -103,7 +103,7 @@ defmodule Oli.Auditing.OrganizationCommandsTest do
       assert event.entity_type == :pending_registration
       assert event.details["institution_url"] == "https://declined.edu"
       assert event.details["issuer"] == pending.issuer
-      refute inspect(event) =~ "contact@declined.edu"
+      refute inspect(stored_audit_fields(event)) =~ "contact@declined.edu"
     end
   end
 
@@ -228,7 +228,7 @@ defmodule Oli.Auditing.OrganizationCommandsTest do
       assert [created, disabled] = events(:external_tool_settings_changed)
       assert created.entity_id == to_string(instance.id)
       assert created.changes["custom_params"] == Oli.Auditing.Changes.secret_record()
-      refute inspect(created) =~ "MARKER-SECRET-123"
+      refute inspect(stored_audit_fields(created)) =~ "MARKER-SECRET-123"
 
       assert disabled.changes["status"] == %{
                "operation" => "set",
@@ -271,7 +271,7 @@ defmodule Oli.Auditing.OrganizationCommandsTest do
                "title" => %{"operation" => "set", "before" => "First", "after" => "Second"}
              }
 
-      refute inspect(created) =~ "MARKER-CUSTOM"
+      refute inspect(stored_audit_fields(created)) =~ "MARKER-CUSTOM"
     end
 
     test "a new choice without url or custom clears the previous values" do

@@ -68,24 +68,7 @@ defmodule Oli.Authoring.Editing.ContainerEditor do
         %Author{} = author,
         %Project{} = project
       ) do
-    attrs =
-      Map.merge(attrs, %{
-        author_id: author.id
-      })
-
-    # We want to ensure that the creation and attachment either
-    # all succeeds or all fails
-    result =
-      Repo.transaction(fn ->
-        with {:ok, %{revision: revision}} <-
-               Oli.Authoring.Course.create_and_attach_resource(project, attrs),
-             {:ok, _} <- ChangeTracker.track_revision(project.slug, revision),
-             {:ok, _} <- append_to_container(container, project.slug, revision, author) do
-          revision
-        else
-          {:error, e} -> Repo.rollback(e)
-        end
-      end)
+    result = create_in_container(container, attrs, author, project)
 
     {status, _} = result
 
@@ -94,6 +77,36 @@ defmodule Oli.Authoring.Editing.ContainerEditor do
     end
 
     result
+  end
+
+  @doc """
+  Creates a page or container from `attrs` and adds it to `container`, as `add_new/4` does,
+  without broadcasting the container update. For callers that run it inside a larger
+  transaction and broadcast with `broadcast_update/2` after that transaction commits.
+  """
+  def create_in_container(
+        container,
+        %{objectives: _, children: _, content: _, title: _} = attrs,
+        %Author{} = author,
+        %Project{} = project
+      ) do
+    attrs =
+      Map.merge(attrs, %{
+        author_id: author.id
+      })
+
+    # We want to ensure that the creation and attachment either
+    # all succeeds or all fails
+    Repo.transaction(fn ->
+      with {:ok, %{revision: revision}} <-
+             Oli.Authoring.Course.create_and_attach_resource(project, attrs),
+           {:ok, _} <- ChangeTracker.track_revision(project.slug, revision),
+           {:ok, _} <- append_to_container(container, project.slug, revision, author) do
+        revision
+      else
+        {:error, e} -> Repo.rollback(e)
+      end
+    end)
   end
 
   def add_new(
