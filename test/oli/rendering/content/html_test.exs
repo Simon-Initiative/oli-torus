@@ -117,7 +117,7 @@ defmodule Oli.Content.Content.HtmlTest do
         mode: :instructor_preview,
         page_link_params: %{
           "return_to" => "/sections/some_section/instructor_dashboard/overview/course_content",
-          "request_path" => "/sections/some_section/preview/learn"
+          "request_path" => "/sections/some_section/instructor/learn"
         }
       }
 
@@ -125,13 +125,13 @@ defmodule Oli.Content.Content.HtmlTest do
       rendered_html_string = Phoenix.HTML.raw(rendered_html) |> Phoenix.HTML.safe_to_string()
 
       assert rendered_html_string =~
-               ~s|<a class="internal-link" href="/sections/some_section/preview/lesson/page_two?|
+               ~s|<a class="internal-link" href="/sections/some_section/instructor/lesson/page_two?|
 
       assert rendered_html_string =~
                "return_to=%2Fsections%2Fsome_section%2Finstructor_dashboard%2Foverview%2Fcourse_content"
 
       assert rendered_html_string =~
-               "request_path=%2Fsections%2Fsome_section%2Fpreview%2Flearn"
+               "request_path=%2Fsections%2Fsome_section%2Finstructor%2Flearn"
     end
 
     test "renders activity bank selection links through instructor preview selection routes",
@@ -143,7 +143,7 @@ defmodule Oli.Content.Content.HtmlTest do
         mode: :instructor_preview,
         page_link_params: %{
           "return_to" => "/sections/some_section/instructor_dashboard/overview/course_content",
-          "request_path" => "/sections/some_section/preview/assignments"
+          "request_path" => "/sections/some_section/instructor/assignments"
         },
         activity_types_map: %{}
       }
@@ -163,13 +163,13 @@ defmodule Oli.Content.Content.HtmlTest do
         |> Phoenix.HTML.safe_to_string()
 
       assert rendered_html =~
-               ~s|href="/sections/some_section/preview/lesson/quiz_page/selection/selection-1?|
+               ~s|href="/sections/some_section/instructor/lesson/quiz_page/selection/selection-1?|
 
       assert rendered_html =~
                "return_to=%2Fsections%2Fsome_section%2Finstructor_dashboard%2Foverview%2Fcourse_content"
 
       assert rendered_html =~
-               "request_path=%2Fsections%2Fsome_section%2Fpreview%2Fassignments"
+               "request_path=%2Fsections%2Fsome_section%2Finstructor%2Fassignments"
     end
 
     test "renders malformed content gracefully", %{author: author} do
