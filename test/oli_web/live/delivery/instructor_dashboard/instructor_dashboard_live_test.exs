@@ -118,6 +118,30 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLiveTest do
              |> has_element?(".bg-delivery-instructor-dashboard-header.sticky.top-0")
     end
 
+    test "Insights headers expose a named Tech Support button", %{
+      conn: conn,
+      instructor: instructor,
+      section: section,
+      unit_one_revision: unit
+    } do
+      Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
+      for path <- [
+            ~p"/sections/#{section.slug}/instructor_dashboard/insights/content",
+            ~p"/sections/#{section.slug}/instructor_dashboard/insights/content?container_id=#{unit.resource_id}",
+            ~p"/sections/#{section.slug}/instructor_dashboard/insights/learning_objectives",
+            ~p"/sections/#{section.slug}/instructor_dashboard/insights/scored_pages"
+          ] do
+        {:ok, view, _html} =
+          live(conn, path)
+
+        assert has_element?(
+                 view,
+                 "button#tech_support_top_navbar[type='button'][aria-label='Tech Support']:not([disabled])"
+               )
+      end
+    end
+
     test "if enrolled, can access the overview page with the course content tab as the default tab",
          %{
            instructor: instructor,
@@ -576,7 +600,7 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLiveTest do
       assert_push_event(view, "scroll-y-to-target", %{
         id: ^target_id,
         offset: 6,
-        scroll_mode: "contain",
+        scroll_mode: "nearest",
         scroll_delay: 120,
         offset_target_id: "instructor-dashboard-header"
       })
@@ -845,14 +869,14 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLiveTest do
       |> element("#learning-dashboard-content-group-toggle")
       |> render_click()
 
-      refute has_element?(view, "#learning-dashboard-content-group-content")
+      assert has_element?(view, "#learning-dashboard-content-group-content.hidden")
 
       assert Repo.get_by!(InstructorDashboardState, enrollment_id: enrollment.id).collapsed_section_ids ==
                ["content"]
 
       {:ok, restored_view, _html} = live_dashboard(conn, redirected_path)
 
-      refute has_element?(restored_view, "#learning-dashboard-content-group-content")
+      assert has_element?(restored_view, "#learning-dashboard-content-group-content.hidden")
     end
 
     test "reorder persists the stable section order for the instructor enrollment", %{
@@ -952,6 +976,42 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLiveTest do
 
       assert Repo.get_by!(InstructorDashboardState, enrollment_id: enrollment.id).section_tile_layouts ==
                %{"engagement" => %{"split" => 58}, "content" => %{"split" => 43}}
+    end
+
+    test "keeps pointer-only resize handles out of the keyboard tab order", %{
+      instructor: instructor,
+      section: section,
+      conn: conn
+    } do
+      Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
+      dashboard_path =
+        Routes.live_path(
+          OliWeb.Endpoint,
+          OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive,
+          section.slug,
+          :insights,
+          :dashboard
+        )
+
+      assert {:error, {:live_redirect, %{to: redirected_path, flash: %{}}}} =
+               live(conn, dashboard_path)
+
+      {:ok, view, _html} = live_dashboard(conn, redirected_path)
+
+      assert has_element?(
+               view,
+               "#learning-dashboard-engagement-group-tiles div[data-dashboard-section-resize-handle][aria-hidden='true']"
+             )
+
+      # Handles must never be interactive controls or reachable by keyboard.
+      refute has_element?(view, "button[data-dashboard-section-resize-handle]")
+      refute has_element?(view, "[data-dashboard-section-resize-handle][tabindex]")
+
+      refute has_element?(
+               view,
+               "[data-dashboard-section-resize-handle]:not([aria-hidden='true'])"
+             )
     end
 
     test "courses without objectives or graded assessments omit the content section", %{
