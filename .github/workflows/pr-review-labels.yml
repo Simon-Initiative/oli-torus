@@ -1,0 +1,78 @@
+name: PR review labels
+
+# Labels open PRs with the team that must review next (dev/qa) and whether a member
+# of that team took it (needs-review/in-review).
+# See guides/process/pull-request-review-labels.md.
+
+on:
+  pull_request:
+    types:
+      - opened
+      - reopened
+      - ready_for_review
+      - converted_to_draft
+      - synchronize
+      - review_requested
+      - review_request_removed
+      - edited
+  pull_request_review:
+    types: [submitted, dismissed]
+  # Recomputes every open PR, e.g. to backfill labels or recover from missed events.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Labels are recomputed from the PR's current state, so the latest run always wins.
+concurrency:
+  group: pr-review-labels-${{ github.event.pull_request.number || 'all' }}
+  cancel-in-progress: true
+
+jobs:
+  sync-review-labels:
+    # Fork PRs get a read-only token and no secrets. `edited` only matters on base changes.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       (github.event.action != 'edited' || github.event.changes.base != null))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+
+    steps:
+      # Load the helper from the PR's base, never from the PR's head.
+      - name: Checkout trusted workflow helper
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      # GITHUB_TOKEN cannot read organization team membership.
+      - name: Read review team members
+        id: teams
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          github-token: ${{ secrets.TEAM_MEMBERS_READ_TOKEN }}
+          script: |
+            const { getTeamMembers } = require('./.github/scripts/pr-review-labels.cjs');
+            return await getTeamMembers({ github, context });
+
+      - name: Sync review labels
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        env:
+          TEAM_MEMBERS: ${{ steps.teams.outputs.result }}
+        with:
+          script: |
+            const { syncPullRequest, syncOpenPullRequests } = require('./.github/scripts/pr-review-labels.cjs');
+            const teams = JSON.parse(process.env.TEAM_MEMBERS);
+
+            if (context.eventName === 'workflow_dispatch') {
+              await syncOpenPullRequests({ github, context, core, teams });
+            } else {
+              const pullNumber = context.payload.pull_request.number;
+              await syncPullRequest({ github, context, core, teams, pullNumber });
+            }
