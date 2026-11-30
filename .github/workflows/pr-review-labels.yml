@@ -23,11 +23,6 @@ on:
 permissions:
   contents: read
 
-# Labels are recomputed from the PR's current state, so the latest run always wins.
-concurrency:
-  group: pr-review-labels-${{ github.event.pull_request.number || 'all' }}
-  cancel-in-progress: true
-
 jobs:
   sync-review-labels:
     # Fork PRs get a read-only token and no secrets. `edited` only matters on base changes.
@@ -35,6 +30,11 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event.pull_request.head.repo.full_name == github.repository &&
        (github.event.action != 'edited' || github.event.changes.base != null))
+    # Labels are recomputed from the PR's current state, so the latest run always wins.
+    # Job-level, so skipped runs (e.g. description edits) never cancel a real one.
+    concurrency:
+      group: pr-review-labels-${{ github.event.pull_request.number || 'all' }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
