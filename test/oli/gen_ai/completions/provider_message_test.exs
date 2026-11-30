@@ -30,12 +30,18 @@ defmodule Oli.GenAI.Completions.ProviderMessageTest do
              "Model gpt-x not found"
   end
 
-  test "control characters and whitespace runs collapse, and a long message is cut at 300 characters" do
+  test "control characters and whitespace runs collapse" do
     assert ProviderMessage.from_body(error_body("Bad\n\trequest \u0007 here  "), []) ==
              "Bad request here"
+  end
 
-    assert ProviderMessage.from_body(error_body(String.duplicate("x", 400)), []) ==
-             String.duplicate("x", 300) <> "…"
+  test "the 300-character limit includes the ellipsis when truncation is needed" do
+    at_limit = String.duplicate("é", 300)
+
+    assert ProviderMessage.from_body(error_body(at_limit), []) == at_limit
+
+    assert ProviderMessage.from_body(error_body(at_limit <> "é"), []) ==
+             String.duplicate("é", 299) <> "…"
   end
 
   test "Unicode format characters are removed and ordinary non-ASCII text is kept" do

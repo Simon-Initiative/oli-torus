@@ -50,7 +50,7 @@ defmodule Oli.GenAI.Completions.ProviderMessage do
 
     case String.length(sanitized) do
       0 -> nil
-      length when length > @max_length -> String.slice(sanitized, 0, @max_length) <> "…"
+      length when length > @max_length -> String.slice(sanitized, 0, @max_length - 1) <> "…"
       _ -> sanitized
     end
   end
