@@ -254,7 +254,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.CurriculumLiveImportTest do
         )
 
       assert event.details["page_title"] == "Real Doc"
-      refute inspect(event) =~ "1RealDocFileId"
+      refute inspect(stored_audit_fields(event)) =~ "1RealDocFileId"
     end
 
     test "import error displays descriptive message", %{view: view} do

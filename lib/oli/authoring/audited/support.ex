@@ -104,20 +104,32 @@ defmodule Oli.Authoring.Audited.Support do
   are no changes. Containers are recorded as `:container` entities, other resources as
   `:resource`.
   """
-  def record_resource_change(_context, _project, _revision, _event_type, changes)
-      when map_size(changes) == 0,
-      do: :ok
-
   def record_resource_change(context, project, revision, event_type, changes) do
-    record(context, %{
-      event_type: event_type,
-      entity:
-        {entity_type(revision), revision.resource_id,
-         %{title: revision.title, slug: revision.slug}},
-      scope: %{project_id: project.id, resource_id: revision.resource_id},
-      event_key: "resource:#{revision.resource_id}:#{event_type}",
-      changes: changes
-    })
+    case resource_change(project, revision, event_type, changes) do
+      [] -> :ok
+      [proposal] -> record(context, proposal)
+    end
+  end
+
+  @doc """
+  The proposal that `record_resource_change/5` records, in a list, or `[]` when there are no
+  changes; for commands that record it in a batch with other events.
+  """
+  def resource_change(_project, _revision, _event_type, changes) when map_size(changes) == 0,
+    do: []
+
+  def resource_change(project, revision, event_type, changes) do
+    [
+      %{
+        event_type: event_type,
+        entity:
+          {entity_type(revision), revision.resource_id,
+           %{title: revision.title, slug: revision.slug}},
+        scope: %{project_id: project.id, resource_id: revision.resource_id},
+        event_key: "resource:#{revision.resource_id}:#{event_type}",
+        changes: changes
+      }
+    ]
   end
 
   @doc """
@@ -136,11 +148,42 @@ defmodule Oli.Authoring.Audited.Support do
       scope: %{project_id: project.id, resource_id: previous.resource_id},
       refs: replacement_refs(previous, resulting),
       changes:
-        Changes.diff(previous, resulting, Map.delete(Fields.authoring_content(), :revision_id)),
+        Changes.diff(
+          with_objectives_evidence(previous),
+          with_objectives_evidence(resulting),
+          Map.delete(Fields.authoring_content(), :revision_id)
+        ),
       details: %{reason: reason},
       event_key: "resource:#{previous.resource_id}:replaced"
     }
   end
+
+  @doc """
+  Returns `revision` with its objectives in the shape change records store. An activity keys its
+  objectives by part ID, which authors can name freely, and change records reject keys that look
+  like secrets (a part ID containing "token", for example); so an activity's objectives are
+  recorded as a list of `%{"part_id" => id, "objective_ids" => ids}` sorted by part ID, with the
+  part IDs as values. Other revisions keep their objectives as they are.
+  """
+  def with_objectives_evidence(%{resource_type_id: type_id, objectives: objectives} = revision)
+      when is_map(objectives) do
+    case type_id == ResourceType.id_for_activity() do
+      true ->
+        evidence =
+          objectives
+          |> Enum.sort_by(fn {part_id, _ids} -> to_string(part_id) end)
+          |> Enum.map(fn {part_id, ids} ->
+            %{"part_id" => to_string(part_id), "objective_ids" => ids}
+          end)
+
+        %{revision | objectives: evidence}
+
+      false ->
+        revision
+    end
+  end
+
+  def with_objectives_evidence(revision), do: revision
 
   @doc """
   Locks the working-publication mappings of `resource_ids`, so that their revisions read next

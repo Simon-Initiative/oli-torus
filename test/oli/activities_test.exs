@@ -32,6 +32,20 @@ defmodule Oli.ActivitiesTest do
              |> length == 1
     end
 
+    test "an addition whose event cannot be recorded is rolled back", %{project: project} do
+      custom_activity = Activities.get_registration_by_slug("oli_image_coding")
+      before = Activities.activities_for_project(project)
+
+      assert {:error, %Ecto.Changeset{valid?: false}} =
+               Oli.Activities.Audited.update_project_activities(
+                 invalid_audit_context(audit_context()),
+                 project.id,
+                 %{add: [custom_activity.id], remove: []}
+               )
+
+      assert Activities.activities_for_project(project) == before
+    end
+
     test "disabling a custom registered activity from a project", %{project: project} do
       custom_activity = Activities.get_registration_by_slug("oli_image_coding")
 

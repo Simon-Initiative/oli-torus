@@ -89,6 +89,21 @@ defmodule Oli.Interop.IngestTest do
       assert audit_events(:project_settings_changed, project_id: project.id) == []
     end
 
+    test "a project whose import cannot be recorded is reported and not created", %{
+      author: author
+    } do
+      projects = Repo.aggregate(Oli.Authoring.Course.Project, :count)
+      reject_audit_inserts()
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, "Could not create the project"} =
+                 simulate_unzipping()
+                 |> Ingest.process(author, Oli.TestHelpers.audit_context())
+      end)
+
+      assert Repo.aggregate(Oli.Authoring.Course.Project, :count) == projects
+    end
+
     test "ingest/1 processes the digest files and creates a course and a product", %{
       author: author
     } do

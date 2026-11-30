@@ -36,7 +36,7 @@ defmodule Oli.Auditing.ServiceCommandsTest do
       assert created.entity_id == "registered_model:#{model.id}"
       assert created.changes["api_key"] == Changes.secret_record()
       assert updated.changes == %{"api_key" => Changes.secret_record()}
-      refute inspect([created, updated]) =~ "MARKER-AI-KEY"
+      refute inspect(stored_audit_fields([created, updated])) =~ "MARKER-AI-KEY"
     end
   end
 
@@ -56,8 +56,8 @@ defmodule Oli.Auditing.ServiceCommandsTest do
       assert settings.changes["payments_enabled"]["after"] == false
       refute Map.has_key?(settings.changes, "lifecycle")
       assert disabled.changes["lifecycle"]["after"] == "disabled"
-      refute inspect([created, settings, disabled]) =~ code
-      refute inspect(created) =~ key.hash
+      refute inspect(stored_audit_fields([created, settings, disabled])) =~ code
+      refute inspect(stored_audit_fields(created)) =~ key.hash
     end
 
     test "fields outside the settings form are rejected", %{context: context} do
@@ -93,9 +93,9 @@ defmodule Oli.Auditing.ServiceCommandsTest do
                &(&1.affected_author_id == author.id and &1.project_id == project.id)
              )
 
-      refute inspect(events) =~ plaintext
-      refute inspect(events) =~ rotated
-      refute inspect(events) =~ token.hint
+      refute inspect(stored_audit_fields(events)) =~ plaintext
+      refute inspect(stored_audit_fields(events)) =~ rotated
+      refute inspect(stored_audit_fields(events)) =~ token.hint
     end
 
     test "rotation checks project access before the token status" do
@@ -189,19 +189,4 @@ defmodule Oli.Auditing.ServiceCommandsTest do
 
   defp events(event_type),
     do: Repo.all(from(e in LogEvent, where: e.event_type == ^event_type, order_by: e.id))
-
-  defp reject_audit_inserts do
-    Repo.query!("""
-    CREATE FUNCTION pg_temp.reject_audit_insert() RETURNS trigger AS $$
-    BEGIN
-      RAISE EXCEPTION 'audit insert rejected by test';
-    END;
-    $$ LANGUAGE plpgsql
-    """)
-
-    Repo.query!("""
-    CREATE TRIGGER reject_audit_insert BEFORE INSERT ON audit_log_events
-      FOR EACH ROW EXECUTE FUNCTION pg_temp.reject_audit_insert()
-    """)
-  end
 end

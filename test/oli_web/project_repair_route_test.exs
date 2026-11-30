@@ -79,6 +79,7 @@ defmodule OliWeb.ProjectRepairRouteTest do
       # the button visibility. A forged direct event before confirmation is ignored.
       html = render_click(view, "make_changes", %{})
       refute html =~ "Repair completed"
+      assert audit_events(:authoring_content_replaced, project_id: project.id) == []
 
       assert {:ok, unrepaired_report} =
                Oli.Authoring.ProjectRepair.analyze_project(project, system_admin)
@@ -99,6 +100,16 @@ defmodule OliWeb.ProjectRepairRouteTest do
 
       assert html =~ "Repair completed"
       assert html =~ "Updated 1 pages and cloned 1 activities"
+
+      event =
+        assert_audited(:authoring_content_replaced,
+          project_id: project.id,
+          actor: system_admin,
+          source: :ui
+        )
+
+      assert event.details["reason"] == "repair"
+      assert event.details["remapped_activity_count"] == 1
 
       assert {:ok, report} =
                Oli.Authoring.ProjectRepair.analyze_project(project, system_admin)

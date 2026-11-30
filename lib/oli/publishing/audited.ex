@@ -13,7 +13,9 @@ defmodule Oli.Publishing.Audited do
   Commands do not authorize the actor; callers keep their existing authorization.
   """
 
-  # This configuration is what makes CI fail when a caller bypasses this facade.
+  # This configuration makes CI fail when code outside this boundary references its private
+  # modules, which hold the raw writes. It does not detect writes made through other public
+  # functions or directly through the Repo.
   # Keep the boundary top-level and never export internal modules. Outgoing checks are off
   # because this boundary calls into Oli, which depends on it; incoming checks stay on.
   use Boundary, top_level?: true, exports: [], check: [out: false]
@@ -33,9 +35,12 @@ defmodule Oli.Publishing.Audited do
 
   `author_id` owns the editing locks taken while publishing; it is usually the actor of
   `context`. Returns the published publication, or `{:error, message}` when another author
-  published in between, as before. A failed audit write rolls the publication back.
+  published in between, as before. A failed audit write rolls the publication back and releases
+  the locks.
 
-  Inside an enclosing transaction (archive ingest), both steps run as savepoints of it.
+  Inside an enclosing transaction (archive ingest), Ecto runs both steps inside it, without
+  savepoints: the locks are not visible to other users before it commits, and a failure rolls
+  back the whole enclosing transaction.
   """
   @spec publish_project(Context.t(), %Project{}, String.t() | nil, pos_integer()) ::
           {:ok, %Publication{}} | {:error, term()}
@@ -52,24 +57,47 @@ defmodule Oli.Publishing.Audited do
       end)
 
     case Repo.transaction(fn -> publish(context, project, description, id) end) do
+      {:ok, publication} ->
+        Oli.Authoring.Broadcaster.broadcast_publication(publication, project.slug)
+        {:ok, publication}
+
       {:error, :interupted_by_another_user} ->
         Locks.release_all(id)
 
         {:error, "Another user has modified the active publication. Please try again."}
 
-      other ->
-        other
+      {:error, _reason} = error ->
+        # The locks were committed in their own transaction; inside an enclosing one (archive
+        # ingest), they roll back with it instead
+        unless Repo.in_transaction?(), do: Locks.release_all(id)
+        error
     end
   end
 
+  # Publishes the working publication and records `project_published`, in the caller's
+  # transaction. The publication itself is the raw write `publish_working/3`.
   defp publish(context, project, description, id) do
+    with {:ok, %{publication: publication, previous: previous}} <-
+           publish_working(project, description, id),
+         :ok <- record(context, project, publication, previous) do
+      publication
+    else
+      # Other failures keep the shape callers got before: the failed step's result
+      {:error, :interupted_by_another_user} -> Repo.rollback(:interupted_by_another_user)
+      error -> Repo.rollback(error)
+    end
+  end
+
+  # Moved from `Oli.Publishing.publish_project/3`. Returns the published publication and the
+  # previously published one (nil for a first publication), or an error.
+  defp publish_working(project, description, id) do
     # Make sure that the active publication has not been modified by another user since the
     # locks were acquired. This could happen if another user published in between the two
     # transactions.
     active_publication = Publishing.project_working_publication(project.slug)
 
     if active_publication.id != id do
-      Repo.rollback(:interupted_by_another_user)
+      {:error, :interupted_by_another_user}
     else
       with latest_published_publication <-
              Publishing.get_latest_published_publication_by_slug(project.slug),
@@ -107,13 +135,8 @@ defmodule Oli.Publishing.Audited do
                edition: edition,
                major: major,
                minor: minor
-             }),
-           :ok <- record(context, project, publication, latest_published_publication) do
-        Oli.Authoring.Broadcaster.broadcast_publication(publication, project.slug)
-
-        publication
-      else
-        error -> Repo.rollback(error)
+             }) do
+        {:ok, %{publication: publication, previous: latest_published_publication}}
       end
     end
   end

@@ -48,6 +48,9 @@ defmodule Oli.GoogleDocs.ImportTest do
         media_options: [media_library: StubMediaLibrary]
       )
 
+      Oli.Authoring.Broadcaster.Subscriber.subscribe_to_new_revisions(container.resource_id)
+      container_id = container.resource_id
+
       {:ok, revision, warnings} =
         Import.import(
           Context.for_actor(author, source: :ui),
@@ -90,7 +93,10 @@ defmodule Oli.GoogleDocs.ImportTest do
 
       assert log_event.resource_id == revision.resource_id
       assert log_event.details["page_revision_id"] == revision.id
-      refute inspect(log_event) =~ "1AbcCustomElementDoc"
+      refute inspect(stored_audit_fields(log_event)) =~ "1AbcCustomElementDoc"
+
+      # The container update is broadcast after the import committed
+      assert_receive {:updated, %{resource_id: ^container_id}, _project_slug}
 
       file_hash =
         :crypto.hash(:sha256, "1AbcCustomElementDoc")
@@ -108,6 +114,7 @@ defmodule Oli.GoogleDocs.ImportTest do
 
       Application.put_env(:oli, :google_docs_import, client: InlineMarkupClient)
       reject_audit_inserts()
+      Oli.Authoring.Broadcaster.Subscriber.subscribe_to_new_revisions(container.resource_id)
 
       capture_log(fn ->
         assert {:error, _reason, _warnings} =
@@ -121,6 +128,7 @@ defmodule Oli.GoogleDocs.ImportTest do
       end)
 
       assert AuthoringResolver.root_container(project.slug).children == container.children
+      refute_received {:updated, _revision, _project_slug}
     end
 
     test "imports check all that apply and short answer custom elements" do
@@ -548,20 +556,5 @@ defmodule Oli.GoogleDocs.ImportTest do
       :undefined -> :ok
       _ -> :ets.delete(:google_docs_import_guard)
     end
-  end
-
-  defp reject_audit_inserts do
-    Repo.query!("""
-    CREATE FUNCTION pg_temp.reject_audit_insert() RETURNS trigger AS $$
-    BEGIN
-      RAISE EXCEPTION 'audit insert rejected by test';
-    END;
-    $$ LANGUAGE plpgsql
-    """)
-
-    Repo.query!("""
-    CREATE TRIGGER reject_audit_insert BEFORE INSERT ON audit_log_events
-      FOR EACH ROW EXECUTE FUNCTION pg_temp.reject_audit_insert()
-    """)
   end
 end

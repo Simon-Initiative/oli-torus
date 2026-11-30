@@ -36,7 +36,27 @@ defmodule Oli.Authoring.AuditedActivitiesTest do
       assert event.entity_type == :resource
       assert event.resource_id == ctx.activity.resource_id
       assert event.actor_type == :author
-      assert event.changes["objectives"]["after"] == %{"1" => [4700]}
+
+      assert event.changes["objectives"]["after"] == [
+               %{"part_id" => "1", "objective_ids" => [4700]}
+             ]
+    end
+
+    test "objectives of a part whose ID looks like a secret key are saved and recorded", ctx do
+      activity = create_activity(ctx.project, ctx.author, "token-1")
+
+      assert {:ok, _} = save(ctx, activity, %{"objectives" => %{"token-1" => [4700]}})
+
+      assert AuthoringResolver.from_resource_id(ctx.project.slug, activity.resource_id).objectives ==
+               %{"token-1" => [4700]}
+
+      event = assert_audited(:learning_objectives_changed, project_id: ctx.project.id)
+
+      assert event.changes["objectives"] == %{
+               "operation" => "set",
+               "before" => [%{"part_id" => "token-1", "objective_ids" => []}],
+               "after" => [%{"part_id" => "token-1", "objective_ids" => [4700]}]
+             }
     end
 
     test "part triggers record activation_settings_changed", ctx do
@@ -68,6 +88,75 @@ defmodule Oli.Authoring.AuditedActivitiesTest do
              }
     end
 
+    test "an edit after the 2,000th character of a part prompt is recorded", ctx do
+      prompt = String.duplicate("a", 2_500)
+      edited = String.slice(prompt, 0, 2_399) <> "b" <> String.slice(prompt, 2_400..-1//1)
+
+      for text <- [prompt, edited] do
+        trigger = %{
+          "id" => "t1",
+          "type" => "trigger",
+          "trigger_type" => "hint",
+          "prompt" => text
+        }
+
+        assert {:ok, _} =
+                 save(ctx, ctx.activity, %{
+                   "authoring" => %{"parts" => [%{"id" => "1", "triggers" => [trigger]}]}
+                 })
+      end
+
+      assert [_added, edit] =
+               audit_events(:activation_settings_changed, project_id: ctx.project.id)
+
+      assert [before] = edit.changes["triggers"]["before"]
+      assert [after_entry] = edit.changes["triggers"]["after"]
+      assert before["prompt"] == after_entry["prompt"]
+      assert before["prompt_sha256"] != after_entry["prompt_sha256"]
+    end
+
+    test "a save that releases the page lock announces it after commit", ctx do
+      page_id = ctx.revision1.resource_id
+      Oli.Authoring.Broadcaster.Subscriber.subscribe_to_locks_released(ctx.project.slug, page_id)
+
+      assert {:ok, _} =
+               save(ctx, ctx.activity, %{"objectives" => %{"1" => [4700]}, "releaseLock" => true})
+
+      assert_received {:lock_released, _publication_id, ^page_id}
+    end
+
+    test "a save the audit rolls back keeps the page lock and announces no release", ctx do
+      page_id = ctx.revision1.resource_id
+      Oli.Authoring.Broadcaster.Subscriber.subscribe_to_locks_released(ctx.project.slug, page_id)
+      reject_audit_inserts()
+
+      capture_log(fn ->
+        assert {:error, %Oli.Auditing.Error{code: :insert_failed}} =
+                 save(ctx, ctx.activity, %{
+                   "objectives" => %{"1" => [4700]},
+                   "releaseLock" => true
+                 })
+      end)
+
+      refute_received {:lock_released, _publication_id, _resource_id}
+
+      assert Oli.Publishing.get_published_resource!(ctx.publication.id, page_id).locked_by_id ==
+               ctx.author.id
+    end
+
+    test "locks the page's mapping before the activity's", ctx do
+      page_id = ctx.revision1.resource_id
+      activity_id = ctx.activity.resource_id
+
+      {result, locked} =
+        capture_mapping_locks(fn ->
+          save(ctx, ctx.activity, %{"objectives" => %{"1" => [4700]}})
+        end)
+
+      assert {:ok, _} = result
+      assert locked == [[page_id], [activity_id]]
+    end
+
     test "records nothing while another author holds the lock", ctx do
       Oli.Authoring.Locks.release(
         ctx.project.slug,
@@ -89,7 +178,8 @@ defmodule Oli.Authoring.AuditedActivitiesTest do
       reject_audit_inserts()
 
       capture_log(fn ->
-        assert {:error, _} = save(ctx, ctx.activity, %{"objectives" => %{"1" => [4700]}})
+        assert {:error, %Oli.Auditing.Error{code: :insert_failed}} =
+                 save(ctx, ctx.activity, %{"objectives" => %{"1" => [4700]}})
       end)
 
       assert AuthoringResolver.from_resource_id(ctx.project.slug, ctx.activity.resource_id).objectives ==
@@ -140,31 +230,16 @@ defmodule Oli.Authoring.AuditedActivitiesTest do
     |> Repo.all()
   end
 
-  defp create_activity(project, author) do
+  defp create_activity(project, author, part_id \\ "1") do
     {:ok, {revision, _}} =
       ActivityEditor.create(
         project.slug,
         "oli_multiple_choice",
         author,
-        %{"stem" => "Q", "authoring" => %{"parts" => [%{"id" => "1"}]}},
+        %{"stem" => "Q", "authoring" => %{"parts" => [%{"id" => part_id}]}},
         []
       )
 
     revision
-  end
-
-  defp reject_audit_inserts do
-    Repo.query!("""
-    CREATE FUNCTION pg_temp.reject_audit_insert() RETURNS trigger AS $$
-    BEGIN
-      RAISE EXCEPTION 'audit insert rejected by test';
-    END;
-    $$ LANGUAGE plpgsql
-    """)
-
-    Repo.query!("""
-    CREATE TRIGGER reject_audit_insert BEFORE INSERT ON audit_log_events
-      FOR EACH ROW EXECUTE FUNCTION pg_temp.reject_audit_insert()
-    """)
   end
 end

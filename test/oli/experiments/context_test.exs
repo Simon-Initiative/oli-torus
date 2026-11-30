@@ -197,6 +197,70 @@ defmodule Oli.Experiments.ContextTest do
 
       assert [_created] = audit_events(:project_settings_changed, project_id: scope.project_id)
     end
+
+    test "success telemetry is emitted once the change and its event committed", %{
+      scope: scope,
+      context: context
+    } do
+      attach_authoring_telemetry()
+
+      {:ok, definition} =
+        Oli.Experiments.Audited.create_experiment(
+          context,
+          graph_request(scope, alternatives_revision(scope.project_id))
+        )
+
+      definition_id = definition.id
+
+      assert_received {:authoring_telemetry, [:oli, :experiments, :authoring, :create],
+                       %{experiment_id: ^definition_id}}
+
+      assert {:ok, _} =
+               Oli.Experiments.Audited.transition_experiment(
+                 context,
+                 definition.id,
+                 :activate,
+                 lifecycle(scope)
+               )
+
+      assert_received {:authoring_telemetry, [:oli, :experiments, :lifecycle, :transition],
+                       %{experiment_id: ^definition_id}}
+    end
+
+    test "a creation whose event fails validation is rolled back", %{
+      scope: scope,
+      context: context
+    } do
+      alternatives = alternatives_revision(scope.project_id)
+      definitions = Repo.aggregate(Oli.Experiments.Schemas.ExperimentDefinition, :count)
+
+      assert {:error, %Ecto.Changeset{valid?: false}} =
+               Oli.Experiments.Audited.create_experiment(
+                 invalid_audit_context(context),
+                 graph_request(scope, alternatives)
+               )
+
+      assert Repo.aggregate(Oli.Experiments.Schemas.ExperimentDefinition, :count) == definitions
+    end
+
+    test "a change the audit insert rolls back emits no success telemetry", %{
+      scope: scope,
+      context: context
+    } do
+      alternatives = alternatives_revision(scope.project_id)
+      attach_authoring_telemetry()
+      reject_audit_inserts()
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, %Oli.Auditing.Error{code: :insert_failed}} =
+                 Oli.Experiments.Audited.create_experiment(
+                   context,
+                   graph_request(scope, alternatives)
+                 )
+      end)
+
+      refute_received {:authoring_telemetry, [:oli, :experiments, :authoring, :create], _}
+    end
   end
 
   describe "create_experiment/1" do
@@ -1707,6 +1771,25 @@ defmodule Oli.Experiments.ContextTest do
   end
 
   defp lifecycle(scope), do: %LifecycleRequest{scope: scope}
+
+  defp attach_authoring_telemetry do
+    parent = self()
+    handler_id = "authoring-context-test-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach_many(
+      handler_id,
+      [
+        [:oli, :experiments, :authoring, :create],
+        [:oli, :experiments, :lifecycle, :transition]
+      ],
+      fn event, _measurements, metadata, _config ->
+        send(parent, {:authoring_telemetry, event, metadata})
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler_id) end)
+  end
 
   defp attach_participation_telemetry do
     parent = self()

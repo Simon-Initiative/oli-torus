@@ -132,8 +132,17 @@ defmodule Oli.AutomationSetup do
       project_sections =
         from(s in Section, where: s.base_project_id == ^project.id)
 
+      context = Oli.Auditing.Context.for_system(:playwright_teardown, source: :job)
+
       result =
         Multi.new()
+        # The deletion and its audit event commit together
+        |> Multi.run(:audit, fn _repo, _changes ->
+          case Oli.Authoring.Audited.record_project_teardown(context, project) do
+            :ok -> {:ok, :recorded}
+            error -> error
+          end
+        end)
         # Full-course archives can contain delivery sections in addition to the
         # section created by automation setup. Release every section owned by
         # this disposable project before revision deletion cascades into its

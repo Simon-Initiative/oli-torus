@@ -15,7 +15,8 @@ defmodule Oli.Authoring.Audited.Activities do
     only: [
       changing: 5,
       record_resource_change: 5,
-      resource_ids: 1
+      resource_ids: 1,
+      with_objectives_evidence: 1
     ]
 
   require Logger
@@ -46,10 +47,25 @@ defmodule Oli.Authoring.Audited.Activities do
       edit(project_slug, lock_id, activity_id, author_email, update)
     end)
     |> tap(fn
-      {:ok, revision} -> Broadcaster.broadcast_revision(revision, project_slug)
-      _error -> :ok
+      {:ok, revision} ->
+        Broadcaster.broadcast_revision(revision, project_slug)
+        maybe_broadcast_lock_released(project_slug, lock_id, update)
+
+      _error ->
+        :ok
     end)
   end
+
+  # A successful save held the page's editing lock (the write fails otherwise), so a save that
+  # asked to release it did release it
+  defp maybe_broadcast_lock_released(project_slug, lock_id, %{"releaseLock" => true}) do
+    with %Publication{id: publication_id} <- Publishing.project_working_publication(project_slug),
+         {:ok, [resource_id]} <- {:ok, resource_ids([lock_id])} do
+      Broadcaster.broadcast_lock_released(project_slug, publication_id, resource_id)
+    end
+  end
+
+  defp maybe_broadcast_lock_released(_project_slug, _lock_id, _update), do: :ok
 
   def edit_activities(context, project_slug, lock_id, author_email, updates) do
     resource_ids =
@@ -85,24 +101,20 @@ defmodule Oli.Authoring.Audited.Activities do
   # Objectives and triggers each record their own event. Other content changes are ordinary
   # editing and record nothing; deletion goes through `delete/4` and the removal commands.
   defp record_activity(context, project, %Revision{} = before, %Revision{} = activity) do
-    with :ok <-
-           record_resource_change(
-             context,
-             project,
-             activity,
-             :learning_objectives_changed,
-             Changes.diff(before, activity, %{objectives: :value})
-           ) do
-      record_resource_change(
-        context,
-        project,
-        activity,
-        :activation_settings_changed,
-        DotPolicy.changes(
-          DotPolicy.triggers(before.content),
-          DotPolicy.triggers(activity.content)
-        )
+    objective_changes =
+      Changes.diff(
+        with_objectives_evidence(before),
+        with_objectives_evidence(activity),
+        %{objectives: :value}
       )
+
+    trigger_changes =
+      DotPolicy.changes(DotPolicy.triggers(before.content), DotPolicy.triggers(activity.content))
+
+    record = &record_resource_change(context, project, activity, &1, &2)
+
+    with :ok <- record.(:learning_objectives_changed, objective_changes) do
+      record.(:activation_settings_changed, trigger_changes)
     end
   end
 
@@ -265,8 +277,8 @@ defmodule Oli.Authoring.Audited.Activities do
   .`{:error, {:invalid_update_field}}` if the update contains an invalid field
   .`{:error, {:error}}` unknown error
   """
-  @spec bulk_edit(String.t(), String.t(), String.t(), %{}) ::
-          {:ok, %Revision{}}
+  @spec bulk_edit(String.t(), String.t(), String.t(), [map()]) ::
+          {:ok, [%Revision{}]}
           | {:error, {:not_found}}
           | {:error, {:error}}
           | {:error, {:lock_not_acquired, any()}}
@@ -553,9 +565,11 @@ defmodule Oli.Authoring.Audited.Activities do
     result
   end
 
+  # Releases the page's editing lock when the save asks for it, without broadcasting:
+  # `edit_activity/6` announces it after the save commits.
   defp possibly_release_lock(previous, project, publication, resource, author, update) do
     if Map.get(update, "releaseLock", false) do
-      Locks.release(project.slug, publication.id, resource.id, author.id)
+      Locks.release(project.slug, publication.id, resource.id, author.id, broadcast: false)
     end
 
     previous

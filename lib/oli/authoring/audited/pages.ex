@@ -80,41 +80,22 @@ defmodule Oli.Authoring.Audited.Pages do
   end
 
   defp record_page(context, project, %{before: before, revision: page} = result) do
+    settings_changes =
+      Map.merge(Changes.diff(before, page, page_settings()), selection_changes(before, page))
+
+    objective_changes = Changes.diff(before, page, %{objectives: :value})
+    dot_changes = Changes.diff(before, page, %{ai_enabled: :value})
+
+    trigger_changes =
+      DotPolicy.changes(DotPolicy.triggers(before.content), DotPolicy.triggers(page.content))
+
+    record = &record_resource_change(context, project, page, &1, &2)
+
     with :ok <- record_activity_removals(context, project, result),
-         :ok <-
-           record_resource_change(
-             context,
-             project,
-             page,
-             :authoring_settings_changed,
-             Map.merge(
-               Changes.diff(before, page, page_settings()),
-               selection_changes(before, page)
-             )
-           ),
-         :ok <-
-           record_resource_change(
-             context,
-             project,
-             page,
-             :learning_objectives_changed,
-             Changes.diff(before, page, %{objectives: :value})
-           ),
-         :ok <-
-           record_resource_change(
-             context,
-             project,
-             page,
-             :dot_settings_changed,
-             Changes.diff(before, page, %{ai_enabled: :value})
-           ) do
-      record_resource_change(
-        context,
-        project,
-        page,
-        :activation_settings_changed,
-        DotPolicy.changes(DotPolicy.triggers(before.content), DotPolicy.triggers(page.content))
-      )
+         :ok <- record.(:authoring_settings_changed, settings_changes),
+         :ok <- record.(:learning_objectives_changed, objective_changes),
+         :ok <- record.(:dot_settings_changed, dot_changes) do
+      record.(:activation_settings_changed, trigger_changes)
     end
   end
 
@@ -196,7 +177,7 @@ defmodule Oli.Authoring.Audited.Pages do
   .`{:error, {:not_authorized}}` if the user is not authorized to edit this resource
   .`{:error, {:error}}` unknown error
   """
-  @spec edit(String.t(), String.t(), String.t(), %{}) ::
+  @spec edit(String.t(), String.t(), String.t(), map()) ::
           {:ok, map()}
           | {:error, {:not_found}}
           | {:error, {:error}}
@@ -232,13 +213,14 @@ defmodule Oli.Authoring.Audited.Pages do
                   lock_result
                 )
                 |> update_revision(normalized_update, project.slug)
-                |> possibly_release_lock(project, publication, resource, author, update)
                 |> then(fn {revision, activities} ->
                   %{
                     before: latest_revision,
                     revision: revision,
                     activities_before: activities.before,
-                    activities: activities.after
+                    activities: activities.after,
+                    released_lock:
+                      possibly_release_lock(project, publication, resource, author, update)
                   }
                 end)
 
@@ -256,9 +238,20 @@ defmodule Oli.Authoring.Audited.Pages do
     end
   end
 
-  @doc "Broadcasts the revisions an `edit/4` result changed: the activities, then the page."
-  def broadcast(%{revision: revision, activities: activities}, project_slug) do
+  @doc """
+  Broadcasts the revisions an `edit/4` result changed, the activities and then the page, and the
+  release of the page's editing lock when the save released it.
+  """
+  def broadcast(%{revision: revision, activities: activities} = result, project_slug) do
     Enum.each(activities ++ [revision], &Broadcaster.broadcast_revision(&1, project_slug))
+
+    case Map.get(result, :released_lock) do
+      {publication_id, resource_id} ->
+        Broadcaster.broadcast_lock_released(project_slug, publication_id, resource_id)
+
+      nil ->
+        :ok
+    end
   end
 
   defp validate_feature_gated_content(
@@ -367,12 +360,17 @@ defmodule Oli.Authoring.Audited.Pages do
   defp feature_for_strategy("experiment_controlled"), do: {:feature_disabled, :experiments}
   defp feature_for_strategy(_strategy), do: {:feature_disabled, :alternatives}
 
-  defp possibly_release_lock(previous, project, publication, resource, author, update) do
-    if Map.get(update, "releaseLock", false) do
-      Locks.release(project.slug, publication.id, resource.id, author.id)
+  # Releases the editing lock when the save asks for it, without broadcasting: `broadcast/2`
+  # announces it after the save commits. Returns the released mapping's publication and resource
+  # IDs, or nil.
+  defp possibly_release_lock(project, publication, resource, author, update) do
+    with true <- Map.get(update, "releaseLock", false),
+         {:ok} <-
+           Locks.release(project.slug, publication.id, resource.id, author.id, broadcast: false) do
+      {publication.id, resource.id}
+    else
+      _not_released -> nil
     end
-
-    previous
   end
 
   # Look to see what activity references this change would add or remove and

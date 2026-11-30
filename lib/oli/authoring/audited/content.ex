@@ -14,6 +14,7 @@ defmodule Oli.Authoring.Audited.Content do
       lock_working_mappings: 2,
       record: 2,
       record_many: 2,
+      resource_change: 4,
       resource_ids: 1
     ]
 
@@ -23,10 +24,12 @@ defmodule Oli.Authoring.Audited.Content do
   alias Oli.Auditing.EventCatalog.Fields
   alias Oli.Authoring.Course
   alias Oli.Authoring.Course.Project
+  alias Oli.Authoring.Locks
   alias Oli.Authoring.Editing
   alias Oli.Authoring.Audited.{Activities, Pages}
   alias Oli.Authoring.Editing.{ContainerEditor, PageEditor, ResourceEditor}
   alias Oli.Authoring.MediaLibrary.MediaItem
+  alias Oli.Publishing
   alias Oli.Publishing.{AuthoringResolver, ChangeTracker}
   alias Oli.Repo
   alias Oli.Resources
@@ -38,8 +41,11 @@ defmodule Oli.Authoring.Audited.Content do
     resource_ids = resource_ids_for_slug(revision_slug)
 
     project
-    |> removing(context, resource_ids, [cascade: true], fn ->
-      remove_child(container, project, author, revision_slug)
+    |> removing(context, resource_ids, [cascade: true, container: container.resource_id], fn ->
+      # The container read after its mapping is locked, so the removal keeps the children
+      # that another author moved or reordered after the caller loaded it
+      current = AuthoringResolver.from_resource_id(project.slug, container.resource_id)
+      remove_child(current || container, project, author, revision_slug)
     end)
     |> case do
       {:ok, {revision, edited}} ->
@@ -71,7 +77,8 @@ defmodule Oli.Authoring.Audited.Content do
   end
 
   def delete_activities(context, project_slug, activity_ids, author) do
-    removing(project_slug, context, resource_ids(activity_ids), [], fn ->
+    # A repeated ID is one removal
+    removing(project_slug, context, activity_ids |> resource_ids() |> Enum.uniq(), [], fn ->
       Activities.delete_bulk(project_slug, activity_ids, author)
     end)
   end
@@ -101,7 +108,9 @@ defmodule Oli.Authoring.Audited.Content do
 
   # Locks the working-publication mappings of `resource_ids`, reads their revisions, runs
   # `write`, and records a removal for each resource that `write` deleted. With `cascade: true`,
-  # the event also lists the embedded activities that the write deleted.
+  # the event also lists the embedded activities that the write deleted. With `container:`, the
+  # container the resources are removed from is locked with them, in the same sorted statement,
+  # and its children change is recorded as `curriculum_changed`, as a move records it.
   defp removing(project_slug, context, resource_ids, opts, write) when is_binary(project_slug) do
     case Course.get_project_by_slug(project_slug) do
       # The write reports a missing project with its usual error
@@ -113,26 +122,51 @@ defmodule Oli.Authoring.Audited.Content do
   defp removing(%Project{} = project, context, resource_ids, opts, write) do
     Repo.transaction(fn ->
       # The page whose editing lock the write updates goes first, as in a page save
+      containers = List.wrap(opts[:container])
       lock_working_mappings(project, Keyword.get(opts, :lock_first, []))
-      lock_working_mappings(project, resource_ids)
-      before = latest_revisions(project, resource_ids)
-      embedded = if opts[:cascade], do: embedded_activities(project, before), else: %{}
+      lock_working_mappings(project, Enum.uniq(resource_ids ++ containers))
+      before = latest_revisions(project, resource_ids ++ containers)
+
+      embedded =
+        case opts[:cascade] do
+          true -> embedded_activities(project, Map.take(before, resource_ids))
+          _ -> %{}
+        end
 
       with {:ok, result} <- write.(),
-           after_state = latest_revisions(project, resource_ids),
+           after_state = latest_revisions(project, resource_ids ++ containers),
            removed_embedded = removed(embedded, latest_revisions(project, Map.keys(embedded))),
-           # One insert records every removal of the batch
+           removals =
+             Enum.flat_map(resource_ids, fn id ->
+               removal(project, before[id], after_state[id], removed_embedded)
+             end),
+           # One insert records every removal of the batch and the containers they left
            :ok <-
              record_many(
                context,
-               Enum.flat_map(resource_ids, fn id ->
-                 removal(project, before[id], after_state[id], removed_embedded)
-               end)
+               removals ++ container_changes(project, containers, before, after_state)
              ) do
         result
       else
         {:error, reason} -> Repo.rollback(reason)
         other -> Repo.rollback(other)
+      end
+    end)
+  end
+
+  defp container_changes(project, containers, before, after_state) do
+    Enum.flat_map(containers, fn id ->
+      case {before[id], after_state[id]} do
+        {%Revision{} = previous, %Revision{} = current} ->
+          resource_change(
+            project,
+            current,
+            :curriculum_changed,
+            Changes.diff(previous, current, %{children: :value})
+          )
+
+        _missing ->
+          []
       end
     end)
   end
@@ -253,9 +287,10 @@ defmodule Oli.Authoring.Audited.Content do
         # (in another tab, for example), and fails when another author is.
         with {:acquired} <- PageEditor.acquire_lock(project.slug, revision_slug, author.email),
              {:ok, edited} <- Pages.edit(project.slug, revision_slug, author.email, deletion),
-             _ <- PageEditor.release_lock(project.slug, revision_slug, author.email),
+             released_lock = release_quietly(project, resource_id, author),
              {:ok, revision} <- ChangeTracker.track_revision(project.slug, container, removal) do
-          {revision, edited}
+          # `Pages.broadcast/2` announces the release with the page after commit
+          {revision, Map.put(edited, :released_lock, released_lock)}
         else
           {:lock_not_acquired, value} -> Repo.rollback({:lock_not_acquired, value})
           {:error, e} -> Repo.rollback(e)
@@ -263,6 +298,15 @@ defmodule Oli.Authoring.Audited.Content do
       end)
     else
       _ -> {:error, :not_found}
+    end
+  end
+
+  defp release_quietly(project, resource_id, author) do
+    publication = Publishing.project_working_publication(project.slug)
+
+    case Locks.release(project.slug, publication.id, resource_id, author.id, broadcast: false) do
+      {:ok} -> {publication.id, resource_id}
+      _not_released -> nil
     end
   end
 

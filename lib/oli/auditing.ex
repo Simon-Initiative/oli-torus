@@ -128,6 +128,11 @@ defmodule Oli.Auditing do
   end
 
   defp put_label(ref, nil), do: ref
+  # Labels name the referenced record for display and search; like snapshots, they keep its
+  # first 255 characters, so a long title never makes the event invalid.
+  defp put_label(ref, label) when is_binary(label),
+    do: Map.put(ref, "label", Snapshot.truncate(label))
+
   defp put_label(ref, label), do: Map.put(ref, "label", label)
 
   defp affected(nil), do: %{}

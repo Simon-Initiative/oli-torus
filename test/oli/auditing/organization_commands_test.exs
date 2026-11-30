@@ -103,7 +103,7 @@ defmodule Oli.Auditing.OrganizationCommandsTest do
       assert event.entity_type == :pending_registration
       assert event.details["institution_url"] == "https://declined.edu"
       assert event.details["issuer"] == pending.issuer
-      refute inspect(event) =~ "contact@declined.edu"
+      refute inspect(stored_audit_fields(event)) =~ "contact@declined.edu"
     end
   end
 
@@ -228,7 +228,7 @@ defmodule Oli.Auditing.OrganizationCommandsTest do
       assert [created, disabled] = events(:external_tool_settings_changed)
       assert created.entity_id == to_string(instance.id)
       assert created.changes["custom_params"] == Oli.Auditing.Changes.secret_record()
-      refute inspect(created) =~ "MARKER-SECRET-123"
+      refute inspect(stored_audit_fields(created)) =~ "MARKER-SECRET-123"
 
       assert disabled.changes["status"] == %{
                "operation" => "set",
@@ -271,7 +271,7 @@ defmodule Oli.Auditing.OrganizationCommandsTest do
                "title" => %{"operation" => "set", "before" => "First", "after" => "Second"}
              }
 
-      refute inspect(created) =~ "MARKER-CUSTOM"
+      refute inspect(stored_audit_fields(created)) =~ "MARKER-CUSTOM"
     end
 
     test "a new choice without url or custom clears the previous values" do
@@ -317,19 +317,4 @@ defmodule Oli.Auditing.OrganizationCommandsTest do
 
   defp events(event_type),
     do: Repo.all(from(e in LogEvent, where: e.event_type == ^event_type, order_by: e.id))
-
-  defp reject_audit_inserts do
-    Repo.query!("""
-    CREATE FUNCTION pg_temp.reject_audit_insert() RETURNS trigger AS $$
-    BEGIN
-      RAISE EXCEPTION 'audit insert rejected by test';
-    END;
-    $$ LANGUAGE plpgsql
-    """)
-
-    Repo.query!("""
-    CREATE TRIGGER reject_audit_insert BEFORE INSERT ON audit_log_events
-      FOR EACH ROW EXECUTE FUNCTION pg_temp.reject_audit_insert()
-    """)
-  end
 end

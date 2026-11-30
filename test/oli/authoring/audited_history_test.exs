@@ -6,6 +6,7 @@ defmodule Oli.Authoring.AuditedHistoryTest do
 
   alias Oli.Auditing.Context
   alias Oli.Authoring.Audited
+  alias Oli.Authoring.Editing.ActivityEditor
   alias Oli.Publishing
   alias Oli.Publishing.{AuthoringResolver, ChangeTracker}
   alias Oli.Resources
@@ -47,7 +48,36 @@ defmodule Oli.Authoring.AuditedHistoryTest do
                {"resulting", restored.id}
              ]
 
-      refute inspect(event) =~ inspect(ctx.revision1.content)
+      refute inspect(stored_audit_fields(event)) =~ inspect(ctx.revision1.content)
+    end
+
+    test "a title change after its 255th character records both full titles", ctx do
+      long_title = String.duplicate("a", 300)
+      {:ok, original} = Resources.update_revision(ctx.revision1, %{title: long_title})
+
+      changed_title =
+        String.slice(long_title, 0, 279) <> "b" <> String.slice(long_title, 280..-1//1)
+
+      head = rename(ctx, changed_title)
+
+      assert {:ok, _restored} =
+               Audited.restore_revision(
+                 ctx.context,
+                 ctx.project,
+                 original.resource_id,
+                 original.id
+               )
+
+      event = assert_audited(:authoring_content_replaced, project_id: ctx.project.id)
+
+      assert event.changes["title"] == %{
+               "operation" => "set",
+               "before" => changed_title,
+               "after" => long_title
+             }
+
+      assert Enum.all?(event.refs, &(String.length(&1["label"]) == 255))
+      assert head.title == changed_title
     end
 
     test "a revision of another resource is not restored", ctx do
@@ -67,7 +97,7 @@ defmodule Oli.Authoring.AuditedHistoryTest do
       reject_audit_inserts()
 
       capture_log(fn ->
-        assert {:error, _} =
+        assert {:error, %Oli.Auditing.Error{code: :insert_failed}} =
                  Audited.restore_revision(
                    ctx.context,
                    ctx.project,
@@ -142,6 +172,48 @@ defmodule Oli.Authoring.AuditedHistoryTest do
              }
 
       assert Enum.map(event.refs, &{&1["role"], &1["id"]}) == [{"resulting", container.id}]
+    end
+
+    test "saving the stored value writes and records nothing", ctx do
+      container = AuthoringResolver.root_container(ctx.project.slug)
+
+      assert {:ok, unchanged} =
+               Audited.update_revision_attribute(
+                 ctx.context,
+                 ctx.project,
+                 container.id,
+                 :children,
+                 container.children
+               )
+
+      assert unchanged.updated_at == container.updated_at
+      assert audit_events(:authoring_content_replaced, project_id: ctx.project.id) == []
+    end
+
+    test "an activity's objectives are recorded by part ID, whatever the part is named", ctx do
+      {:ok, {activity, _}} =
+        ActivityEditor.create(
+          ctx.project.slug,
+          "oli_multiple_choice",
+          ctx.author,
+          %{"stem" => "Q", "authoring" => %{"parts" => [%{"id" => "token-1"}]}},
+          []
+        )
+
+      assert {:ok, _} =
+               Audited.update_revision_attribute(
+                 ctx.context,
+                 ctx.project,
+                 activity.id,
+                 :objectives,
+                 %{"token-1" => [4700]}
+               )
+
+      event = assert_audited(:authoring_content_replaced, project_id: ctx.project.id)
+
+      assert event.changes["objectives"]["after"] == [
+               %{"part_id" => "token-1", "objective_ids" => [4700]}
+             ]
     end
 
     test "other attributes are protected", ctx do
@@ -221,20 +293,5 @@ defmodule Oli.Authoring.AuditedHistoryTest do
 
     {:ok, revision} = ChangeTracker.track_revision(ctx.project.slug, revision)
     revision
-  end
-
-  defp reject_audit_inserts do
-    Repo.query!("""
-    CREATE FUNCTION pg_temp.reject_audit_insert() RETURNS trigger AS $$
-    BEGIN
-      RAISE EXCEPTION 'audit insert rejected by test';
-    END;
-    $$ LANGUAGE plpgsql
-    """)
-
-    Repo.query!("""
-    CREATE TRIGGER reject_audit_insert BEFORE INSERT ON audit_log_events
-      FOR EACH ROW EXECUTE FUNCTION pg_temp.reject_audit_insert()
-    """)
   end
 end

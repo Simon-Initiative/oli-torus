@@ -16,6 +16,39 @@ defmodule Oli.Authoring.AuditedProjectsTest do
     %{author: author, context: Context.for_actor(author, source: :ui)}
   end
 
+  describe "affected owner" do
+    # Each command records two projects for one author. If an event stored a project's ID in
+    # place of the owner's, the two events would hold two different IDs, and the author's ID can
+    # equal at most one of them, so this fails whatever values the ID sequences have.
+    test "creation records the creating author as the owner of each project", %{
+      author: author,
+      context: context
+    } do
+      {:ok, %{project: first}} = Audited.create_project(context, "Biology", author)
+      {:ok, %{project: second}} = Audited.create_project(context, "Chemistry", author)
+
+      assert [%{affected_author_id: first_owner}] = events(first, :project_created)
+      assert [%{affected_author_id: second_owner}] = events(second, :project_created)
+      assert {first_owner, second_owner} == {author.id, author.id}
+    end
+
+    test "duplication records the copying author as the owner of each copy", %{
+      author: author,
+      context: context
+    } do
+      {:ok, %{project: source}} = Audited.create_project(context, "Biology", author)
+      copier = insert(:author)
+      copier_context = Context.for_actor(copier, source: :ui)
+
+      {:ok, first} = Audited.duplicate_project(copier_context, source.slug, copier)
+      {:ok, second} = Audited.duplicate_project(copier_context, source.slug, copier)
+
+      assert [%{affected_author_id: first_owner}] = events(first, :project_duplicated)
+      assert [%{affected_author_id: second_owner}] = events(second, :project_duplicated)
+      assert {first_owner, second_owner} == {copier.id, copier.id}
+    end
+  end
+
   describe "project lifecycle" do
     test "creation records the creator as the owner", %{author: author, context: context} do
       assert {:ok, %{project: project}} = Audited.create_project(context, "Biology", author)
@@ -86,10 +119,128 @@ defmodule Oli.Authoring.AuditedProjectsTest do
       title = "Rejected #{System.unique_integer([:positive])}"
 
       capture_log(fn ->
-        assert {:error, _} = Audited.create_project(context, title, author)
+        assert {:error, %Oli.Auditing.Error{code: :insert_failed}} =
+                 Audited.create_project(context, title, author)
       end)
 
       refute Repo.get_by(Project, title: title)
+    end
+  end
+
+  describe "audit failures" do
+    test "leave a duplication, a deletion, and an import undone", %{
+      author: author,
+      context: context
+    } do
+      {:ok, %{project: source}} = Audited.create_project(context, "Biology", author)
+      projects = Repo.aggregate(Project, :count)
+      reject_audit_inserts()
+
+      capture_log(fn ->
+        assert {:error, %Oli.Auditing.Error{code: :insert_failed}} =
+                 Audited.duplicate_project(context, source.slug, author)
+
+        assert {:error, %Oli.Auditing.Error{code: :insert_failed}} =
+                 Audited.delete_project(context, source.id)
+
+        assert {:error, %Oli.Auditing.Error{code: :insert_failed}} =
+                 Audited.import_project(context, "Imported", author, :naive, %{})
+      end)
+
+      assert Repo.aggregate(Project, :count) == projects
+      assert Repo.get!(Project, source.id).status == :active
+    end
+
+    test "an event that fails validation leaves the project unchanged", %{
+      author: author,
+      context: context
+    } do
+      {:ok, %{project: project}} = Audited.create_project(context, "Biology", author)
+
+      assert {:error, %Ecto.Changeset{valid?: false}} =
+               Audited.delete_project(invalid_audit_context(context), project.id)
+
+      assert Repo.get!(Project, project.id).status == :active
+    end
+
+    test "a publication whose event fails validation is rolled back and releases its locks", %{
+      author: author,
+      context: context
+    } do
+      {:ok, %{project: project}} = Audited.create_project(context, "Biology", author)
+      working = Publishing.project_working_publication(project.slug)
+
+      assert {:error, {:error, %Ecto.Changeset{valid?: false}}} =
+               Oli.Publishing.Audited.publish_project(
+                 invalid_audit_context(context),
+                 project,
+                 "Rejected",
+                 author.id
+               )
+
+      assert %Publication{published: nil} = Repo.get!(Publication, working.id)
+
+      assert Repo.all(
+               from(pr in Oli.Publishing.PublishedResource,
+                 where: pr.publication_id == ^working.id and not is_nil(pr.locked_by_id)
+               )
+             ) == []
+    end
+  end
+
+  describe "project creation with associations" do
+    setup %{author: author, context: context} do
+      {:ok, results} = Audited.create_project(context, "test project", author)
+      results
+    end
+
+    test "creates a new family", %{project_family: family} do
+      assert !is_nil(family)
+    end
+
+    test "creates a new project tied to the family", %{project: project, project_family: family} do
+      project = Repo.preload(project, [:family])
+      assert project.family.slug == family.slug
+    end
+
+    test "associates the creating author with the new project as its owner", %{
+      author_project: author_project,
+      project: project,
+      author: author
+    } do
+      assert author_project.author_id == author.id
+      assert author_project.project_id == project.id
+      assert Repo.preload(author_project, [:project_role]).project_role.type == "owner"
+    end
+
+    test "creates a new container resource and its revision", %{
+      resource: resource,
+      resource_revision: resource_revision
+    } do
+      revision = Repo.preload(resource_revision, [:resource])
+      assert revision.slug =~ "curriculum"
+      assert revision.resource == resource
+    end
+
+    test "the project has an unpublished, active publication", %{project: project} do
+      assert Enum.find(
+               Repo.preload(project, [:publications]).publications,
+               &(&1.published == nil)
+             )
+    end
+
+    test "creates a publication of the project rooted at the container resource", %{
+      publication: publication,
+      resource: resource,
+      project: project
+    } do
+      publication = Repo.preload(publication, [:project, :root_resource])
+      assert publication.project == project
+      assert publication.root_resource == resource
+    end
+
+    test "associates the default publisher with the new project", %{project: project} do
+      assert project.publisher_id == Oli.Inventories.default_publisher().id
     end
   end
 
@@ -144,12 +295,19 @@ defmodule Oli.Authoring.AuditedProjectsTest do
       reject_audit_inserts()
 
       capture_log(fn ->
-        assert {:error, _} =
+        assert {:error, {:error, %Oli.Auditing.Error{code: :insert_failed}}} =
                  Oli.Publishing.Audited.publish_project(context, project, "Rejected", author.id)
       end)
 
       assert %Publication{published: nil} = Repo.get!(Publication, working.id)
       assert Publishing.project_working_publication(project.slug).id == working.id
+
+      # The locks taken for the publication are released
+      assert Repo.all(
+               from(pr in Oli.Publishing.PublishedResource,
+                 where: pr.publication_id == ^working.id and not is_nil(pr.locked_by_id)
+               )
+             ) == []
     end
   end
 
@@ -163,20 +321,5 @@ defmodule Oli.Authoring.AuditedProjectsTest do
         order_by: e.id
       )
     )
-  end
-
-  defp reject_audit_inserts do
-    Repo.query!("""
-    CREATE FUNCTION pg_temp.reject_audit_insert() RETURNS trigger AS $$
-    BEGIN
-      RAISE EXCEPTION 'audit insert rejected by test';
-    END;
-    $$ LANGUAGE plpgsql
-    """)
-
-    Repo.query!("""
-    CREATE TRIGGER reject_audit_insert BEFORE INSERT ON audit_log_events
-      FOR EACH ROW EXECUTE FUNCTION pg_temp.reject_audit_insert()
-    """)
   end
 end

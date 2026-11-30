@@ -476,7 +476,7 @@ defmodule Oli.Experiments.Audited.Writes do
     previous = MapSet.new(previous_ids)
     current = MapSet.new(new_ids)
 
-    :telemetry.execute([:oli, :experiments, :participation, :updated], %{count: 1}, %{
+    after_commit([:oli, :experiments, :participation, :updated], %{count: 1}, %{
       experiment_id: schema.id,
       project_id: schema.project_id,
       previous_selected_count: MapSet.size(previous),
@@ -1089,8 +1089,37 @@ defmodule Oli.Experiments.Audited.Writes do
 
   defp authoring_payload_key(_key), do: nil
 
+  # Success telemetry of a write that `Oli.Experiments.Audited` runs inside its transaction is
+  # held until that transaction commits: a write the audit insert rolls back reports nothing.
+  # The facade emits it with `emit_committed_telemetry/0` or drops it with
+  # `drop_pending_telemetry/0`. Failure telemetry is emitted at once, as before.
+  @pending_telemetry {__MODULE__, :pending_telemetry}
+
+  defp after_commit(event, measurements, metadata) do
+    Process.put(@pending_telemetry, [
+      {event, measurements, metadata} | Process.get(@pending_telemetry, [])
+    ])
+  end
+
+  @doc "Emits the success telemetry held by the writes of a committed transaction, in order."
+  def emit_committed_telemetry do
+    @pending_telemetry
+    |> Process.delete()
+    |> List.wrap()
+    |> Enum.reverse()
+    |> Enum.each(fn {event, measurements, metadata} ->
+      :telemetry.execute(event, measurements, metadata)
+    end)
+  end
+
+  @doc "Drops the success telemetry held by the writes of a transaction that rolled back."
+  def drop_pending_telemetry do
+    Process.delete(@pending_telemetry)
+    :ok
+  end
+
   defp emit_authoring_telemetry(action, schema, extra_metadata) do
-    :telemetry.execute(
+    after_commit(
       [:oli, :experiments, :authoring, action],
       %{count: 1},
       Map.merge(
@@ -1123,7 +1152,7 @@ defmodule Oli.Experiments.Audited.Writes do
   end
 
   defp emit_lifecycle_telemetry(action, schema, extra_metadata) do
-    :telemetry.execute(
+    after_commit(
       [:oli, :experiments, :lifecycle, action],
       %{count: 1},
       Map.merge(

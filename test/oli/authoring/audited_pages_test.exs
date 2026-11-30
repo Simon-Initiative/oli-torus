@@ -146,6 +146,95 @@ defmodule Oli.Authoring.AuditedPagesTest do
       assert map_size(by_type) == 3
     end
 
+    test "an edit after the 2,000th character of a prompt is recorded", ctx do
+      prompt = String.duplicate("a", 2_500)
+      edited = String.slice(prompt, 0, 2_399) <> "b" <> String.slice(prompt, 2_400..-1//1)
+
+      assert {:ok, _} = save(ctx, %{"content" => page_with_prompt(prompt)})
+      assert {:ok, _} = save(ctx, %{"content" => page_with_prompt(edited)})
+
+      assert [_added, edit] =
+               audit_events(:activation_settings_changed, project_id: ctx.project.id)
+
+      assert [%{"prompt_truncated" => true} = before] = edit.changes["triggers"]["before"]
+      assert [after_entry] = edit.changes["triggers"]["after"]
+      assert before["prompt_sha256"] != after_entry["prompt_sha256"]
+    end
+
+    test "a save that changes many long prompts records them without their text", ctx do
+      groups = fn letter ->
+        for i <- 1..17 do
+          %{
+            "type" => "group",
+            "id" => "g#{i}",
+            "children" => [paragraph("A")],
+            "trigger" => %{
+              "id" => "t#{i}",
+              "type" => "trigger",
+              "trigger_type" => "group",
+              "prompt" => String.duplicate(letter, 2_000)
+            }
+          }
+        end
+      end
+
+      assert {:ok, _} = save(ctx, %{"content" => content(groups.("a"))})
+      assert {:ok, _} = save(ctx, %{"content" => content(groups.("b"))})
+
+      assert [_added, edit] =
+               audit_events(:activation_settings_changed, project_id: ctx.project.id)
+
+      assert length(edit.changes["triggers"]["after"]) == 17
+      assert Enum.all?(edit.changes["triggers"]["after"], & &1["prompt_omitted"])
+    end
+
+    test "a save that releases the lock announces it after commit", ctx do
+      resource_id = ctx.revision1.resource_id
+
+      Oli.Authoring.Broadcaster.Subscriber.subscribe_to_locks_released(
+        ctx.project.slug,
+        resource_id
+      )
+
+      assert {:ok, _} = save(ctx, %{"title" => "Renamed", "releaseLock" => true})
+      assert_received {:lock_released, _publication_id, ^resource_id}
+      refute Oli.Publishing.get_published_resource!(ctx.publication.id, resource_id).locked_by_id
+    end
+
+    test "a save the audit rolls back keeps the lock and announces no release", ctx do
+      resource_id = ctx.revision1.resource_id
+
+      Oli.Authoring.Broadcaster.Subscriber.subscribe_to_locks_released(
+        ctx.project.slug,
+        resource_id
+      )
+
+      reject_audit_inserts()
+
+      capture_log(fn ->
+        assert {:error, %Oli.Auditing.Error{code: :insert_failed}} =
+                 save(ctx, %{
+                   "ai_enabled" => !ctx.revision1.ai_enabled,
+                   "releaseLock" => true
+                 })
+      end)
+
+      refute_received {:lock_released, _publication_id, _resource_id}
+
+      assert Oli.Publishing.get_published_resource!(ctx.publication.id, resource_id).locked_by_id ==
+               ctx.author.id
+    end
+
+    test "a save whose event fails validation leaves the page unchanged", ctx do
+      ctx = %{ctx | context: invalid_audit_context(ctx.context)}
+
+      assert {:error, %Ecto.Changeset{valid?: false}} =
+               save(ctx, %{"ai_enabled" => !ctx.revision1.ai_enabled})
+
+      assert AuthoringResolver.from_resource_id(ctx.project.slug, ctx.revision1.resource_id).ai_enabled ==
+               ctx.revision1.ai_enabled
+    end
+
     test "records nothing while another author holds the page lock", ctx do
       Locks.release(ctx.project.slug, ctx.publication.id, ctx.page1.id, ctx.author.id)
 
@@ -160,7 +249,8 @@ defmodule Oli.Authoring.AuditedPagesTest do
       reject_audit_inserts()
 
       capture_log(fn ->
-        assert {:error, _} = save(ctx, %{"title" => "Renamed"})
+        assert {:error, %Oli.Auditing.Error{code: :insert_failed}} =
+                 save(ctx, %{"title" => "Renamed"})
       end)
 
       assert AuthoringResolver.from_resource_id(ctx.project.slug, ctx.revision1.resource_id).title ==
@@ -194,6 +284,15 @@ defmodule Oli.Authoring.AuditedPagesTest do
 
   defp content(model), do: %{"version" => "0.1.0", "model" => model}
 
+  defp page_with_prompt(prompt) do
+    Map.put(content([paragraph("A")]), "trigger", %{
+      "id" => "t1",
+      "type" => "trigger",
+      "trigger_type" => "page",
+      "prompt" => prompt
+    })
+  end
+
   defp paragraph(text) do
     %{
       "type" => "content",
@@ -217,19 +316,4 @@ defmodule Oli.Authoring.AuditedPagesTest do
   end
 
   defp logic, do: %{"conditions" => nil}
-
-  defp reject_audit_inserts do
-    Repo.query!("""
-    CREATE FUNCTION pg_temp.reject_audit_insert() RETURNS trigger AS $$
-    BEGIN
-      RAISE EXCEPTION 'audit insert rejected by test';
-    END;
-    $$ LANGUAGE plpgsql
-    """)
-
-    Repo.query!("""
-    CREATE TRIGGER reject_audit_insert BEFORE INSERT ON audit_log_events
-      FOR EACH ROW EXECUTE FUNCTION pg_temp.reject_audit_insert()
-    """)
-  end
 end

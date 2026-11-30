@@ -117,8 +117,22 @@ defmodule Oli.Auditing.DotPolicyTest do
       prompt = String.duplicate("a", 2_001)
       content = %{"trigger" => %{"trigger_type" => "page", "prompt" => prompt}}
 
-      assert [%{"prompt" => recorded, "prompt_truncated" => true}] = DotPolicy.triggers(content)
+      assert [%{"prompt" => recorded, "prompt_truncated" => true} = entry] =
+               DotPolicy.triggers(content)
+
       assert String.length(recorded) == 2_000
+      assert entry["prompt_length"] == 2_001
+
+      assert entry["prompt_sha256"] ==
+               :crypto.hash(:sha256, prompt) |> Base.encode16(case: :lower)
+    end
+
+    test "keeps short prompts whole, without a hash" do
+      content = %{"trigger" => %{"trigger_type" => "page", "prompt" => "Greet"}}
+
+      assert DotPolicy.triggers(content) == [
+               %{"path" => "page", "trigger_type" => "page", "prompt" => "Greet"}
+             ]
     end
 
     test "returns no triggers for content without any" do
@@ -148,9 +162,68 @@ defmodule Oli.Auditing.DotPolicyTest do
                }
     end
 
+    test "records an edit after the 2,000th character of a long prompt" do
+      prompt = String.duplicate("a", 2_500)
+      edited = String.slice(prompt, 0, 2_399) <> "b" <> String.slice(prompt, 2_400..-1//1)
+
+      assert %{"triggers" => %{"before" => [before], "after" => [after_entry]}} =
+               DotPolicy.changes(page_triggers(prompt), page_triggers(edited))
+
+      assert before["prompt"] == after_entry["prompt"]
+      assert before["prompt_sha256"] != after_entry["prompt_sha256"]
+      assert DotPolicy.changes(page_triggers(prompt), page_triggers(prompt)) == %{}
+    end
+
+    test "records hashes instead of prompts when the change would be too large" do
+      before = group_triggers(17, "a")
+      after_state = group_triggers(17, "b")
+
+      assert %{"triggers" => record} = DotPolicy.changes(before, after_state)
+      assert byte_size(Jason.encode!(record)) < 64 * 1024
+      assert length(record["after"]) == 17
+
+      assert %{
+               "path" => "group:g0",
+               "trigger_type" => "group",
+               "prompt_length" => 2_000,
+               "prompt_omitted" => true
+             } = entry = hd(record["after"])
+
+      refute Map.has_key?(entry, "prompt")
+
+      assert entry["prompt_sha256"] ==
+               :crypto.hash(:sha256, String.duplicate("b", 2_000)) |> Base.encode16(case: :lower)
+
+      refute hd(record["before"])["prompt_sha256"] == entry["prompt_sha256"]
+    end
+
+    test "keeps the prompts of a change that fits" do
+      assert %{"triggers" => %{"after" => after_entries}} =
+               DotPolicy.changes(group_triggers(3, "a"), group_triggers(3, "b"))
+
+      assert Enum.all?(after_entries, &(&1["prompt"] == String.duplicate("b", 2_000)))
+    end
+
     test "records nothing when the triggers are the same" do
       triggers = [%{"path" => "page", "trigger_type" => "page", "prompt" => "Greet"}]
       assert DotPolicy.changes(triggers, triggers) == %{}
     end
+  end
+
+  defp page_triggers(prompt),
+    do: DotPolicy.triggers(%{"trigger" => %{"trigger_type" => "page", "prompt" => prompt}})
+
+  defp group_triggers(count, letter) do
+    DotPolicy.triggers(%{
+      "model" =>
+        for i <- 0..(count - 1) do
+          %{
+            "type" => "group",
+            "id" => "g#{i}",
+            "trigger" => %{"trigger_type" => "group", "prompt" => String.duplicate(letter, 2_000)},
+            "children" => []
+          }
+        end
+    })
   end
 end

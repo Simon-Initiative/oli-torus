@@ -119,7 +119,7 @@ defmodule Oli.Authoring.AuditedSettingsTest do
       reject_audit_inserts()
 
       capture_log(fn ->
-        assert {:error, _} =
+        assert {:error, %Oli.Auditing.Error{code: :insert_failed}} =
                  Audited.update_project_settings(context, project.id, %{title: "Other"}, [:title])
       end)
 
@@ -334,7 +334,7 @@ defmodule Oli.Authoring.AuditedSettingsTest do
       reject_audit_inserts()
 
       capture_log(fn ->
-        assert {:error, _} =
+        assert {:error, %Oli.Auditing.Error{code: :insert_failed}} =
                  Audited.create_alternatives_group(context, project.slug, author, %{
                    title: "Rejected",
                    content: %{"options" => []}
@@ -343,20 +343,5 @@ defmodule Oli.Authoring.AuditedSettingsTest do
 
       refute Oli.Publishing.AuthoringResolver.from_title(project.slug, "Rejected") |> Enum.any?()
     end
-  end
-
-  defp reject_audit_inserts do
-    Repo.query!("""
-    CREATE FUNCTION pg_temp.reject_audit_insert() RETURNS trigger AS $$
-    BEGIN
-      RAISE EXCEPTION 'audit insert rejected by test';
-    END;
-    $$ LANGUAGE plpgsql
-    """)
-
-    Repo.query!("""
-    CREATE TRIGGER reject_audit_insert BEFORE INSERT ON audit_log_events
-      FOR EACH ROW EXECUTE FUNCTION pg_temp.reject_audit_insert()
-    """)
   end
 end

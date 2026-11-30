@@ -329,7 +329,9 @@ defmodule Oli.Scenarios.Directives.ActivityBankHandlerTest do
         entity_type: :resource
       )
 
-    assert event.changes["objectives"]["after"] == %{part_id => [objective_id]}
+    assert event.changes["objectives"]["after"] == [
+             %{"part_id" => part_id, "objective_ids" => [objective_id]}
+           ]
   end
 
   test "invalid list expectation shapes fail assertions without crashing" do
