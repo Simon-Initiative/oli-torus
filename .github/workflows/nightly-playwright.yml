@@ -411,8 +411,8 @@ jobs:
       - name: Setup BEAM toolchain
         uses: erlef/setup-beam@v1
         with:
-          elixir-version: 1.19.2
-          otp-version: 28.1.1
+          elixir-version: 1.19.7
+          otp-version: 28.5.0.9
           gleam-version: "1.16.0"
 
       - name: Install Gleam Mix archive
