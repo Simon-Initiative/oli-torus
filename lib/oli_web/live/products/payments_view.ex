@@ -15,7 +15,7 @@ defmodule OliWeb.Products.PaymentsView do
   Search by payment code and section title.
   """
 
-  on_mount {OliWeb.AuthorAuth, :ensure_authenticated}
+  on_mount {OliWeb.AuthorAuth, :ensure_admin}
   on_mount OliWeb.LiveSessionPlugs.SetCtx
 
   def live_path(socket, params) do
