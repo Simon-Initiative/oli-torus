@@ -3,7 +3,9 @@ defmodule OliWeb.PaymentControllerTest do
 
   import Oli.Factory
 
+  alias Oli.Delivery.Paywall.Payment
   alias Oli.Delivery.Sections
+  alias Oli.Repo
   alias Oli.VendorProperties
 
   describe "guard action" do
@@ -258,6 +260,60 @@ defmodule OliWeb.PaymentControllerTest do
 
       # Should redirect to the valid internal path
       assert redirected_to(conn) == "/sections/test-section/enroll"
+    end
+  end
+
+  describe "payment code downloads require an admin" do
+    setup do
+      product =
+        insert(:section, type: :blueprint, requires_payment: true, amount: Money.new(10, "USD"))
+
+      {:ok, product: product}
+    end
+
+    test "an author without an admin role is redirected and no codes are created", %{
+      conn: conn,
+      product: product
+    } do
+      {:ok, conn: conn, author: _author} = author_conn(%{conn: conn})
+
+      for path <- [
+            ~p"/authoring/products/#{product.slug}/payments/download_codes?count=2",
+            ~p"/authoring/products/#{product.slug}/payments/3"
+          ] do
+        response = get(conn, path)
+
+        assert redirected_to(response) == "/workspaces/course_author"
+
+        assert Phoenix.Flash.get(response.assigns.flash, :error) ==
+                 "You are not authorized to access this page."
+      end
+
+      assert Repo.aggregate(Payment, :count) == 0
+    end
+
+    test "content, account and system admins download and create codes", %{
+      conn: conn,
+      product: product
+    } do
+      for log_in_role <- [&content_admin_conn/1, &account_admin_conn/1, &admin_conn/1] do
+        {:ok, logged_in} = log_in_role.(%{conn: conn})
+
+        for path <- [
+              ~p"/authoring/products/#{product.slug}/payments/1",
+              ~p"/authoring/products/#{product.slug}/payments/download_codes?count=1"
+            ] do
+          response = get(logged_in[:conn], path)
+
+          assert response.status == 200
+
+          assert get_resp_header(response, "content-disposition") == [
+                   ~s(attachment; filename="codes_#{product.slug}.txt")
+                 ]
+        end
+      end
+
+      assert Repo.aggregate(Payment, :count) == 3
     end
   end
 end

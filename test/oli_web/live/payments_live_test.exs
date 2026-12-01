@@ -31,10 +31,6 @@ defmodule OliWeb.PaymentsLiveTest do
     Routes.live_path(OliWeb.Endpoint, OliWeb.Products.PaymentsView, product_slug)
   end
 
-  defp live_view_product_route(product_slug) do
-    Routes.live_path(OliWeb.Endpoint, OliWeb.Products.ProductsView, product_slug)
-  end
-
   describe "user cannot access when is not logged in" do
     setup [:create_product]
 
@@ -52,18 +48,40 @@ defmodule OliWeb.PaymentsLiveTest do
     end
   end
 
-  describe "user cannot access when is logged in as author of another project and is not a system administrator" do
+  describe "user cannot access when is logged in as an author without an admin role" do
     setup [:author_project_conn, :create_product]
 
-    test "redirects to projects overview when accessing the payments view", %{
+    test "redirects to the course author workspace with the admin message when opening the payments view",
+         %{conn: conn, product: product} do
+      assert {:error,
+              {:redirect,
+               %{
+                 to: "/workspaces/course_author",
+                 flash: %{"error" => "You are not authorized to access this page."}
+               }}} = live(conn, live_view_payments_route(product.slug))
+    end
+
+    test "redirects when navigating to the payments view from another live view", %{
       conn: conn,
       product: product
     } do
-      product_slug = product.slug
-      redirect_path = "/workspaces/course_author"
+      {:ok, view, _html} = live(conn, ~p"/authoring/projects")
 
-      {:error, {:redirect, %{to: ^redirect_path}}} =
-        live(conn, live_view_product_route(product_slug))
+      assert {:error, {:redirect, %{to: "/workspaces/course_author"}}} =
+               live_redirect(view, to: live_view_payments_route(product.slug))
+    end
+  end
+
+  describe "content, account and system admins can access" do
+    setup [:create_product]
+
+    test "each admin role opens the payments view", %{conn: conn, product: product} do
+      for log_in_role <- [&content_admin_conn/1, &account_admin_conn/1, &admin_conn/1] do
+        {:ok, logged_in} = log_in_role.(%{conn: conn})
+
+        assert {:ok, _view, html} = live(logged_in[:conn], live_view_payments_route(product.slug))
+        assert html =~ "Download a new batch of payment codes:"
+      end
     end
   end
 

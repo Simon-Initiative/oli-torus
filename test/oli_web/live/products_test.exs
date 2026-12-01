@@ -483,6 +483,19 @@ defmodule OliWeb.ProductsLiveTest do
     end
   end
 
+  describe "user requests the products page of a project that does not exist" do
+    setup [:author_conn]
+
+    test "redirects to the course author workspace saying the project does not exist", %{
+      conn: conn
+    } do
+      conn = get(conn, live_view_products_route("no-such-project"))
+
+      assert redirected_to(conn, 302) == "/workspaces/course_author"
+      assert Phoenix.Flash.get(conn.assigns.flash, :info) == "That project does not exist"
+    end
+  end
+
   describe "details live view" do
     setup [:admin_conn, :create_product]
 

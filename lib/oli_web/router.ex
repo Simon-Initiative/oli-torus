@@ -635,13 +635,17 @@ defmodule OliWeb.Router do
       :download_granted_certificates
     )
 
-    get(
-      "/products/:product_id/payments/download_codes",
-      PaymentController,
-      :download_payment_codes
-    )
+    scope "/" do
+      pipe_through([:require_authenticated_admin])
 
-    get("/products/:product_id/payments/:count", PaymentController, :download_codes)
+      get(
+        "/products/:product_id/payments/download_codes",
+        PaymentController,
+        :download_payment_codes
+      )
+
+      get("/products/:product_id/payments/:count", PaymentController, :download_codes)
+    end
 
     scope "/communities" do
       pipe_through([:community_admin, :require_authenticated_account_admin])
