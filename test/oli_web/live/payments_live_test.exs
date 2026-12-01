@@ -2,12 +2,15 @@ defmodule OliWeb.PaymentsLiveTest do
   use ExUnit.Case, async: true
   use OliWeb.ConnCase
 
+  import Ecto.Query
   import Phoenix.LiveViewTest
   import Oli.Factory
 
   alias OliWeb.Router.Helpers, as: Routes
   alias Oli.Delivery.Paywall
   alias Oli.Delivery.Paywall.Payment
+  alias Oli.Delivery.Paywall.PaymentCodeBatch
+  alias Oli.Repo
 
   defp create_product(_conn) do
     product =
@@ -154,6 +157,56 @@ defmodule OliWeb.PaymentsLiveTest do
       assert view
              |> element("tr:first-child > td:first-child > div")
              |> render() =~ "Code: <code>#{code_to_test}</code>"
+    end
+
+    test "Create stores the codes in a batch made by the logged-in admin", %{
+      conn: conn,
+      admin: admin,
+      product: product
+    } do
+      {:ok, view, _html} = live(conn, live_view_payments_route(product.slug))
+
+      view
+      |> element("button[phx-click='create']")
+      |> render_click()
+
+      assert [%PaymentCodeBatch{source: :admin, created_by_author_id: creator_id}] =
+               Repo.all(from b in PaymentCodeBatch, where: b.section_id == ^product.id)
+
+      assert creator_id == admin.id
+    end
+
+    test "a count that is not a whole number keeps the page working and Create makes no codes",
+         %{conn: conn, product: product} do
+      {:ok, view, _html} = live(conn, live_view_payments_route(product.slug))
+      count_input = element(view, "input[phx-blur=\"change_count\"]")
+
+      for params <- [
+            %{"value" => ""},
+            %{"value" => "1.5"},
+            %{"value" => "1x"},
+            %{"value" => nil},
+            %{"value" => 1.5},
+            %{},
+            [1.5]
+          ] do
+        render_blur(count_input, %{value: "2"})
+        render_hook(view, "change_count", params)
+
+        view
+        |> element("button[phx-click='create']")
+        |> render_click()
+      end
+
+      assert Repo.aggregate(from(p in Payment, where: p.section_id == ^product.id), :count) == 0
+
+      render_blur(count_input, %{value: "2"})
+
+      view
+      |> element("button[phx-click='create']")
+      |> render_click()
+
+      assert Repo.aggregate(from(p in Payment, where: p.section_id == ^product.id), :count) == 2
     end
 
     test "section title is a link to the instructor dashboard", %{conn: conn, product: product} do
