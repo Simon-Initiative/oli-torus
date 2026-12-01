@@ -252,51 +252,47 @@ References: `docs/exec-plans/current/features/audit-log-expansion/plan.md`, phas
 
 Summary: Audit Log — Coverage: learner administration and administrative operations
 
-Scope: Enrollment/invitations/instructor access, moderation/deletion, attempt/grade/progress interventions, payments/discounts/codes/manual entitlements, certificates, ClickHouse administrative outcomes and remaining persisted account preferences.
+Scope: Enrollment/invitations/instructor access, moderation/deletion, attempt/grade/progress interventions, payments/discounts/codes/manual entitlements, certificates, ClickHouse administration and backfill outcomes and remaining persisted account preferences.
 
 Dependencies: PR-05 (MER-6115) and transitive prerequisites.
 
-Requirements: FR-005, FR-014, FR-015, FR-019, FR-022, FR-023, FR-024, FR-027, FR-028, FR-029, FR-039, FR-040. Criteria: AC-015, AC-016, AC-017, AC-018, AC-039, AC-040, AC-041, AC-042, AC-049, AC-050, AC-055, AC-056, AC-057, AC-058, AC-059, AC-066, AC-067, AC-068, AC-069, AC-070, AC-071, AC-102, AC-103, AC-104, AC-105. Common invariants also apply.
+Requirements: FR-005, FR-014, FR-015, FR-019, FR-023, FR-024, FR-027, FR-028, FR-029, FR-039, FR-040. Criteria: AC-015, AC-016, AC-017, AC-018, AC-039, AC-040, AC-041, AC-042, AC-049, AC-050, AC-056, AC-057, AC-058, AC-059, AC-066, AC-067, AC-068, AC-069, AC-070, AC-071, AC-102, AC-103, AC-104, AC-105. Common invariants also apply.
 
 Implementation:
 
-- [ ] Replace Task.start execution with transactional initiated-event + Oban enqueue under domain orchestration, preserving admin capabilities and progress presentation.
-- [ ] Design and prove terminal capture for success, exhaustion, cancellation and crash, including safe evidence retention versus the configured Pruner. Reuse domain evidence before proposing new storage.
-- [ ] Specify external-effect reconciliation and explicit unknown outcomes; never blindly repeat destructive work after an uncertain response. Review the actual three ClickHouse kinds separately.
+- [ ] Move ClickHouse administration (setup, migrate up, migrate down) behind an audited command that records the initiation as today and a completed or failed outcome event when the operation ends, keeping the background execution, admin capabilities and progress presentation.
+- [ ] Record ClickHouse backfill administration: scheduling, cancellation and deletion of backfill and inventory runs, and each run's terminal outcome from its existing worker, with the initiating author. Pausing, resuming and retrying batches are operational control and record nothing. Never record AWS credentials, signed locations or SQL.
 - [ ] Relocate existing resource_attempt_deleted capture; introduce shared intervention operations for reset, restore, manual score and regrade.
 - [ ] Extract direct Repo updates from restore-user-progress orchestration; preserve source/target learner identity, grades and related attempt references.
-- [ ] Apply the async/partial protocol where actual workflows need it; keep ordinary scoring, student reset/retry flows and automatic recalculation outside administrative event categories.
-- [ ] Introduce audited deletion/moderation and configuration operations; migrate the actorless soft_delete_post overload and direct generic post-status changes.
-- [ ] Record actor versus post author and cascade/thread scope with minimal identity; route discussion and notes settings wherever their configuration is actually stored.
+- [ ] Keep ordinary scoring, student reset/retry flows and automatic recalculation outside administrative event categories.
+- [ ] Introduce audited deletion and moderation operations; migrate the actorless soft_delete_post overload and direct generic post-status changes.
+- [ ] Record actor versus post author and cascade/thread scope with minimal identity.
 - [ ] Compose account provisioning/invitation and enrollment operations without duplicate creation events; preserve existing invite and role semantics.
 - [ ] Migrate instructor-access and bulk roster callers, including Scenarios. Distinguish provider/system provisioning from a human administrative change.
+- [ ] Cover enrollments created by an LTI launch and by open-and-free self-enrollment: they record an event only when they create an enrollment or change its role; a launch or visit that changes nothing records nothing.
 - [ ] Group these two bounded section-admin contexts while keeping independent event contracts. Audit money/currency and beneficiary references without payment instruments or redeemable codes.
-- [ ] Protect certificate configuration and administrative decisions, separating them from automatic qualification, PDF generation and mail delivery. Route any durable administrative jobs through PR-8 semantics.
+- [ ] Audit administrative certificate decisions (grant, revoke, approve and deny) with the instructor or administrator as actor and the learner as the affected person. Automatic qualification by the qualification worker (earned, pending and distinction upgrades), PDF generation and certificate emails are routine outcomes and record nothing.
 - [ ] Own all certificate configuration on section and product targets, from every writer of `OliWeb.Certificates.CertificatesSettingsLive`: the `certificate_enabled` toggle, which writes through `Sections.update_section/2` (PR-05 keeps that key open in the generic path's allowlist, and this PR closes it), the thresholds tab (`OliWeb.Certificates.Components.ThresholdsTab`) and the design tab with its logo removal (`OliWeb.Certificates.Components.DesignTab`), which write with `Repo` directly, plus the certificate Scenario directive (`lib/oli/scenarios/directives/certificate_handler.ex`).
-- [ ] Finish account field ownership and route preference updates through audited operations, composing authentication-time preferences without duplicating session events.
-- [ ] Enumerate persisted keys and safe values; exclude local browser state and derived counters. Schedule this slice after the higher-priority access/destructive slices even where technical dependencies are fewer.
-- [ ] Migrate the actual ClickHouse operations here using the async pattern developed within prior coverage work; there is no separately planned ClickHouse pilot or PR.
-- [ ] Finish remaining persisted preferences after access/destructive work, including authentication composition. Keep individual consent preferences distinct from organization consent configuration.
+- [ ] Route persisted preference changes made by the account holder through audited operations; preferences the system writes on its own during sign-in record nothing. Exclude local browser state and derived counters. Schedule this slice after the higher-priority access/destructive slices.
 
 Validation:
 
-- [ ] Inject enqueue/audit failures; test duplicate enqueue, retries, external success before local persistence, exhaustion and cancellation outside the worker.
-- [ ] Test an outage longer than the pruning interval and subsequent recovery; confirm evidence remains available after legitimate job pruning. Fixed retention or telemetry alone is not a passing solution.
+- [ ] Test ClickHouse administration and backfill outcomes: initiation with success and with failure, backfill cancellation and deletion, an audit failure at initiation that starts nothing, and no credentials in events or errors.
 - [ ] Test instructor/admin actor distinct from learner, rollback after partial local work, restored progress, manual grade values and regrade result classification.
 - [ ] Prove ordinary submissions/automatic scoring produce no new administrative event. Add focused restore tests if none exist for the extracted operation.
 - [ ] Cover self versus moderator deletion, whole threads, unauthorized moderation, no-op configuration and audit failure rollback; no copied message body or ordinary post/reaction audit.
 - [ ] Cover actor versus invited/student subject, secret-free invitation identity, already enrolled/no-op, mixed bulk targets, authorization and transaction rollback.
 - [ ] Exercise discounts, code batches/transfers and manual entitlement changes; verify actor versus recipient for certificate decisions and no secrets in events/errors.
-- [ ] Inject downstream job failure without turning a committed grant into a false failed grant; distinguish decision and delivery outcomes if delivery is in scope.
-- [ ] Test saved changes/no-ops, nested values and consent privacy; assert transient UI, ordinary page views/answers and automatic scoring stay excluded.
+- [ ] Verify that an approval or denial of a pending certificate names the instructor as actor and the learner as the affected person, and that automatic qualification, PDF generation and certificate emails record nothing.
+- [ ] Test saved preference changes and no-ops; assert transient UI, ordinary page views/answers and automatic scoring stay excluded.
 - [ ] Apply the common actor/privacy/authorization/atomicity/cardinality and supported-entry tests throughout the PR; update actual proof references.
 - Existing regression command (only after isolated DB verification): `mix test test/oli/clickhouse/admin_operations_test.exs test/oli/delivery/attempts/manual_grading_test.exs test/oli_web/live/manual_grading/manual_grading_view_test.exs test/oli/resources/collaboration_test.exs test/oli_web/live/collaboration_live_test.exs test/oli/sections_test.exs test/oli/delivery/sections/enrollment_guard_test.exs test/oli/delivery/sections/enrollments_browse_test.exs test/oli/delivery/paywall_test.exs test/oli/delivery/certificates_test.exs test/oli/delivery/granted_certificates_test.exs test/oli_web/controllers/granted_certificates_controller_test.exs test/oli/accounts_test.exs test/oli_web/user_auth_test.exs test/oli_web/author_auth_test.exs`. Add the new audit tests for each internal block.
 
 Completion gate:
 
-- Learner/admin/ClickHouse/preferences blocks pass, routine learning remains excluded and final job outcomes survive pruning.
+- Learner/admin/ClickHouse/preferences blocks pass, routine learning remains excluded and asynchronous administrative operations record their outcomes.
 
-Risk: Administrative writes overlap normal learning and external processing; distinguish real outcomes, actors/subjects and routine activity.
+Risk: Administrative writes overlap normal learning and background processing; distinguish real outcomes, actors/subjects and routine activity.
 
 Data impact: Use the shared event model. No generic operation registry or new domain schema is assumed.
 

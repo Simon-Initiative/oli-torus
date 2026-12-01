@@ -17,7 +17,7 @@ Reproduce any symbol with `rg -n 'SYMBOL\s*\(' lib test`, escaping regex punctua
 - Assessment single-setting updates use transaction composition, while bulk operations and separate history have distinct write paths. Keep settings-history migration with that domain, after storage and Boundary, and exceptions in the next focused slice.
 - `Remix.save` already commits hierarchy/materialization/publication/deep-link work together. Audit the persisted save diff, not each transient UI operation or nested helper.
 - `lib/oli_web/live/admin/restore_user_progress.ex` contains direct Repo updates. Learner intervention work includes extracting orchestration, not merely adding a call around an existing context function.
-- ClickHouse administration uses Task.start and an initiation capture, while terminal outcomes are progress/telemetry messages. Prove Oban plus terminal-event preservation versus pruning inside the first coverage workflow that runs as a durable job; ClickHouse is handled in PR-06. The checked-in Pruner configuration is not itself a historical-outcome solution.
+- ClickHouse administration uses Task.start and an initiation capture, while terminal outcomes are only progress/telemetry messages. PR-06 records the outcome as a central event when the operation ends. ClickHouse backfills already run as Oban jobs with their own run records; PR-06 records their administration and outcomes.
 - `lib/oli_web/controllers/api/trigger_point_controller.ex` invokes runtime triggers; it is an exclusion test anchor, not a configuration writer. Instructor recommendation settings are written by the section component through Sections.update_section. Content/project configuration also needs field-level revision/experiment inspection.
 - Project/section/account creation has substantial test/Scenario fan-out. Migrate represented actors in each domain slice; factories for unrelated setup need not simulate a whole audited workflow.
 
@@ -103,13 +103,13 @@ Reproduce any symbol with `rg -n 'SYMBOL\s*\(' lib test`, escaping regex punctua
 ### W08: ClickHouse administrative execution and outcomes
 
 - Owning implementation PR: **PR-06**.
-- Actions: ClickHouse setup/migrate-up/migrate-down initiation and confirmed outcomes, using the shared Oban pattern established in coverage work.
+- Actions: ClickHouse setup/migrate-up/migrate-down initiation and completed or failed outcomes; backfill and inventory run scheduling, cancellation, deletion and terminal outcomes.
 - Requirements: FR-005, FR-027, FR-029, FR-039.
-- Domain/storage anchors: `lib/oli/clickhouse/admin_operations.ex`, `config/config.exs`, `config/runtime.exs`.
+- Domain/storage anchors: `lib/oli/clickhouse/admin_operations.ex`, `lib/oli/analytics/backfill.ex`, `lib/oli/analytics/backfill/inventory.ex`, `lib/oli/analytics/backfill/worker.ex`.
 - Entry-point anchors: `lib/oli_web/live/admin/clickhouse_analytics_view.ex`, `lib/oli_web/live/admin/clickhouse_backfill_live.ex`.
 - Existing test anchors: `test/oli/clickhouse/admin_operations_test.exs`.
 - Lexical matching files: 1 lib / 1 test; symbols: `AdminOperations.start`. Counts are not runtime calls or exact change sizes.
-- Implementation risk: External destructive effects and terminal capture versus pruning require explicit recovery evidence; this work is part of PR-06, not a separate pilot.
+- Implementation risk: Outcomes must be recorded where the work ends, carrying the initiating author, without exposing service credentials, signed locations or SQL; this work is part of PR-06, not a separate pilot.
 
 ### W09: Project lifecycle, publishing, ownership, and collaborators
 
@@ -179,11 +179,11 @@ Reproduce any symbol with `rg -n 'SYMBOL\s*\(' lib test`, escaping regex punctua
 - Lexical matching files: 9 lib / 10 test; symbols: `apply_publication_update`, `update_section_project_publication`, `perform_now`. Counts are not runtime calls or exact change sizes.
 - Implementation risk: Existing save already composes several writes; copying its internal captures would multiply events. Background update identity must be defined.
 
-### W15: Discussion moderation and collaboration settings
+### W15: Discussion moderation
 
 - Owning implementation PR: **PR-06**.
-- Actions: Self/instructor/admin post/thread deletion and moderation; compose discussion/notes configuration already owned by PR-05.
-- Requirements: FR-014, FR-022.
+- Actions: Self/instructor/admin post/thread deletion and moderation.
+- Requirements: FR-014.
 - Domain/storage anchors: `lib/oli/resources/collaboration.ex`.
 - Entry-point anchors: `lib/oli_web/controllers/api/directed_discussion_controller.ex`, `lib/oli_web/live/components/sections/course_discussions_component.ex`.
 - Existing test anchors: `test/oli/resources/collaboration_test.exs`, `test/oli_web/live/collaboration_live_test.exs`.
@@ -215,13 +215,13 @@ Reproduce any symbol with `rg -n 'SYMBOL\s*\(' lib test`, escaping regex punctua
 ### W18: Enrollment, invitations, and instructor access
 
 - Owning implementation PR: **PR-06**.
-- Actions: Enrollment/instructor invitation issuance/acceptance/removal, role changes, suspension and unenrollment, including bulk administration.
+- Actions: Enrollment/instructor invitation issuance/acceptance/removal, role changes, suspension and unenrollment, including bulk administration, plus enrollments created or changed by an LTI launch or open-and-free self-enrollment.
 - Requirements: FR-019.
 - Domain/storage anchors: `lib/oli/accounts.ex`, `lib/oli/delivery/sections.ex`.
 - Entry-point anchors: `lib/oli_web/live/users/invitations/users_invite_view.ex`, `lib/oli_web/live/sections`, `lib/oli/scenarios/directives/enrollment_handler.ex`, `lib/oli/scenarios/directives/bulk_create_enroll_users_handler.ex`.
 - Existing test anchors: `test/oli/sections_test.exs`, `test/oli/delivery/sections/enrollment_guard_test.exs`, `test/oli/delivery/sections/enrollments_browse_test.exs`.
 - Lexical matching files: 23 lib / 113 test; symbols: `enroll`, `update_enrollment`, `update_user_context_role`, `accept_user_invitation`, `accept_user_invitation_via_sso`, `delete_enrollment_invitation_tokens`. Counts are not runtime calls or exact change sizes.
-- Implementation risk: Enrollment is also called automatically on launch/creation; actor resolution and event cardinality must be explicit.
+- Implementation risk: Enrollment is also called on every LTI launch; only a new enrollment or a role change records an event, and actor resolution must be explicit.
 
 ### W19: Remaining project settings
 
@@ -259,7 +259,7 @@ Reproduce any symbol with `rg -n 'SYMBOL\s*\(' lib test`, escaping regex punctua
 ### W22: Payment administration and certificates
 
 - Owning implementation PR: **PR-06**.
-- Actions: Paywall/pricing/discount/payment-code/manual entitlement administration; all certificate configuration (the section/product `certificate_enabled` toggle, thresholds, design and logos) and administrative grant/revoke.
+- Actions: Paywall/pricing/discount/payment-code/manual entitlement administration; all certificate configuration (the section/product `certificate_enabled` toggle, thresholds, design and logos), and administrative grant/revoke/approve/deny.
 - Requirements: FR-023, FR-024.
 - Domain/storage anchors: `lib/oli/delivery/paywall.ex`, `lib/oli/delivery/certificates.ex`, `lib/oli/delivery/granted_certificates.ex`.
 - Entry-point anchors: `lib/oli_web/live/sections/paywall_settings.ex`, `lib/oli_web/live/projects/transfer_payment_codes.ex`, `lib/oli_web/live/certificates/certificate_settings_live.ex`, `lib/oli_web/live/certificates/components/thresholds_tab.ex`, `lib/oli_web/live/certificates/components/design_tab.ex`, `lib/oli/scenarios/directives/certificate_handler.ex`, `lib/oli_web/controllers/granted_certificates_controller.ex`, `lib/oli/scenarios/directives/certificate_action_handler.ex`.
@@ -314,7 +314,7 @@ Reproduce any symbol with `rg -n 'SYMBOL\s*\(' lib test`, escaping regex punctua
 ### W27: Persisted user and author preferences
 
 - Owning implementation PR: **PR-06**.
-- Actions: Remaining persisted preferences and individual consent-related preference writes, after access/destructive coverage.
+- Actions: Remaining persisted preference changes made by the account holder, after access/destructive coverage.
 - Requirements: FR-028, FR-040.
 - Domain/storage anchors: `lib/oli/accounts.ex`.
 - Entry-point anchors: `lib/oli_web/live/cookie_preferences_live.ex`, `lib/oli_web/controllers/cookie_consent_controller.ex`, `lib/oli_web/user_auth.ex`, `lib/oli_web/author_auth.ex`.
@@ -333,7 +333,7 @@ Reproduce any symbol with `rg -n 'SYMBOL\s*\(' lib test`, escaping regex punctua
 - Lexical matching files: 2 lib / 1 test; symbols: `browse_events`, `get_event!`. Counts are not runtime calls or exact change sizes.
 - Implementation risk: Search touches historical joins and pagination totals; measure counts and all-history queries rather than assuming partitioning makes them fast.
 
-Project/content DOT policy is also owned by PR-04; W13 in PR-05 extends it to delivery. Discussion/notes configuration belongs to PR-05, while W15 in PR-06 handles moderation. Durable-job foundations belong to the first coverage workflow that runs as a durable job; W08 applies them to ClickHouse in PR-06. These shared areas do not create extra PRs.
+Project/content DOT policy is also owned by PR-04; W13 in PR-05 extends it to delivery. Discussion/notes configuration belongs to PR-05, while W15 in PR-06 handles moderation. W08 records ClickHouse administration and backfill outcomes in PR-06. These shared areas do not create extra PRs.
 
 ## Original-event ownership
 

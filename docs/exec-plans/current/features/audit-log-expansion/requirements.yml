@@ -76,11 +76,10 @@ requirements:
     title: Successful, failed, canceled where supported, and partially completed operations report the
       persisted or externally confirmed outcome without labeling initiation or failure as full success.
   - id: AC-017
-    title: For each asynchronous/external operation, documented retry and crash recovery behavior is exercised
-      at relevant failure boundaries, including before dispatch and after work but before outcome persistence.
-      Evidence is retained or reconciled without duplicating a completed action. Verification includes
-      committed work before job acknowledgement, retry exhaustion, supported cancellation, and job pruning;
-      required terminal evidence survives removal of the job and recovery outages cannot silently erase it.
+    title: A retried or repeated asynchronous job does not duplicate the success evidence of work already
+      committed, and an operation whose process ends before recording an outcome leaves only its initiation
+      evidence, never a success. Recorded outcomes live in the central log, independent of how long the
+      job itself is retained.
   - id: AC-018
     title: Jobs and process boundaries retain the initiating human or explicit system identity; worker
       identity alone does not replace the person who requested the operation. Outcome errors contain no

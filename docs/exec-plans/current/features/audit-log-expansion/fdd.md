@@ -48,7 +48,7 @@ The current central schema has no event-specific contract for `details`, no work
 
 `lib/oli/publishing.ex`, Google Doc imports, attempt deletion, and flags/rollouts have different transaction and error-handling patterns. Existing coverage cannot be preserved merely by retaining enum values.
 
-`lib/oli/clickhouse/admin_operations.ex` captures initiation, then uses `Task.start/1` and PubSub/telemetry for completion. Replace the durability gap, preserving existing progress messages as presentation. `lib/oli/authoring/project_repair/repair.ex` can return `{:ok, %RepairResult{status: :failed | :partial}}`; tuple success alone is not an audit success classifier.
+`lib/oli/clickhouse/admin_operations.ex` captures initiation, then uses `Task.start/1` and reports completion only through PubSub/telemetry. Record the outcome as a central event when the operation ends, preserving existing progress messages as presentation. `lib/oli/authoring/project_repair/repair.ex` can return `{:ok, %RepairResult{status: :failed | :partial}}`; tuple success alone is not an audit success classifier.
 
 Authentication has both `log_in_*` and `create_session` paths in `lib/oli_web/user_auth.ex` and `lib/oli_web/author_auth.ex`. Author login may also link accounts; user login may persist preferences. Session establishment and those mutations require distinct semantic events without duplicate login captures.
 
@@ -153,7 +153,7 @@ For nested domain work, compose Multi builders under one transaction and context
 | Add independent audit code to each handler | Reject: duplicates orchestration across UI/API/MCP/jobs and leaves alternate callers exposed |
 | Separate sibling mutation boundary with the originally illustrated names | Possible with more dependency restructuring; prefer internal mutations under the facade boundary for the pilot |
 | Carbonite/row triggers for all auditable tables | Not selected: the required unit is a semantic administrative action, with explicit actors and async outcomes; no claim about unmeasured trigger overhead |
-| Only transient tasks/PubSub or Oban state for lifecycle evidence | Insufficient: outcome history must survive process loss and job pruning; reuse Oban for delivery and central events for evidence |
+| Only transient tasks/PubSub or Oban state for lifecycle evidence | Insufficient: PubSub messages and job rows are transient; reuse Oban for delivery and central events for evidence |
 | Generic `audit_operations` table for every command | Removed after owner review: synchronous commands use mutation + audit transactions; asynchronous work starts with Oban + central events. Reconsider narrowly scoped coordination storage only for a demonstrated gap, first checking existing domain records |
 | Monthly versus annual partitions | Monthly adds maintenance objects without measured need; annual reduces objects but gives coarser future retention. Start with six months |
 | Online dual-writing migration | Defer: significantly more coordination and divergence risk. Use a rehearsed maintenance cutover unless measured size/window makes it unsuitable |
@@ -406,17 +406,15 @@ Logout/revocation audit means server-side token invalidation. Persist revocation
 
 Archive ingest, Google Doc import, and project repair run in tasks owned by the initiating LiveView and commit local transactions. Each records its events inside the transaction that commits its work, with the initiating author passed explicitly into the task: ingest in its single transaction, Google Doc import in the page-creation transaction, and repair once per committed page transaction. A rolled-back operation records nothing. A repair is classified by its `RepairResult` status, not by the `{:ok, _}` tuple, so a partial repair records exactly the committed pages. Media uploaded before a Google Doc page is created is reported as detail of the committed import. These flows are not durable jobs, and the rest of this section does not apply to them.
 
-The rest of this section applies to administrative work that runs as a durable job or has external effects, such as ClickHouse administration. Atomically insert the initiated event and Oban job in the same Repo transaction, through the domain's audited coordinator. Existing Oban Multi insertion supports this; use the locked local dependency API in implementation. Replace fire-and-forget administrative tasks with durable jobs where a durable terminal outcome is required. Job arguments contain operation/target IDs, trusted initiator context, and safe command options; resolve service credentials at execution time. If enqueue uniqueness returns an existing job, do not emit another initiation event or bind a new actor to its old operation; verify actual insert/conflict behavior against the pinned Oban version.
+The rest of this section applies to administrative work that runs as a durable job or in a background process: publication updates, ClickHouse administration, and ClickHouse backfills. Each records its outcome as a central event carrying the initiating actor, so the outcome does not depend on how long Oban keeps the job row. Job arguments contain target IDs, trusted initiator context, and safe command options; service credentials are resolved at execution time and never recorded. Failed retry attempts are not terminal failures until the retry policy is exhausted. An operation whose process ends without recording an outcome leaves only its initiation evidence; no success is inferred from a missing outcome.
 
-Local transactional jobs update domain state, append target events, and record terminal outcome together. External ClickHouse work first checks supported capability/idempotence, executes with a stable operation/step reference, and records confirmed outcomes. Failed retry attempts are not terminal failures until the defined retry policy is exhausted. Cancellation reports only confirmed canceled/not-started work; already committed targets remain visible.
+Publication updates carry the initiator's context in the job arguments and record their event inside the update transaction; a rerun that finds the publication already applied records nothing.
 
-A process crash after an external effect but before result persistence cannot be solved by PostgreSQL alone. Recovery inspects external/domain evidence or supported idempotency markers before retrying. If the outcome cannot be determined safely, append an explicit `unknown` outcome and require reconciliation instead of repeating destructive work blindly. Confirmed reconciliation appends a new outcome. No claim of universal exactly-once external execution is made, and a new table alone would not provide it.
+ClickHouse administration keeps its background execution and progress messages. Its audited command records the initiation as today, and the operation records a completed or failed outcome event when it returns.
 
-Prove the crash boundary between committing a successful domain change/event and Oban acknowledging completion: a retried worker must recognize the committed evidence and avoid repeating the work. Retrying attempts are not definitive failure events. Final exhaustion, crashes that exhaust attempts, and supported cancellation paths need durable outcome capture/reconciliation, including cancellation outside the worker. A telemetry callback or an after-the-fact timer alone is not a durability guarantee.
+ClickHouse backfills already run as Oban jobs with their own run records. Scheduling, canceling, and deleting a run go through an audited command, and the worker records the run's terminal outcome in the transaction that moves the run to its final state. Pausing, resuming, and retrying batches are operational control and record nothing. Events never contain AWS credentials, signed locations, or SQL.
 
-Job pruning is a release gate for each migrated asynchronous flow. The checked-in configurations enable `Oban.Plugins.Pruner`; the pinned dependency defaults to a 60-second maximum age for terminal jobs. Do not assume job history is permanent or that a periodic reconciler always runs before deletion. The detailed design must establish a tested protocol that retains required job evidence until its terminal audit outcome is durable, or identify an existing durable recovery source that survives pruning. Merely increasing a fixed retention interval does not cover an unbounded outage. Do not enable the flow with an unresolved capture/pruning race; if Oban and existing records cannot meet this gate, document the concrete gap under section 6.4 before adding coordination storage.
-
-Use Oban state and domain evidence to identify abandoned work. Reconciliation must not label a long-running live worker failed merely because a timer elapsed. PubSub remains a progress-delivery convenience; Oban supplies current execution state while retained, and central events preserve confirmed historical outcomes after reconnect and pruning.
+PubSub remains a progress-delivery convenience; central events preserve the recorded outcomes.
 
 ## 8. Caching Strategy
 
@@ -426,11 +424,11 @@ Existing domain depot/cache invalidation must happen after commit. Where stale c
 
 ## 9. Performance & Scalability Posture
 
-Measure event/index writes, any required replay queries/serialization, and asynchronous enqueue/reconciliation overhead; the design does not promise negligible overhead. Simple synchronous mutations have no generic operation-row insert/finalization. Batch validated event inserts within the owning transaction, avoid one association query per event, and select before-state in sets for bulk operations. Do not use unvalidated `insert_all` as a shortcut around event contracts.
+Measure event/index writes, any required replay queries/serialization, and asynchronous enqueue overhead; the design does not promise negligible overhead. Simple synchronous mutations have no generic operation-row insert/finalization. Batch validated event inserts within the owning transaction, avoid one association query per event, and select before-state in sets for bulk operations. Do not use unvalidated `insert_all` as a shortcut around event contracts.
 
 Proposed review budgets, not measurements: on a fixed documented test environment, a simple local command should add no more than `max(10 ms, 20% of baseline p95)` at the same load; first-page/date-scoped searches over a one-million-event representative dataset should have p95 below 500 ms. Benchmark 100- and 1,000-target bulk operations for linear work and bounded query counts. Replace these proposed budgets with reviewer-accepted numbers before final acceptance if deployment evidence requires it; never report them as a production SLA.
 
-Use at least several historical/current/future partition intervals and realistic identity/payload distributions. Capture write throughput, p50/p95, query plans/buffers, index/storage sizes, cross-partition searches, deep pagination, and retained-job/reconciliation backlog. Show partition pruning for bounded dates and measure all-history and replay queries explicitly. Optimize the current offset/count approach only if measured cost requires it; do not silently change UI pagination semantics during storage work.
+Use at least several historical/current/future partition intervals and realistic identity/payload distributions. Capture write throughput, p50/p95, query plans/buffers, index/storage sizes, cross-partition searches, and deep pagination. Show partition pruning for bounded dates and measure all-history and replay queries explicitly. Optimize the current offset/count approach only if measured cost requires it; do not silently change UI pagination semantics during storage work.
 
 Migration preflight records source sizes, temporary-copy/archive capacity, duration, locks, and WAL impact. Six-month selection remains contingent on that evidence. No production metrics were collected during this design.
 
@@ -445,8 +443,7 @@ Migration preflight records source sizes, temporary-copy/archive capacity, durat
 | Retried job/repeated callback | Match operation binding; return existing result or continue known incomplete step; no new success copy |
 | Nested legacy capture | Regression/pilot test fails expected cardinality; remove the redundant producer |
 | Crash before async dispatch | Transactional Oban enqueue retains accepted work or rolls everything back |
-| Job finishes/exhausts/cancels before outcome capture | Recover confirmed outcome from retained evidence; prove capture/pruning ordering and do not infer success from missing job state |
-| Crash after uncertain external effect | Reconcile; show unknown/partial evidence rather than guessed success or unsafe replay |
+| Job or task ends without recording an outcome | Only the initiation evidence remains; no success is inferred from a missing outcome |
 | Actor/target deleted after the event | Use immutable IDs/snapshots; no dependency on live FK rows |
 | Legacy row missing required new information | Admit v1 with explicit unknowns, never downgrade a new command |
 | Unsafe legacy payload | Sanitize deterministically; preserve action/provenance and verify intentional differences |
@@ -455,7 +452,7 @@ Migration preflight records source sizes, temporary-copy/archive capacity, durat
 
 ## 11. Observability
 
-Use existing telemetry/AppSignal for operation duration, append failures, replay conflicts, queued-to-terminal duration, unresolved external outcomes, partition horizon/provisioning failures, and migration reconciliation summaries. Use event family/source/outcome as bounded metric dimensions, not actor names, entity IDs, or operation IDs as high-cardinality metric labels.
+Use existing telemetry/AppSignal for operation duration, append failures, replay conflicts, queued-to-terminal duration, partition horizon/provisioning failures, and migration reconciliation summaries. Use event family/source/outcome as bounded metric dimensions, not actor names, entity IDs, or operation IDs as high-cardinality metric labels.
 
 Safe logs may include operation ID, error category, partition interval, and worker reference. They must not contain event JSON, secret values, rejected changesets, or raw external error bodies. Translate external errors into bounded codes and safe messages before both event persistence and telemetry.
 
@@ -477,7 +474,7 @@ Historical unknowns stay distinguishable from explicit system actions. Scenarios
 
 1. Catalog tests instantiate every event contract with valid factory data and reject missing/unsafe combinations. Cover direct database constraint failures as well as changeset errors. Use representative multi-field, reset, deleted-target, system, bulk, and async payloads before broad instrumentation.
 2. A real pilot command proves allowed/forbidden Boundary references, correct authorization, persisted old/new values, domain failure rollback, audit failure rollback, and exactly the intended semantic event count. Do not assert only that `capture` was called.
-3. Each domain group maps all supported caller paths and existing captures to shared coordinators. Preserve functional tests, then add meaningful audit assertions at application/transport boundaries. Exercise direct writes, no-ops, concurrency, nested operations, and, for asynchronous workflows, replay across partition boundaries. Async cases cover enqueue rollback/conflict, crash after mutation/event commit but before job acknowledgement, retry exhaustion, cancellation outside the worker, recovery outages, and pruning before/after outcome capture. Completed historical evidence remains available after the job is deleted.
+3. Each domain group maps all supported caller paths and existing captures to shared coordinators. Preserve functional tests, then add meaningful audit assertions at application/transport boundaries. Exercise direct writes, no-ops, concurrency, nested operations, and, for asynchronous workflows, replay across partition boundaries. Async cases cover success, failure, retries without duplicate outcomes, supported cancellation, and an audit failure at initiation that starts nothing.
 4. Migration rehearsals on isolated databases cover both sources, secrets, old actor ambiguities, interval boundaries, sequences/ID lookups, duplicate backfill prevention, future-partition provisioning, batch checkpoint/restart behavior, short cutover locks, concurrent-index recovery where used, immediate rollback, post-write rollback, and roll-forward from archives.
 5. UI/query tests exercise approved search dimensions, deleted identity, legacy/current labels, system actors, empty pages, sort stability, UTC/local date boundaries, access denial, and safe details. Benchmark with reproducible workloads.
 6. Real Scenarios verify setup actor followed by author publishing and instructor section/invitation work. Student answers produce no added administrative event. Existing setup events are scoped out by entity/operation or a post-setup baseline, not suppressed globally.
@@ -494,7 +491,7 @@ The table below is design traceability and planned verification, not implementat
 | FR-002 | AC-005, AC-006, AC-007 | Sections 5.2 and 6.3: complete registry and direct-insert invariants; catalog cases and plan caller inventory |
 | FR-003 | AC-008, AC-009, AC-010 | Sections 4.2 and 7.1: shared transaction/no-op semantics; injected mutation/audit failures |
 | FR-004 | AC-011, AC-012, AC-013, AC-014 | Sections 4.2–4.3 and 7.1–7.2: operation ownership, per-target bulk events, row-lock serialization, async replay; caller/nested/retry tests |
-| FR-005 | AC-015, AC-016, AC-017, AC-018 | Sections 6.4 and 7.4: durable queue/outcomes and reconciliation; crash-boundary/partial-result tests |
+| FR-005 | AC-015, AC-016, AC-017, AC-018 | Sections 6.4 and 7.4: initiation and outcome events; retry and partial-result tests |
 | FR-006 | AC-019, AC-020, AC-021 | Sections 5.2 and 7.3: shared session boundaries and explicit revocation; provider/callback failure tests |
 | FR-007 | AC-022, AC-023, AC-024 | Account catalog and sections 6.2/12: creation/profile/access/link/recovery/deletion; actor/secret/history tests |
 | FR-008 | AC-025, AC-026, AC-027 | Project catalog and 7.1/7.4: lifecycle/publication/relationships; source IDs, transaction and import tests |
@@ -516,7 +513,7 @@ The table below is design traceability and planned verification, not implementat
 | FR-024 | AC-058, AC-059 | Certificate catalog: configuration and administrative grant/revoke; recipient and automated-outcome distinction |
 | FR-025 | AC-060, AC-061, AC-062 | Organization/integration catalog and 12: safe scope/configuration diffs; credential and transmission exclusions |
 | FR-026 | AC-063, AC-064, AC-065 | AI/credential/flag catalog and 12: lifecycle controls and safe settings; existing/new coverage tests |
-| FR-027 | AC-066, AC-067 | Administrative catalog and 7.4: committed import/repair evidence and ClickHouse outcome durability; partial-repair, rollback and ClickHouse crash/reconciliation tests |
+| FR-027 | AC-066, AC-067 | Administrative catalog and 7.4: committed import/repair evidence and ClickHouse administration and backfill outcomes; partial-repair, rollback and ClickHouse outcome tests |
 | FR-028 | AC-068 | Preferences catalog and 7.3: persisted preferences only; settings/login-side-effect tests |
 | FR-029 | AC-069, AC-070, AC-071 | Sections 3, 5.2, and 14: original 16 types preserved; producer regression and legacy-read fixtures |
 | FR-030 | AC-072, AC-073, AC-074 | Sections 6.2–6.3 and 12: recursive safe fields, snapshots, redaction; sink/UI/search/exception leak tests |
@@ -548,11 +545,9 @@ Review seven planned implementation PRs into `story/MER-6066-audit-log-expansion
 | Private namespace proposal differs from illustrative names | Review explicitly; prove compiled boundary behavior before broad moves; preserve responsibilities |
 | Broad existing cross-layer dependencies | Inventory compiler output, classify roots, and allow only exact reviewed legacy debt; never ignore protected mutation calls |
 | Removing the registry leaves assumed replay guarantees | Synchronous commands rely on transaction and row locks; prove asynchronous serialization and retry behavior in the first durable-job workflow; operation IDs and Oban uniqueness are not execution guarantees |
-| Oban pruning races terminal audit capture | Verify durable capture/recovery ordering before enabling each async flow; fixed retention or telemetry alone is insufficient |
 | Event contracts miss a setting/channel | Full family catalog plus exhaustive action/caller inventory and registry coverage tests before each PR is closed |
 | Actor bootstrap conflicts with authorization | Explicit trusted system identities and represented human actors; no arbitrary first-author fallback |
 | Long bulk transactions or inconsistent before-state | Stable lock order, actual persisted diff, documented chunking only for async/partial operations |
-| Unknown external outcome cannot be safely retried | Durable initiation/state, external evidence/idempotency adapters, explicit unknown and reconciliation |
 | Maintenance cutover/archive exceeds window | Rehearse and measure before release; redesign migration if budget fails, never promise zero downtime |
 | Old code reintroduces plaintext settings logs on rollback | Preserve redaction in rollback target or disable that legacy writer; do not restore removed secrets |
 | Future partition provisioning lacks production privileges | Verify role/scheduler ownership before release; use the same provisioning API under operations privileges if needed |
@@ -568,7 +563,7 @@ The design is concrete enough to review and plan; these are explicit gates with 
 4. **Storage implementation/operations:** obtain target versions, source sizes, privileges, permitted maintenance window, backup/rollback capacity, and partition-maintenance ownership. Rehearse the selected migration before accepting production readiness.
 5. **Performance review:** accept or revise the explicit proposed latency/query budgets using benchmark evidence. The estimates in section 9 are not test results.
 6. **Assessment owner/operations:** confirm known external consumers and rollback release redaction handling before retiring `settings_changes`.
-7. **Async/auth detailed design:** enumerate adapter-specific idempotency/reconciliation and session boundaries, including provider callback reuse, ClickHouse operations, import/repair partial results, and one-time credential responses. Prove terminal capture versus Oban pruning and replay serialization without a registry. Record any concrete multi-job, external-recovery, or replay-horizon gap before proposing additional storage; no new table is currently justified. No universal external exactly-once guarantee is assumed.
+7. **Async/auth detailed design:** define session boundaries, including provider callback reuse, import/repair partial results, and one-time credential responses, and the outcome events of each asynchronous workflow (publication updates, ClickHouse administration, backfills). Record any concrete multi-job or replay-horizon gap before proposing additional storage; no new table is currently justified.
 
 ## 17. References
 
