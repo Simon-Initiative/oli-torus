@@ -1,9 +1,11 @@
 defmodule OliWeb.PaymentControllerTest do
   use OliWeb.ConnCase
 
+  import Ecto.Query
   import Oli.Factory
 
   alias Oli.Delivery.Paywall.Payment
+  alias Oli.Delivery.Paywall.PaymentCodeBatch
   alias Oli.Delivery.Sections
   alias Oli.Repo
   alias Oli.VendorProperties
@@ -314,6 +316,57 @@ defmodule OliWeb.PaymentControllerTest do
       end
 
       assert Repo.aggregate(Payment, :count) == 3
+    end
+  end
+
+  describe "the create and download route" do
+    setup [:admin_conn]
+
+    setup do
+      product =
+        insert(:section, type: :blueprint, requires_payment: true, amount: Money.new(10, "USD"))
+
+      {:ok, product: product}
+    end
+
+    test "stores one batch made by the logged-in admin and downloads exactly its codes", %{
+      conn: conn,
+      admin: admin,
+      product: product
+    } do
+      response = get(conn, ~p"/authoring/products/#{product.slug}/payments/3")
+
+      assert response.status == 200
+
+      assert [%PaymentCodeBatch{source: :admin} = batch] =
+               Repo.all(from b in PaymentCodeBatch, where: b.section_id == ^product.id)
+
+      assert batch.created_by_author_id == admin.id
+
+      batch_codes =
+        Repo.all(from p in Payment, where: p.payment_code_batch_id == ^batch.id, select: p.code)
+
+      assert length(batch_codes) == 3
+
+      assert response.resp_body |> String.split("\n") |> Enum.sort() ==
+               batch_codes |> Enum.map(&Payment.to_human_readable/1) |> Enum.sort()
+    end
+
+    test "a count that is not a whole number from 1 to 500 downloads the error file and stores nothing",
+         %{conn: conn, product: product} do
+      for count <- ["abc", "1.5", "0", "501"] do
+        response = get(conn, ~p"/authoring/products/#{product.slug}/payments/#{count}")
+
+        assert response.status == 200
+
+        assert get_resp_header(response, "content-disposition") == [
+                 ~s(attachment; filename="ERROR_codes_#{product.slug}.txt")
+               ]
+
+        assert response.resp_body == "Error in generating codes"
+      end
+
+      assert Repo.aggregate(PaymentCodeBatch, :count) == 0
     end
   end
 end

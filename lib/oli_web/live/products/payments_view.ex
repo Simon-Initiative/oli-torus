@@ -147,9 +147,9 @@ defmodule OliWeb.Products.PaymentsView do
 
   def handle_event("create", _, %{assigns: assigns} = socket) do
     create_payment_codes =
-      Paywall.create_payment_codes(
-        assigns.product_slug,
-        assigns.code_count
+      Paywall.create_payment_code_batch(assigns.product_slug, assigns.code_count,
+        source: :admin,
+        created_by_author_id: assigns.current_author.id
       )
 
     case create_payment_codes do
@@ -185,14 +185,8 @@ defmodule OliWeb.Products.PaymentsView do
     end
   end
 
-  def handle_event("change_count", %{"value" => count}, socket) do
-    count =
-      case String.to_integer(count) do
-        i when i > 0 -> i
-        _ -> 1
-      end
-
-    {:noreply, assign(socket, code_count: count, download_enabled: false)}
+  def handle_event("change_count", params, socket) do
+    {:noreply, assign(socket, code_count: parse_count(params), download_enabled: false)}
   end
 
   def handle_event(event, params, socket) do
@@ -222,6 +216,16 @@ defmodule OliWeb.Products.PaymentsView do
        replace: true
      )}
   end
+
+  defp parse_count(%{"value" => value}) when is_binary(value) do
+    case Integer.parse(value) do
+      {i, ""} when i > 0 -> i
+      {_, ""} -> 1
+      _ -> nil
+    end
+  end
+
+  defp parse_count(_), do: nil
 
   defp determine_total(payments) do
     case payments do

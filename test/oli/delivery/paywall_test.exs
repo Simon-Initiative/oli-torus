@@ -976,6 +976,132 @@ defmodule Oli.Delivery.PaywallTest do
       assert [] = Repo.all(from b in PaymentCodeBatch, where: b.section_id == ^free.id)
       assert [] = Repo.all(from p in Payment, where: p.section_id == ^free.id)
     end
+
+    test "a number of codes that is not an integer from 1 to 500 is refused and stores nothing",
+         %{product: product} do
+      for count <- [0, 501, 1.5, "10", nil] do
+        assert {:error, {:invalid_batch_size}} =
+                 Paywall.create_payment_code_batch(product.slug, count)
+      end
+
+      assert product_batch_ids(product) == []
+    end
+
+    test "a slug that is not an active product template is refused" do
+      enrollable = insert(:section, type: :enrollable, amount: Money.new(100, "USD"))
+
+      archived =
+        insert(:section, type: :blueprint, status: :archived, amount: Money.new(100, "USD"))
+
+      for slug <- ["no-such-product", enrollable.slug, archived.slug] do
+        assert {:error, {:invalid_product}} = Paywall.create_payment_code_batch(slug, 1)
+      end
+
+      assert Repo.aggregate(PaymentCodeBatch, :count) == 0
+    end
+
+    test "a code held by an invalidated payment is never drawn again", %{product: product} do
+      {:error, [first_candidate, second_candidate]} =
+        Repo.transaction(fn ->
+          Repo.query!("SELECT setseed(0.42)")
+          {:ok, %{payments: drawn}} = Paywall.create_payment_code_batch(product.slug, 2)
+          Repo.rollback(Enum.map(drawn, & &1.code))
+        end)
+
+      insert(:payment,
+        type: :invalidated,
+        code: first_candidate,
+        section: product,
+        payment_code_batch: insert(:payment_code_batch, section: product)
+      )
+
+      fail_payment_inserts(0, "unique_violation")
+      Repo.query!("SELECT setseed(0.42)")
+
+      assert {:ok, %{payments: [payment]}} = Paywall.create_payment_code_batch(product.slug, 1)
+      assert payment.code == second_candidate
+      assert payment_insert_attempts() == 1
+    end
+
+    for error_code <- ["unique_violation", "deadlock_detected"] do
+      test "a #{error_code} on the first attempt is retried with new codes and leaves one batch",
+           %{product: product} do
+        fail_payment_inserts(1, unquote(error_code))
+
+        assert {:ok, %{batch: batch, payments: payments}} =
+                 Paywall.create_payment_code_batch(product.slug, 3)
+
+        assert payment_insert_attempts() == 2
+        assert length(payments) == 3
+        assert product_batch_ids(product) == [batch.id]
+        assert product_payment_ids(product) == payments |> Enum.map(& &1.id) |> Enum.sort()
+      end
+    end
+
+    test "after three colliding attempts the creation fails and stores nothing", %{
+      product: product
+    } do
+      fail_payment_inserts(1_000, "unique_violation")
+
+      assert {:error, {:code_generation_failed}} =
+               Paywall.create_payment_code_batch(product.slug, 3)
+
+      assert payment_insert_attempts() == 3
+      assert product_batch_ids(product) == []
+      assert product_payment_ids(product) == []
+    end
+
+    test "a database error other than a collision is raised without another attempt", %{
+      product: product
+    } do
+      fail_payment_inserts(1, "check_violation")
+
+      assert_raise Postgrex.Error, ~r/forced payment insert failure/, fn ->
+        Paywall.create_payment_code_batch(product.slug, 3)
+      end
+
+      assert payment_insert_attempts() == 1
+      assert product_batch_ids(product) == []
+    end
+  end
+
+  defp fail_payment_inserts(times, error_code) do
+    Repo.query!("CREATE SEQUENCE payment_insert_attempts")
+
+    Repo.query!("""
+    CREATE FUNCTION fail_payment_inserts() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF nextval('payment_insert_attempts') <= #{times} THEN
+        RAISE EXCEPTION 'forced payment insert failure' USING ERRCODE = '#{error_code}';
+      END IF;
+      RETURN NULL;
+    END
+    $$
+    """)
+
+    Repo.query!("""
+    CREATE TRIGGER fail_payment_inserts BEFORE INSERT ON payments
+    FOR EACH STATEMENT EXECUTE FUNCTION fail_payment_inserts()
+    """)
+  end
+
+  defp payment_insert_attempts do
+    %{rows: [[attempts]]} =
+      Repo.query!(
+        "SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM payment_insert_attempts"
+      )
+
+    attempts
+  end
+
+  defp product_batch_ids(product) do
+    Repo.all(
+      from b in PaymentCodeBatch, where: b.section_id == ^product.id, select: b.id, order_by: b.id
+    )
+  end
+
+  defp product_payment_ids(product) do
+    Repo.all(from p in Payment, where: p.section_id == ^product.id, select: p.id, order_by: p.id)
   end
 
   describe "payments" do

@@ -175,10 +175,14 @@ defmodule OliWeb.PaymentController do
   Endpoint that triggers creation and download of a batch of payemnt codes.
   """
   def download_codes(conn, %{"count" => count, "product_id" => product_slug}) do
-    case Oli.Delivery.Paywall.create_payment_codes(product_slug, String.to_integer(count)) do
-      {:ok, payments} ->
-        create_payment_codes_file(conn, payments, product_slug)
-
+    with {count, ""} <- Integer.parse(count),
+         {:ok, %{payments: payments}} <-
+           Oli.Delivery.Paywall.create_payment_code_batch(product_slug, count,
+             source: :admin,
+             created_by_author_id: conn.assigns.current_author.id
+           ) do
+      create_payment_codes_file(conn, payments, product_slug)
+    else
       _ ->
         conn
         |> send_download({:binary, "Error in generating codes"},

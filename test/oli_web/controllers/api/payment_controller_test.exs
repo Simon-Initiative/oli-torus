@@ -1,11 +1,14 @@
 defmodule OliWeb.ApiPaymentControllerTest do
   use OliWeb.ConnCase
 
+  import Ecto.Query
   import Oli.Factory
 
+  alias Oli.Repo
   alias Oli.Seeder
   alias OliWeb.Router.Helpers, as: Routes
   alias Oli.Delivery.Paywall.Payment
+  alias Oli.Delivery.Paywall.PaymentCodeBatch
 
   defp generate_payment_code(product, code) do
     :payment
@@ -37,6 +40,53 @@ defmodule OliWeb.ApiPaymentControllerTest do
 
       assert %{"result" => "success", "codes" => codes} = json_response(conn, 200)
       assert length(codes) == 50
+    end
+
+    test "stores the codes in an API batch with no creator", %{
+      conn: conn,
+      map: map,
+      api_key: api_key
+    } do
+      conn = Plug.Conn.put_req_header(conn, "authorization", "Bearer " <> Base.encode64(api_key))
+
+      conn =
+        post(
+          conn,
+          Routes.payment_path(conn, :new),
+          %{"product_slug" => map.prod1.slug, "batch_size" => 3}
+        )
+
+      assert %{"codes" => codes} = json_response(conn, 200)
+
+      assert [%PaymentCodeBatch{source: :api, created_by_author_id: nil} = batch] =
+               Repo.all(from b in PaymentCodeBatch, where: b.section_id == ^map.prod1.id)
+
+      batch_codes =
+        Repo.all(from p in Payment, where: p.payment_code_batch_id == ^batch.id, select: p.code)
+
+      assert Enum.sort(codes) ==
+               batch_codes |> Enum.map(&Payment.to_human_readable/1) |> Enum.sort()
+    end
+
+    test "a batch size that is not an integer is refused with 400 and stores nothing", %{
+      conn: conn,
+      map: map,
+      api_key: api_key
+    } do
+      conn = Plug.Conn.put_req_header(conn, "authorization", "Bearer " <> Base.encode64(api_key))
+
+      for batch_size <- ["10", 1.5] do
+        response =
+          post(
+            conn,
+            Routes.payment_path(conn, :new),
+            %{"product_slug" => map.prod1.slug, "batch_size" => batch_size}
+          )
+
+        assert response(response, 400) == "invalid batch size"
+      end
+
+      assert Repo.all(from b in PaymentCodeBatch, where: b.section_id == ^map.prod1.id) == []
     end
 
     test "invalid product code fails", %{
