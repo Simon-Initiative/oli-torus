@@ -295,6 +295,32 @@ defmodule Oli.Delivery.Sections.Audited.Lifecycle do
   def delete_section(%Context{} = context, %Section{} = section),
     do: set_status(context, section, :deleted)
 
+  # Moved here from `Sections.delete_section/1`, which only the automation teardown called.
+  def teardown_section(context, section) do
+    case Repo.in_transaction?() do
+      true ->
+        {:error, :nested_transaction}
+
+      false ->
+        Repo.transaction(fn ->
+          with {:ok, locked} <- Support.lock_section(section.id),
+               {:ok, deleted} <- remove_section(locked),
+               :ok <-
+                 Support.record(
+                   context,
+                   Support.lifecycle_proposal(locked, :deleted, %{changes: %{}})
+                 ) do
+            deleted
+          else
+            {:error, reason} -> Repo.rollback(reason)
+          end
+        end)
+    end
+  end
+
+  # The raw write of the teardown: the section row, and through its foreign keys its resources
+  defp remove_section(section), do: Repo.delete(section)
+
   # The status set by archival or deletion, recorded as `<kind>_archived` (with the status
   # before and after) or `<kind>_deleted` (which records no field changes). A section already in
   # that status records nothing.

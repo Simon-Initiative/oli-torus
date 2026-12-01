@@ -228,10 +228,16 @@ defmodule Oli.AutomationSetup do
   def teardown_section(slug) do
     with {:ok, section} <-
            Oli.Delivery.Sections.get_section_by(slug: slug) |> can_delete_section(),
-         {:ok, _} <- Oli.Delivery.Sections.delete_section(section) do
+         {:ok, _} <-
+           Oli.Delivery.Sections.Audited.teardown_section(
+             Oli.Auditing.Context.for_system(:playwright_teardown, source: :api),
+             section
+           ) do
       %{success: true}
     else
-      {:error, message} -> %{success: false, message: message}
+      {:error, message} when is_binary(message) -> %{success: false, message: message}
+      # The deletion or its audit event failed; nothing was removed
+      {:error, _reason} -> %{success: false, message: "Could not delete section"}
       _ -> %{success: false, message: "Unknown Reason"}
     end
   rescue
@@ -293,26 +299,26 @@ defmodule Oli.AutomationSetup do
         labels -> Map.from_struct(labels)
       end
 
-    {:ok, section} =
-      Oli.Delivery.Sections.Audited.create_section_from_publication(
-        setup_context(),
-        %{publication | project: project},
-        %{
-          title: "Automation test section",
-          context_id: UUID.uuid4(),
-          start_date: Timex.now(),
-          end_date: Timex.add(Timex.now(), Timex.Duration.from_days(1)),
-          base_project_id: project.id,
-          open_and_free: true,
-          customizations: customizations
-        }
-      )
+    with {:ok, section} <-
+           Oli.Delivery.Sections.Audited.create_section_from_publication(
+             setup_context(),
+             %{publication | project: project},
+             %{
+               title: "Automation test section",
+               context_id: UUID.uuid4(),
+               start_date: Timex.now(),
+               end_date: Timex.add(Timex.now(), Timex.Duration.from_days(1)),
+               base_project_id: project.id,
+               open_and_free: true,
+               customizations: customizations
+             }
+           ) do
+      Oli.Delivery.Sections.enroll(educator.id, section.id, [
+        ContextRoles.get_role(:context_instructor)
+      ])
 
-    Oli.Delivery.Sections.enroll(educator.id, section.id, [
-      ContextRoles.get_role(:context_instructor)
-    ])
-
-    {:ok, section}
+      {:ok, section}
+    end
   end
 
   defp create_learner(false, _section) do

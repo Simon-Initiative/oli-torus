@@ -10,6 +10,9 @@ defmodule Oli.Delivery.Sections.Audited.Support do
   alias Oli.Delivery.Sections.{Section, SectionResource}
   alias Oli.Repo
 
+  # Leaves room for several large values in one event under the 64 KiB cap on `changes`
+  @max_value_bytes 12 * 1024
+
   @doc "Builds the event from `proposal` and inserts it in the current transaction."
   def record(%Context{} = context, proposal) do
     with {:ok, changeset} <- Auditing.build(context, proposal),
@@ -35,6 +38,41 @@ defmodule Oli.Delivery.Sections.Audited.Support do
     |> case do
       {:ok, changesets} -> changesets |> Enum.reverse() |> Auditing.insert_all()
       error -> error
+    end
+  end
+
+  @doc """
+  Replaces each `before` or `after` value of `changes` whose JSON is larger than
+  #{div(@max_value_bytes, 1024)} KiB with its size and SHA-256 (`"value_omitted" => true`,
+  `"value_bytes"`, `"value_sha256"`), so a large but valid value (a long description or welcome
+  title) can never push the event over its size limit and fail the save. The change is still
+  recorded, and two different large values still differ.
+  """
+  def bound_values(changes) do
+    Map.new(changes, fn {field, record} ->
+      {field,
+       Enum.reduce(["before", "after"], record, fn side, record ->
+         case Map.fetch(record, side) do
+           {:ok, value} -> Map.put(record, side, bounded(value))
+           :error -> record
+         end
+       end)}
+    end)
+  end
+
+  defp bounded(value) do
+    json = Jason.encode!(value)
+
+    case byte_size(json) > @max_value_bytes do
+      true ->
+        %{
+          "value_omitted" => true,
+          "value_bytes" => byte_size(json),
+          "value_sha256" => :crypto.hash(:sha256, json) |> Base.encode16(case: :lower)
+        }
+
+      false ->
+        value
     end
   end
 

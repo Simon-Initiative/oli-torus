@@ -1,5 +1,6 @@
 defmodule OliWeb.Live.Components.Sections.NotesComponentTest do
-  use OliWeb.ConnCase, async: true
+  # `reject_audit_inserts/0` locks the audit table until the test ends
+  use OliWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest
   import LiveComponentTests

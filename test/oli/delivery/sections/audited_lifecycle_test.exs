@@ -72,7 +72,7 @@ defmodule Oli.Delivery.Sections.AuditedLifecycleTest do
     } do
       reject_audit_inserts()
 
-      assert {:error, _} =
+      assert {:error, %Oli.Auditing.Error{code: :insert_failed}} =
                capture_log_result(fn ->
                  Audited.create_section_from_publication(
                    audit_context(),
@@ -98,7 +98,7 @@ defmodule Oli.Delivery.Sections.AuditedLifecycleTest do
     test "creation rolls back when the event cannot be recorded", %{project: project} do
       reject_audit_inserts()
 
-      assert {:error, _} =
+      assert {:error, %Oli.Auditing.Error{code: :insert_failed}} =
                capture_log_result(fn ->
                  Audited.create_product(audit_context(), project.slug, "Unrecorded", nil)
                end)
@@ -146,7 +146,7 @@ defmodule Oli.Delivery.Sections.AuditedLifecycleTest do
       section = insert(:section, status: :active)
       reject_audit_inserts()
 
-      assert {:error, _} =
+      assert {:error, %Oli.Auditing.Error{code: :insert_failed}} =
                capture_log_result(fn -> Audited.delete_section(audit_context(), section) end)
 
       assert Repo.get!(Section, section.id).status == :active

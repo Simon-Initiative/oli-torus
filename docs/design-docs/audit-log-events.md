@@ -2363,11 +2363,11 @@ Example:
 
 ### `section_deleted`
 
-**Section deleted.** A section was deleted.
+**Section deleted.** A section was marked deleted, or removed permanently by the end-to-end test teardown.
 
 | Rule | Value |
 | --- | --- |
-| Actors | `user`, `author` |
+| Actors | `user`, `author`, `system` |
 | Entity types | `section` |
 | Required columns | `section_id` |
 | At least one of | none |
@@ -2531,11 +2531,11 @@ Example:
 
 ### `product_deleted`
 
-**Template deleted.** A template was deleted.
+**Template deleted.** A template was marked deleted, or removed permanently by the end-to-end test teardown.
 
 | Rule | Value |
 | --- | --- |
-| Actors | `user`, `author` |
+| Actors | `user`, `author`, `system` |
 | Entity types | `product` |
 | Required columns | `section_id` |
 | At least one of | none |

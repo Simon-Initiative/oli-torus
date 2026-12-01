@@ -148,7 +148,7 @@ defmodule Oli.Delivery.Sections.AuditedSettingsTest do
     test "nothing is written when the event cannot be recorded", %{section: section} do
       reject_audit_inserts()
 
-      assert {:error, _} =
+      assert {:error, %Oli.Auditing.Error{code: :insert_failed}} =
                capture_log_result(fn ->
                  Audited.update_section_settings(
                    audit_context(),
@@ -160,10 +160,46 @@ defmodule Oli.Delivery.Sections.AuditedSettingsTest do
 
       assert Repo.get!(Section, section.id).title == section.title
     end
+
+    test "a large description is saved and recorded by its size and hash", %{section: section} do
+      # Over the 64 KiB limit on an event's changes if it were recorded whole
+      description = String.duplicate("A long course description. ", 3_000)
+
+      assert {:ok, updated} =
+               Audited.update_section_settings(
+                 audit_context(),
+                 section,
+                 %{description: description},
+                 [:description]
+               )
+
+      assert updated.description == description
+
+      event = assert_audited(:section_settings_changed, section_id: section.id)
+
+      assert %{"value_omitted" => true, "value_bytes" => bytes, "value_sha256" => _} =
+               event.changes["description"]["after"]
+
+      assert bytes > 12 * 1024
+    end
+
+    test "nothing is written when the event fails validation before any SQL", %{
+      section: section
+    } do
+      assert {:error, %Ecto.Changeset{valid?: false}} =
+               Audited.update_section_settings(
+                 invalid_audit_context(audit_context()),
+                 section,
+                 %{title: "Unrecorded"},
+                 [:title]
+               )
+
+      assert Repo.get!(Section, section.id).title == section.title
+    end
   end
 
   describe "DOT settings" do
-    test "a prompt longer than 2,000 characters is recorded cut, with prompt_truncated", %{
+    test "a prompt longer than 2,000 characters is recorded cut, with its length and hash", %{
       section: section
     } do
       prompt = String.duplicate("a", 2_100)
@@ -179,8 +215,27 @@ defmodule Oli.Delivery.Sections.AuditedSettingsTest do
       assert updated.page_prompt_template == prompt
 
       event = assert_audited(:dot_settings_changed, section_id: section.id)
-      assert String.length(event.changes["page_prompt_template"]["after"]) == 2_000
+      recorded = event.changes["page_prompt_template"]["after"]
+      assert String.length(recorded["prompt"]) == 2_000
+      assert recorded["prompt_length"] == 2_100
       assert event.details["prompt_truncated"] == true
+
+      # An edit after the cut keeps the same recorded text but changes the hash
+      edited = String.duplicate("a", 2_050) <> String.duplicate("b", 50)
+
+      assert {:ok, _} =
+               Audited.update_section_dot(
+                 audit_context(),
+                 updated,
+                 %{page_prompt_template: edited},
+                 [:page_prompt_template]
+               )
+
+      [_first, second] = audit_events(:dot_settings_changed, section_id: section.id)
+      %{"before" => before, "after" => after_edit} = second.changes["page_prompt_template"]
+
+      assert before["prompt"] == after_edit["prompt"]
+      assert before["prompt_sha256"] != after_edit["prompt_sha256"]
     end
 
     test "settings forms cannot write DOT settings, nor DOT commands other settings", %{

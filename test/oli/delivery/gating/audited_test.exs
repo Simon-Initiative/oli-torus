@@ -189,7 +189,7 @@ defmodule Oli.Delivery.Gating.AuditedTest do
     } do
       reject_audit_inserts()
 
-      assert {:error, _} =
+      assert {:error, %Oli.Auditing.Error{code: :insert_failed}} =
                capture_log_result(fn ->
                  GatingAudited.create_gate(context, section, %{
                    resource_id: page.id,
@@ -202,6 +202,21 @@ defmodule Oli.Delivery.Gating.AuditedTest do
 
       assert Sections.get_section!(section.id).resource_gating_index ==
                section.resource_gating_index
+    end
+
+    test "nothing is written when the event fails validation before any SQL", %{
+      section_1: section,
+      page1: page,
+      context: context
+    } do
+      assert {:error, %Ecto.Changeset{valid?: false}} =
+               GatingAudited.create_gate(invalid_audit_context(context), section, %{
+                 resource_id: page.id,
+                 type: :schedule,
+                 data: %{start_datetime: ~U[2099-01-01 00:00:00Z]}
+               })
+
+      assert Repo.aggregate(GatingCondition, :count) == 0
     end
   end
 
@@ -313,7 +328,7 @@ defmodule Oli.Delivery.Gating.AuditedTest do
       first = Sections.get_section_resource(section.id, page1.id)
       reject_audit_inserts()
 
-      assert {:error, _} =
+      assert {:error, %Oli.Auditing.Error{code: :insert_failed}} =
                capture_log_result(fn ->
                  SectionsAudited.update_schedule(
                    context,

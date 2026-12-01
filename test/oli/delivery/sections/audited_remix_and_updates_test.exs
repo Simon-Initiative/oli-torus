@@ -173,7 +173,7 @@ defmodule Oli.Delivery.Sections.AuditedRemixAndUpdatesTest do
       {:ok, state} = Remix.toggle_hidden(state, unit.uuid)
       reject_audit_inserts()
 
-      assert {:error, _} =
+      assert {:error, %Oli.Auditing.Error{code: :insert_failed}} =
                capture_log_result(fn -> SectionsAudited.save_remix(context, state, author) end)
 
       refute Sections.get_section_resource(section.id, unit.resource_id).hidden
@@ -232,7 +232,7 @@ defmodule Oli.Delivery.Sections.AuditedRemixAndUpdatesTest do
       resulting = publish(project, author)
       reject_audit_inserts()
 
-      assert {:error, _} =
+      assert {:error, %Oli.Auditing.Error{code: :insert_failed}} =
                capture_log_result(fn ->
                  SectionsAudited.apply_publication_update(context, section, resulting.id)
                end)

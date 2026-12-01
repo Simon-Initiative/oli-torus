@@ -112,6 +112,32 @@ defmodule Oli.Auditing.DotPolicy do
 
   def truncate_prompt(prompt), do: {prompt, false}
 
+  @doc """
+  Returns the value to record for a prompt stored outside a trigger entry, and whether it was
+  cut. A prompt up to #{@max_prompt} characters is recorded as is; a longer one is recorded as
+  a map with the cut prompt, the full prompt's length (`"prompt_length"`), and its SHA-256 in
+  lowercase hex (`"prompt_sha256"`), so an edit after the cut is still a visible change.
+
+      iex> Oli.Auditing.DotPolicy.recorded_prompt("Summarize")
+      {"Summarize", false}
+  """
+  @spec recorded_prompt(String.t() | nil) :: {String.t() | map() | nil, boolean()}
+  def recorded_prompt(prompt) when is_binary(prompt) do
+    case truncate_prompt(prompt) do
+      {cut, true} ->
+        {%{
+           "prompt" => cut,
+           "prompt_length" => String.length(prompt),
+           "prompt_sha256" => sha256(prompt)
+         }, true}
+
+      {prompt, false} ->
+        {prompt, false}
+    end
+  end
+
+  def recorded_prompt(prompt), do: {prompt, false}
+
   defp within_budget(record) do
     case byte_size(Jason.encode!(record)) > @max_changes_bytes do
       true ->

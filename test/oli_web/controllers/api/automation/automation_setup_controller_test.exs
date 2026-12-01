@@ -161,6 +161,9 @@ defmodule OliWeb.Api.AutomationSetupControllerTest do
         "section_deleted" => %{"success" => true}
       } = response
 
+      # The section teardown records its deletion as the teardown system actor
+      assert_audited(:section_deleted, actor: {:system, :playwright_teardown}, source: :api)
+
       assert is_integer(project_teardown_job_id)
 
       assert_enqueued(

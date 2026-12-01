@@ -1825,18 +1825,6 @@ defmodule Oli.Delivery.Sections do
     end
   end
 
-  @doc """
-  Deletes a section.
-  ## Examples
-      iex> delete_section(section)
-      {:ok, %Section{}}
-      iex> delete_section(section)
-      {:error, %Ecto.Changeset{}}
-  """
-  def delete_section(%Section{} = section) do
-    Repo.delete(section)
-  end
-
   defp validate_unnumbered_unit_ids(%Ecto.Changeset{} = changeset) do
     case Ecto.Changeset.get_change(changeset, :unnumbered_unit_ids) do
       nil ->

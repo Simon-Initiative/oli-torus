@@ -660,9 +660,16 @@ defmodule Oli.SectionsTest do
       assert unit_titles == ["Unit 1", "Unit 2"]
     end
 
-    test "delete_section/1 deletes the section", %{section: section} do
-      assert {:ok, %Section{}} = Sections.delete_section(section)
+    test "teardown_section/2 removes the section and records its deletion", %{section: section} do
+      context = Oli.Auditing.Context.for_system(:playwright_teardown, source: :api)
+
+      assert {:ok, %Section{}} = Oli.Delivery.Sections.Audited.teardown_section(context, section)
       refute Sections.get_section_by_slug(section.slug)
+
+      assert_audited(:section_deleted,
+        section_id: section.id,
+        actor: {:system, :playwright_teardown}
+      )
     end
 
     test "change_section/1 returns a section changeset", %{section: section} do

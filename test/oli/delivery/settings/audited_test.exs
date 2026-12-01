@@ -137,12 +137,30 @@ defmodule Oli.Delivery.Settings.AuditedTest do
       before = Repo.get_by!(SectionResource, section_id: section.id, resource_id: resource_id)
       reject_audit_inserts()
 
-      assert {:error, _} =
+      assert {:error, %Oli.Auditing.Error{code: :insert_failed}} =
                capture_log_result(fn ->
                  Audited.update_assessment_settings(context, section, resource_id, %{
                    max_attempts: (before.max_attempts || 0) + 5
                  })
                end)
+
+      assert Repo.get!(SectionResource, before.id).max_attempts == before.max_attempts
+    end
+
+    test "nothing is written when the event fails validation before any SQL", %{
+      section: section,
+      resource_id: resource_id,
+      context: context
+    } do
+      before = Repo.get_by!(SectionResource, section_id: section.id, resource_id: resource_id)
+
+      assert {:error, %Ecto.Changeset{valid?: false}} =
+               Audited.update_assessment_settings(
+                 invalid_audit_context(context),
+                 section,
+                 resource_id,
+                 %{max_attempts: (before.max_attempts || 0) + 5}
+               )
 
       assert Repo.get!(SectionResource, before.id).max_attempts == before.max_attempts
     end
@@ -220,7 +238,7 @@ defmodule Oli.Delivery.Settings.AuditedTest do
       before = Sections.get_section_resource(section.id, other).max_attempts
       reject_audit_inserts()
 
-      assert {:error, _} =
+      assert {:error, %Oli.Auditing.Error{code: :insert_failed}} =
                capture_log_result(fn ->
                  Audited.bulk_apply_assessment_settings(context, section, base)
                end)

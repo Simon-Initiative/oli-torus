@@ -14,10 +14,13 @@ defmodule Oli.Delivery.Gating.Audited do
   index rebuild records nothing of its own.
 
   Commands do not authorize the actor: callers keep their existing authorization. The writes
-  live in private modules under this namespace, so this module is the only way to make them.
+  moved into private modules under this namespace; the Boundary compiler rejects references to
+  those modules from outside the facade. It does not detect writes through other public
+  functions or the Repo; the restricted generic writers and the caller inventory cover those.
   """
 
-  # This configuration is what makes CI fail when a caller bypasses this facade.
+  # This configuration is what makes CI fail when code outside this facade references its
+  # private modules.
   # Keep the boundary top-level and never export internal modules. Outgoing checks are off
   # because this boundary calls into Oli, which depends on it; incoming checks stay on.
   use Boundary, top_level?: true, exports: [], check: [out: false]

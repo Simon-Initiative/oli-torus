@@ -28,7 +28,7 @@ defmodule Oli.Delivery.Sections.Audited.Schedule do
       Repo.transaction(fn ->
         with {:ok, _section} <- Support.lock_section(section.id),
              before = schedule(section.id, :id, ids),
-             {:ok, result} <- Repo.query(sql, [section.id | params]),
+             {:ok, result} <- write_schedule(sql, section.id, params),
              :ok <- record(context, section.id, before, written(result, before)) do
           result.num_rows
         else
@@ -69,6 +69,10 @@ defmodule Oli.Delivery.Sections.Audited.Schedule do
     end
   end
 
+  # The raw write of an update: the statement of `Scheduling.update_statement/3`
+  defp write_schedule(sql, section_id, params), do: Repo.query(sql, [section_id | params])
+
+  # The raw write of a clear
   defp clear_dates(ids) do
     from(sr in SectionResource,
       where: sr.id in ^ids,

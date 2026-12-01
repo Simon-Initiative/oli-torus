@@ -563,7 +563,9 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
     [
       {:created, "created", "A #{lower} was created.",
        [actor_kinds: [:user, :author, :system], change_fields: %{}]},
-      {:deleted, "deleted", "A #{lower} was deleted.", [change_fields: %{}]},
+      {:deleted, "deleted",
+       "A #{lower} was marked deleted, or removed permanently by the end-to-end test teardown.",
+       [actor_kinds: [:user, :author, :system], change_fields: %{}]},
       {:archived, "archived", "A #{lower} was archived and closed to new activity.",
        [change_fields: %{status: :value}]},
       {:settings_changed, "settings changed", "Settings of a #{lower} were changed.",

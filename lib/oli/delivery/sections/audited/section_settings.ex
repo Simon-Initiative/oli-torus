@@ -126,7 +126,7 @@ defmodule Oli.Delivery.Sections.Audited.SectionSettings do
       |> Map.merge(reactivation_policy(updated))
 
     Support.lifecycle_proposal(updated, :settings_changed, %{
-      changes: Changes.diff(before, updated, policy)
+      changes: before |> Changes.diff(updated, policy) |> Support.bound_values()
     })
   end
 
@@ -156,7 +156,8 @@ defmodule Oli.Delivery.Sections.Audited.SectionSettings do
     end)
   end
 
-  # Prompts are recorded up to the length `DotPolicy` allows.
+  # Prompts are recorded up to the length `DotPolicy` allows; a cut prompt also carries the full
+  # prompt's length and hash, so an edit after the cut still shows as a change.
   defp truncate_prompts(changes) do
     Enum.reduce(@prompt_fields, {changes, false}, fn field, {changes, truncated?} ->
       case Map.fetch(changes, Atom.to_string(field)) do
@@ -174,8 +175,8 @@ defmodule Oli.Delivery.Sections.Audited.SectionSettings do
     Enum.reduce(["before", "after"], {record, false}, fn side, {record, truncated?} ->
       case Map.fetch(record, side) do
         {:ok, prompt} ->
-          {prompt, cut?} = DotPolicy.truncate_prompt(prompt)
-          {Map.put(record, side, prompt), truncated? or cut?}
+          {value, cut?} = DotPolicy.recorded_prompt(prompt)
+          {Map.put(record, side, value), truncated? or cut?}
 
         :error ->
           {record, truncated?}

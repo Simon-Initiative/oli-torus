@@ -16,11 +16,14 @@ defmodule Oli.Delivery.Sections.Audited do
 
   Commands do not authorize the actor: callers keep their existing authorization, and checks
   that already lived in a moved function (such as the course builder's creation rights) still
-  run inside the transaction. The writes live in private modules under this namespace, so this
-  module is the only way to make them.
+  run inside the transaction. The writes moved into private modules under this namespace; the
+  Boundary compiler rejects references to those modules from outside the facade. It does not
+  detect writes through other public functions or the Repo; the restricted generic writers and
+  the caller inventory cover those.
   """
 
-  # This configuration is what makes CI fail when a caller bypasses this facade.
+  # This configuration is what makes CI fail when code outside this facade references its
+  # private modules.
   # Keep the boundary top-level and never export internal modules. Outgoing checks are off
   # because this boundary calls into Oli, which depends on it; incoming checks stay on.
   use Boundary, top_level?: true, exports: [], check: [out: false]
@@ -173,6 +176,19 @@ defmodule Oli.Delivery.Sections.Audited do
     do: Lifecycle.delete_section(context, section)
 
   def delete_section(_context, _section), do: {:error, :invalid_request}
+
+  @doc """
+  Removes `section` permanently with its rows and records `section_deleted` or
+  `product_deleted` in the same transaction, for the end-to-end automation teardown, which
+  deletes the disposable sections it created. The event keeps the section's identity after its
+  rows are gone. Product code deletes sections with `delete_section/2`, which keeps the row.
+  """
+  @spec teardown_section(Context.t(), Section.t()) ::
+          {:ok, Section.t()} | {:error, command_error()}
+  def teardown_section(%Context{} = context, %Section{} = section),
+    do: Lifecycle.teardown_section(context, section)
+
+  def teardown_section(_context, _section), do: {:error, :invalid_request}
 
   @doc """
   Writes the keys of `attrs` (atom or string keys, as a form submits them) named in `allowed`
