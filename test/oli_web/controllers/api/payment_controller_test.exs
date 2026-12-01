@@ -9,7 +9,11 @@ defmodule OliWeb.ApiPaymentControllerTest do
 
   defp generate_payment_code(product, code) do
     :payment
-    |> insert(section: product, code: code)
+    |> insert(
+      section: product,
+      code: code,
+      payment_code_batch: insert(:payment_code_batch, section: product)
+    )
     |> Map.get(:code)
     |> Payment.to_human_readable()
   end
