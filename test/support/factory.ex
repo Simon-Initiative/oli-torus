@@ -71,7 +71,7 @@ defmodule Oli.Factory do
     SectionInvite
   }
 
-  alias Oli.Delivery.Paywall.{Discount, Payment}
+  alias Oli.Delivery.Paywall.{Discount, Payment, PaymentCodeBatch}
   alias Oli.Groups.{Community, CommunityAccount, CommunityInstitution, CommunityVisibility}
   alias Oli.Institutions.{Institution, SsoJwk, PendingRegistration}
   alias Oli.Inventories.Publisher
@@ -516,6 +516,15 @@ defmodule Oli.Factory do
       section: anonymous_build(:section),
       enrollment: anonymous_build(:enrollment),
       generation_date: DateTime.utc_now()
+    }
+  end
+
+  def payment_code_batch_factory() do
+    %PaymentCodeBatch{
+      name: "Codes created 2026-12-01 12:00 UTC",
+      source: :admin,
+      created_at: DateTime.utc_now() |> DateTime.truncate(:second),
+      section: anonymous_build(:section)
     }
   end
 

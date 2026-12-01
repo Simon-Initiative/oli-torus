@@ -7,6 +7,7 @@ defmodule Oli.Delivery.Paywall do
   alias Oli.Repo.{Paging, Sorting}
   alias Oli.Accounts.User
   alias Oli.Delivery.Paywall.Payment
+  alias Oli.Delivery.Paywall.PaymentCodeBatch
   alias Oli.Delivery.Paywall.Discount
   alias Oli.Delivery.Sections.Section
   alias Oli.Delivery.Sections
@@ -191,7 +192,10 @@ defmodule Oli.Delivery.Paywall do
   end
 
   @doc """
-  Generates a batch of payment codes (aka deferred payments).
+  Generates a batch of payment codes (aka deferred payments) for an active product.
+
+  Kept for existing callers: it creates one `PaymentCodeBatch` through
+  `create_payment_code_batch/3` and returns only its codes.
 
   Returns {:ok, [%Payment{}]} on successful creation.
 
@@ -202,55 +206,91 @@ defmodule Oli.Delivery.Paywall do
   {:error, e} - on a database error encountered during creatinon of the payment
 
   """
-  def create_payment_codes(_, number_of_codes) when number_of_codes <= 0,
-    do: {:error, {:invalid_batch_size}}
-
-  def create_payment_codes(_, number_of_codes) when number_of_codes > @maximum_batch_size,
-    do: {:error, {:invalid_batch_size}}
-
   def create_payment_codes(product_slug, number_of_codes) do
-    case Blueprint.get_active_blueprint(product_slug) do
-      nil ->
-        {:error, {:invalid_product}}
-
-      %Section{} = section ->
-        create_codes_for_section(section, number_of_codes)
+    case create_payment_code_batch(product_slug, number_of_codes) do
+      {:ok, %{payments: payments}} -> {:ok, payments}
+      {:error, _} = error -> error
     end
   end
 
-  defp create_codes_for_section(%Section{id: id, amount: amount}, number_of_codes) do
-    now = Oli.DateTime.utc_now()
+  @doc """
+  Creates `number_of_codes` payment codes for the active product `product_slug` together with the
+  `PaymentCodeBatch` that holds them, in one transaction: either the batch and all its codes are
+  stored, or nothing is.
 
-    Repo.transaction(fn _ ->
-      case unique_codes(number_of_codes) do
-        {:ok, codes} ->
-          result =
-            Enum.reverse(codes)
-            |> Enum.reduce_while([], fn code, all ->
-              case create_payment(%{
-                     type: :deferred,
-                     code: code,
-                     generation_date: now,
-                     application_date: nil,
-                     amount: amount,
-                     section_id: id,
-                     enrollment_id: nil
-                   }) do
-                {:ok, payment} -> {:cont, [payment | all]}
-                {:error, e} -> {:halt, {:error, e}}
-              end
-            end)
+  Options:
 
-          case result do
-            {:error, e} -> Repo.rollback(e)
-            all -> all
-          end
+    * `:source` - `:admin` (default) or `:api`
+    * `:created_by_author_id` - the author who creates the codes, or nil
+    * `:name` - the batch name; when nil, a name is generated from the source and the creation
+      time, e.g. "Codes created 2026-12-01 14:05 UTC" or "API codes created 2026-12-01 14:05 UTC"
 
-        {:error, e} ->
-          Repo.rollback(e)
-      end
-    end)
+  Returns `{:ok, %{batch: %PaymentCodeBatch{}, payments: [%Payment{}]}}`, or:
+
+    * `{:error, {:invalid_batch_size}}` - the number of codes is not between 1 and 500
+    * `{:error, {:invalid_product}}` - the slug is not an active product
+    * `{:error, %Ecto.Changeset{}}` - the codes or the batch are invalid (e.g. a product without
+      a price)
+    * `{:error, e}` - a database error while generating the codes
+  """
+  def create_payment_code_batch(product_slug, number_of_codes, opts \\ [])
+
+  def create_payment_code_batch(_, number_of_codes, _)
+      when number_of_codes <= 0 or number_of_codes > @maximum_batch_size,
+      do: {:error, {:invalid_batch_size}}
+
+  def create_payment_code_batch(product_slug, number_of_codes, opts) do
+    case Blueprint.get_active_blueprint(product_slug) do
+      nil -> {:error, {:invalid_product}}
+      %Section{} = product -> insert_code_batch(product, number_of_codes, opts)
+    end
   end
+
+  defp insert_code_batch(%Section{id: product_id, amount: amount}, number_of_codes, opts) do
+    now = Oli.DateTime.utc_now() |> DateTime.truncate(:second)
+    source = Keyword.get(opts, :source, :admin)
+    code_attrs = %{type: :deferred, generation_date: now, amount: amount, section_id: product_id}
+
+    batch_changeset =
+      PaymentCodeBatch.changeset(%PaymentCodeBatch{}, %{
+        name: Keyword.get(opts, :name) || generated_batch_name(source, now),
+        source: source,
+        created_by_author_id: Keyword.get(opts, :created_by_author_id),
+        created_at: now,
+        section_id: product_id
+      })
+
+    with %Ecto.Changeset{valid?: true} <- Payment.changeset(%Payment{}, code_attrs),
+         %Ecto.Changeset{valid?: true} <- batch_changeset do
+      Repo.transaction(fn ->
+        with {:ok, batch} <- Repo.insert(batch_changeset),
+             {:ok, codes} <- unique_codes(number_of_codes) do
+          entries =
+            Enum.map(
+              codes,
+              &Map.merge(code_attrs, %{
+                code: &1,
+                payment_code_batch_id: batch.id,
+                inserted_at: now,
+                updated_at: now
+              })
+            )
+
+          {_count, payments} = Repo.insert_all(Payment, entries, returning: true)
+          %{batch: batch, payments: payments}
+        else
+          {:error, e} -> Repo.rollback(e)
+        end
+      end)
+    else
+      %Ecto.Changeset{} = invalid -> {:error, invalid}
+    end
+  end
+
+  defp generated_batch_name(:api, now), do: "API codes created #{batch_name_time(now)} UTC"
+  defp generated_batch_name(_source, now), do: "Codes created #{batch_name_time(now)} UTC"
+
+  defp batch_name_time(now), do: Calendar.strftime(now, "%Y-%m-%d %H:%M")
 
   defp unique_codes(count) do
     # Generate a batch of unique integer codes, in one query

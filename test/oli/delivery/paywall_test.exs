@@ -6,7 +6,7 @@ defmodule Oli.Delivery.PaywallTest do
 
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Delivery.{Sections, Paywall}
-  alias Oli.Delivery.Paywall.{AccessSummary, Payment, Discount}
+  alias Oli.Delivery.Paywall.{AccessSummary, Payment, PaymentCodeBatch, Discount}
   alias Oli.Publishing
   alias Oli.Repo.{Paging, Sorting}
 
@@ -803,13 +803,17 @@ defmodule Oli.Delivery.PaywallTest do
         })
 
       %{
-        product: product
+        product: product,
+        batch: insert(:payment_code_batch, section: product)
       }
     end
 
-    test "get an amount of payment codes for a specific product", %{product: product} do
-      insert(:payment, section: product, code: 123_456_789)
-      insert(:payment, section: product, code: 987_654_321)
+    test "get an amount of payment codes for a specific product", %{
+      product: product,
+      batch: batch
+    } do
+      insert(:payment, section: product, payment_code_batch: batch, code: 123_456_789)
+      insert(:payment, section: product, payment_code_batch: batch, code: 987_654_321)
 
       codes = Paywall.list_payments_by_count(product.slug, 2)
       assert length(codes) == 2
@@ -817,10 +821,11 @@ defmodule Oli.Delivery.PaywallTest do
 
     test "request more payment codes than the total number of existing payment codes, returns the amount of total existing payment codes",
          %{
-           product: product
+           product: product,
+           batch: batch
          } do
-      insert(:payment, section: product, code: 123_456_789)
-      insert(:payment, section: product, code: 987_654_321)
+      insert(:payment, section: product, payment_code_batch: batch, code: 123_456_789)
+      insert(:payment, section: product, payment_code_batch: batch, code: 987_654_321)
 
       codes = Paywall.list_payments_by_count(product.slug, 3)
       assert length(codes) == 2
@@ -828,20 +833,22 @@ defmodule Oli.Delivery.PaywallTest do
 
     test "request less payment codes than the total number of existing payment codes, returns the amount of total existing payment codes",
          %{
-           product: product
+           product: product,
+           batch: batch
          } do
-      insert(:payment, section: product, code: 123_456_789)
-      insert(:payment, section: product, code: 987_654_321)
+      insert(:payment, section: product, payment_code_batch: batch, code: 123_456_789)
+      insert(:payment, section: product, payment_code_batch: batch, code: 987_654_321)
 
       codes = Paywall.list_payments_by_count(product.slug, 1)
       assert length(codes) == 1
     end
 
     test "has_payment_codes?/1 returns true if the product has payment codes created", %{
-      product: product
+      product: product,
+      batch: batch
     } do
-      insert(:payment, section: product, code: 123_456_789)
-      insert(:payment, section: product, code: 987_654_321)
+      insert(:payment, section: product, payment_code_batch: batch, code: 123_456_789)
+      insert(:payment, section: product, payment_code_batch: batch, code: 987_654_321)
       assert Paywall.has_payment_codes?(product.id)
     end
 
@@ -852,7 +859,8 @@ defmodule Oli.Delivery.PaywallTest do
     end
 
     test "transfer payment codes works correctly", %{
-      product: product
+      product: product,
+      batch: batch
     } do
       product_2 =
         insert(:section, %{
@@ -863,8 +871,8 @@ defmodule Oli.Delivery.PaywallTest do
           base_project_id: product.base_project_id
         })
 
-      insert(:payment, section: product, code: 123_456_789)
-      insert(:payment, section: product, code: 987_654_321)
+      insert(:payment, section: product, payment_code_batch: batch, code: 123_456_789)
+      insert(:payment, section: product, payment_code_batch: batch, code: 987_654_321)
 
       assert Paywall.has_payment_codes?(product.id)
       refute Paywall.has_payment_codes?(product_2.id)
@@ -874,6 +882,99 @@ defmodule Oli.Delivery.PaywallTest do
       assert count == 2
       assert Paywall.has_payment_codes?(product_2.id)
       refute Paywall.has_payment_codes?(product.id)
+    end
+  end
+
+  describe "create_payment_code_batch/3" do
+    setup do
+      product =
+        insert(:section,
+          type: :blueprint,
+          requires_payment: true,
+          amount: Money.new(100, "USD")
+        )
+
+      %{product: product, author: insert(:author)}
+    end
+
+    test "stores the batch and its codes together, each code in the batch", %{
+      product: product,
+      author: author
+    } do
+      assert {:ok, %{batch: batch, payments: payments}} =
+               Paywall.create_payment_code_batch(product.slug, 3,
+                 source: :admin,
+                 created_by_author_id: author.id
+               )
+
+      assert %PaymentCodeBatch{source: :admin} = batch
+      assert batch.section_id == product.id
+      assert batch.created_by_author_id == author.id
+      assert length(payments) == 3
+
+      for payment <- payments do
+        assert %Payment{type: :deferred, code_enabled: true} = payment
+        assert payment.payment_code_batch_id == batch.id
+        assert payment.section_id == product.id
+        assert payment.amount == product.amount
+        assert payment.generation_date == batch.created_at
+        assert is_integer(payment.code)
+      end
+
+      stored =
+        Repo.all(
+          from p in Payment,
+            where: p.payment_code_batch_id == ^batch.id,
+            select: p.id
+        )
+
+      assert Enum.sort(stored) == payments |> Enum.map(& &1.id) |> Enum.sort()
+      assert Repo.get!(PaymentCodeBatch, batch.id).name == batch.name
+
+      assert [batch.id] ==
+               Repo.all(
+                 from b in PaymentCodeBatch, where: b.section_id == ^product.id, select: b.id
+               )
+    end
+
+    test "generates a readable name from the source and the creation minute", %{
+      product: product,
+      author: author
+    } do
+      {:ok, %{batch: admin_batch}} =
+        Paywall.create_payment_code_batch(product.slug, 1,
+          source: :admin,
+          created_by_author_id: author.id
+        )
+
+      {:ok, %{batch: api_batch}} =
+        Paywall.create_payment_code_batch(product.slug, 1, source: :api)
+
+      assert admin_batch.name ==
+               "Codes created #{Calendar.strftime(admin_batch.created_at, "%Y-%m-%d %H:%M")} UTC"
+
+      assert api_batch.name ==
+               "API codes created #{Calendar.strftime(api_batch.created_at, "%Y-%m-%d %H:%M")} UTC"
+
+      assert %PaymentCodeBatch{source: :api, created_by_author_id: nil} = api_batch
+
+      {:ok, %{batch: named}} =
+        Paywall.create_payment_code_batch(product.slug, 1, name: "  Spring bookstore  ")
+
+      assert named.name == "Spring bookstore"
+    end
+
+    test "a product without a price returns the payment changeset error and stores nothing" do
+      free = insert(:section, type: :blueprint, requires_payment: false, amount: nil)
+
+      assert {:error, %Ecto.Changeset{valid?: false} = changeset} =
+               Paywall.create_payment_code_batch(free.slug, 2)
+
+      assert %{amount: ["can't be blank"]} = errors_on(changeset)
+      assert {:error, %Ecto.Changeset{valid?: false}} = Paywall.create_payment_codes(free.slug, 2)
+
+      assert [] = Repo.all(from b in PaymentCodeBatch, where: b.section_id == ^free.id)
+      assert [] = Repo.all(from p in Payment, where: p.section_id == ^free.id)
     end
   end
 
@@ -1131,12 +1232,25 @@ defmodule Oli.Delivery.PaywallTest do
           type: :blueprint
         })
 
-      [product: product]
+      [product: product, batch: insert(:payment_code_batch, section: product)]
     end
 
-    test "browse_payments/4 applies paging", %{product: product} do
-      payment_1_id = insert(:payment, section: product, code: 123_456_789, type: :bypass).id
-      _payment_2_id = insert(:payment, section: product, code: 987_654_321, type: :direct).id
+    test "browse_payments/4 applies paging", %{product: product, batch: batch} do
+      payment_1_id =
+        insert(:payment,
+          section: product,
+          payment_code_batch: batch,
+          code: 123_456_789,
+          type: :bypass
+        ).id
+
+      _payment_2_id =
+        insert(:payment,
+          section: product,
+          payment_code_batch: batch,
+          code: 987_654_321,
+          type: :direct
+        ).id
 
       [%{payment: %Payment{id: ^payment_1_id}}] =
         Paywall.browse_payments(product.slug, %Paging{limit: 1, offset: 0}, %Sorting{
@@ -1191,11 +1305,15 @@ defmodule Oli.Delivery.PaywallTest do
         })
     end
 
-    test "browse_payments/4 applies searching by code", %{product: product} do
+    test "browse_payments/4 applies searching by code", %{product: product, batch: batch} do
       code_1 = 123_456_789
       code_2 = 987_654_321
-      payment_1_id = insert(:payment, section: product, code: code_1).id
-      _payment_2_id = insert(:payment, section: product, code: code_2).id
+
+      payment_1_id =
+        insert(:payment, section: product, payment_code_batch: batch, code: code_1).id
+
+      _payment_2_id =
+        insert(:payment, section: product, payment_code_batch: batch, code: code_2).id
 
       human_code_1 = Paywall.Payment.to_human_readable(code_1)
 
