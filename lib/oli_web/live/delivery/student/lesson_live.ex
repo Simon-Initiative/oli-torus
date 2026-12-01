@@ -20,6 +20,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   alias Oli.Delivery.Attempts.Core
   alias Oli.Delivery.Experiments.PageDecisions
   alias Oli.Publishing.DeliveryResolver, as: Resolver
+  alias Oli.Auditing.Context
   alias Oli.Resources.Collaboration
   alias Oli.Resources.Collaboration.CollabSpaceConfig
   alias Oli.Resources.Collaboration.Post
@@ -828,8 +829,16 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   def handle_event("delete_post", _params, socket) do
     %{annotations: %{delete_post_id: {_visibility, post_id}}} = socket.assigns
 
-    case Collaboration.soft_delete_post(post_id, socket.assigns.current_user) do
-      {1, _} ->
+    %{current_user: current_user, section: section} = socket.assigns
+
+    case Collaboration.Audited.delete_post(
+           Context.for_actor(current_user, source: :ui),
+           section,
+           post_id,
+           cascade: false,
+           authorize: current_user
+         ) do
+      {:ok, _count} ->
         {:noreply, mark_post_deleted(socket, post_id)}
 
       {:error, _} ->

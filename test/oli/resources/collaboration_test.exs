@@ -10,7 +10,6 @@ defmodule Oli.Resources.CollaborationTest do
   alias Oli.Resources.Collaboration.{CollabSpaceConfig, Post}
   alias Oli.Delivery.Sections
   alias Oli.Publishing.DeliveryResolver
-  alias Lti_1p3.Roles.ContextRoles
 
   defp build_project_with_one_collab_space(published \\ nil) do
     page_revision_1 =
@@ -463,46 +462,6 @@ defmodule Oli.Resources.CollaborationTest do
     end
   end
 
-  describe "soft_delete_post/2 authorization" do
-    setup do
-      section = insert(:section)
-      owner = insert(:user)
-      other_user = insert(:user)
-      instructor = insert(:user)
-
-      Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
-
-      post =
-        insert(:post,
-          user: owner,
-          section: section
-        )
-
-      %{
-        section: section,
-        owner: owner,
-        other_user: other_user,
-        instructor: instructor,
-        post: post
-      }
-    end
-
-    test "allows owner to delete", %{owner: owner, post: post} do
-      assert {1, _} = Collaboration.soft_delete_post(post.id, owner)
-      assert %{status: :deleted} = Collaboration.get_post_by(%{id: post.id})
-    end
-
-    test "prevents other student from deleting", %{other_user: other_user, post: post} do
-      assert {:error, :unauthorized} = Collaboration.soft_delete_post(post.id, other_user)
-      assert %{status: :approved} = Collaboration.get_post_by(%{id: post.id})
-    end
-
-    test "allows instructor for the section to delete", %{instructor: instructor, post: post} do
-      assert {1, _} = Collaboration.soft_delete_post(post.id, instructor)
-      assert %{status: :deleted} = Collaboration.get_post_by(%{id: post.id})
-    end
-  end
-
   describe "posts" do
     test "create_post/1 with valid data creates a post" do
       params = params_with_assocs(:post)
@@ -533,23 +492,36 @@ defmodule Oli.Resources.CollaborationTest do
       assert nil == Collaboration.get_post_by(%{id: -1})
     end
 
-    test "update_post/2 updates the post successfully" do
+    test "update_post/2 updates the post content" do
       post = insert(:post)
 
-      {:ok, updated_post} = Collaboration.update_post(post, %{status: :archived})
+      {:ok, updated_post} =
+        Collaboration.update_post(post, %{"content" => %{"message" => "Edited message"}})
 
       assert post.id == updated_post.id
-      assert updated_post.status == :archived
+      assert updated_post.content.message == "Edited message"
     end
 
-    test "update_post/2 does not update the post when there is an invalid field" do
-      post = insert(:post)
+    test "update_post/2 changes only the content" do
+      post = insert(:post, status: :submitted)
+      other_section = insert(:section)
+      other_user = insert(:user)
 
-      {:error, changeset} = Collaboration.update_post(post, %{status: :testing})
-      {error, _} = changeset.errors[:status]
+      {:ok, updated_post} =
+        Collaboration.update_post(post, %{
+          "content" => %{"message" => "Edited message"},
+          "status" => "approved",
+          "user_id" => other_user.id,
+          "section_id" => other_section.id,
+          "parent_post_id" => insert(:post).id
+        })
 
-      refute changeset.valid?
-      assert error =~ "is invalid"
+      reloaded = Collaboration.get_post_by(%{id: post.id})
+      assert updated_post.content.message == "Edited message"
+      assert reloaded.status == :submitted
+      assert reloaded.user_id == post.user_id
+      assert reloaded.section_id == post.section_id
+      assert reloaded.parent_post_id == post.parent_post_id
     end
 
     test "change_post/1 returns a post changeset" do
@@ -822,23 +794,6 @@ defmodule Oli.Resources.CollaborationTest do
 
       assert [] ==
                Collaboration.list_posts_for_instructor_in_page_section(section.id, resource.id)
-    end
-
-    test "delete_posts/1 delete the posts successfully" do
-      section = insert(:section)
-      resource = insert(:resource)
-
-      parent_post = insert(:post, section: section, resource: resource)
-      reply = insert(:post, section: section, resource: resource, thread_root: parent_post)
-      post = insert(:post, section: section, resource: resource)
-
-      {number, nil} = Collaboration.delete_posts(parent_post)
-
-      assert 2 == number
-
-      assert %Post{status: :deleted} = Collaboration.get_post_by(%{id: parent_post.id})
-      assert %Post{status: :deleted} = Collaboration.get_post_by(%{id: reply.id})
-      assert %Post{status: :approved} = Collaboration.get_post_by(%{id: post.id})
     end
   end
 

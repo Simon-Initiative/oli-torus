@@ -11,7 +11,6 @@ defmodule Oli.Resources.Collaboration do
 
   import Ecto.Query, warn: false
   import Oli.Utils
-  require Logger
 
   # ------------------------------------------------------------
   # Collaborative Spaces
@@ -937,67 +936,24 @@ defmodule Oli.Resources.Collaboration do
     do: Repo.get_by(Post, clauses)
 
   @doc """
-  Updates a post.
+  Updates the content of `post` from `attrs`, as its owner edits it. Only the message content
+  is cast: status changes go through `Oli.Resources.Collaboration.Audited`, and the author,
+  section, resource, and thread fields are fixed when the post is created.
 
   ## Examples
 
-      iex> update_post(post, %{field: new_value})
+      iex> update_post(post, %{"content" => %{"message" => "Edited"}})
       {:ok, %Post{}}
 
-      iex> update_post(post, %{field: bad_value})
+      iex> update_post(post, %{"content" => %{"message" => nil}})
       {:error, %Ecto.Changeset{}}
   """
+  @spec update_post(%Post{}, map()) :: {:ok, %Post{}} | {:error, Ecto.Changeset.t()}
   def update_post(%Post{} = post, attrs) do
     post
-    |> Post.changeset(attrs)
+    |> Ecto.Changeset.cast(attrs, [])
+    |> Ecto.Changeset.cast_embed(:content)
     |> Repo.update()
-  end
-
-  @doc """
-  Soft deletes a single post with the given id, authorized for the actor.
-
-  Only the post owner or a section instructor/admin may delete.
-  """
-  def soft_delete_post(post_id, actor) do
-    actor = maybe_preload_actor(actor)
-
-    case get_post_by(%{id: post_id}) |> Repo.preload(:section) do
-      %Post{} = post ->
-        if authorized_to_delete?(post, actor) do
-          from(p in Post, where: p.id == ^post_id)
-          |> Repo.update_all(set: [status: :deleted])
-        else
-          section_slug = post.section && post.section.slug
-
-          Logger.warning(
-            "Unauthorized delete attempt for post #{post_id} by #{actor && actor.id} in section #{section_slug}"
-          )
-
-          {:error, :unauthorized}
-        end
-
-      nil ->
-        {:error, :not_found}
-    end
-  end
-
-  @doc deprecated: "Use soft_delete_post/2 with an actor for authorization"
-  def soft_delete_post(post_id), do: soft_delete_post(post_id, nil)
-
-  @doc """
-  Delete a post or a set of posts.
-
-  ## Examples
-
-      iex> delete_posts(post)
-      {number, nil | returned data}` where number is the number of deleted entries
-  """
-  def delete_posts(%Post{} = post) do
-    from(
-      p in Post,
-      where: ^post.id == p.id or ^post.id == p.parent_post_id or ^post.id == p.thread_root_id
-    )
-    |> Repo.update_all(set: [status: :deleted])
   end
 
   @doc """
@@ -1049,18 +1005,6 @@ defmodule Oli.Resources.Collaboration do
       )
     end)
   end
-
-  defp authorized_to_delete?(%Post{user_id: user_id}, %{id: actor_id}) when user_id == actor_id,
-    do: true
-
-  defp authorized_to_delete?(%Post{section: %{slug: slug}}, actor) do
-    Sections.is_instructor?(actor, slug) || Sections.is_admin?(actor, slug)
-  end
-
-  defp authorized_to_delete?(_, _), do: false
-
-  defp maybe_preload_actor(nil), do: nil
-  defp maybe_preload_actor(%User{} = actor), do: Repo.preload(actor, [:platform_roles])
 
   @doc """
   Returns the list of posts that a user can see for a particular point content block id.

@@ -208,8 +208,97 @@ defmodule OliWeb.Delivery.InstructorDashboard.DiscussionsTabTest do
     end
   end
 
+  describe "admin" do
+    setup [:admin_conn, :create_section]
+
+    test "approving a post records the admin author", %{
+      conn: conn,
+      admin: admin,
+      section: section,
+      page_2_post_1: post
+    } do
+      {:ok, view, _html} = live(conn, live_view_discussions_route(section.slug))
+
+      approve(view, post)
+
+      assert_audited(:discussion_moderated, entity_id: "#{post.id}", actor: admin, source: :ui)
+    end
+  end
+
   describe "instructor" do
     setup [:instructor_conn, :create_section]
+
+    test "approves a submitted post and records the moderation", %{
+      conn: conn,
+      instructor: instructor,
+      section: section,
+      page_2_post_1: post
+    } do
+      enroll_user_to_section(instructor, section, :context_instructor)
+      {:ok, view, _html} = live(conn, live_view_discussions_route(section.slug))
+
+      approve(view, post)
+
+      assert Oli.Resources.Collaboration.get_post_by(%{id: post.id}).status == :approved
+
+      event =
+        assert_audited(:discussion_moderated,
+          section_id: section.id,
+          entity_id: "#{post.id}",
+          affected_user_id: post.user_id,
+          actor: instructor,
+          source: :ui
+        )
+
+      assert event.changes["status"]["after"] == "approved"
+    end
+
+    test "rejects a submitted post and records the deletion", %{
+      conn: conn,
+      instructor: instructor,
+      section: section,
+      page_2_post_1: post
+    } do
+      enroll_user_to_section(instructor, section, :context_instructor)
+      {:ok, view, _html} = live(conn, live_view_discussions_route(section.slug))
+
+      reject(view, post)
+
+      assert Oli.Resources.Collaboration.get_post_by(%{id: post.id}).status == :deleted
+
+      event =
+        assert_audited(:discussion_thread_deleted,
+          section_id: section.id,
+          entity_id: "#{post.id}",
+          affected_user_id: post.user_id,
+          actor: instructor,
+          source: :ui
+        )
+
+      assert event.details["moderation"] == "rejected"
+    end
+
+    test "a post of another section sent by the client is not approved", %{
+      conn: conn,
+      instructor: instructor,
+      section: section,
+      page_2_post_1: post
+    } do
+      enroll_user_to_section(instructor, section, :context_instructor)
+      other_post = insert(:post, status: :submitted)
+      {:ok, view, _html} = live(conn, live_view_discussions_route(section.slug))
+
+      # The client replaces the post ID of a post shown in the section
+      view
+      |> element("button[phx-click*='display_accept_modal'][phx-value-post_id='#{post.id}']")
+      |> render_click(%{"post_id" => "#{other_post.id}"})
+
+      view |> element("button[id=accept_post_modal-confirm]") |> render_click()
+
+      assert render(view) =~ "Couldn&#39;t approve the post"
+      assert Oli.Resources.Collaboration.get_post_by(%{id: other_post.id}).status == :submitted
+      assert audit_events(:discussion_moderated, entity_id: "#{other_post.id}") == []
+    end
 
     test "cannot access page if not enrolled to section", %{conn: conn, section: section} do
       redirect_path = "/unauthorized"
@@ -362,5 +451,21 @@ defmodule OliWeb.Delivery.InstructorDashboard.DiscussionsTabTest do
       |> Floki.find("#discussion_activity_table td")
       |> length()
     end
+  end
+
+  defp approve(view, post) do
+    view
+    |> element("button[phx-click*='display_accept_modal'][phx-value-post_id='#{post.id}']")
+    |> render_click()
+
+    view |> element("button[id=accept_post_modal-confirm]") |> render_click()
+  end
+
+  defp reject(view, post) do
+    view
+    |> element("button[phx-click*='display_reject_modal'][phx-value-post_id='#{post.id}']")
+    |> render_click()
+
+    view |> element("button[id=reject_post_modal-confirm]") |> render_click()
   end
 end

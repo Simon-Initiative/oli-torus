@@ -307,6 +307,17 @@ defmodule Oli.TestHelpers do
   end
 
   @doc """
+  Test fixture: marks `post`, its replies, and, for a root post, its thread deleted, as an
+  instructor's deletion does, and records nothing.
+  """
+  def delete_post_fixture(%Oli.Resources.Collaboration.Post{id: id}) do
+    from(p in Oli.Resources.Collaboration.Post,
+      where: p.id == ^id or p.parent_post_id == ^id or p.thread_root_id == ^id
+    )
+    |> Oli.Repo.update_all(set: [status: :deleted])
+  end
+
+  @doc """
   Test fixture: creates a student exception directly from `attrs` (with `section_id`,
   `resource_id`, and `user_id`), and records nothing.
   """

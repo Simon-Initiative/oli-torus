@@ -1810,7 +1810,7 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `lifecycle` (written without changes) |
 | Change fields | `deleted`, `status` |
-| Detail keys | `cascade_count` |
+| Detail keys | `cascade_count`, `reply_ids`, `reply_ids_truncated`, `moderation` |
 | Reference roles | none |
 | Status | active |
 
@@ -1831,7 +1831,8 @@ Example:
   "entity_snapshot": {"id":5501},
   "affected_user_id": 77,
   "section_id": 301,
-  "details": {"cascade_count":2},
+  "resource_id": 4512,
+  "details": {"cascade_count":2,"moderation":"rejected","reply_ids":[5503,5504]},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "post:5501:deleted",
@@ -1853,7 +1854,7 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `lifecycle` (written without changes) |
 | Change fields | `deleted`, `status` |
-| Detail keys | `cascade_count` |
+| Detail keys | `cascade_count`, `reply_ids`, `reply_ids_truncated`, `moderation` |
 | Reference roles | none |
 | Status | active |
 
@@ -1871,13 +1872,15 @@ Example:
   "actor_snapshot": {"email":"grace.hopper@example.edu","id":41,"name":"Grace Hopper"},
   "entity_type": "thread",
   "entity_id": "5500",
-  "entity_snapshot": {"id":5500,"title":"Week 2 questions"},
+  "entity_snapshot": {"id":5500},
+  "affected_user_id": 77,
   "section_id": 301,
-  "details": {"cascade_count":14},
+  "resource_id": 4512,
+  "details": {"cascade_count":3,"reply_ids":[5501,5502,5507]},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "thread:5500:deleted",
-  "search_text": "Grace Hopper grace.hopper@example.edu Week 2 questions"
+  "search_text": "Grace Hopper grace.hopper@example.edu"
 }
 ```
 
@@ -1895,7 +1898,7 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
 | Change fields | `deleted`, `status` |
-| Detail keys | `cascade_count` |
+| Detail keys | `cascade_count`, `reply_ids`, `reply_ids_truncated`, `moderation` |
 | Reference roles | none |
 | Status | active |
 
@@ -1916,6 +1919,7 @@ Example:
   "entity_snapshot": {"id":5502},
   "affected_user_id": 77,
   "section_id": 301,
+  "resource_id": 4512,
   "changes": {"status":{"after":"approved","before":"submitted","operation":"set"}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",

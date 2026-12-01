@@ -18,6 +18,7 @@ defmodule LiveComponentTests do
       Oli.Lti.Audited,
       Oli.MCP.Audited,
       Oli.Publishing.Audited,
+      Oli.Resources.Collaboration.Audited,
       Oli.ScopedFeatureFlags.Audited
     ],
     check: [in: false]

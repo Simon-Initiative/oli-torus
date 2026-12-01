@@ -512,26 +512,27 @@ defmodule Oli.Auditing.EventExamples do
     do: [
       actor: :instructor,
       entity: {:post, %{id: 5501}},
-      scope: [section_id: 301],
+      scope: [section_id: 301, resource_id: 4512],
       affected: {:user, 77},
       key: "post:5501:deleted",
-      details: %{"cascade_count" => 2}
+      details: %{"cascade_count" => 2, "reply_ids" => [5503, 5504], "moderation" => "rejected"}
     ]
 
   defp spec(:discussion_thread_deleted),
     do: [
       actor: :instructor,
-      entity: {:thread, %{id: 5500, title: "Week 2 questions"}},
-      scope: [section_id: 301],
+      entity: {:thread, %{id: 5500}},
+      scope: [section_id: 301, resource_id: 4512],
+      affected: {:user, 77},
       key: "thread:5500:deleted",
-      details: %{"cascade_count" => 14}
+      details: %{"cascade_count" => 3, "reply_ids" => [5501, 5502, 5507]}
     ]
 
   defp spec(:discussion_moderated),
     do: [
       actor: :instructor,
       entity: {:post, %{id: 5502}},
-      scope: [section_id: 301],
+      scope: [section_id: 301, resource_id: 4512],
       affected: {:user, 77},
       key: "post:5502:moderated",
       changes: %{

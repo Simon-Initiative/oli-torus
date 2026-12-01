@@ -5,6 +5,7 @@ defmodule OliWeb.CollaborationLive.CollabSpaceView do
 
   alias Oli.Accounts
   alias Oli.Accounts.{User}
+  alias Oli.Auditing.Context
   alias Oli.Delivery.Sections
   alias Oli.Resources
   alias Oli.Resources.Collaboration
@@ -350,7 +351,7 @@ defmodule OliWeb.CollaborationLive.CollabSpaceView do
   end
 
   def handle_event("delete_posts", _, socket),
-    do: do_delete_post(socket.assigns.editing_post, socket)
+    do: do_delete_post(socket.assigns.editing_post, [], socket)
 
   # -----------Archive Post-----------#
 
@@ -370,7 +371,7 @@ defmodule OliWeb.CollaborationLive.CollabSpaceView do
   end
 
   def handle_event("archive_post", _, socket),
-    do: do_edit_post(socket.assigns.editing_post, %{status: :archived}, socket)
+    do: do_moderate_post(socket.assigns.editing_post, :archived, socket)
 
   # -----------Unarchive Post-----------#
 
@@ -390,7 +391,7 @@ defmodule OliWeb.CollaborationLive.CollabSpaceView do
   end
 
   def handle_event("unarchive_post", _, socket),
-    do: do_edit_post(socket.assigns.editing_post, %{status: :approved}, socket)
+    do: do_moderate_post(socket.assigns.editing_post, :approved, socket)
 
   # -----------Accept Post-----------#
 
@@ -410,7 +411,7 @@ defmodule OliWeb.CollaborationLive.CollabSpaceView do
   end
 
   def handle_event("accept_post", _, socket),
-    do: do_edit_post(socket.assigns.editing_post, %{status: :approved}, socket)
+    do: do_moderate_post(socket.assigns.editing_post, :approved, socket)
 
   # -----------Reject Post-----------#
 
@@ -430,7 +431,7 @@ defmodule OliWeb.CollaborationLive.CollabSpaceView do
   end
 
   def handle_event("reject_post", _, socket),
-    do: do_delete_post(socket.assigns.editing_post, socket)
+    do: do_delete_post(socket.assigns.editing_post, [moderation: :rejected], socket)
 
   def handle_event("cancel_confirm_modal", _, socket) do
     {
@@ -576,23 +577,7 @@ defmodule OliWeb.CollaborationLive.CollabSpaceView do
 
     case Collaboration.update_post(post, attrs) do
       {:ok, %PostSchema{} = post} ->
-        socket =
-          if attrs[:status] == :approved do
-            clear_flash(socket)
-          else
-            put_flash(socket, :info, "Post successfully edited")
-          end
-
-        PubSub.broadcast(
-          Oli.PubSub,
-          socket.assigns.topic,
-          {:post_edited, Repo.preload(post, :user), socket.assigns.user.id}
-        )
-
-        {:noreply,
-         socket
-         |> assign(editing_post: nil)
-         |> assign(modal_assigns: nil)}
+        post_changed(socket, post, "Post successfully edited")
 
       {:error, %Ecto.Changeset{} = _changeset} ->
         {:noreply,
@@ -602,17 +587,71 @@ defmodule OliWeb.CollaborationLive.CollabSpaceView do
     end
   end
 
-  defp do_delete_post(post, socket) do
+  defp do_moderate_post(%PostSchema{id: post_id}, status, socket) do
     socket = clear_flash(socket)
 
-    case Collaboration.delete_posts(post) do
-      {number, nil} when number > 0 ->
+    case Collaboration.Audited.moderate_post(
+           audit_context(socket),
+           socket.assigns.section,
+           post_id,
+           status
+         ) do
+      {:ok, %PostSchema{} = post} ->
+        message =
+          case status do
+            :approved -> nil
+            :archived -> "Post successfully edited"
+          end
+
+        post_changed(socket, post, message)
+
+      {:error, _reason} ->
+        {:noreply,
+         socket
+         |> put_flash(:error, "Couldn't edit post")
+         |> assign(modal_assigns: nil)}
+    end
+  end
+
+  defp do_moderate_post(nil, _status, socket),
+    do:
+      {:noreply, socket |> put_flash(:error, "Couldn't edit post") |> assign(modal_assigns: nil)}
+
+  defp post_changed(socket, post, message) do
+    socket =
+      case message do
+        nil -> socket
+        message -> put_flash(socket, :info, message)
+      end
+
+    PubSub.broadcast(
+      Oli.PubSub,
+      socket.assigns.topic,
+      {:post_edited, Repo.preload(post, :user), socket.assigns.user.id}
+    )
+
+    {:noreply,
+     socket
+     |> assign(editing_post: nil)
+     |> assign(modal_assigns: nil)}
+  end
+
+  defp do_delete_post(%PostSchema{id: post_id}, opts, socket) do
+    socket = clear_flash(socket)
+
+    case Collaboration.Audited.delete_post(
+           audit_context(socket),
+           socket.assigns.section,
+           post_id,
+           opts
+         ) do
+      {:ok, _count} ->
         socket = put_flash(socket, :info, "Post/s successfully deleted")
 
         PubSub.broadcast(
           Oli.PubSub,
           socket.assigns.topic,
-          {:post_deleted, post.id, socket.assigns.user.id}
+          {:post_deleted, post_id, socket.assigns.user.id}
         )
 
         {:noreply,
@@ -620,13 +659,21 @@ defmodule OliWeb.CollaborationLive.CollabSpaceView do
          |> assign(editing_post: nil)
          |> assign(modal_assigns: nil)}
 
-      _ ->
+      {:error, _reason} ->
         {:noreply,
          socket
          |> put_flash(:error, "Couldn't delete post/s")
          |> assign(modal_assigns: nil)}
     end
   end
+
+  defp do_delete_post(nil, _opts, socket),
+    do:
+      {:noreply,
+       socket |> put_flash(:error, "Couldn't delete post/s") |> assign(modal_assigns: nil)}
+
+  # The signed-in user or, without one, the author who views the space
+  defp audit_context(socket), do: Context.for_actor(socket.assigns.user, source: :ui)
 
   defp get_posts(
          %{

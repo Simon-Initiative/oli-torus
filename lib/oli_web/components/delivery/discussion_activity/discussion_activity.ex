@@ -4,6 +4,7 @@ defmodule OliWeb.Components.Delivery.DiscussionActivity do
   alias OliWeb.Common.PagedTable
   alias OliWeb.Router.Helpers, as: Routes
   alias OliWeb.Common.Table.SortableTableModel
+  alias Oli.Auditing.Context
   alias Oli.Resources.Collaboration
   alias OliWeb.Discussion.TableModel, as: DiscussionTableModel
   alias OliWeb.CollaborationLive.InstructorTableModel, as: CollabSpaceTableModel
@@ -18,17 +19,19 @@ defmodule OliWeb.Components.Delivery.DiscussionActivity do
   }
 
   @impl true
-  def update(assigns, socket) do
+  def update(%{section: section, actor: actor, params: params, ctx: ctx}, socket) do
     socket =
       socket
       |> assign(
-        title: assigns.section.title,
-        description: assigns.section.description,
-        limit: safe_to_integer(assigns.params["limit"] || @default_params.limit),
-        filter: safe_to_atom(assigns.params["filter"] || @default_params.filter),
-        offset: safe_to_integer(assigns.params["offset"] || @default_params.offset),
-        section_slug: assigns.section.slug,
-        ctx: assigns.ctx
+        title: section.title,
+        description: section.description,
+        limit: safe_to_integer(params["limit"] || @default_params.limit),
+        filter: safe_to_atom(params["filter"] || @default_params.filter),
+        offset: safe_to_integer(params["offset"] || @default_params.offset),
+        section: section,
+        section_slug: section.slug,
+        actor: actor,
+        ctx: ctx
       )
       |> do_filter()
 
@@ -161,18 +164,21 @@ defmodule OliWeb.Components.Delivery.DiscussionActivity do
 
   @impl true
   def handle_event("accept_post", _, socket) do
-    post = Collaboration.get_post_by(%{id: socket.assigns.post_id})
-
-    case Collaboration.update_post(post, %{status: :approved}) do
-      {:ok, _} ->
-        {:noreply,
-         do_filter(socket)
-         |> assign(post_id: nil)}
-
-      {:error, %Ecto.Changeset{} = _changeset} ->
-        {:noreply,
-         socket
-         |> assign(post_id: nil)}
+    with {:ok, post_id} <- parse_post_id(socket.assigns.post_id),
+         {:ok, _post} <-
+           Collaboration.Audited.moderate_post(
+             audit_context(socket),
+             socket.assigns.section,
+             post_id,
+             :approved
+           ) do
+      {:noreply,
+       do_filter(socket)
+       |> assign(post_id: nil)}
+    else
+      {:error, _reason} ->
+        send(self(), {:put_flash, :error, "Couldn't approve the post"})
+        {:noreply, assign(socket, post_id: nil)}
     end
   end
 
@@ -183,18 +189,21 @@ defmodule OliWeb.Components.Delivery.DiscussionActivity do
   end
 
   def handle_event("reject_post", _, socket) do
-    post = Collaboration.get_post_by(%{id: socket.assigns.post_id})
-
-    case Collaboration.delete_posts(post) do
-      {number, nil} when number > 0 ->
-        {:noreply,
-         do_filter(socket)
-         |> assign(post_id: nil)}
-
-      _ ->
-        {:noreply,
-         socket
-         |> assign(post_id: nil)}
+    with {:ok, post_id} <- parse_post_id(socket.assigns.post_id),
+         {:ok, _count} <-
+           Collaboration.Audited.delete_post(
+             audit_context(socket),
+             socket.assigns.section,
+             post_id,
+             moderation: :rejected
+           ) do
+      {:noreply,
+       do_filter(socket)
+       |> assign(post_id: nil)}
+    else
+      {:error, _reason} ->
+        send(self(), {:put_flash, :error, "Couldn't reject the post"})
+        {:noreply, assign(socket, post_id: nil)}
     end
   end
 
@@ -203,6 +212,19 @@ defmodule OliWeb.Components.Delivery.DiscussionActivity do
      socket
      |> assign(post_id: nil)}
   end
+
+  defp parse_post_id(post_id) when is_integer(post_id), do: {:ok, post_id}
+
+  defp parse_post_id(post_id) when is_binary(post_id) do
+    case Integer.parse(post_id) do
+      {post_id, ""} -> {:ok, post_id}
+      _invalid -> {:error, :invalid_request}
+    end
+  end
+
+  defp parse_post_id(_post_id), do: {:error, :invalid_request}
+
+  defp audit_context(socket), do: Context.for_actor(socket.assigns.actor, source: :ui)
 
   defp do_filter(socket) do
     %{

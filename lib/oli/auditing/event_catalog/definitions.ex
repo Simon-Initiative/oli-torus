@@ -239,7 +239,7 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
          required: [:section_id],
          affected_kinds: [:user],
          change_fields: Fields.discussion(),
-         detail_keys: ~w(cascade_count)
+         detail_keys: ~w(cascade_count reply_ids reply_ids_truncated moderation)
        ],
        [
          {:discussion_post_deleted, "Discussion post deleted",
