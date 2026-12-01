@@ -154,6 +154,16 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
              |> limit(1)
              |> Oli.Repo.one()
              |> Map.get(:status) == :suspended
+
+      event =
+        assert_audited(:enrollment_changed,
+          section_id: section.id,
+          affected_user_id: student.id,
+          actor: instructor,
+          source: :ui
+        )
+
+      assert event.changes["status"]["after"] == "suspended"
     end
 
     test "can re-enroll students that were suspended", %{
@@ -164,7 +174,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
       student = insert(:user)
       Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
       Sections.enroll(student.id, section.id, [ContextRoles.get_role(:context_learner)])
-      Sections.unenroll_learner(student.id, section.id)
+      unenroll_fixture(student.id, section.id, [ContextRoles.get_role(:context_learner)])
 
       {:ok, view, _html} =
         live(conn, live_view_students_actions_route(section.slug, student.id, :actions))
@@ -193,6 +203,19 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
              |> limit(1)
              |> Oli.Repo.one()
              |> Map.get(:status) == :enrolled
+
+      event =
+        assert_audited(:enrollment_changed,
+          affected_user_id: student.id,
+          actor: instructor,
+          source: :ui
+        )
+
+      assert event.changes["status"] == %{
+               "operation" => "set",
+               "before" => "suspended",
+               "after" => "enrolled"
+             }
     end
 
     test "displays an error message when enrollment was not found", %{
@@ -250,7 +273,9 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
     test "instructor can change student role", %{
       section: section,
       conn: conn,
-      student: student
+      student: student,
+      student_enrollment: student_enrollment,
+      instructor: instructor
     } do
       user_role_id =
         Sections.get_user_role_from_enrollment(Sections.get_enrollment(section.slug, student.id))
@@ -277,6 +302,18 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
         Sections.get_user_role_from_enrollment(Sections.get_enrollment(section.slug, student.id))
 
       assert view |> element("option[value=#{Integer.to_string(user_role_id_changed)}]")
+
+      assert user_role_id_changed == 3
+
+      event =
+        assert_audited(:instructor_access_changed,
+          section_id: section.id,
+          affected_user_id: student.id,
+          actor: instructor,
+          source: :ui
+        )
+
+      assert event.entity_id == to_string(student_enrollment.id)
     end
 
     test "instructor can cancel the student's role change", %{
@@ -311,6 +348,29 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
 
   describe "Bypass payment as an admin user" do
     setup [:admin_conn, :create_section_with_requires_payment]
+
+    test "an admin unenrolling a student is the actor", %{
+      conn: conn,
+      section: section,
+      admin: admin
+    } do
+      student = insert(:user)
+      Sections.enroll(student.id, section.id, [ContextRoles.get_role(:context_learner)])
+
+      {:ok, view, _html} =
+        live(conn, live_view_students_actions_route(section.slug, student.id, :actions))
+
+      view
+      |> with_target("#student_actions")
+      |> render_click("unenroll", %{})
+
+      # The admin author, not the hidden instructor the admin signs in as
+      assert_audited(:enrollment_changed,
+        affected_user_id: student.id,
+        actor: admin,
+        source: :ui
+      )
+    end
 
     test "gets rendered correctly", %{
       conn: conn,

@@ -29,7 +29,6 @@ defmodule Oli.Accounts do
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.Enrollment
   alias Oli.Delivery.Sections.{Section, Enrollment}
-  alias Lti_1p3.DataProviders.EctoProvider
 
   @spec browse_users(
           Oli.Repo.Paging.t(),
@@ -394,29 +393,6 @@ defmodule Oli.Accounts do
 
   defp insert_or_update_external_user(%User{id: id}, changes),
     do: provision({:user, id, &User.external_user_changeset(&1, changes), "sso"})
-
-  @doc """
-    Updates the context role for a specific enrollment.
-  """
-
-  def update_user_context_role(enrollment, role) do
-    context_role = EctoProvider.Marshaler.to([role])
-
-    res =
-      enrollment
-      |> Repo.preload([:context_roles])
-      |> Enrollment.changeset(%{})
-      |> Ecto.Changeset.put_assoc(:context_roles, context_role)
-      |> Repo.update()
-
-    case res do
-      {:ok, %Enrollment{}} ->
-        res
-
-      error ->
-        error
-    end
-  end
 
   @doc """
   Preloads the user's platform roles.
@@ -1049,7 +1025,11 @@ defmodule Oli.Accounts do
   def accept_user_invitation(user, enrollment, attrs \\ %{}) do
     Multi.new()
     |> Oli.Accounts.Audited.accept_invitation_multi(:account, {:user, user, attrs, :password})
-    |> Multi.update(:enrollment, Enrollment.changeset(enrollment, %{status: :enrolled}))
+    |> Oli.Delivery.Sections.Audited.accept_invitation_multi(
+      :enrollment,
+      Oli.Auditing.Context.for_actor(user, source: :ui),
+      enrollment
+    )
     |> Repo.transaction()
     |> normalize_invitation_transaction(:enrollment)
   end
@@ -1062,12 +1042,11 @@ defmodule Oli.Accounts do
   def accept_user_invitation_via_sso(user, enrollment, attrs \\ %{}) do
     Multi.new()
     |> Oli.Accounts.Audited.accept_invitation_multi(:account, {:user, user, attrs, :sso})
-    |> Multi.run(:enrollment, fn repo, _changes ->
-      case enrollment do
-        nil -> {:ok, nil}
-        enrollment -> enrollment |> Enrollment.changeset(%{status: :enrolled}) |> repo.update()
-      end
-    end)
+    |> Oli.Delivery.Sections.Audited.accept_invitation_multi(
+      :enrollment,
+      Oli.Auditing.Context.for_actor(user, source: :ui),
+      enrollment
+    )
     |> Repo.transaction()
     |> normalize_invitation_transaction(:account)
   end
@@ -1318,22 +1297,6 @@ defmodule Oli.Accounts do
     else
       _ -> nil
     end
-  end
-
-  @doc """
-  Deletes all the enrollment invitation tokens for a list of emails in a given section.
-  """
-
-  def delete_enrollment_invitation_tokens(section_slug, emails) do
-    from(
-      ut in UserToken,
-      join: u in User,
-      on: ut.user_id == u.id,
-      where:
-        ut.context == ^"enrollment_invitation:#{section_slug}" and
-          u.email in ^emails
-    )
-    |> Repo.delete_all()
   end
 
   @doc """

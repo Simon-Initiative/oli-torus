@@ -57,7 +57,7 @@ These are design mappings, not implementation proof. `requirements.yml` gains no
 
 ### 2.1 Caller and write inventory
 
-Gathered at `feaf5055a9` from the callers, changesets, direct `Repo` writes, and route pipelines. Line numbers are indicative. Every checkpoint re-verifies its rows against the diff and records the final mapping in `phase-6-execution.md`. **M** = migrated to an audited command; **C** = composed inside another audited command; **X** = excluded, with the reason. `caller-inventory.tsv` is stale for W18 and is refreshed at checkpoint A.
+Gathered at `feaf5055a9` from the callers, changesets, direct `Repo` writes, and route pipelines. Line numbers are indicative. Every checkpoint re-verifies its rows against the diff and records the final mapping in `phase-6-execution.md`. **M** = migrated to an audited command; **C** = composed inside another audited command; **X** = excluded, with the reason. `caller-inventory.tsv` is the planning phase's lexical triage aid and is not regenerated; the final mapping of each checkpoint is recorded in `phase-6-execution.md`.
 
 #### Enrollment, invitations, and instructor access (W18)
 
@@ -253,7 +253,7 @@ Commands follow the PR-02 shape: a wrapper that owns the transaction and returns
 @spec set_certificate_enabled(Context.t(), Section.t(), boolean()) :: {:ok, Section.t()} | {:error, command_error()}
 ```
 
-- Every enrollment command locks the enrollment row (`FOR NO KEY UPDATE`, or the section row first when the enrollment may not exist yet, then inserts), reads status and roles under the lock, writes through the private writer, and records only when something changed. Bulk invitations lock the existing enrollments of the submitted emails in ID order, deduplicate emails, and insert all events with one `insert_all`.
+- Every enrollment command locks the existing enrollment rows it changes (`FOR NO KEY UPDATE`, in ID order), reads status and roles under the lock, writes, reads them again, and records only when something changed. The section row is not locked, so launches of different learners do not wait for each other; the unique index on `(user_id, section_id)` serializes concurrent creations. Email invitations use the enrollment as entity; invitation links use the `:invitation` entity. Scenarios and automation setup use `enroll_users/4`. Bulk invitations lock the existing enrollments of the submitted emails in ID order, deduplicate emails, and insert all events with one `insert_all`.
 - `invite_to_section`: one transaction for accounts (composing PR-03's `invite_users_multi`), enrollments, token rotation, and events; emails are sent after commit. Re-inviting a pending, rejected, or suspended learner records `invitation_created` with the status change. The token is never recorded.
 - `provision_lti_enrollment` joins the launch transaction (`*_multi` style); actor `provider_provisioning`, affected = the launching user; it keeps today's suspension skip and role replacement, and records `enrollment_changed` or `instructor_access_changed` only for a new enrollment or a role or status change.
 - `self_enroll`: actor = the learner (`for_actor(user, source: :ui)`), records only creation or a status change.

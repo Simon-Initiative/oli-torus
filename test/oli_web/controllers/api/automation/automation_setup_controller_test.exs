@@ -105,6 +105,21 @@ defmodule OliWeb.Api.AutomationSetupControllerTest do
       assert section.title == "Automation test section"
       assert_audited(:section_created, [section_id: section_id] ++ setup_actor)
 
+      # The educator's enrollment is part of the creation; the learner's is its own event
+      assert Oli.Delivery.Sections.is_instructor?(
+               %Oli.Accounts.User{id: educator_id},
+               section_slug
+             )
+
+      assert audit_events(:instructor_access_changed, affected_user_id: educator_id) == []
+
+      assert_audited(:enrollment_changed,
+        section_id: section_id,
+        affected_user_id: learner_id,
+        actor: {:system, :playwright_setup},
+        source: :api
+      )
+
       publication = Repo.one!(from p in Publication, where: p.project_id == ^project.id, limit: 1)
 
       imported_section =

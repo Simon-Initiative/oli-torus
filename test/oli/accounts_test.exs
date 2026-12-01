@@ -9,7 +9,6 @@ defmodule Oli.AccountsTest do
   alias Oli.Groups
   alias Oli.Groups.CommunityAccount
   alias Oli.Delivery.Sections
-  alias Lti_1p3.Roles.ContextRoles
   alias Lti_1p3.Roles.PlatformRoles
 
   describe "authors" do
@@ -457,32 +456,6 @@ defmodule Oli.AccountsTest do
 
       assert {:ok, user} = Accounts.set_user_preference(user.id, :timezone, "America/Los_Angeles")
       assert user.preferences.timezone == "America/Los_Angeles"
-    end
-
-    test "update_user_context_role/2 updates the context role for a specific enrollment" do
-      user = insert(:user)
-      section = insert(:section)
-
-      {:ok, enrollment} =
-        Sections.enroll(user.id, section.id, [
-          Lti_1p3.Roles.ContextRoles.get_role(:context_learner)
-        ])
-
-      user_role_id = Sections.get_user_role_from_enrollment(enrollment)
-
-      assert user_role_id == 4
-
-      Accounts.update_user_context_role(
-        enrollment,
-        ContextRoles.get_role(:context_instructor)
-      )
-
-      enrollment = Sections.get_enrollment(section.slug, user.id)
-
-      user_role_id_changed = Sections.get_user_role_from_enrollment(enrollment)
-
-      refute user_role_id_changed == 4
-      assert user_role_id_changed == 3
     end
 
     test "get_users_by_email/1 returns the users from a list of emails" do
@@ -1459,34 +1432,6 @@ defmodule Oli.AccountsTest do
                  )
                ) == []
       end
-    end
-  end
-
-  describe "delete_enrollment_invitation_tokens/2" do
-    test "deletes all invitation tokens for a list of emails in the provided section" do
-      user_1 = insert(:user)
-      user_2 = insert(:user)
-      user_3 = insert(:user, email: "julian_alvarez@afa.com")
-      user_4 = insert(:user, email: "lionel_messi@afa.com")
-
-      insert(:user_token, user: user_1, context: "enrollment_invitation:first_section")
-      insert(:user_token, user: user_2, context: "enrollment_invitation:first_section")
-      insert(:user_token, user: user_3, context: "enrollment_invitation:first_section")
-      insert(:user_token, user: user_4, context: "enrollment_invitation:first_section")
-      insert(:user_token, user: user_1, context: "enrollment_invitation:other_section")
-      insert(:user_token, user: user_2, context: "enrollment_invitation:other_section")
-
-      assert length(Repo.all(UserToken)) == 6
-
-      Accounts.delete_enrollment_invitation_tokens("first_section", [user_1.email, user_2.email])
-      Accounts.delete_enrollment_invitation_tokens("other_section", [user_1.email, user_2.email])
-
-      [user_token_1, user_token_2] = Repo.all(UserToken) |> Enum.sort_by(& &1.sent_to)
-
-      assert user_token_1.context == "enrollment_invitation:first_section"
-      assert user_token_1.sent_to == "julian_alvarez@afa.com"
-      assert user_token_2.context == "enrollment_invitation:first_section"
-      assert user_token_2.sent_to == "lionel_messi@afa.com"
     end
   end
 

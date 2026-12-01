@@ -693,7 +693,8 @@ defmodule Oli.Delivery.Sections do
       iex> enroll(user_id, section_id, :open_and_free)
       {:error, changeset} # Something went wrong
   """
-  @spec enroll(list(number()), number(), [%ContextRole{}]) :: {:ok, list(%Enrollment{})}
+  @spec enroll(list(number()), number(), [%ContextRole{}]) ::
+          {:ok, {:ok, [%Enrollment{}]}} | {:error, term()}
   def enroll(user_ids, section_id, context_roles, status \\ :enrolled)
 
   def enroll(user_ids, section_id, context_roles, status) when is_list(user_ids) do
@@ -829,69 +830,6 @@ defmodule Oli.Delivery.Sections do
     |> case do
       {:ok, {:ok, result}} -> {:ok, result}
       {:error, reason} -> {:error, reason}
-    end
-  end
-
-  @doc """
-  Unenrolls a user from a section by removing the provided context roles.
-  If no context roles are provided, no change is made. If all context roles
-  are removed from the user, the enrollment is marked as suspended.
-
-  To unenroll a student, use unenroll_learner/2
-  """
-  def unenroll(user_id, section_id, context_roles) do
-    from(e in Enrollment,
-      preload: [:context_roles],
-      where: e.user_id == ^user_id,
-      where: e.section_id == ^section_id,
-      select: e
-    )
-    |> Repo.one()
-    |> case do
-      nil ->
-        # Enrollment not found
-        {:error, nil}
-
-      enrollment ->
-        context_roles = EctoProvider.Marshaler.to(context_roles)
-
-        MapSet.difference(MapSet.new(enrollment.context_roles), MapSet.new(context_roles))
-        |> MapSet.to_list()
-        |> case do
-          [] ->
-            enrollment
-            |> Enrollment.changeset(%{status: :suspended})
-            |> Repo.update()
-
-          other_context_roles ->
-            enrollment
-            |> Enrollment.changeset(%{section_id: section_id})
-            |> Ecto.Changeset.put_assoc(:context_roles, other_context_roles)
-            |> Repo.update()
-        end
-    end
-  end
-
-  @doc """
-  Unenrolls a student from a section by removing the :context_learner role. If this is their only context_role, the enrollment is marked as suspended.
-  """
-  def unenroll_learner(user_id, section_id) do
-    unenroll(user_id, section_id, [ContextRoles.get_role(:context_learner)])
-  end
-
-  @doc """
-  Re-enrolls a student in a section by marking the enrollment as enrolled again.
-  """
-  def re_enroll_learner(user_id, section_id) do
-    case Repo.get_by(Enrollment, user_id: user_id, section_id: section_id, status: :suspended) do
-      nil ->
-        # Enrollment not found
-        {:error, :not_found}
-
-      enrollment ->
-        enrollment
-        |> Enrollment.changeset(%{status: :enrolled})
-        |> Repo.update()
     end
   end
 
@@ -1054,25 +992,21 @@ defmodule Oli.Delivery.Sections do
     |> Repo.one()
   end
 
-  def update_enrollment(%Enrollment{} = e, attrs) do
-    e
-    |> Enrollment.changeset(attrs)
-    |> Repo.update()
-  end
-
   @doc """
-  Updates the status of the enrollments for a given section and a list of user emails.
+  Updates the system-maintained fields of an enrollment: its learner `state` and the most
+  recently visited resource. Access fields (`status`) are written only by the enrollment
+  commands of `Oli.Delivery.Sections.Audited`; passing one returns `{:error, :protected}`.
   """
-  def bulk_update_enrollment_status(section_slug, emails, new_status) do
-    from(
-      e in Enrollment,
-      join: s in Section,
-      on: e.section_id == s.id,
-      join: u in User,
-      on: e.user_id == u.id,
-      where: s.slug == ^section_slug and u.email in ^emails
-    )
-    |> Repo.update_all(set: [status: new_status])
+  def update_enrollment(%Enrollment{} = e, attrs) do
+    case Enum.any?(Map.keys(attrs), &(to_string(&1) in ["status", "user_id", "section_id"])) do
+      true ->
+        {:error, :protected}
+
+      false ->
+        e
+        |> Enrollment.changeset(attrs)
+        |> Repo.update()
+    end
   end
 
   @doc """

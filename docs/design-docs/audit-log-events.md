@@ -60,7 +60,7 @@ columns an event sets; omitted columns are `NULL`, `{}`, or `[]`.
 | Project settings | `project_settings_changed` |
 | Authoring configuration | `authoring_settings_changed`, `learning_objectives_changed`, `curriculum_changed` |
 | Section lifecycle and settings | `section_created`, `section_deleted`, `section_archived`, `section_settings_changed`, `product_created`, `product_deleted`, `product_archived`, `product_settings_changed` |
-| Enrollment and access | `invitation_created`, `invitation_accepted`, `enrollment_changed`, `instructor_access_changed` |
+| Enrollment and access | `invitation_created`, `invitation_revoked`, `invitation_accepted`, `enrollment_changed`, `instructor_access_changed` |
 | Publication application | `publication_applied`, `publication_update_policy_changed` |
 | Gating and scheduling | `gating_changed`, `prerequisite_changed`, `curriculum_schedule_changed` |
 | Support configuration | `discussion_settings_changed`, `notes_settings_changed` |
@@ -2658,15 +2658,15 @@ Example:
 
 ### `invitation_created`
 
-**Invitation created.** A person was invited to a section or project; the invitation token is never recorded.
+**Invitation created.** A person was invited to a section, or an invitation link to a section was created; invitation tokens and link codes are never recorded.
 
 | Rule | Value |
 | --- | --- |
-| Actors | `user`, `author` |
+| Actors | `user`, `author`, `system` |
 | Entity types | `invitation`, `enrollment` |
 | Required columns | none |
 | At least one of | `section_id`, `project_id` |
-| Affected person | `user`, `author` (required) |
+| Affected person | `user`, `author` (optional) |
 | Outcomes | `succeeded` |
 | No-op policy | `lifecycle` (written without changes) |
 | Change fields | `context_roles`, `date_expires`, `status` |
@@ -2686,14 +2686,55 @@ Example:
   "actor_type": "user",
   "user_id": 41,
   "actor_snapshot": {"email":"grace.hopper@example.edu","id":41,"name":"Grace Hopper"},
-  "entity_type": "invitation",
-  "entity_id": "1907",
+  "entity_type": "enrollment",
+  "entity_id": "8812",
   "affected_user_id": 77,
   "section_id": 301,
-  "changes": {"context_roles":{"after":["learner"],"operation":"added"}},
+  "changes": {"context_roles":{"after":["learner"],"operation":"set"},"status":{"after":"pending_confirmation","operation":"set"}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "invitation:1907:created",
+  "event_key": "enrollment:8812:invitation_created",
+  "search_text": "Grace Hopper grace.hopper@example.edu"
+}
+```
+
+### `invitation_revoked`
+
+**Invitation link deleted.** An invitation link to a section was deleted; the link code is never recorded.
+
+| Rule | Value |
+| --- | --- |
+| Actors | `user`, `author`, `system` |
+| Entity types | `invitation`, `enrollment` |
+| Required columns | none |
+| At least one of | `section_id`, `project_id` |
+| Affected person | `user`, `author` (optional) |
+| Outcomes | `succeeded` |
+| No-op policy | `lifecycle` (written without changes) |
+| Change fields | `context_roles`, `date_expires`, `status` |
+| Detail keys | none |
+| Reference roles | none |
+| Status | active |
+
+Example:
+
+```json
+{
+  "inserted_at": "2026-10-29T14:05:08.123456Z",
+  "occurred_at": "2026-10-29T14:05:08.123456Z",
+  "schema_version": 2,
+  "event_type": "invitation_revoked",
+  "outcome": "succeeded",
+  "actor_type": "user",
+  "user_id": 41,
+  "actor_snapshot": {"email":"grace.hopper@example.edu","id":41,"name":"Grace Hopper"},
+  "entity_type": "invitation",
+  "entity_id": "1907",
+  "section_id": 301,
+  "changes": {"date_expires":{"before":"2026-11-05T14:05:08Z","operation":"set"}},
+  "source": "ui",
+  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "event_key": "invitation:1907:invitation_revoked",
   "search_text": "Grace Hopper grace.hopper@example.edu"
 }
 ```
@@ -2728,14 +2769,14 @@ Example:
   "actor_type": "user",
   "user_id": 77,
   "actor_snapshot": {"email":"ada.student@example.edu","id":77,"name":"Ada Student"},
-  "entity_type": "invitation",
-  "entity_id": "1907",
+  "entity_type": "enrollment",
+  "entity_id": "8812",
   "affected_user_id": 77,
   "section_id": 301,
   "changes": {"status":{"after":"enrolled","before":"pending_confirmation","operation":"set"}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "invitation:1907:accepted",
+  "event_key": "enrollment:8812:invitation_accepted",
   "search_text": "Ada Student ada.student@example.edu"
 }
 ```
@@ -2746,7 +2787,7 @@ Example:
 
 | Rule | Value |
 | --- | --- |
-| Actors | `user`, `author` |
+| Actors | `user`, `author`, `system` |
 | Entity types | `invitation`, `enrollment` |
 | Required columns | none |
 | At least one of | `section_id`, `project_id` |
@@ -2777,7 +2818,7 @@ Example:
   "changes": {"status":{"after":"suspended","before":"enrolled","operation":"set"}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "enrollment:8812:changed",
+  "event_key": "enrollment:8812:enrollment_changed",
   "search_text": "Grace Hopper grace.hopper@example.edu"
 }
 ```
@@ -2788,7 +2829,7 @@ Example:
 
 | Rule | Value |
 | --- | --- |
-| Actors | `user`, `author` |
+| Actors | `user`, `author`, `system` |
 | Entity types | `invitation`, `enrollment` |
 | Required columns | none |
 | At least one of | `section_id`, `project_id` |
@@ -2816,7 +2857,7 @@ Example:
   "entity_id": "8813",
   "affected_user_id": 41,
   "section_id": 301,
-  "changes": {"context_roles":{"after":["instructor"],"operation":"added"}},
+  "changes": {"context_roles":{"after":["instructor"],"before":["learner"],"operation":"set"}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "enrollment:8813:instructor_access_changed",

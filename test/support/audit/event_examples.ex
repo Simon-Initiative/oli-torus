@@ -748,20 +748,34 @@ defmodule Oli.Auditing.EventExamples do
   defp spec(:invitation_created),
     do: [
       actor: :instructor,
-      entity: {:invitation, "1907", %{}},
+      entity: {:enrollment, "8812", %{}},
       scope: [section_id: 301],
       affected: {:user, 77},
-      key: "invitation:1907:created",
-      changes: %{"context_roles" => %{"operation" => "added", "after" => ["learner"]}}
+      key: "enrollment:8812:invitation_created",
+      changes: %{
+        "status" => %{"operation" => "set", "after" => "pending_confirmation"},
+        "context_roles" => %{"operation" => "set", "after" => ["learner"]}
+      }
+    ]
+
+  defp spec(:invitation_revoked),
+    do: [
+      actor: :instructor,
+      entity: {:invitation, "1907", %{}},
+      scope: [section_id: 301],
+      key: "invitation:1907:invitation_revoked",
+      changes: %{
+        "date_expires" => %{"operation" => "set", "before" => "2026-11-05T14:05:08Z"}
+      }
     ]
 
   defp spec(:invitation_accepted),
     do: [
       actor: :learner,
-      entity: {:invitation, "1907", %{}},
+      entity: {:enrollment, "8812", %{}},
       scope: [section_id: 301],
       affected: {:user, 77},
-      key: "invitation:1907:accepted",
+      key: "enrollment:8812:invitation_accepted",
       changes: %{
         "status" => %{
           "operation" => "set",
@@ -777,7 +791,7 @@ defmodule Oli.Auditing.EventExamples do
       entity: {:enrollment, "8812", %{}},
       scope: [section_id: 301],
       affected: {:user, 77},
-      key: "enrollment:8812:changed",
+      key: "enrollment:8812:enrollment_changed",
       changes: %{
         "status" => %{"operation" => "set", "before" => "enrolled", "after" => "suspended"}
       }
@@ -790,7 +804,13 @@ defmodule Oli.Auditing.EventExamples do
       scope: [section_id: 301],
       affected: {:user, 41},
       key: "enrollment:8813:instructor_access_changed",
-      changes: %{"context_roles" => %{"operation" => "added", "after" => ["instructor"]}}
+      changes: %{
+        "context_roles" => %{
+          "operation" => "set",
+          "before" => ["learner"],
+          "after" => ["instructor"]
+        }
+      }
     ]
 
   # Publication application

@@ -816,7 +816,14 @@ defmodule OliWeb.LtiControllerTest do
 
       sub = Oli.Lti.TestHelpers.security_detail_data()["sub"]
       email = Oli.Lti.TestHelpers.user_detail_data()["email"]
-      lti_user = insert(:user, %{sub: sub, email: email, independent_learner: false})
+
+      lti_user =
+        insert(:user, %{
+          sub: sub,
+          email: email,
+          independent_learner: false,
+          lti_institution_id: institution.id
+        })
 
       insert(:enrollment, user: lti_user, section: section, status: :suspended)
 
@@ -857,6 +864,85 @@ defmodule OliWeb.LtiControllerTest do
         Sections.get_enrollment(section.slug, lti_user.id, filter_by_status: false)
 
       assert enrollment.status == :suspended
+      # the launch signed in this user, not a new one
+      assert [%User{id: id}] = Oli.Repo.all_by(User, sub: sub)
+      assert id == lti_user.id
+      assert audit_events(:enrollment_changed, affected_user_id: lti_user.id) == []
+    end
+
+    test "launch enrolls a new learner as provider provisioning, and a repeated launch records nothing",
+         %{
+           conn: conn,
+           registration: registration,
+           deployment: deployment,
+           institution: institution
+         } do
+      platform_jwk = jwk_fixture()
+      cache_keyset_for_registration(registration, platform_jwk)
+
+      section =
+        insert(:section,
+          lti_1p3_deployment: deployment,
+          institution: institution,
+          context_id: "new-learner-context",
+          status: :active
+        )
+
+      signer =
+        Joken.Signer.create("RS256", %{"pem" => platform_jwk.pem}, %{"kid" => platform_jwk.kid})
+
+      claims =
+        Oli.Lti.TestHelpers.all_default_claims()
+        |> Map.delete("iss")
+        |> Map.delete("aud")
+        |> put_in(
+          ["https://purl.imsglobal.org/spec/lti/claim/context", "id"],
+          section.context_id
+        )
+        |> put_in(
+          ["https://purl.imsglobal.org/spec/lti/claim/roles"],
+          ["http://purl.imsglobal.org/vocab/lis/v2/membership#Learner"]
+        )
+
+      launch = fn state ->
+        {:ok, claims} =
+          Joken.Config.default_claims(iss: registration.issuer, aud: registration.client_id)
+          |> Joken.generate_claims(claims)
+
+        {:ok, id_token, _claims} = Joken.encode_and_sign(claims, signer)
+
+        build_conn()
+        |> init_launch_session(state,
+          issuer: registration.issuer,
+          client_id: registration.client_id,
+          deployment_id: deployment.deployment_id
+        )
+        |> post(Routes.lti_path(conn, :launch, %{state: state, id_token: id_token}))
+      end
+
+      launch.("first-launch-state")
+
+      lti_user =
+        Oli.Repo.get_by!(User,
+          sub: Oli.Lti.TestHelpers.security_detail_data()["sub"],
+          lti_institution_id: institution.id
+        )
+
+      enrollment = Sections.get_enrollment(section.slug, lti_user.id)
+
+      event =
+        assert_audited(:enrollment_changed,
+          section_id: section.id,
+          affected_user_id: lti_user.id,
+          actor: {:system, :provider_provisioning}
+        )
+
+      assert event.entity_id == to_string(enrollment.id)
+      assert event.changes["context_roles"] == %{"operation" => "set", "after" => ["learner"]}
+
+      launch.("second-launch-state")
+
+      assert length(audit_events(:enrollment_changed, affected_user_id: lti_user.id)) == 1
     end
 
     test "launch successful when aud claim is a list", %{

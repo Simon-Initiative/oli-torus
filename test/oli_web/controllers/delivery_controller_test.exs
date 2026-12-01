@@ -1405,6 +1405,25 @@ defmodule OliWeb.DeliveryControllerTest do
   describe "enroll in the section while logged in" do
     setup [:user_conn]
 
+    test "a signed-in learner who enrolls is the actor", %{conn: conn, user: user} do
+      section = direct_delivery_section(%{requires_enrollment: true})
+      expect(Oli.Test.RecaptchaMock, :verify, fn _ -> {:success, true} end)
+
+      conn =
+        post(conn, Routes.delivery_path(conn, :process_enroll, section.slug), %{
+          "g-recaptcha-response" => "some-valid-capcha-data"
+        })
+
+      assert redirected_to(conn) == "/sections/#{section.slug}"
+
+      assert_audited(:enrollment_changed,
+        section_id: section.id,
+        affected_user_id: user.id,
+        actor: user,
+        source: :ui
+      )
+    end
+
     test "redirects to overview section screen if section requires enrollment", %{conn: conn} do
       section = direct_delivery_section(%{requires_enrollment: true})
       conn = get(conn, Routes.delivery_path(conn, :show_enroll, section.slug))
@@ -1465,6 +1484,17 @@ defmodule OliWeb.DeliveryControllerTest do
 
       assert response(conn, 302) =~
                "<html><body>You are being <a href=\"/sections/#{section.slug}\">redirected</a>.</body></html>"
+
+      # the guest created for the visit enrolls themselves
+      [enrollment] = Sections.list_enrollments(section.slug)
+      guest = Oli.Accounts.get_user!(enrollment.user_id)
+
+      assert_audited(:enrollment_changed,
+        section_id: section.id,
+        affected_user_id: guest.id,
+        actor: guest,
+        source: :ui
+      )
     end
   end
 

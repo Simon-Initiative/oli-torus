@@ -313,14 +313,20 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
        [
          entity_types: [:invitation, :enrollment],
          required_one_of: [:section_id, :project_id],
+         # LTI launches enroll learners as `provider_provisioning`; automation setup as
+         # `playwright_setup`.
+         actor_kinds: [:user, :author, :system],
          affected_kinds: [:user, :author],
          affected_required: true,
          change_fields: Fields.enrollment()
        ],
        [
          {:invitation_created, "Invitation created",
-          "A person was invited to a section or project; the invitation token is never recorded.",
-          []},
+          "A person was invited to a section, or an invitation link to a section was created; " <>
+            "invitation tokens and link codes are never recorded.", affected_required: false},
+         {:invitation_revoked, "Invitation link deleted",
+          "An invitation link to a section was deleted; the link code is never recorded.",
+          affected_required: false},
          {:invitation_accepted, "Invitation accepted", "A pending invitation was accepted.",
           actor_kinds: [:user, :author]},
          {:enrollment_changed, "Enrollment changed",

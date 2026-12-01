@@ -93,6 +93,27 @@ defmodule Oli.Scenarios.Directives.HookHandlerTest do
                enrolled: 5,
                reused: 5
              }
+
+      # Setup enrolls each user once; the second run changes no enrollment and records nothing
+      section = Engine.get_section(result.state, "bulk_section")
+
+      # learners record enrollment changes and the instructor instructor access
+      enrolled =
+        for event <- [:enrollment_changed, :instructor_access_changed],
+            recorded <-
+              audit_events(event,
+                section_id: section.id,
+                actor: {:system, :playwright_setup},
+                source: :scenario
+              ),
+            do: recorded.affected_user_id
+
+      assert Enum.sort(enrolled) ==
+               bulk_create_enroll_users
+               |> Enum.map(&result.state.users[&1].id)
+               |> Enum.sort()
+
+      assert length(audit_events(:instructor_access_changed, section_id: section.id)) == 1
     end
 
     test "hook can create bulk users" do
