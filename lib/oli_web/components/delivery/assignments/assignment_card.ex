@@ -38,7 +38,7 @@ defmodule OliWeb.Components.Delivery.AssignmentCard do
           </span>
           <a
             class="torus-button primary px-2"
-            href={get_path(@section_slug, @assignment.slug, @preview_mode)}
+            href={get_path(@section_slug, @assignment.slug, @instructor_view)}
           >
             Open
           </a>
@@ -62,7 +62,7 @@ defmodule OliWeb.Components.Delivery.AssignmentCard do
                     <.render_related_page_info
                       section_slug={@section_slug}
                       page={page}
-                      preview_mode={@preview_mode}
+                      instructor_view={@instructor_view}
                     />
                   <% end %>
                 </tbody>
@@ -81,7 +81,7 @@ defmodule OliWeb.Components.Delivery.AssignmentCard do
                     <.render_related_page_info
                       section_slug={@section_slug}
                       page={page}
-                      preview_mode={@preview_mode}
+                      instructor_view={@instructor_view}
                     />
                   <% end %>
                 </tbody>
@@ -106,7 +106,7 @@ defmodule OliWeb.Components.Delivery.AssignmentCard do
         <% end %>
       </td>
       <td class="w-1/3 border-none text-right">
-        <a href={get_path(@section_slug, @page.slug, @preview_mode)}>Open</a>
+        <a href={get_path(@section_slug, @page.slug, @instructor_view)}>Open</a>
       </td>
     </tr>
     """
@@ -123,8 +123,8 @@ defmodule OliWeb.Components.Delivery.AssignmentCard do
   defp get_path(section_slug, page_or_assignment_slug, true),
     do:
       Utils.lesson_live_path(section_slug, page_or_assignment_slug,
-        request_path: Utils.assignments_live_path(section_slug, preview_mode: true),
-        preview_mode: true
+        request_path: Utils.assignments_live_path(section_slug, instructor_view: true),
+        instructor_view: true
       )
 
   defp get_path(section_slug, page_or_assignment_slug, _),

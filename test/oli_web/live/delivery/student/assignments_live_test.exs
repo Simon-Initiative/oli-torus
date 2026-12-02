@@ -433,10 +433,10 @@ defmodule OliWeb.Delivery.Student.AssignmentsLiveTest do
         StudentUtils.lesson_live_path(section.slug, page_1.slug,
           request_path:
             StudentUtils.assignments_live_path(section.slug,
-              preview_mode: true,
+              instructor_view: true,
               sidebar_expanded: true
             ),
-          preview_mode: true
+          instructor_view: true
         )
       )
     end

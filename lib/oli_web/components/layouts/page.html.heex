@@ -23,7 +23,7 @@
       ctx={@ctx}
       is_admin={@is_admin}
       section={@section}
-      preview_mode={@preview_mode}
+      instructor_view={@instructor_view}
     />
 
     <main role="main" class="flex-1 flex flex-col relative md:flex-row">
@@ -33,7 +33,7 @@
         is_admin={@is_admin}
         section={@section}
         active_tab={:content}
-        preview_mode={@preview_mode}
+        instructor_view={@instructor_view}
         has_scheduled_resources?={@has_scheduled_resources?}
       />
       <div class="flex-1 flex flex-col">
@@ -111,7 +111,7 @@
             current_page: @current_page,
             page_number: @page_number,
             section: @section,
-            preview_mode: @preview_mode,
+            instructor_view: @instructor_view,
             revision: @revision,
             resource_slug: @resource_slug,
             numbered_revisions: assigns[:numbered_revisions]

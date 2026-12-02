@@ -73,7 +73,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLive do
     ~H"""
     <div
       id="instructor-preview-lesson"
-      data-preview-mode={@preview_mode}
+      data-preview-mode={@instructor_view}
       data-preview-customization-copy={Jason.encode!(PreviewCustomization.copy())}
       phx-hook="InstructorPreviewCustomization"
     >
@@ -94,7 +94,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLive do
         ctx={@ctx}
         is_admin={@is_admin}
         section={@section}
-        preview_mode={@preview_mode}
+        instructor_view={@instructor_view}
         sidebar_expanded={@sidebar_expanded}
         instructor_preview_return={@instructor_preview_return}
         include_logo
@@ -160,7 +160,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLive do
     ~H"""
     <div
       id="instructor-preview-lesson"
-      data-preview-mode={@preview_mode}
+      data-preview-mode={@instructor_view}
       data-preview-customization-copy={Jason.encode!(PreviewCustomization.copy())}
       phx-hook="InstructorPreviewCustomization"
     >
@@ -181,7 +181,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLive do
         ctx={@ctx}
         is_admin={@is_admin}
         section={@section}
-        preview_mode={@preview_mode}
+        instructor_view={@instructor_view}
         sidebar_expanded={@sidebar_expanded}
         instructor_preview_return={@instructor_preview_return}
         include_logo
@@ -748,7 +748,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLive do
         section_slug={@section_slug}
         request_path={@request_path}
         selected_view={Atom.to_string(@selected_view)}
-        preview_mode={true}
+        instructor_view={true}
         navigation_params={@navigation_params}
       />
     </div>

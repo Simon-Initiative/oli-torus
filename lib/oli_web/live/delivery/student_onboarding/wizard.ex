@@ -108,7 +108,7 @@ defmodule OliWeb.Delivery.StudentOnboarding.Wizard do
       ctx={@ctx}
       is_admin={@is_admin}
       section={@section}
-      preview_mode={@preview_mode}
+      instructor_view={@instructor_view}
       include_logo
     />
     <div id="content" class="h-[calc(100vh-56px)] transition-all duration-100">

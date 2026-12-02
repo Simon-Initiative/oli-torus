@@ -101,7 +101,7 @@ defmodule OliWeb.Delivery.Student.AssignmentsLive do
         section_slug={@section.slug}
         certificate={@certificate}
         filter={@filter}
-        preview_mode={@preview_mode}
+        instructor_view={@instructor_view}
         sidebar_expanded={@sidebar_expanded}
         instructor_preview_return={assigns[:instructor_preview_return]}
       />
@@ -186,7 +186,7 @@ defmodule OliWeb.Delivery.Student.AssignmentsLive do
   attr :certificate, :map, required: true
   attr :filter, :atom, required: true
   attr :has_scheduled_resources?, :boolean, required: true
-  attr :preview_mode, :boolean, default: false
+  attr :instructor_view, :boolean, default: false
   attr :sidebar_expanded, :boolean, default: true
   attr :instructor_preview_return, :map, default: nil
 
@@ -234,7 +234,7 @@ defmodule OliWeb.Delivery.Student.AssignmentsLive do
               assignment.slug,
               build_assignment_link_params(
                 @section_slug,
-                @preview_mode,
+                @instructor_view,
                 @sidebar_expanded,
                 assigns[:instructor_preview_return]
               )
@@ -420,7 +420,7 @@ defmodule OliWeb.Delivery.Student.AssignmentsLive do
 
   defp build_assignment_link_params(
          section_slug,
-         preview_mode,
+         instructor_view,
          sidebar_expanded,
          instructor_preview_return
        ) do
@@ -429,28 +429,28 @@ defmodule OliWeb.Delivery.Student.AssignmentsLive do
         Utils.assignments_live_path(
           section_slug,
           request_path_params(
-            preview_mode,
+            instructor_view,
             sidebar_expanded,
             instructor_preview_return
           )
         ),
-      preview_mode: preview_mode
+      instructor_view: instructor_view
     }
-    |> maybe_put_return_to(preview_mode, instructor_preview_return)
+    |> maybe_put_return_to(instructor_view, instructor_preview_return)
   end
 
-  defp request_path_params(preview_mode, sidebar_expanded, %{path: return_to})
-       when preview_mode and is_binary(return_to) and return_to != "" do
+  defp request_path_params(instructor_view, sidebar_expanded, %{path: return_to})
+       when instructor_view and is_binary(return_to) and return_to != "" do
     [
-      preview_mode: true,
+      instructor_view: true,
       sidebar_expanded: sidebar_expanded,
       return_to: return_to
     ]
   end
 
-  defp request_path_params(preview_mode, sidebar_expanded, _instructor_preview_return) do
+  defp request_path_params(instructor_view, sidebar_expanded, _instructor_preview_return) do
     [
-      preview_mode: preview_mode,
+      instructor_view: instructor_view,
       sidebar_expanded: sidebar_expanded
     ]
   end
@@ -460,7 +460,7 @@ defmodule OliWeb.Delivery.Student.AssignmentsLive do
     Map.put(params, :return_to, return_to)
   end
 
-  defp maybe_put_return_to(params, _preview_mode, _instructor_preview_return), do: params
+  defp maybe_put_return_to(params, _instructor_view, _instructor_preview_return), do: params
 
   attr :completed, :boolean, required: true
   attr :purpose, :atom, required: true

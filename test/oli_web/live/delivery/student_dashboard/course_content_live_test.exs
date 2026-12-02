@@ -433,7 +433,7 @@ defmodule OliWeb.Delivery.StudentDashboard.CourseContentLiveTest do
       assert_redirected(
         view,
         Utils.learn_live_path(section.slug,
-          preview_mode: true,
+          instructor_view: true,
           target_resource_id: resource_id,
           return_to:
             Routes.instructor_dashboard_path(
@@ -488,7 +488,7 @@ defmodule OliWeb.Delivery.StudentDashboard.CourseContentLiveTest do
       assert_redirected(
         view,
         Utils.lesson_live_path(section.slug, resource_slug,
-          preview_mode: true,
+          instructor_view: true,
           return_to:
             Routes.instructor_dashboard_path(
               OliWeb.Endpoint,

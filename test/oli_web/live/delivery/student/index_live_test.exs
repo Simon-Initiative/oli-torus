@@ -1483,7 +1483,7 @@ defmodule OliWeb.Delivery.Student.IndexLiveTest do
                "a",
                "href=\"#{StudentUtils.lesson_live_path(section.slug, page_1.slug,
                request_path: ~p"/sections/#{section.slug}/instructor?sidebar_expanded=true",
-               preview_mode: true,
+               instructor_view: true,
                sidebar_expanded: true)}\""
              )
 
@@ -1493,7 +1493,7 @@ defmodule OliWeb.Delivery.Student.IndexLiveTest do
                "href=\"#{StudentUtils.learn_live_path(section.slug,
                target_resource_id: page_2.resource_id,
                request_path: ~p"/sections/#{section.slug}/instructor?sidebar_expanded=true",
-               preview_mode: true,
+               instructor_view: true,
                sidebar_expanded: true)}\""
              )
 
@@ -1506,7 +1506,7 @@ defmodule OliWeb.Delivery.Student.IndexLiveTest do
         assignments_path,
         StudentUtils.assignments_live_path(section.slug,
           request_path: ~p"/sections/#{section.slug}/instructor?#{[sidebar_expanded: true]}",
-          preview_mode: true,
+          instructor_view: true,
           sidebar_expanded: true
         )
       )
@@ -1522,7 +1522,7 @@ defmodule OliWeb.Delivery.Student.IndexLiveTest do
         schedule_path,
         StudentUtils.schedule_live_path(section.slug,
           request_path: ~p"/sections/#{section.slug}/instructor?#{[sidebar_expanded: true]}",
-          preview_mode: true,
+          instructor_view: true,
           sidebar_expanded: true
         )
       )

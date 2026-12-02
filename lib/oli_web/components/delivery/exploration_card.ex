@@ -8,7 +8,7 @@ defmodule OliWeb.Components.Delivery.ExplorationCard do
   attr :dark, :boolean, default: false
   attr :exploration, :map
   attr :section_slug, :string
-  attr :preview_mode, :boolean, default: false
+  attr :instructor_view, :boolean, default: false
 
   def render(assigns) do
     ~H"""
@@ -19,10 +19,10 @@ defmodule OliWeb.Components.Delivery.ExplorationCard do
           <div class="flex w-full gap-3 justify-end">
             <a
               href={
-                if(@preview_mode,
+                if(@instructor_view,
                   do:
                     PreviewRoutes.adaptive_page_path(@section_slug, @exploration.slug,
-                      request_path: Utils.explorations_live_path(@section_slug, preview_mode: true)
+                      request_path: Utils.explorations_live_path(@section_slug, instructor_view: true)
                     ),
                   else:
                     Routes.page_delivery_path(

@@ -556,20 +556,20 @@ defmodule OliWeb.Delivery.Student.Utils do
     - `learn_live_path("math")` returns `"/sections/math/learn"`.
     - `learn_live_path("math", target_resource_id: "123")` returns `"/sections/math/learn?target_resource_id=123"`.
   """
-  def section_home_path(section_slug, preview_mode \\ false)
+  def section_home_path(section_slug, instructor_view \\ false)
 
   def section_home_path(section_slug, true),
     do: ~p"/sections/#{section_slug}/instructor"
 
-  def section_home_path(section_slug, _preview_mode),
+  def section_home_path(section_slug, _instructor_view),
     do: ~p"/sections/#{section_slug}"
 
   def learn_live_path(section_slug, params \\ [])
 
   def learn_live_path(section_slug, params) do
-    {preview_mode, params} = route_preview_mode_and_params(params)
+    {instructor_view, params} = route_instructor_view_and_params(params)
 
-    case {preview_mode, params} do
+    case {instructor_view, params} do
       {true, %{} = params} when map_size(params) == 0 ->
         ~p"/sections/#{section_slug}/instructor/learn"
 
@@ -602,9 +602,9 @@ defmodule OliWeb.Delivery.Student.Utils do
   def lesson_live_path(section_slug, revision_slug, params \\ [])
 
   def lesson_live_path(section_slug, revision_slug, params) do
-    {preview_mode, params} = route_preview_mode_and_params(params)
+    {instructor_view, params} = route_instructor_view_and_params(params)
 
-    case {preview_mode, params} do
+    case {instructor_view, params} do
       {true, params} ->
         PreviewRoutes.lesson_path(section_slug, revision_slug, params)
 
@@ -634,9 +634,9 @@ defmodule OliWeb.Delivery.Student.Utils do
     do: ~p"/sections/#{section_slug}/prologue/#{revision_slug}"
 
   def prologue_live_path(section_slug, revision_slug, params) do
-    {preview_mode, params} = route_preview_mode_and_params(params)
+    {instructor_view, params} = route_instructor_view_and_params(params)
 
-    case {preview_mode, params} do
+    case {instructor_view, params} do
       {true, params} ->
         PreviewRoutes.lesson_path(section_slug, revision_slug, params)
 
@@ -681,9 +681,9 @@ defmodule OliWeb.Delivery.Student.Utils do
   def schedule_live_path(section_slug, params \\ [])
 
   def schedule_live_path(section_slug, params) do
-    {preview_mode, params} = route_preview_mode_and_params(params)
+    {instructor_view, params} = route_instructor_view_and_params(params)
 
-    case {preview_mode, params} do
+    case {instructor_view, params} do
       {true, %{} = params} when map_size(params) == 0 ->
         ~p"/sections/#{section_slug}/instructor/student_schedule"
 
@@ -712,9 +712,9 @@ defmodule OliWeb.Delivery.Student.Utils do
   def assignments_live_path(section_slug, params \\ [])
 
   def assignments_live_path(section_slug, params) do
-    {preview_mode, params} = route_preview_mode_and_params(params)
+    {instructor_view, params} = route_instructor_view_and_params(params)
 
-    case {preview_mode, params} do
+    case {instructor_view, params} do
       {true, %{} = params} when map_size(params) == 0 ->
         ~p"/sections/#{section_slug}/instructor/assignments"
 
@@ -732,9 +732,9 @@ defmodule OliWeb.Delivery.Student.Utils do
   def explorations_live_path(section_slug, params \\ [])
 
   def explorations_live_path(section_slug, params) do
-    {preview_mode, params} = route_preview_mode_and_params(params)
+    {instructor_view, params} = route_instructor_view_and_params(params)
 
-    case {preview_mode, params} do
+    case {instructor_view, params} do
       {true, %{} = params} when map_size(params) == 0 ->
         ~p"/sections/#{section_slug}/instructor/explorations"
 
@@ -752,9 +752,9 @@ defmodule OliWeb.Delivery.Student.Utils do
   def practice_live_path(section_slug, params \\ [])
 
   def practice_live_path(section_slug, params) do
-    {preview_mode, params} = route_preview_mode_and_params(params)
+    {instructor_view, params} = route_instructor_view_and_params(params)
 
-    case {preview_mode, params} do
+    case {instructor_view, params} do
       {true, %{} = params} when map_size(params) == 0 ->
         ~p"/sections/#{section_slug}/instructor/practice"
 
@@ -826,21 +826,21 @@ defmodule OliWeb.Delivery.Student.Utils do
 
   defp normalize_page_id(_), do: nil
 
-  def route_preview_mode_and_params(params) do
+  def route_instructor_view_and_params(params) do
     params = Enum.into(params, %{})
 
-    preview_mode =
-      case Map.get(params, :preview_mode, Map.get(params, "preview_mode", false)) do
+    instructor_view =
+      case Map.get(params, :instructor_view, Map.get(params, "instructor_view", false)) do
         true -> true
         _ -> false
       end
 
     cleaned_params =
       params
-      |> Map.delete(:preview_mode)
-      |> Map.delete("preview_mode")
+      |> Map.delete(:instructor_view)
+      |> Map.delete("instructor_view")
 
-    {preview_mode, cleaned_params}
+    {instructor_view, cleaned_params}
   end
 
   def build_html(assigns, mode, opts \\ []) do

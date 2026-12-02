@@ -1879,7 +1879,7 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
       assert_redirect(
         view,
         Utils.lesson_live_path(section.slug, page_1.slug, %{
-          "preview_mode" => true,
+          "instructor_view" => true,
           "request_path" => return_to,
           "return_to" => "/sections/#{section.slug}/instructor_dashboard/overview/course_content"
         })
@@ -1919,7 +1919,7 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
       assert_redirect(
         view,
         Utils.lesson_live_path(section.slug, page_1.slug, %{
-          "preview_mode" => true,
+          "instructor_view" => true,
           "request_path" => request_path,
           "return_to" => sanitized_return_to
         })
@@ -3821,7 +3821,7 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
 
       redirect_path =
         Utils.practice_live_path(section.slug,
-          preview_mode: true,
+          instructor_view: true,
           sidebar_expanded: true
         )
 

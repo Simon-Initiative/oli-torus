@@ -14,7 +14,7 @@ defmodule OliWeb.Components.Delivery.AssignmentsList do
             assignment={assignment}
             section_slug={@section_slug}
             format_datetime_fn={@format_datetime_fn}
-            preview_mode={@preview_mode}
+            instructor_view={@instructor_view}
           />
         <% end %>
       </div>

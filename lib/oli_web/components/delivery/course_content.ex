@@ -383,13 +383,13 @@ defmodule OliWeb.Components.Delivery.CourseContent do
     case resource_type do
       "page" ->
         Utils.lesson_live_path(section_slug, resource_slug,
-          preview_mode: true,
+          instructor_view: true,
           return_to: return_params["return_to"]
         )
 
       "container" ->
         Utils.learn_live_path(section_slug,
-          preview_mode: true,
+          instructor_view: true,
           target_resource_id: resource_id,
           return_to: return_params["return_to"]
         )

@@ -52,7 +52,7 @@ defmodule OliWeb.Delivery.Student.ExplorationsLive do
           exploration={exploration}
           status={status}
           section_slug={@section.slug}
-          preview_mode={@preview_mode}
+          instructor_view={@instructor_view}
           sidebar_expanded={@sidebar_expanded}
           instructor_preview_return={assigns[:instructor_preview_return]}
         />
@@ -65,7 +65,7 @@ defmodule OliWeb.Delivery.Student.ExplorationsLive do
   attr :exploration, :map, required: true
   attr :status, :atom, required: true, values: [:not_started, :started]
   attr :section_slug, :string, required: true
-  attr :preview_mode, :boolean, default: false
+  attr :instructor_view, :boolean, default: false
   attr :sidebar_expanded, :boolean, default: true
   attr :instructor_preview_return, :map, default: nil
 
@@ -94,7 +94,7 @@ defmodule OliWeb.Delivery.Student.ExplorationsLive do
               exploration_link(
                 @section_slug,
                 @exploration,
-                @preview_mode,
+                @instructor_view,
                 @sidebar_expanded,
                 assigns[:instructor_preview_return]
               )
@@ -118,7 +118,7 @@ defmodule OliWeb.Delivery.Student.ExplorationsLive do
     return_params = preview_return_params(instructor_preview_return)
 
     request_params =
-      Map.merge(%{preview_mode: true, sidebar_expanded: sidebar_expanded}, return_params)
+      Map.merge(%{instructor_view: true, sidebar_expanded: sidebar_expanded}, return_params)
 
     preview_params =
       return_params
@@ -133,11 +133,11 @@ defmodule OliWeb.Delivery.Student.ExplorationsLive do
   defp exploration_link(
          section_slug,
          exploration,
-         preview_mode,
+         instructor_view,
          sidebar_expanded,
          _instructor_preview_return
        )
-       when preview_mode != true do
+       when instructor_view != true do
     Utils.lesson_live_path(section_slug, exploration.slug,
       request_path:
         Utils.explorations_live_path(section_slug,
