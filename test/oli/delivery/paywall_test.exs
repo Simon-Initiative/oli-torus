@@ -7,6 +7,7 @@ defmodule Oli.Delivery.PaywallTest do
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Delivery.{Sections, Paywall}
   alias Oli.Delivery.Paywall.{AccessSummary, Payment, PaymentCodeBatch, Discount}
+  alias Oli.Delivery.Transfer
   alias Oli.Publishing
   alias Oli.Repo.{Paging, Sorting}
 
@@ -931,7 +932,7 @@ defmodule Oli.Delivery.PaywallTest do
 
       {count, nil} = Paywall.transfer_payment_codes(product.id, product_2.id)
 
-      assert count == 2
+      assert count == 3
       assert Paywall.has_payment_codes?(product_2.id)
       refute Paywall.has_payment_codes?(product.id)
     end
@@ -1503,5 +1504,152 @@ defmodule Oli.Delivery.PaywallTest do
           text_search: human_code_1
         )
     end
+  end
+
+  describe "transfer_payment_codes/2" do
+    setup do
+      [source, target] =
+        for _ <- 1..2 do
+          insert(:section,
+            type: :blueprint,
+            requires_payment: true,
+            amount: Money.new(100, "USD")
+          )
+        end
+
+      %{source: source, target: target}
+    end
+
+    test "transfer_payment_codes/2 moves each batch whole, keeping its name, creator, date and codes, including codes redeemed into a course",
+         %{source: source, target: target} do
+      author = insert(:author)
+
+      {:ok, %{batch: first_batch, payments: [redeemed, unused]}} =
+        Paywall.create_payment_code_batch(source.slug, 2, created_by_author_id: author.id)
+
+      {:ok, %{batch: second_batch, payments: [api_code]}} =
+        Paywall.create_payment_code_batch(source.slug, 1, source: :api)
+
+      course = redeem_into_transferred_enrollment(redeemed)
+
+      batch_ids = [first_batch.id, second_batch.id]
+      batches_before = batch_rows(batch_ids)
+      payment_ids = [redeemed.id, unused.id, api_code.id]
+      payments_before = payment_rows(payment_ids)
+
+      assert {_moved, nil} = Paywall.transfer_payment_codes(source.id, target.id)
+
+      assert batch_rows(batch_ids) == Enum.map(batches_before, &%{&1 | section_id: target.id})
+
+      assert Map.new(
+               Repo.all(
+                 from p in Payment,
+                   where: p.id in ^payment_ids,
+                   select: {p.id, {p.section_id, p.payment_code_batch_id}}
+               )
+             ) == %{
+               redeemed.id => {course.id, first_batch.id},
+               unused.id => {target.id, first_batch.id},
+               api_code.id => {target.id, second_batch.id}
+             }
+
+      assert payment_rows(payment_ids) ==
+               Enum.map(payments_before, fn
+                 %{section_id: section_id} = row when section_id == source.id ->
+                   %{row | section_id: target.id}
+
+                 row ->
+                   row
+               end)
+    end
+
+    test "transfer_payment_codes/2 reports a move when the only thing to move is a batch whose codes are all in courses",
+         %{source: source, target: target} do
+      {:ok, %{batch: batch, payments: [code]}} =
+        Paywall.create_payment_code_batch(source.slug, 1)
+
+      redeem_into_transferred_enrollment(code)
+
+      assert {moved, nil} = Paywall.transfer_payment_codes(source.id, target.id)
+      assert moved > 0
+      assert Repo.get!(PaymentCodeBatch, batch.id).section_id == target.id
+    end
+
+    test "transfer_payment_codes/2 returns {0, nil} when the source holds no codes",
+         %{source: source, target: target} do
+      {:ok, _} = Paywall.create_payment_code_batch(target.slug, 1)
+
+      assert {0, nil} = Paywall.transfer_payment_codes(source.id, target.id)
+    end
+
+    @tag capture_log: true
+    test "transfer_payment_codes/2 locks both templates in id order before moving anything, in one transaction",
+         %{source: source, target: target} do
+      handler = "transfer-codes-queries-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        handler,
+        [:oli, :repo, :query],
+        fn _, _, %{query: query, params: params}, owner ->
+          case self() == owner do
+            true -> send(owner, {:query, query, params})
+            false -> :ok
+          end
+        end,
+        self()
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      assert {0, nil} = Paywall.transfer_payment_codes(target.id, source.id)
+
+      assert [{"begin", _}, {lock, [ids]}, {move_batches, _}, {move_payments, _}, {"commit", _}] =
+               captured_queries()
+
+      assert lock =~ ~s(FROM "sections")
+      assert lock =~ ~r/ORDER BY \w+\."id" FOR UPDATE$/
+      assert Enum.sort(ids) == Enum.sort([source.id, target.id])
+      assert move_batches =~ ~s(UPDATE "payment_code_batches")
+      assert move_payments =~ ~s(UPDATE "payments")
+    end
+  end
+
+  defp captured_queries(queries \\ []) do
+    receive do
+      {:query, query, params} -> captured_queries([{query, params} | queries])
+    after
+      0 -> Enum.reverse(queries)
+    end
+  end
+
+  defp batch_rows(ids) do
+    Repo.all(
+      from b in PaymentCodeBatch,
+        where: b.id in ^ids,
+        order_by: b.id,
+        select: map(b, [:id, :section_id, :name, :source, :created_by_author_id, :created_at])
+    )
+  end
+
+  defp payment_rows(ids) do
+    Repo.all(from p in Payment, where: p.id in ^ids, order_by: p.id)
+    |> Enum.map(&Map.drop(Map.from_struct(&1), [:__meta__, :updated_at]))
+  end
+
+  defp redeem_into_transferred_enrollment(code) do
+    [course, next_course] =
+      for _ <- 1..2 do
+        insert(:section, type: :enrollable, requires_payment: true, amount: Money.new(100, "USD"))
+      end
+
+    student = insert(:user)
+    next_student = insert(:user)
+    insert(:enrollment, user: student, section: course)
+    insert(:enrollment, user: next_student, section: next_course)
+
+    {:ok, _} = Paywall.redeem_code(to_human(code), student, course.slug)
+    {:ok, _} = Transfer.transfer_enrollment(course, student.id, next_course, next_student.id)
+
+    next_course
   end
 end

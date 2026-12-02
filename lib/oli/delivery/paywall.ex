@@ -732,14 +732,39 @@ defmodule Oli.Delivery.Paywall do
   end
 
   @doc """
-  Transfers payment codes from one product to another. This updates all payment codes for the current product.
+  Transfers payment codes from one product to another, in one transaction. Every batch of the
+  current product moves to the target with all its codes, including codes that an enrollment
+  transfer already moved into a course section; then every payment still on the current product
+  moves too. Batch names, creators, dates and codes are kept, and batches are not merged.
+
+  Both products are locked first, in id order, in a mode that conflicts with the lock code
+  creation takes on its product, so a batch created on either product while the transfer runs
+  ends whole on one product.
+
+  Returns `{n, nil}`, where `n` is the number of batches plus the number of payments moved.
   """
   def transfer_payment_codes(current_section_id, target_section_id) do
-    from(
-      p in Payment,
-      where: p.section_id == ^current_section_id
-    )
-    |> Repo.update_all(set: [section_id: target_section_id])
+    {:ok, moved} =
+      Repo.transaction(fn ->
+        lock_products([current_section_id, target_section_id])
+
+        {batches, nil} =
+          from(b in PaymentCodeBatch, where: b.section_id == ^current_section_id)
+          |> Repo.update_all(set: [section_id: target_section_id])
+
+        {payments, nil} =
+          from(p in Payment, where: p.section_id == ^current_section_id)
+          |> Repo.update_all(set: [section_id: target_section_id])
+
+        batches + payments
+      end)
+
+    {moved, nil}
+  end
+
+  defp lock_products(ids) do
+    from(s in Section, where: s.id in ^ids, order_by: s.id, lock: "FOR UPDATE", select: s.id)
+    |> Repo.all()
   end
 
   # ------------------------------------------
