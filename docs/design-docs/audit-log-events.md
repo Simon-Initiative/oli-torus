@@ -3366,7 +3366,7 @@ Example:
 | At least one of | `section_id`, `institution_id` |
 | Affected person | none |
 | Outcomes | `succeeded` |
-| No-op policy | `lifecycle` (written without changes) |
+| No-op policy | `skip` (an event with no changes is not written) |
 | Change fields | `amount`, `bypass_paywall`, `percentage`, `type` |
 | Detail keys | `code_count` |
 | Reference roles | none |

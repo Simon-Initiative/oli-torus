@@ -31,7 +31,7 @@ defmodule Oli.Delivery.Sections.SectionFieldsTest do
 
   test "the generic writer accepts only open and system-derived fields" do
     assert SectionFields.check(
-             %{"previous_next_index" => %{}, amount: nil},
+             %{"previous_next_index" => %{}, certificate_enabled: false},
              SectionFields.generic()
            ) ==
              :ok

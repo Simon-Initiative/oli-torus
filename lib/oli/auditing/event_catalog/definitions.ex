@@ -415,7 +415,7 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
           no_op: :skip, change_fields: Fields.pricing()},
          {:discount_changed, "Discount changed",
           "An institution or section discount was created, changed, or removed.",
-          change_fields: Fields.discount()},
+          no_op: :skip, change_fields: Fields.discount()},
          {:payment_code_administered, "Payment codes administered",
           "A batch of payment codes was generated or invalidated; codes are never recorded.", []},
          {:entitlement_changed, "Entitlement changed",

@@ -9,6 +9,7 @@ defmodule ECL.Constellation do
       Oli.Delivery.Attempts.Audited,
       Oli.Delivery.Sections.Audited,
       Oli.Delivery.Gating.Audited,
+      Oli.Delivery.Paywall.Audited,
       Oli.Delivery.Settings.Audited,
       Oli.Experiments.Audited,
       Oli.GenAI.Audited,

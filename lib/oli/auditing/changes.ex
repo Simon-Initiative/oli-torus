@@ -59,6 +59,51 @@ defmodule Oli.Auditing.Changes do
   end
 
   @doc """
+  Builds the change record of the `Money` field `field` between `before` and `after`, or `%{}`
+  when the amount and currency are the same. Amounts are decimal strings; a currency both
+  sides share is the record's `"currency"`, and a changed currency is part of each value.
+
+      iex> Oli.Auditing.Changes.diff_money(%{amount: Money.new(:USD, "25")}, %{amount: Money.new(:USD, "30")}, :amount)
+      %{"amount" => %{"operation" => "set", "before" => "25", "after" => "30", "currency" => "USD"}}
+  """
+  @spec diff_money(map() | struct() | nil, map() | struct() | nil, atom()) :: map()
+  def diff_money(before, after_state, field) do
+    old = fetch(to_plain_map(before), field)
+    new = fetch(to_plain_map(after_state), field)
+
+    case same_money?(old, new) do
+      true -> %{}
+      false -> %{Atom.to_string(field) => money_record(old, new)}
+    end
+  end
+
+  defp same_money?(%Money{} = old, %Money{} = new), do: Money.equal?(old, new)
+  defp same_money?(old, new), do: old == new
+
+  defp money_record(old, new) do
+    case Enum.uniq(for %Money{currency: currency} <- [old, new], do: currency) do
+      [currency] ->
+        %{"operation" => "set", "currency" => Atom.to_string(currency)}
+        |> put_money("before", old, :amount)
+        |> put_money("after", new, :amount)
+
+      _mixed ->
+        %{"operation" => "set"}
+        |> put_money("before", old, :with_currency)
+        |> put_money("after", new, :with_currency)
+    end
+  end
+
+  defp put_money(record, _key, :missing, _format), do: record
+  defp put_money(record, key, nil, _format), do: Map.put(record, key, nil)
+
+  defp put_money(record, key, %Money{amount: amount}, :amount),
+    do: Map.put(record, key, Decimal.to_string(amount, :normal))
+
+  defp put_money(record, key, %Money{amount: amount, currency: currency}, :with_currency),
+    do: Map.put(record, key, "#{Decimal.to_string(amount, :normal)} #{currency}")
+
+  @doc """
   Validates a `changes` map against a contract field spec. Returns `:ok` or
   `{:error, message}`; messages name fields, never values.
   """

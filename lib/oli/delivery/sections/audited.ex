@@ -207,14 +207,14 @@ defmodule Oli.Delivery.Sections.Audited do
   @doc """
   Writes the keys of `attrs` (atom or string keys, as a form submits them) named in `allowed`
   to `section` and records what changed: `<kind>_settings_changed` for the section settings,
-  `<kind>_archived` or `<kind>_deleted` when the status moves to that value, and
-  `publication_update_policy_changed` for `apply_major_updates`. Other keys of `attrs` are
-  ignored, so a form writes only the fields it renders.
+  `<kind>_archived` or `<kind>_deleted` when the status moves to that value,
+  `publication_update_policy_changed` for `apply_major_updates`, `payment_settings_changed` for
+  the payment requirements and grace period, and `pricing_changed` for the price, with its
+  currency. Other keys of `attrs` are ignored, so a form writes only the fields it renders.
 
-  `allowed` lists the fields the caller's form offers to the user; it may include payment and
-  certificate fields, which are written without an event until their own events exist. Any
-  other field (LTI service fields, system-derived fields, DOT settings) returns
-  `:invalid_request`.
+  `allowed` lists the fields the caller's form offers to the user; it may include certificate
+  fields, which are written without an event until their own events exist. Any other field
+  (LTI service fields, system-derived fields, DOT settings) returns `:invalid_request`.
   """
   @spec update_section_settings(Context.t(), Section.t(), map(), [atom()]) ::
           {:ok, Section.t()} | {:error, command_error()}

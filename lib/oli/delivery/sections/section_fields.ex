@@ -5,8 +5,8 @@ defmodule Oli.Delivery.Sections.SectionFields do
 
     * `audited/0` - settings recorded in the Audit Log; written only by the commands of
       `Oli.Delivery.Sections.Audited`.
-    * `open/0` - payment, pricing, and certificate settings, still written by
-      `Oli.Delivery.Sections.update_section/2` until their commands exist.
+    * `open/0` - certificate settings, still written by
+      `Oli.Delivery.Sections.update_section/2` until their command exists.
     * `lms_supplied/0` - LTI service fields that mirror the LMS; written only by
       `Oli.Delivery.Sections.sync_lti_services/2` on launch.
     * `system_derived/0` - indexes, version markers, content flags, and identity fields fixed
@@ -36,7 +36,9 @@ defmodule Oli.Delivery.Sections.SectionFields do
       Fields.section_settings(),
       Fields.dot_activation(),
       Fields.publication(),
-      Fields.support_configuration()
+      Fields.support_configuration(),
+      Fields.payment_settings(),
+      Fields.pricing()
     ]
     |> Enum.flat_map(&Map.keys/1)
     |> Enum.filter(&(&1 in @columns))
@@ -46,14 +48,13 @@ defmodule Oli.Delivery.Sections.SectionFields do
   end
 
   @doc """
-  Payment, pricing, and certificate columns, not yet written by an audited command. Policy
-  fields that share a name with an audited section setting (the certificate's `title` and
-  `description`) stay audited.
+  Certificate columns, not yet written by an audited command. Policy fields that share a name
+  with an audited section setting (the certificate's `title` and `description`) stay audited.
   """
   @spec open() :: [atom()]
   def open do
-    [Fields.payment_settings(), Fields.pricing(), Fields.certificate_settings()]
-    |> Enum.flat_map(&Map.keys/1)
+    Fields.certificate_settings()
+    |> Map.keys()
     |> Enum.filter(&(&1 in @columns))
     |> Kernel.--(audited())
     |> Enum.uniq()

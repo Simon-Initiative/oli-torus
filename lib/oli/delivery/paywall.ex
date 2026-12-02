@@ -597,20 +597,6 @@ defmodule Oli.Delivery.Paywall do
   # Discounts
 
   @doc """
-  Creates a discount.
-  ## Examples
-      iex> create_discount(%{field: value})
-      {:ok, %Discount{}}
-      iex> create_discount(%{field: bad_value})
-      {:error, %Ecto.Changeset{}}
-  """
-  def create_discount(attrs \\ %{}) do
-    %Discount{}
-    |> Discount.changeset(attrs)
-    |> Repo.insert()
-  end
-
-  @doc """
   Returns an `%Ecto.Changeset{}` for tracking discount changes.
   ## Examples
       iex> change_discount(discount)
@@ -618,17 +604,6 @@ defmodule Oli.Delivery.Paywall do
   """
   def change_discount(%Discount{} = discount, attrs \\ %{}),
     do: Discount.changeset(discount, attrs)
-
-  @doc """
-  Deletes a discount.
-  ## Examples
-      iex> delete_discount(discount)
-      {:ok, %Discount{}}
-      iex> delete_discount(discount)
-      {:error, changeset}
-  """
-  def delete_discount(%Discount{} = discount),
-    do: Repo.delete(discount)
 
   @doc """
   Gets a discount by clauses. Will raise an error if
@@ -681,58 +656,6 @@ defmodule Oli.Delivery.Paywall do
         select: d
       )
     )
-  end
-
-  @doc """
-  Updates a discount.
-  ## Examples
-      iex> update_discount(discount, %{name: new_value})
-      {:ok, %Discount{}}
-      iex> update_discount(discount, %{name: bad_value})
-      {:error, %Ecto.Changeset{}}
-  """
-  def update_discount(%Discount{} = discount, attrs) do
-    discount
-    |> Discount.changeset(attrs)
-    |> Repo.update()
-  end
-
-  @doc """
-  Create or update (if exists) a discount.
-  ## Examples
-      iex> create_or_update_discount(discount, %{name: new_value})
-      {:ok, %Discount{}}
-      iex> create_or_update_discount(discount, %{name: bad_value})
-      {:error, %Ecto.Changeset{}}
-  """
-  def create_or_update_discount(%{institution_id: nil} = attrs),
-    do:
-      {:error,
-       Ecto.Changeset.add_error(
-         Discount.changeset(%Discount{}, attrs),
-         :institution,
-         "can't be blank"
-       )}
-
-  def create_or_update_discount(%{section_id: nil} = attrs) do
-    case get_institution_wide_discount!(attrs.institution_id) do
-      nil -> %Discount{}
-      discount -> discount
-    end
-    |> Discount.changeset(attrs)
-    |> Repo.insert_or_update()
-  end
-
-  def create_or_update_discount(attrs) do
-    case get_discount_by!(%{
-           section_id: attrs.section_id,
-           institution_id: attrs.institution_id
-         }) do
-      nil -> %Discount{}
-      discount -> discount
-    end
-    |> Discount.changeset(attrs)
-    |> Repo.insert_or_update()
   end
 
   @doc """

@@ -1,7 +1,8 @@
 defmodule OliWeb.Products.Payments.Discounts.ShowView do
   use OliWeb, :live_view
+  alias Oli.Auditing.Context
   alias Oli.Delivery.{Paywall, Sections}
-  alias Oli.Delivery.Paywall.Discount
+  alias Oli.Delivery.Paywall.{Audited, Discount}
   alias Oli.Delivery.Sections.Section
   alias Oli.Institutions
   alias Oli.Institutions.Institution
@@ -76,7 +77,7 @@ defmodule OliWeb.Products.Payments.Discounts.ShowView do
        ) do
     case Sections.get_section_by_slug(product_slug) do
       %Section{type: :blueprint} = product ->
-        case Paywall.get_discount_by!(%{id: discount_id}) do
+        case Paywall.get_discount_by!(%{id: discount_id, section_id: product.id}) do
           nil ->
             {:ok,
              Phoenix.LiveView.redirect(socket,
@@ -164,8 +165,6 @@ defmodule OliWeb.Products.Payments.Discounts.ShowView do
     socket = clear_flash(socket)
 
     attrs = %{
-      section_id:
-        if(socket.assigns.live_action == :institution, do: nil, else: socket.assigns.product.id),
       institution_id:
         if(socket.assigns.live_action == :product_new,
           do: get_institution_id(params["institution_id"]),
@@ -177,7 +176,7 @@ defmodule OliWeb.Products.Payments.Discounts.ShowView do
       bypass_paywall: params["bypass_paywall"] == "true"
     }
 
-    case Paywall.create_or_update_discount(attrs) do
+    case Audited.save_discount(audit_context(socket), owner(socket.assigns), attrs) do
       {:ok, _discount} ->
         {:noreply,
          socket
@@ -192,13 +191,20 @@ defmodule OliWeb.Products.Payments.Discounts.ShowView do
            "Discount couldn't be created/updated. Please check the errors below."
          )
          |> assign(changeset: to_form(changeset))}
+
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "Discount couldn't be created/updated.")}
     end
   end
 
   def handle_event("clear", _params, socket) do
     socket = clear_flash(socket)
 
-    case Paywall.delete_discount(socket.assigns.discount) do
+    case Audited.delete_discount(
+           audit_context(socket),
+           owner(socket.assigns),
+           socket.assigns.discount.id
+         ) do
       {:ok, _discount} ->
         {:noreply,
          socket
@@ -210,6 +216,9 @@ defmodule OliWeb.Products.Payments.Discounts.ShowView do
          socket
          |> put_flash(:error, "Discount couldn't be cleared.")
          |> assign(changeset: to_form(changeset))}
+
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "Discount couldn't be cleared.")}
     end
   end
 
@@ -250,4 +259,11 @@ defmodule OliWeb.Products.Payments.Discounts.ShowView do
         OliWeb.Products.Payments.Discounts.ProductsIndexView,
         assigns.product.slug
       )
+
+  defp owner(%{live_action: :institution, institution: institution}),
+    do: {:institution, institution}
+
+  defp owner(%{product: product}), do: {:product, product}
+
+  defp audit_context(socket), do: Context.for_actor(socket.assigns.current_author, source: :ui)
 end
