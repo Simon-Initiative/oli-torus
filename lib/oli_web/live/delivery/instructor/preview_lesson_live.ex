@@ -274,7 +274,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLive do
                   create_new_annotation={false}
                   annotations={@annotations.posts}
                   current_user={@current_user}
-                  is_instructor={true}
+                  instructor_view={true}
                   active_tab={@annotations.active_tab}
                   search_results={@annotations.search_results}
                   search_term={@annotations.search_term}

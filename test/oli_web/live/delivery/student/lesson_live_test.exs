@@ -2749,6 +2749,60 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
              )
     end
 
+    test "shows instructors the student presentation on the ordinary lesson route", %{
+      conn: conn,
+      section: section,
+      user: user,
+      page_1: page_1
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, page_1.slug))
+      ensure_content_is_visible(view)
+
+      view
+      |> element(~s{button[data-role='toggle-notes-button'][data-view='desktop']})
+      |> render_click
+
+      wait_while(fn -> has_element?(view, "svg.loading") end)
+
+      assert has_element?(
+               view,
+               "#annotations_panel button[phx-value-tab='my_notes'][class*='bg-Fill-Buttons-fill-primary']",
+               "My Notes"
+             )
+
+      assert has_element?(view, "#annotations_panel button[phx-value-tab='class_notes']")
+    end
+
+    test "keeps the instructor presentation in Instructor View", %{
+      conn: conn,
+      section: section,
+      user: user,
+      page_1: page_1
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
+      {:ok, view, _html} =
+        live(
+          conn,
+          OliWeb.Delivery.Instructor.PreviewRoutes.lesson_path(section.slug, page_1.slug)
+        )
+
+      view
+      |> element("#toggle_notes_button")
+      |> render_click
+
+      wait_while(fn -> has_element?(view, "svg.loading") end)
+
+      refute has_element?(view, "#annotations_panel button[phx-value-tab='my_notes']")
+
+      assert has_element?(
+               view,
+               "#annotations_panel button[phx-value-tab='class_notes'][class*='bg-Fill-Buttons-fill-primary']"
+             )
+    end
+
     test "renders class notes", %{
       conn: conn,
       section: section,
