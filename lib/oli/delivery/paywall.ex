@@ -770,15 +770,71 @@ defmodule Oli.Delivery.Paywall do
   {:error, :no_active_payment_found}
   """
   def get_active_payment_for(enrollment_id, _section) do
+    enrollment_id
+    |> active_payment_query()
+    |> Repo.one()
+    |> case do
+      nil -> {:error, :no_active_payment_found}
+      payment -> {:ok, payment}
+    end
+  end
+
+  @doc """
+  Returns the method and displayable reference for the active payment on a section enrollment.
+
+  A successful lookup without a payment returns `{:ok, nil}`. A deferred payment can
+  belong to its issuing template, so the enrollment identifies the payment's course section.
+  """
+  @spec get_enrollment_payment_details(%Enrollment{}, %Section{}) ::
+          {:ok, %{method: atom(), reference: String.t() | nil} | nil}
+          | {:error, :unavailable}
+  def get_enrollment_payment_details(
+        %Enrollment{id: enrollment_id, section_id: section_id},
+        %Section{id: section_id}
+      )
+      when is_integer(enrollment_id) do
+    payment =
+      enrollment_id
+      |> active_payment_query()
+      |> select([p], map(p, [:type, :code, :provider_type, :provider_id]))
+      |> Repo.one()
+
+    case payment do
+      %{type: :deferred, code: code} ->
+        reference = if is_integer(code), do: Payment.to_human_readable(code)
+        {:ok, %{method: :code, reference: reference}}
+
+      %{type: :direct, provider_type: provider, provider_id: reference} ->
+        {:ok, %{method: provider || :card, reference: normalize_payment_reference(reference)}}
+
+      %{type: :bypass} ->
+        {:ok, %{method: :bypassed, reference: nil}}
+
+      nil ->
+        {:ok, nil}
+    end
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      Logger.error("Could not read enrollment payment details (#{inspect(error.__struct__)})")
+      {:error, :unavailable}
+  end
+
+  def get_enrollment_payment_details(%Enrollment{}, %Section{}), do: {:error, :unavailable}
+
+  defp active_payment_query(enrollment_id) do
     from(p in Payment,
       where: p.enrollment_id == ^enrollment_id and p.type != :invalidated,
       order_by: [desc: p.id],
       limit: 1
     )
-    |> Repo.one()
-    |> case do
-      nil -> {:error, :no_active_payment_found}
-      payment -> {:ok, payment}
+  end
+
+  defp normalize_payment_reference(nil), do: nil
+
+  defp normalize_payment_reference(reference) do
+    case String.trim(reference) do
+      "" -> nil
+      reference -> reference
     end
   end
 

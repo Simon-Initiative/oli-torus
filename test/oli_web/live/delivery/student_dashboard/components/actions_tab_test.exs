@@ -5,6 +5,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
   import Oli.Factory
   import Phoenix.LiveViewTest
   import Ecto.Query, only: [where: 3, limit: 2]
+  import ExUnit.CaptureLog
 
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Delivery.Sections
@@ -335,8 +336,9 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
                "Actions"
              )
 
-      assert has_element?(view, "span", "Bypass payment")
+      assert has_element?(view, "#student-payment-heading", "Payment")
       assert has_element?(view, "button", "Apply Bypass Payment")
+      assert has_element?(view, "#student-payment-details dd", "Not paid")
     end
 
     test "allow bypass payment for a user", %{conn: conn, section: section} do
@@ -379,6 +381,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
 
       # and the update payment status action is now visible (since there is an active payment that could be invalidated)
       assert has_element?(view, "span", "Update payment status")
+      assert has_element?(view, "#student-payment-details dd", "Bypassed")
     end
   end
 
@@ -693,6 +696,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
 
       # the action is not visible anymore and the student's payment status in invalidated
       refute has_element?(view, "span", "Update payment status")
+      assert has_element?(view, "#student-payment-details dd", "Not paid")
 
       updated_payment = Oli.Repo.get(Payment, payment.id)
 
@@ -710,21 +714,191 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
       student: student,
       student_enrollment: student_enrollment
     } do
-      {:ok, _payment} =
-        Paywall.create_payment(%{
-          generation_date: DateTime.utc_now(),
-          amount: Money.new(50, "USD"),
-          section_id: section.id,
-          enrollment_id: student_enrollment.id
-        })
+      insert(:payment,
+        section: section,
+        enrollment: student_enrollment,
+        provider_id: "private-student-reference"
+      )
 
-      {:ok, view, _html} =
+      {:ok, view, html} =
         live(
           conn,
           live_view_students_actions_route(section.slug, student.id, :actions)
         )
 
       refute has_element?(view, "span", "Update payment status")
+      refute has_element?(view, "#student-payment-details")
+      refute html =~ "private-student-reference"
     end
+  end
+
+  describe "Payment details as an admin" do
+    setup [:admin_conn, :create_section_with_requires_payment]
+
+    setup %{section: section} do
+      student = insert(:user)
+      {:ok, enrollment} = enroll_learner(student, section)
+      %{student: student, enrollment: enrollment}
+    end
+
+    test "shows a template-issued code only on the matching student and section profile", %{
+      conn: conn,
+      section: section,
+      student: student,
+      enrollment: enrollment
+    } do
+      template = insert(:section, type: :blueprint)
+      code = 123_456_789
+
+      insert(:payment,
+        type: :deferred,
+        code: code,
+        section: template,
+        enrollment: enrollment,
+        application_date: DateTime.utc_now()
+      )
+
+      {:ok, view, _html} = open_actions(conn, section, student)
+      assert has_element?(view, "#student-payment-details dd", Payment.to_human_readable(code))
+
+      assert has_element?(
+               view,
+               "#student-payment-details dd",
+               Money.to_string!(section.amount)
+             )
+
+      other_student = insert(:user)
+      {:ok, _enrollment} = enroll_learner(other_student, section)
+      {:ok, other_student_view, _html} = open_actions(conn, section, other_student)
+      assert has_element?(other_student_view, "#student-payment-details dd", "Not paid")
+
+      other_section = insert(:section, requires_payment: true, amount: Money.new(750, "USD"))
+      {:ok, _enrollment} = enroll_learner(student, other_section)
+      {:ok, other_section_view, _html} = open_actions(conn, other_section, student)
+      assert has_element?(other_section_view, "#student-payment-details dd", "Not paid")
+    end
+
+    test "shows the CASHNet checkout reference and omits the provider payload", %{
+      conn: conn,
+      section: section,
+      student: student,
+      enrollment: enrollment
+    } do
+      insert(:payment,
+        section: section,
+        enrollment: enrollment,
+        application_date: DateTime.utc_now(),
+        provider_type: :cashnet,
+        provider_id: "cashnet-checkout-ref",
+        provider_payload: %{"private" => "private-provider-payload"}
+      )
+
+      {:ok, view, html} = open_actions(conn, section, student)
+      assert has_element?(view, "#student-payment-details dd", "Card (CASHNet)")
+      assert has_element?(view, "#student-payment-details dd", "cashnet-checkout-ref")
+      refute html =~ "private-provider-payload"
+    end
+
+    test "preserves the Stripe method when the reference is missing", %{
+      conn: conn,
+      section: section,
+      student: student,
+      enrollment: enrollment
+    } do
+      insert(:payment,
+        section: section,
+        enrollment: enrollment,
+        provider_type: :stripe,
+        provider_id: " "
+      )
+
+      {:ok, view, _html} = open_actions(conn, section, student)
+      assert has_element?(view, "#student-payment-details dd", "Card (Stripe)")
+      assert has_element?(view, "#student-payment-details dd", "Unavailable")
+    end
+
+    test "a pending checkout is not a completed payment", %{
+      conn: conn,
+      section: section,
+      student: student
+    } do
+      {:ok, _payment} =
+        Paywall.create_pending_payment(student, section, %{
+          type: :direct,
+          generation_date: DateTime.utc_now(),
+          amount: section.amount,
+          section_id: section.id,
+          provider_type: :cashnet,
+          provider_id: "pending-reference"
+        })
+
+      {:ok, view, html} = open_actions(conn, section, student)
+      assert has_element?(view, "#student-payment-details dd", "Not paid")
+      refute html =~ "pending-reference"
+    end
+
+    test "distinguishes no fee, institution-paid, and missing enrollment", %{conn: conn} do
+      student = insert(:user)
+      no_fee = insert(:section, requires_payment: false, amount: Money.new(99, "USD"))
+
+      institution_paid =
+        insert(:section,
+          requires_payment: true,
+          pay_by_institution: true,
+          amount: Money.new(50, "USD")
+        )
+
+      {:ok, _enrollment} = enroll_learner(student, no_fee)
+      {:ok, view, _html} = open_actions(conn, no_fee, student)
+      assert has_element?(view, "#student-payment-details dd", "No fee")
+
+      assert has_element?(
+               view,
+               "#student-payment-details dd",
+               Money.to_string!(Money.new(0, "USD"))
+             )
+
+      {:ok, view, _html} = open_actions(conn, institution_paid, student)
+
+      assert has_element?(
+               view,
+               "#student-payment-details",
+               "No active enrollment for this section."
+             )
+
+      {:ok, _enrollment} = enroll_learner(student, institution_paid)
+      {:ok, view, _html} = open_actions(conn, institution_paid, student)
+      assert has_element?(view, "#student-payment-details dd", "Paid by institution")
+    end
+
+    test "displays an error when the payment lookup fails", %{
+      conn: conn,
+      section: section,
+      student: student
+    } do
+      # Shadow the payments table only on this test's sandbox connection.
+      Oli.Repo.query!("CREATE TEMP TABLE payments (id bigint) ON COMMIT DROP")
+      Oli.Repo.query!("SET LOCAL search_path TO pg_temp, public")
+
+      assert capture_log(fn ->
+               {:ok, view, _html} = open_actions(conn, section, student)
+
+               assert has_element?(
+                        view,
+                        "#student-payment-details",
+                        "Could not load payment details."
+                      )
+
+               refute has_element?(view, "#student-payment-details dd", "Not paid")
+             end) =~ "Could not read enrollment payment details"
+    end
+  end
+
+  defp enroll_learner(student, section) do
+    Sections.enroll(student.id, section.id, [ContextRoles.get_role(:context_learner)])
+  end
+
+  defp open_actions(conn, section, student) do
+    live(conn, live_view_students_actions_route(section.slug, student.id, :actions))
   end
 end
