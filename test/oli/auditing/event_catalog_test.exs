@@ -26,8 +26,9 @@ defmodule Oli.Auditing.EventCatalogTest do
         media_deleted google_doc_imported)a,
     discussion: ~w(discussion_post_deleted discussion_thread_deleted discussion_moderated)a,
     learner_intervention:
-      ~w(resource_attempt_deleted learner_progress_merged learner_score_overridden
-        manual_scoring_applied stale_attempt_resolved attempt_submitted_for_learner)a,
+      ~w(resource_attempt_deleted learner_progress_merged enrollment_transferred
+        learner_score_overridden manual_scoring_applied stale_attempt_resolved
+        attempt_submitted_for_learner)a,
     project_settings: ~w(project_settings_changed)a,
     authoring_configuration:
       ~w(authoring_settings_changed learning_objectives_changed curriculum_changed)a,
@@ -79,7 +80,7 @@ defmodule Oli.Auditing.EventCatalogTest do
       end)
 
     assert actual == @expected
-    assert length(EventCatalog.names()) == 105
+    assert length(EventCatalog.names()) == 106
     assert length(EventCatalog.families()) == 25
   end
 
@@ -161,9 +162,11 @@ defmodule Oli.Auditing.EventCatalogTest do
       assert contract.affected_required and contract.affected_kinds == [:user]
     end
 
-    progress = EventCatalog.contract!(:learner_progress_merged)
-    assert progress.required == [:section_id]
-    assert progress.affected_required and progress.affected_kinds == [:user]
+    for name <- [:learner_progress_merged, :enrollment_transferred] do
+      contract = EventCatalog.contract!(name)
+      assert contract.required == [:section_id]
+      assert contract.affected_required and contract.affected_kinds == [:user]
+    end
   end
 
   test "assessment_setting_changed is reserved for migrated history" do

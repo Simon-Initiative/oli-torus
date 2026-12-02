@@ -43,6 +43,7 @@ discussion_thread_deleted
 discussion_moderated
 resource_attempt_deleted
 learner_progress_merged
+enrollment_transferred
 learner_score_overridden
 manual_scoring_applied
 stale_attempt_resolved

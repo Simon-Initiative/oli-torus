@@ -582,18 +582,6 @@ defmodule Oli.Delivery.Paywall do
     |> Repo.update()
   end
 
-  def update_payments_for_enrollment(
-        %Enrollment{id: current_enrollment_id},
-        %Enrollment{id: target_enrollment_id},
-        target_section_id
-      ) do
-    from(
-      p in Payment,
-      where: p.enrollment_id == ^current_enrollment_id
-    )
-    |> Repo.update_all(set: [enrollment_id: target_enrollment_id, section_id: target_section_id])
-  end
-
   @doc """
   Transfers payment codes from one product to another. This updates all payment codes for the current product.
   """

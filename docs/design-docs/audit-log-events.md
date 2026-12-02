@@ -56,7 +56,7 @@ columns an event sets; omitted columns are `NULL`, `{}`, or `[]`.
 | Remix | `section_remix_saved` |
 | Destructive content | `authoring_content_removed`, `authoring_content_replaced`, `bank_question_deleted`, `media_deleted`, `google_doc_imported` |
 | Discussion | `discussion_post_deleted`, `discussion_thread_deleted`, `discussion_moderated` |
-| Learner intervention | `resource_attempt_deleted`, `learner_progress_merged`, `learner_score_overridden`, `manual_scoring_applied`, `stale_attempt_resolved`, `attempt_submitted_for_learner` |
+| Learner intervention | `resource_attempt_deleted`, `learner_progress_merged`, `enrollment_transferred`, `learner_score_overridden`, `manual_scoring_applied`, `stale_attempt_resolved`, `attempt_submitted_for_learner` |
 | Project settings | `project_settings_changed` |
 | Authoring configuration | `authoring_settings_changed`, `learning_objectives_changed`, `curriculum_changed` |
 | Section lifecycle and settings | `section_created`, `section_deleted`, `section_archived`, `section_settings_changed`, `product_created`, `product_deleted`, `product_archived`, `product_settings_changed` |
@@ -1987,8 +1987,8 @@ Example:
 | Outcomes | `succeeded`, `partial`, `failed` |
 | No-op policy | `lifecycle` (written without changes) |
 | Change fields | `attempt_number`, `lifecycle_state`, `out_of`, `score` |
-| Detail keys | `attempt_guid`, `attempt_number`, `resource_access_id`, `reason`, `grade_sync_triggered` |
-| Reference roles | none |
+| Detail keys | `source_enrollment_id`, `page_count`, `pages`, `pages_truncated` |
+| Reference roles | `source` |
 | Status | active |
 
 Example:
@@ -1999,7 +1999,7 @@ Example:
   "occurred_at": "2026-10-29T14:05:08.123456Z",
   "schema_version": 2,
   "event_type": "learner_progress_merged",
-  "outcome": "partial",
+  "outcome": "succeeded",
   "actor_type": "author",
   "author_id": 5,
   "actor_snapshot": {"email":"alan.admin@example.edu","id":5,"name":"Alan Admin"},
@@ -2007,10 +2007,55 @@ Example:
   "entity_id": "8812",
   "affected_user_id": 77,
   "section_id": 301,
+  "refs": [{"id":91,"label":"Ana (second account)","role":"source","type":"user"}],
+  "details": {"page_count":2,"pages":{"4600":{"action":"reassigned","out_of":10.0,"resource_access_id":66020,"score":8.0},"4700":{"action":"score_copied","attempts_moved":2,"from_access_id":66030,"out_of":10.0,"score_after":7.0,"score_before":null,"to_access_id":66005}},"source_enrollment_id":8840},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "enrollment:8812:progress_merged",
-  "search_text": "Alan Admin alan.admin@example.edu"
+  "event_key": "enrollment:8812:progress_merged:8840",
+  "search_text": "Alan Admin alan.admin@example.edu Ana (second account)"
+}
+```
+
+### `enrollment_transferred`
+
+**Enrollment transferred.** An admin moved a student's progress and payment in one section to a student's enrollment in another section, replacing that enrollment's progress.
+
+| Rule | Value |
+| --- | --- |
+| Actors | `user`, `author` |
+| Entity types | `resource_attempt`, `resource_access`, `part_attempt`, `enrollment` |
+| Required columns | `section_id` |
+| At least one of | none |
+| Affected person | `user` (required) |
+| Outcomes | `succeeded`, `partial`, `failed` |
+| No-op policy | `lifecycle` (written without changes) |
+| Change fields | `attempt_number`, `lifecycle_state`, `out_of`, `score` |
+| Detail keys | `moved_count`, `deleted_count`, `payment_moved` |
+| Reference roles | `source` |
+| Status | active |
+
+Example:
+
+```json
+{
+  "inserted_at": "2026-10-29T14:05:08.123456Z",
+  "occurred_at": "2026-10-29T14:05:08.123456Z",
+  "schema_version": 2,
+  "event_type": "enrollment_transferred",
+  "outcome": "succeeded",
+  "actor_type": "author",
+  "author_id": 5,
+  "actor_snapshot": {"email":"alan.admin@example.edu","id":5,"name":"Alan Admin"},
+  "entity_type": "enrollment",
+  "entity_id": "9020",
+  "affected_user_id": 77,
+  "section_id": 302,
+  "refs": [{"id":77,"label":"Ana","role":"source","type":"user"},{"id":301,"label":"Intro Biology, Fall","role":"source","type":"section"}],
+  "details": {"deleted_count":3,"moved_count":14,"payment_moved":true},
+  "source": "ui",
+  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "event_key": "enrollment:9020:enrollment_transferred:8812",
+  "search_text": "Alan Admin alan.admin@example.edu Ana Intro Biology, Fall"
 }
 ```
 

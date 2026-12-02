@@ -1048,23 +1048,6 @@ defmodule Oli.Delivery.Attempts.Core do
   end
 
   @doc """
-  Updates all resource accesses for a given section and user.
-  """
-
-  def update_resource_accesses_by_section_and_user(
-        current_section_id,
-        current_user_id,
-        target_section_id,
-        target_user_id
-      ) do
-    from(
-      ra in ResourceAccess,
-      where: ra.section_id == ^current_section_id and ra.user_id == ^current_user_id
-    )
-    |> Repo.update_all(set: [section_id: target_section_id, user_id: target_user_id])
-  end
-
-  @doc """
   Creates an activity attempt.
   ## Examples
       iex> create_activity_attempt(%{field: value})
@@ -1124,19 +1107,6 @@ defmodule Oli.Delivery.Attempts.Core do
       from(ra in ResourceAttempt,
         where: ra.resource_access_id in ^resource_accesses,
         select: ra
-      )
-    )
-  end
-
-  @doc """
-    Deletes part attempts, activity attempts, resource attempts, and resource accesses for a given section and user.
-    Deleting resource accesses will cascade to deleting resource attempts, which will cascade to deleting activity
-  """
-
-  def delete_resource_accesses_by_section_and_user(target_section_id, target_user_id) do
-    Repo.delete_all(
-      from(res_acc in ResourceAccess,
-        where: res_acc.section_id == ^target_section_id and res_acc.user_id == ^target_user_id
       )
     )
   end

@@ -505,6 +505,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
 
     test "allow transfer enrollment to another section", %{
       conn: conn,
+      admin: admin,
       section_1: section_1,
       section_2: section_2,
       user_1: user_1,
@@ -580,6 +581,60 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
 
       # shows success message
       assert has_element?(view, "div.alert.alert-info", "Enrollment successfully transferred")
+
+      target_enrollment = Sections.get_enrollment(section_2.slug, user_2.id)
+
+      assert %{affected_user_id: affected_user_id, section_id: section_id} =
+               assert_audited(:enrollment_transferred,
+                 actor: admin,
+                 entity_id: "#{target_enrollment.id}"
+               )
+
+      assert {affected_user_id, section_id} == {user_2.id, section_2.id}
+    end
+
+    test "a section the student may not be transferred to changes nothing", %{
+      conn: conn,
+      section_1: section_1,
+      user_1: user_1
+    } do
+      Sections.enroll(user_1.id, section_1.id, [ContextRoles.get_role(:context_learner)])
+      other = insert(:section)
+      other_student = insert(:user)
+      Sections.enroll(other_student.id, other.id, [ContextRoles.get_role(:context_learner)])
+      other_access = insert(:resource_access, user: other_student, section: other)
+
+      {:ok, view, _html} =
+        live(conn, live_view_students_actions_route(section_1.slug, user_1.id, :actions))
+
+      # Values a modified client can send; the view never lists this section
+      transfer_from_client(view, other.id, other_student.id)
+
+      assert has_element?(
+               view,
+               "div.alert.alert-danger",
+               "Couldn't transfer enrollment data. Please try again"
+             )
+
+      assert Oli.Repo.get(Oli.Delivery.Attempts.Core.ResourceAccess, other_access.id)
+      assert audit_events(:enrollment_transferred) == []
+    end
+
+    test "a student is never transferred onto their own enrollment", %{
+      conn: conn,
+      section_1: section_1,
+      user_1: user_1
+    } do
+      Sections.enroll(user_1.id, section_1.id, [ContextRoles.get_role(:context_learner)])
+      own_access = insert(:resource_access, user: user_1, section: section_1)
+
+      {:ok, view, _html} =
+        live(conn, live_view_students_actions_route(section_1.slug, user_1.id, :actions))
+
+      transfer_from_client(view, section_1.id, user_1.id)
+
+      assert Oli.Repo.get(Oli.Delivery.Attempts.Core.ResourceAccess, own_access.id)
+      assert audit_events(:enrollment_transferred) == []
     end
 
     test "shows text if there are no sections to transfer data", %{conn: conn, user_1: user_1} do
@@ -786,5 +841,19 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
 
       refute has_element?(view, "span", "Update payment status")
     end
+  end
+
+  defp transfer_from_client(view, section_id, student_id) do
+    view
+    |> with_target("#transfer_enrollment")
+    |> render_click("paged_table_selection_section_change", %{"id" => "#{section_id}"})
+
+    view
+    |> with_target("#transfer_enrollment")
+    |> render_click("paged_table_selection_student_change", %{"id" => "#{student_id}"})
+
+    view
+    |> with_target("#transfer_enrollment")
+    |> render_click("finish_transfer_enrollment")
   end
 end

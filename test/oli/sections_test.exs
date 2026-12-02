@@ -2544,43 +2544,13 @@ defmodule Oli.SectionsTest do
       assert target_section_2.title == section_2.title
     end
 
-    test "deletes attempts and resource accesses by section and user", %{
+    test "only a listed section is a transfer target", %{
       section_1: section_1,
-      user_1: user_1
+      section_2: section_2
     } do
-      # gets resource accesses, resource attempts, activity attempts and part attempts from target section
-      resource_accesses =
-        Core.get_resource_accesses(section_1.slug, user_1.id) |> Enum.map(& &1.id)
-
-      resource_attempts =
-        Core.get_resource_attempts_by_resource_accesses(resource_accesses) |> Enum.map(& &1.id)
-
-      activity_attempts =
-        Core.get_activity_attempts_by_resource_attempts(resource_attempts) |> Enum.map(& &1.id)
-
-      # assert that there are resource accesses, resource attempts, activity attempts and part attempts in target section
-
-      assert Core.get_resource_accesses(section_1.slug, user_1.id) |> length() == 1
-
-      assert Core.get_resource_attempts_by_resource_accesses(resource_accesses) |> length() == 1
-
-      assert Core.get_activity_attempts_by_resource_attempts(resource_attempts) |> length() == 1
-
-      assert Core.get_part_attempts_by_activity_attempts(activity_attempts) |> length() == 1
-
-      # delete resource accesses, resource attempts, activity attempts and part attempts for target section
-
-      Core.delete_resource_accesses_by_section_and_user(section_1.id, user_1.id)
-
-      # assert that there are no resource accesses, resource attempts, activity attempts and part attempts in target section
-
-      assert Core.get_resource_accesses(section_1.slug, user_1.id) |> length() == 0
-
-      assert Core.get_resource_attempts_by_resource_accesses(resource_accesses) |> length() == 0
-
-      assert Core.get_activity_attempts_by_resource_attempts(resource_attempts) |> length() == 0
-
-      assert Core.get_part_attempts_by_activity_attempts(activity_attempts) |> length() == 0
+      assert Transfer.transfer_target?(section_1, section_2)
+      refute Transfer.transfer_target?(section_1, section_1)
+      refute Transfer.transfer_target?(section_1, insert(:section))
     end
   end
 

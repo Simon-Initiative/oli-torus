@@ -267,7 +267,16 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
             ~w(attempt_guid attempt_number resource_access_id resource_id user_id section_id grade_sync_triggered)},
          {:learner_progress_merged, "Progress merged",
           "An admin merged into a student's account the progress the student made in the " <>
-            "same section with another of their accounts.", required: [:section_id]},
+            "same section with another of their accounts.",
+          required: [:section_id],
+          ref_roles: [:source],
+          detail_keys: ~w(source_enrollment_id page_count pages pages_truncated)},
+         {:enrollment_transferred, "Enrollment transferred",
+          "An admin moved a student's progress and payment in one section to a student's " <>
+            "enrollment in another section, replacing that enrollment's progress.",
+          required: [:section_id],
+          ref_roles: [:source],
+          detail_keys: ~w(moved_count deleted_count payment_moved)},
          {:learner_score_overridden, "Score overridden",
           "An instructor or admin set a student's page score by hand.", no_op: :skip},
          {:manual_scoring_applied, "Manual scoring applied",

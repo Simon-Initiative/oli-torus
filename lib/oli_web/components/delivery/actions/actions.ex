@@ -172,6 +172,7 @@ defmodule OliWeb.Components.Delivery.Actions do
                 module={OliWeb.Delivery.Actions.TransferEnrollment}
                 section={@section}
                 user={@user}
+                actor={@actor}
               />
             <% end %>
 

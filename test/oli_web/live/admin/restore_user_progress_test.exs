@@ -84,7 +84,7 @@ defmodule OliWeb.Admin.RestoreUserProgressTest do
     end
 
     test "commit reassigns resource access to the true user when preview proposes a single id move",
-         %{conn: conn} do
+         %{conn: conn, admin: admin} do
       section = insert(:section)
       true_user = insert(:user, independent_learner: false, email: "shared@example.edu")
       other_user = insert(:user, independent_learner: false, email: "shared@example.edu")
@@ -116,6 +116,36 @@ defmodule OliWeb.Admin.RestoreUserProgressTest do
 
       reloaded = Repo.get!(ResourceAccess, access.id)
       assert reloaded.user_id == true_user.id
+
+      assert %{affected_user_id: affected_user_id} =
+               assert_audited(:learner_progress_merged,
+                 actor: admin,
+                 entity_id: "#{target_enrollment.id}"
+               )
+
+      assert affected_user_id == true_user.id
+    end
+
+    test "commit leaves a page the true user opened after the preview untouched",
+         %{conn: conn} do
+      section = insert(:section)
+      true_user = insert(:user, independent_learner: false)
+      other_user = insert(:user, independent_learner: false)
+      target_enrollment = insert(:enrollment, user: true_user, section: section)
+      source_enrollment = insert(:enrollment, user: other_user, section: section)
+      resource = insert(:resource)
+      access = insert(:resource_access, user: other_user, section: section, resource: resource)
+
+      {:ok, view, _} = live(conn, @route)
+      render_hook(view, "target_enrollment", %{"value" => "#{target_enrollment.id}"})
+      render_hook(view, "source_enrollment", %{"value" => "#{source_enrollment.id}"})
+      render_click(view, "preview", %{})
+
+      insert(:resource_access, user: true_user, section: section, resource: resource)
+
+      assert render_click(view, "commit", %{}) =~ "success"
+      assert Repo.get!(ResourceAccess, access.id).user_id == other_user.id
+      assert audit_events(:learner_progress_merged) == []
     end
 
     test "commit shifts score and attempts when preview proposes a tuple {from, to}", %{

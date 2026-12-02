@@ -563,8 +563,43 @@ defmodule Oli.Auditing.EventExamples do
       entity: {:enrollment, "8812", %{}},
       scope: [section_id: 301],
       affected: {:user, 77},
-      key: "enrollment:8812:progress_merged",
-      outcome: :partial
+      key: "enrollment:8812:progress_merged:8840",
+      refs: [ref(:source, :user, 91, "Ana (second account)")],
+      details: %{
+        "source_enrollment_id" => 8840,
+        "page_count" => 2,
+        "pages" => %{
+          "4600" => %{
+            "action" => "reassigned",
+            "resource_access_id" => 66_020,
+            "score" => 8.0,
+            "out_of" => 10.0
+          },
+          "4700" => %{
+            "action" => "score_copied",
+            "from_access_id" => 66_030,
+            "to_access_id" => 66_005,
+            "score_before" => nil,
+            "score_after" => 7.0,
+            "out_of" => 10.0,
+            "attempts_moved" => 2
+          }
+        }
+      }
+    ]
+
+  defp spec(:enrollment_transferred),
+    do: [
+      actor: :admin,
+      entity: {:enrollment, "9020", %{}},
+      scope: [section_id: 302],
+      affected: {:user, 77},
+      key: "enrollment:9020:enrollment_transferred:8812",
+      refs: [
+        ref(:source, :user, 77, "Ana"),
+        ref(:source, :section, 301, "Intro Biology, Fall")
+      ],
+      details: %{"moved_count" => 14, "deleted_count" => 3, "payment_moved" => true}
     ]
 
   defp spec(:learner_score_overridden),
