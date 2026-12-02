@@ -464,6 +464,58 @@ defmodule OliWeb.PaymentControllerTest do
     end
   end
 
+  describe "applying a payment code" do
+    setup do
+      stub_recaptcha()
+
+      user = insert(:user)
+
+      product =
+        insert(:section, type: :blueprint, requires_payment: true, amount: Money.new(100, "USD"))
+
+      section =
+        insert(:section,
+          type: :enrollable,
+          open_and_free: true,
+          requires_enrollment: true,
+          requires_payment: true,
+          amount: Money.new(100, "USD")
+        )
+
+      insert(:enrollment, %{user: user, section: section})
+
+      {:ok, %{payments: [disabled, enabled]}} =
+        Paywall.create_payment_code_batch(product.slug, 2)
+
+      Repo.update_all(from(p in Payment, where: p.id == ^disabled.id), set: [code_enabled: false])
+
+      {:ok,
+       conn: log_in_user(build_conn(), user),
+       section: section,
+       disabled: Repo.get!(Payment, disabled.id),
+       enabled: enabled}
+    end
+
+    test "a disabled code shows the invalid-code page and stays unused; an enabled one applies",
+         %{conn: conn, section: section, disabled: disabled, enabled: enabled} do
+      response = apply_code(conn, section, disabled)
+
+      assert html_response(response, 200) =~ "This is an invalid code"
+      assert Repo.get!(Payment, disabled.id) == disabled
+
+      response = apply_code(conn, section, enabled)
+
+      assert html_response(response, 200) =~ "Your payment code was applied successfully."
+    end
+  end
+
+  defp apply_code(conn, section, payment) do
+    post(conn, ~p"/sections/#{section.slug}/payment/code", %{
+      "code" => %{"value" => Payment.to_human_readable(payment.code)},
+      "g-recaptcha-response" => "token"
+    })
+  end
+
   defp assert_download_error_file(response, product) do
     assert response.status == 200
 

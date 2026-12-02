@@ -393,6 +393,58 @@ defmodule Oli.Delivery.PaywallTest do
       assert {:error, {:already_paid}} =
                Paywall.redeem_code(Enum.at(codes, 3) |> to_human(), user, section.slug)
     end
+
+    test "redeem_code/3 fails when no payment holds a well-formed code", %{
+      section: section,
+      user1: user
+    } do
+      assert {:error, {:unknown_code}} ==
+               Paywall.redeem_code(Payment.to_human_readable(1), user, section.slug)
+    end
+
+    test "redeem_code/3 refuses a disabled code and leaves it unused", %{
+      section: section,
+      user1: user,
+      codes1: codes
+    } do
+      code = hd(codes)
+      Repo.update_all(from(p in Payment, where: p.id == ^code.id), set: [code_enabled: false])
+      disabled = Repo.get!(Payment, code.id)
+
+      assert {:error, {:invalid_code}} == Paywall.redeem_code(to_human(code), user, section.slug)
+      assert Repo.get!(Payment, code.id) == disabled
+    end
+
+    @tag capture_log: true
+    test "redeem_code/3 locks the student's enrollment before the code, without blocking foreign-key checks",
+         %{section: section, user1: user, codes1: codes} do
+      handler = "redeem-locks-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        handler,
+        [:oli, :repo, :query],
+        fn _, _, %{query: query}, owner ->
+          case self() == owner and query =~ " FOR " do
+            true -> send(owner, {:locking_query, query})
+            false -> :ok
+          end
+        end,
+        self()
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      assert {:ok, _} = Paywall.redeem_code(hd(codes) |> to_human(), user, section.slug)
+
+      assert_received {:locking_query, enrollment_lock}
+      assert_received {:locking_query, code_lock}
+      refute_received {:locking_query, _}
+
+      assert enrollment_lock =~ ~s(FROM "enrollments")
+      assert String.ends_with?(enrollment_lock, " FOR NO KEY UPDATE")
+      assert code_lock =~ ~s(FROM "payments")
+      assert String.ends_with?(code_lock, " FOR NO KEY UPDATE")
+    end
   end
 
   def to_human(payment) do

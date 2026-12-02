@@ -420,9 +420,11 @@ defmodule Oli.Delivery.Paywall do
   {:error, {:not_enrolled}} if the student is not enrolled in the section
   {:error, {:unknown_section}} when the section slug does not pertain to a valid section
   {:error, {:unknown_code}} when no deferred payment record is found for `code`
-  {:error, {:invalid_code}} when the code is invalid or has already been redeemed
+  {:error, {:invalid_code}} when the code is invalid, disabled or has already been redeemed
   {:error, {:insufficient_value}} when the code amount does not cover the section cost
 
+  The student's enrollment and then the code are locked for the whole redemption, so
+  concurrent redemptions and enrollment transfers are checked against each other's result.
   """
   def redeem_code(human_readable_code, %User{} = user, section_slug) do
     case Payment.from_human_readable(human_readable_code) do
@@ -432,22 +434,7 @@ defmodule Oli.Delivery.Paywall do
             {:error, {:unknown_section}}
 
           %Section{} = section ->
-            case get_payment_by(code: code) do
-              nil ->
-                {:error, {:unknown_code}}
-
-              %Payment{} = payment ->
-                cond do
-                  not unused_deferred_code?(payment) ->
-                    {:error, {:invalid_code}}
-
-                  not payment_covers_section_cost?(payment, section) ->
-                    {:error, {:insufficient_value}}
-
-                  true ->
-                    apply_payment(payment, user, section)
-                end
-            end
+            Repo.transaction(fn -> redeem_locked_code(code, user, section) end)
         end
 
       _ ->
@@ -455,14 +442,66 @@ defmodule Oli.Delivery.Paywall do
     end
   end
 
-  defp unused_deferred_code?(%Payment{
+  # Enrollments are locked before payments here and in Oli.Delivery.Transfer, so the two
+  # cannot wait on each other in opposite orders.
+  defp redeem_locked_code(code, user, section) do
+    enrollment = lock_enrollment(section, user)
+
+    case lock_code(code) do
+      nil ->
+        Repo.rollback({:unknown_code})
+
+      %Payment{} = payment ->
+        cond do
+          not redeemable_code?(payment) ->
+            Repo.rollback({:invalid_code})
+
+          not payment_covers_section_cost?(payment, section) ->
+            Repo.rollback({:insufficient_value})
+
+          is_nil(enrollment) ->
+            Repo.rollback({:not_enrolled})
+
+          enrollment_has_payment?(enrollment) ->
+            Repo.rollback({:already_paid})
+
+          true ->
+            apply_payment(payment, user, section, enrollment)
+        end
+    end
+  end
+
+  defp lock_enrollment(section, user) do
+    case Sections.get_enrollment(section.slug, user.id) do
+      nil ->
+        nil
+
+      %Enrollment{id: id} ->
+        from(e in Enrollment,
+          where: e.id == ^id and e.status == :enrolled,
+          lock: "FOR NO KEY UPDATE"
+        )
+        |> Repo.one()
+    end
+  end
+
+  defp lock_code(code) do
+    from(p in Payment, where: p.code == ^code, lock: "FOR NO KEY UPDATE")
+    |> Repo.one()
+  end
+
+  defp redeemable_code?(%Payment{
          type: :deferred,
          application_date: nil,
-         enrollment_id: nil
+         enrollment_id: nil,
+         code_enabled: true
        }),
        do: true
 
-  defp unused_deferred_code?(_), do: false
+  defp redeemable_code?(_), do: false
+
+  defp enrollment_has_payment?(%Enrollment{id: id}),
+    do: Repo.exists?(from(p in Payment, where: p.enrollment_id == ^id))
 
   defp payment_covers_section_cost?(
          %Payment{amount: %Money{currency: currency} = payment_amount},
@@ -485,24 +524,15 @@ defmodule Oli.Delivery.Paywall do
     Money.compare(amount, Money.new(0, currency)) == :gt
   end
 
-  defp apply_payment(payment, user, section) do
-    case Sections.get_enrollment(section.slug, user.id) do
-      nil ->
-        {:error, {:not_enrolled}}
-
-      %{id: id} ->
-        case get_payment_by(enrollment_id: id) do
-          nil ->
-            update_payment(payment, %{
-              enrollment_id: id,
-              pending_user_id: user.id,
-              pending_section_id: section.id,
-              application_date: Oli.DateTime.utc_now()
-            })
-
-          _ ->
-            {:error, {:already_paid}}
-        end
+  defp apply_payment(payment, user, section, %Enrollment{id: id}) do
+    case update_payment(payment, %{
+           enrollment_id: id,
+           pending_user_id: user.id,
+           pending_section_id: section.id,
+           application_date: Oli.DateTime.utc_now()
+         }) do
+      {:ok, payment} -> payment
+      {:error, changeset} -> Repo.rollback(changeset)
     end
   end
 

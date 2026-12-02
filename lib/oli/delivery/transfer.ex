@@ -99,6 +99,9 @@ defmodule Oli.Delivery.Transfer do
 
   @doc """
   Transfers a student's enrollment data from one section to another.
+
+  Both enrollments are locked before their payments are checked, so a code redeemed into
+  either of them while the transfer runs is either seen by the transfer or refused.
   """
 
   def transfer_enrollment(current_section, current_student_id, target_section, target_student_id) do
@@ -107,6 +110,8 @@ defmodule Oli.Delivery.Transfer do
     target_enrollment = Sections.get_enrollment(target_section.slug, target_student_id)
 
     Repo.transaction(fn ->
+      lock_enrollments([current_enrollment.id, target_enrollment.id])
+
       with {:ok, %Enrollment{}} <-
              Sections.update_enrollment(target_enrollment, %{state: current_enrollment.state}),
            {:ok, _} <-
@@ -128,5 +133,17 @@ defmodule Oli.Delivery.Transfer do
         error -> Repo.rollback(error)
       end
     end)
+  end
+
+  # Locked in id order, the same order as any other transfer, and before payments, as in
+  # code redemption.
+  defp lock_enrollments(ids) do
+    from(e in Enrollment,
+      where: e.id in ^ids,
+      order_by: e.id,
+      lock: "FOR NO KEY UPDATE",
+      select: e.id
+    )
+    |> Repo.all()
   end
 end
