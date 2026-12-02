@@ -557,48 +557,83 @@ defmodule Oli.Auditing.EventExamples do
       }
     ]
 
-  defp spec(:learner_attempt_reset),
-    do: [
-      actor: :instructor,
-      entity: {:resource_access, "66010", %{}},
-      scope: [section_id: 301, resource_id: 4512],
-      affected: {:user, 77},
-      key: "access:66010:reset",
-      changes: %{"attempt_number" => %{"operation" => "reset", "before" => 3, "after" => 0}},
-      details: %{"reason" => "technical issue"}
-    ]
-
-  defp spec(:learner_progress_restored),
+  defp spec(:learner_progress_merged),
     do: [
       actor: :admin,
       entity: {:enrollment, "8812", %{}},
       scope: [section_id: 301],
       affected: {:user, 77},
-      key: "enrollment:8812:progress_restored",
+      key: "enrollment:8812:progress_merged",
       outcome: :partial
     ]
 
-  defp spec(:manual_grade_changed),
+  defp spec(:learner_score_overridden),
     do: [
       actor: :instructor,
-      entity: {:resource_attempt, "attempt-3f9c2d", %{}},
+      entity: {:resource_access, "66010", %{}},
       scope: [section_id: 301, resource_id: 4512],
       affected: {:user, 77},
-      key: "attempt:attempt-3f9c2d:manual_grade_changed",
+      key: "access:66010:score_overridden",
       changes: %{
-        "score" => %{"operation" => "set", "before" => 6.0, "after" => 8.5},
+        "score" => %{"operation" => "set", "before" => 6.0, "after" => 8.0},
         "out_of" => %{"operation" => "set", "before" => 10.0, "after" => 10.0}
       }
     ]
 
-  defp spec(:learner_regraded),
+  defp spec(:manual_scoring_applied),
+    do: [
+      actor: :instructor,
+      entity: {:part_attempt, "part-attempt-81ad0e", %{}},
+      scope: [section_id: 301, resource_id: 4512],
+      affected: {:user, 77},
+      key: "part_attempt:part-attempt-81ad0e:manual_scoring_applied",
+      changes: %{
+        "score" => %{"operation" => "set", "before" => nil, "after" => 8.5},
+        "out_of" => %{"operation" => "set", "before" => nil, "after" => 10.0}
+      },
+      details: %{"attempt_guid" => "attempt-3f9c2d", "resource_access_id" => 66_010}
+    ]
+
+  defp spec(:stale_attempt_resolved),
     do: [
       actor: :instructor,
       entity: {:resource_attempt, "attempt-3f9c2d", %{}},
       scope: [section_id: 301, resource_id: 4512],
       affected: {:user, 77},
-      key: "attempt:attempt-3f9c2d:regraded",
-      changes: %{"score" => %{"operation" => "set", "before" => 7.0, "after" => 7.5}}
+      key: "attempt:attempt-3f9c2d:stale_attempt_resolved",
+      changes: %{
+        "score" => %{"operation" => "set", "before" => nil, "after" => 7.5},
+        "out_of" => %{"operation" => "set", "before" => nil, "after" => 10.0},
+        "lifecycle_state" => %{
+          "operation" => "set",
+          "before" => "submitted",
+          "after" => "evaluated"
+        }
+      },
+      details: %{
+        "attempt_guid" => "attempt-3f9c2d",
+        "attempt_number" => 2,
+        "resource_access_id" => 66_010
+      }
+    ]
+
+  defp spec(:attempt_submitted_for_learner),
+    do: [
+      actor: :instructor,
+      entity: {:resource_attempt, "attempt-3f9c2d", %{}},
+      scope: [section_id: 301, resource_id: 4512],
+      affected: {:user, 77},
+      key: "attempt:attempt-3f9c2d:attempt_submitted_for_learner",
+      changes: %{
+        "score" => %{"operation" => "set", "before" => nil, "after" => 7.5},
+        "out_of" => %{"operation" => "set", "before" => nil, "after" => 10.0},
+        "lifecycle_state" => %{"operation" => "set", "before" => "active", "after" => "evaluated"}
+      },
+      details: %{
+        "attempt_guid" => "attempt-3f9c2d",
+        "attempt_number" => 2,
+        "resource_access_id" => 66_010
+      }
     ]
 
   # Project settings

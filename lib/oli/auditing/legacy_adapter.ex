@@ -16,8 +16,7 @@ defmodule Oli.Auditing.LegacyAdapter do
   # publication, Google Doc imports, and section creation already moved to their audited
   # facades; these remain:
   #
-  #   * learner administration and operations: `resource_attempt_deleted`,
-  #     `clickhouse_admin_operation_initiated`
+  #   * operations: `clickhouse_admin_operation_initiated`
   #
   # The mapping never invents data. It uses only the actor, resource, and details it receives,
   # rejects what it cannot map (for example a nil actor) with `:invalid_event`, and drops detail
@@ -31,7 +30,7 @@ defmodule Oli.Auditing.LegacyAdapter do
   alias Oli.Accounts.{Author, User}
   alias Oli.Auditing.{Context, EventCatalog}
 
-  @events ~w(clickhouse_admin_operation_initiated resource_attempt_deleted)a
+  @events ~w(clickhouse_admin_operation_initiated)a
 
   @doc false
   def events, do: @events
@@ -71,21 +70,6 @@ defmodule Oli.Auditing.LegacyAdapter do
     {:ok, details |> Jason.encode!() |> Jason.decode!()}
   rescue
     _ in [Jason.EncodeError, Protocol.UndefinedError] -> {:error, :invalid_event}
-  end
-
-  defp proposal(:resource_attempt_deleted, _section, %{"attempt_guid" => guid} = details)
-       when is_binary(guid) do
-    scope =
-      %{section_id: details["section_id"], resource_id: details["resource_id"]}
-      |> Map.reject(fn {_column, value} -> not is_integer(value) end)
-
-    {:ok,
-     %{
-       entity: {:resource_attempt, guid, %{}},
-       scope: scope,
-       affected: {:user, details["user_id"]},
-       event_key: "attempt:#{key_segment(guid)}:deleted"
-     }}
   end
 
   defp proposal(:clickhouse_admin_operation_initiated, _resource, details) do

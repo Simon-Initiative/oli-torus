@@ -251,7 +251,7 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
        ]},
       {:learner_intervention, "Learner intervention",
        [
-         entity_types: [:resource_attempt, :resource_access, :enrollment],
+         entity_types: [:resource_attempt, :resource_access, :part_attempt, :enrollment],
          required: [:section_id, :resource_id],
          affected_kinds: [:user],
          affected_required: true,
@@ -265,15 +265,20 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
           "An instructor or admin deleted one of a student's assessment attempts.",
           detail_keys:
             ~w(attempt_guid attempt_number resource_access_id resource_id user_id section_id grade_sync_triggered)},
-         {:learner_attempt_reset, "Attempt reset",
-          "A student's attempts at one resource were reset so they can start again.", []},
-         {:learner_progress_restored, "Progress restored",
-          "A student's progress in a section was restored from earlier records.",
-          required: [:section_id]},
-         {:manual_grade_changed, "Manual grade changed",
-          "An instructor set or changed a manually scored grade.", no_op: :skip},
-         {:learner_regraded, "Learner regraded",
-          "A student's attempt was re-evaluated and its score may have changed.", []}
+         {:learner_progress_merged, "Progress merged",
+          "An admin merged into a student's account the progress the student made in the " <>
+            "same section with another of their accounts.", required: [:section_id]},
+         {:learner_score_overridden, "Score overridden",
+          "An instructor or admin set a student's page score by hand.", no_op: :skip},
+         {:manual_scoring_applied, "Manual scoring applied",
+          "An instructor scored one part of a student's submitted activity by hand.",
+          no_op: :skip},
+         {:stale_attempt_resolved, "Stale attempt resolved",
+          "An instructor finalized a student's manual scoring item whose parts were already scored.",
+          []},
+         {:attempt_submitted_for_learner, "Attempt submitted for student",
+          "An instructor submitted a student's open page attempt on the student's behalf, and it was scored.",
+          []}
        ]},
       {:project_settings, "Project settings",
        [

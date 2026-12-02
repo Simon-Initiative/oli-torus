@@ -154,6 +154,7 @@ defmodule OliWeb.Progress.StudentResourceViewLiveTest do
 
     test "score is saved if score and out_of values are correct", %{
       conn: conn,
+      instructor: instructor,
       section_slug: section_slug,
       student_id: student_id,
       resource_id: resource_id
@@ -189,6 +190,109 @@ defmodule OliWeb.Progress.StudentResourceViewLiveTest do
 
       assert score == 2.5
       assert out_of == 2.5
+
+      event =
+        assert_audited(:learner_score_overridden,
+          resource_id: resource_id,
+          affected_user_id: student_id,
+          actor: instructor,
+          source: :ui
+        )
+
+      assert event.changes == %{
+               "score" => %{"operation" => "set", "before" => 1.0, "after" => 2.5},
+               "out_of" => %{"operation" => "set", "before" => 2.0, "after" => 2.5}
+             }
+    end
+
+    test "a grade change writes only the score and out of", %{
+      conn: conn,
+      section_slug: section_slug,
+      student_id: student_id,
+      resource_id: resource_id
+    } do
+      other = insert(:user)
+
+      {:ok, view, _html} =
+        live(conn, live_view_student_resource_view_route(section_slug, student_id, resource_id))
+
+      view
+      |> element("form[phx-change='validate']")
+      |> render_submit(%{
+        resource_access: %{score: 2.0, out_of: 2.0, user_id: other.id, access_count: 99}
+      })
+
+      access = Core.get_resource_access(resource_id, section_slug, student_id)
+      assert access.score == 2.0
+      assert access.access_count != 99
+      assert Core.get_resource_access(resource_id, section_slug, other.id) == nil
+    end
+
+    test "an instructor submits a learner's open attempt on their behalf", %{
+      conn: conn,
+      instructor: instructor,
+      section_slug: section_slug,
+      student_id: student_id,
+      resource_id: resource_id
+    } do
+      section = Sections.get_section_by_slug(section_slug)
+      student = Oli.Accounts.get_user!(student_id)
+      revision = Oli.Publishing.DeliveryResolver.from_resource_id(section_slug, resource_id)
+
+      attempt =
+        create_attempt(student, section, revision, %{
+          lifecycle_state: :active,
+          date_evaluated: nil,
+          date_submitted: nil
+        })
+
+      {:ok, view, _html} =
+        live(conn, live_view_student_resource_view_route(section_slug, student_id, resource_id))
+
+      render_click(view, "submit_attempt", %{"guid" => attempt.attempt_guid})
+      html = render_click(view, "do_submit_attempt", %{})
+
+      assert html =~ "Attempt submitted."
+
+      assert_audited(:attempt_submitted_for_learner,
+        section_id: section.id,
+        entity_id: attempt.attempt_guid,
+        affected_user_id: student_id,
+        actor: instructor,
+        source: :ui
+      )
+    end
+
+    test "an open attempt of another learner sent by the client is not submitted", %{
+      conn: conn,
+      section_slug: section_slug,
+      student_id: student_id,
+      resource_id: resource_id
+    } do
+      section = Sections.get_section_by_slug(section_slug)
+      revision = Oli.Publishing.DeliveryResolver.from_resource_id(section_slug, resource_id)
+
+      other = insert(:user)
+      resource = Repo.get!(Oli.Resources.Resource, resource_id)
+      insert(:resource_access, user: other, section: section, resource: resource)
+
+      other_attempt =
+        create_attempt(other, section, revision, %{
+          lifecycle_state: :active,
+          date_evaluated: nil,
+          date_submitted: nil
+        })
+
+      {:ok, view, _html} =
+        live(conn, live_view_student_resource_view_route(section_slug, student_id, resource_id))
+
+      render_click(view, "submit_attempt", %{"guid" => other_attempt.attempt_guid})
+      html = render_click(view, "do_submit_attempt", %{})
+
+      assert Core.get_resource_attempt(attempt_guid: other_attempt.attempt_guid).lifecycle_state ==
+               :active
+
+      assert html =~ "Unable to submit attempt."
     end
 
     test "instructors can see instructor feedback in the attempt history", %{

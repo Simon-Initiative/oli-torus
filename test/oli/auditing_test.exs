@@ -9,55 +9,30 @@ defmodule Oli.AuditingTest do
   alias Oli.Authoring.Course.Project
 
   describe "capture/4" do
-    test "records a user actor" do
-      admin = insert(:user)
-      section = insert(:section)
+    test "records an author actor" do
+      admin = insert(:author)
 
       assert {:ok, %LogEvent{} = event} =
-               Auditing.capture(
-                 admin,
-                 :resource_attempt_deleted,
-                 section,
-                 attempt_details(section, insert(:user))
-               )
+               Auditing.capture(admin, :clickhouse_admin_operation_initiated, nil, operation())
 
-      assert event.user_id == admin.id
-      assert event.author_id == nil
+      assert event.author_id == admin.id
+      assert event.user_id == nil
       assert event.actor_snapshot["email"] == admin.email
-    end
-
-    test "records a section resource in the section column" do
-      user = insert(:user)
-      section = insert(:section)
-
-      assert {:ok, %LogEvent{} = event} =
-               Auditing.capture(
-                 user,
-                 :resource_attempt_deleted,
-                 section,
-                 attempt_details(section, insert(:user))
-               )
-
-      assert event.user_id == user.id
-      assert event.section_id == section.id
-      assert event.event_type == :resource_attempt_deleted
     end
 
     test "drops detail keys outside the event contract" do
       admin = insert(:author)
-      section = insert(:section)
-
-      details = attempt_details(section, insert(:user))
+      details = operation()
 
       assert {:ok, event} =
                Auditing.log_admin_action(
                  admin,
-                 :resource_attempt_deleted,
-                 section,
+                 :clickhouse_admin_operation_initiated,
+                 nil,
                  Map.put(details, "setting", "maintenance_mode")
                )
 
-      assert event.details == details
+      refute Map.has_key?(event.details, "setting")
     end
 
     test "rejects event types outside the legacy producers" do
@@ -257,13 +232,7 @@ defmodule Oli.AuditingTest do
       {:ok, event1} = user_deleted_event(admin, insert(:user))
       {:ok, event2} = project_published_event(author, project)
 
-      {:ok, event3} =
-        Auditing.capture(
-          user,
-          :resource_attempt_deleted,
-          section,
-          attempt_details(section, insert(:user))
-        )
+      {:ok, event3} = attempt_deleted_event(user, section, insert(:user))
 
       %{
         user: user,
@@ -483,12 +452,29 @@ defmodule Oli.AuditingTest do
     Auditing.insert(changeset)
   end
 
-  defp attempt_details(section, student) do
+  # Attempt deletions are recorded by `Oli.Delivery.Attempts.Audited`; this builds the same
+  # event row.
+  defp attempt_deleted_event(actor, section, student) do
+    guid = "attempt-#{System.unique_integer([:positive])}"
+
+    {:ok, changeset} =
+      Auditing.build(Context.for_actor(actor, source: :ui), %{
+        event_type: :resource_attempt_deleted,
+        entity: {:resource_attempt, guid, %{}},
+        scope: %{section_id: section.id, resource_id: 4512},
+        affected: {:user, student.id},
+        event_key: "attempt:#{guid}:deleted",
+        details: %{"attempt_guid" => guid}
+      })
+
+    Auditing.insert(changeset)
+  end
+
+  defp operation do
     %{
-      "attempt_guid" => "attempt-#{System.unique_integer([:positive])}",
-      "user_id" => student.id,
-      "section_id" => section.id,
-      "resource_id" => 4512
+      "operation_id" => System.unique_integer([:positive]),
+      "kind" => "migrate_up",
+      "operation_label" => "Run ClickHouse migrations"
     }
   end
 end

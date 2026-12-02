@@ -42,7 +42,7 @@ These are design mappings, not implementation proof. `requirements.yml` gains no
 | FR-005 / AC-017 | A failed Oban attempt that will be retried records nothing; a terminal outcome is recorded once per transition into a terminal status under the run lock; a process that ends early leaves only the initiation event |
 | FR-005 / AC-018 | Outcomes carry the initiating author with source `:job` (section 4.6); errors are recorded as bounded codes, never ClickHouse bodies, SQL, or credentials |
 | FR-014 / AC-039, AC-040 | `discussion_post_deleted`, `discussion_thread_deleted` with `cascade_count`, and `discussion_moderated`, with the post author as affected person; self-deletion has the author as both actor and affected person |
-| FR-015 / AC-041, AC-042 | `resource_attempt_deleted`, `manual_grade_changed`, `learner_regraded`, `learner_progress_restored`, `enrollment_transferred` with the instructor or admin as actor and the learner as affected person; automatic scoring and student retries record nothing |
+| FR-015 / AC-041, AC-042 | `resource_attempt_deleted`, `learner_score_overridden`, `manual_scoring_applied`, `stale_attempt_resolved`, `attempt_submitted_for_learner`, `learner_progress_merged`, `enrollment_transferred` with the instructor or admin as actor and the learner as affected person; automatic scoring and student retries record nothing |
 | FR-019 / AC-049, AC-050 | `invitation_created`, `invitation_accepted`, `enrollment_changed`, `instructor_access_changed`; bulk invitations record one event per invited person; LTI and self-enrollment record only creations and role or status changes |
 | FR-023 / AC-056, AC-057 | `payment_settings_changed`, `pricing_changed`, `discount_changed`, `payment_code_administered` (count only), `entitlement_changed` with the learner as affected person |
 | FR-024 / AC-058, AC-059 | `certificate_settings_changed` (including `certificate_enabled` and logos as a change marker), `certificate_granted`, `certificate_revoked` with the decision-maker as actor and the learner as affected person |
@@ -103,11 +103,11 @@ Gathered at `feaf5055a9` from the callers, changesets, direct `Repo` writes, and
 | Current path | Today | Class |
 | --- | --- | --- |
 | `StudentResourceView` `"do_delete_attempt"` (`student_resource_view.ex:324`) → `Core.delete_resource_attempt/3` | Transaction with access lock; `resource_attempt_deleted` captured after commit through the legacy adapter, failure only logged | M: `delete_attempt/4`, the event inside the transaction; the adapter clause is removed |
-| `StudentResourceView` `"save"` (`:511`) → `update_resource_access_and_verify_qualification` | Score and `out_of` override; no transaction | M: `override_score/5` (`manual_grade_changed`, score and `out_of` before and after); the qualification check runs after commit |
-| `StudentResourceView` `"do_submit_attempt"` (`:410`) → `PageLifecycle.finalize` | Instructor finalizes a student's open attempt: scoring, roll-up, passback | M: `submit_attempt_for_learner/4` (`learner_regraded`, decision D2) |
-| `ScoringLive` `"apply"` (`scoring_live.ex:772`) → `ManualGrading.apply_manual_scoring/3` | One transaction with a lock on the activity attempt; grade passback job inserted inside | M: `apply_manual_scoring/4` appends one `manual_grade_changed` per scored part attempt in the same transaction |
-| `ScoringLive` `"resolve_stale_attempt"` (`:752`) → `ManualGrading.resolve_stale_attempt/2` | Roll-up and finalize in a transaction | M: `resolve_stale_attempt/3` (`learner_regraded`, D2) |
-| `RestoreUserProgress` `"commit"` (`restore_user_progress.ex:224`) → private `process/2` | Direct `Repo.get!`/`Repo.update` with `{:ok, _} =` in the LiveView | M: `restore_progress/3` in the facade, one `learner_progress_restored` per moved access or reassigned record; the LiveView keeps only presentation |
+| `StudentResourceView` `"save"` (`:511`) → `update_resource_access_and_verify_qualification` | Score and `out_of` override; no transaction | M: `override_score/5` (`learner_score_overridden`, score and `out_of` before and after); the qualification check runs after commit |
+| `StudentResourceView` `"do_submit_attempt"` (`:410`) → `PageLifecycle.finalize` | Instructor finalizes a student's open attempt: scoring, roll-up, passback | M: `submit_attempt_for_learner/4` (`attempt_submitted_for_learner`, decision D2) |
+| `ScoringLive` `"apply"` (`scoring_live.ex:772`) → `ManualGrading.apply_manual_scoring/3` | One transaction with a lock on the activity attempt; grade passback job inserted inside | M: `apply_manual_scoring/4` appends one `manual_scoring_applied` per scored part attempt in the same transaction |
+| `ScoringLive` `"resolve_stale_attempt"` (`:752`) → `ManualGrading.resolve_stale_attempt/2` | Roll-up and finalize in a transaction | M: `resolve_stale_attempt/3` (`stale_attempt_resolved`, D2) |
+| `RestoreUserProgress` `"commit"` (`restore_user_progress.ex:224`) → private `process/2` | Direct `Repo.get!`/`Repo.update` with `{:ok, _} =` in the LiveView | M: `restore_progress/3` in the facade, one `learner_progress_merged` per moved access or reassigned record; the LiveView keeps only presentation |
 | `TransferEnrollment` `"finish_transfer_enrollment"` (`transfer_enrollment.ex:294`) → `Transfer.transfer_enrollment` | One transaction: enrollment update, payment move, target progress deleted, source progress moved | M: `transfer_enrollment/4` (`enrollment_transferred`, new event, D3) |
 | `StudentResourceView` `"passback"`, `FailedGradeSyncLive` retries, `GradesLive` `"send_grades"` | LMS grade sync | X: grade transmission, not a change of learner records |
 | `StudentResourceView` `"create_access_record"` (`:476`) | Empty access row | X: no learner data changes |
@@ -274,20 +274,22 @@ Commands follow the PR-02 shape: a wrapper that owns the transaction and returns
 ### 4.3 Learner interventions (`Oli.Delivery.Attempts.Audited`)
 
 ```elixir
-@spec delete_attempt(Context.t(), Section.t(), String.t(), pos_integer()) :: {:ok, map()} | {:error, command_error()}
+# attempt_target :: %{user_id: pos_integer(), resource_id: pos_integer(), attempt_guid: String.t()}
+@spec delete_attempt(Context.t(), Section.t(), attempt_target(), pos_integer() | nil) :: {:ok, ResourceAccess.t()} | {:error, command_error()}
 @spec override_score(Context.t(), Section.t(), pos_integer(), pos_integer(), map()) :: {:ok, ResourceAccess.t()} | {:error, command_error()}
-@spec apply_manual_scoring(Context.t(), Section.t(), ActivityAttempt.t(), map()) :: {:ok, term()} | {:error, command_error()}
-@spec resolve_stale_attempt(Context.t(), Section.t(), ActivityAttempt.t()) :: {:ok, term()} | {:error, command_error()}
-@spec submit_attempt_for_learner(Context.t(), Section.t(), String.t(), pos_integer()) :: {:ok, term()} | {:error, command_error()}
+@spec apply_manual_scoring(Context.t(), Section.t(), map(), map()) :: {:ok, [String.t()]} | {:error, command_error()}
+@spec resolve_stale_attempt(Context.t(), Section.t(), map()) :: {:ok, ResourceAccess.t()} | {:error, command_error()}
+@spec submit_attempt_for_learner(Context.t(), Section.t(), attempt_target(), String.t()) :: {:ok, term()} | {:error, command_error()}
 @spec restore_progress(Context.t(), Section.t(), [map()]) :: {:ok, non_neg_integer()} | {:error, command_error()}
 @spec transfer_enrollment(Context.t(), Section.t(), map()) :: {:ok, term()} | {:error, command_error()}
 ```
 
 - `delete_attempt` keeps today's transaction (access lock, latest-attempt check, dependent deletes, access recompute) and appends `resource_attempt_deleted` with the current details inside it. The attempt GUID must belong to the section, learner, and resource the view shows (integrity, see P5). The legacy adapter clause is removed.
-- `override_score` locks the resource access, records `manual_grade_changed` (score and `out_of`), and runs the qualification check after commit.
-- `apply_manual_scoring` appends one `manual_grade_changed` per scored part attempt inside the existing transaction, with score and `out_of` before and after. It returns the errors it ignores today (`restore_original_responses`, `maybe_finalize_resource_attempt`), so a failed roll-up rolls back with no event (P6). The grade passback job stays inside the transaction, as today.
-- `resolve_stale_attempt` and `submit_attempt_for_learner` record `learner_regraded` with the resulting resource score (D2).
-- `restore_progress` re-reads the preview's change list under row locks in the transaction, applies today's updates without `{:ok, _} =` matches, and records `learner_progress_restored` per moved access (source and target learner refs, score before and after) and per reassigned record.
+- `override_score` locks the resource access, records `learner_score_overridden` (score and `out_of`), and runs the qualification check after commit.
+- `apply_manual_scoring` appends one `manual_scoring_applied` per scored part attempt (entity `:part_attempt`) inside the existing transaction, with score and `out_of` before and after. It returns the errors it ignores today (`restore_original_responses`, `maybe_finalize_resource_attempt`), so a failed roll-up rolls back with no event (P6). The grade passback job stays inside the transaction, as today.
+- `resolve_stale_attempt` records `stale_attempt_resolved` and `submit_attempt_for_learner` records `attempt_submitted_for_learner`, both with the resource score, `out_of`, and the page attempt state before and after (D2).
+- `override_score` writes only the score and `out_of`; the view passed every form parameter to `ResourceAccess.changeset/2`, which also casts the learner, section, resource, and access count.
+- `restore_progress` re-reads the preview's change list under row locks in the transaction, applies today's updates without `{:ok, _} =` matches, and records `learner_progress_merged` per moved access (source and target learner refs, score before and after) and per reassigned record.
 - `transfer_enrollment` keeps today's single transaction (state copy, payment move, target progress deleted, source progress moved), locks both enrollments in ID order, and records one `enrollment_transferred` (D3): scope = the target section, affected = the target learner, references to the source learner and source section, details `moved_count`, `deleted_count`, and `payment_moved`. The payment's ID and provider data are never recorded, and no separate payment event is written.
 
 ### 4.4 Payments (`Oli.Delivery.Paywall.Audited` and the section settings command)
@@ -362,7 +364,7 @@ Commands follow the PR-02 shape: a wrapper that owns the transaction and returns
 ### 4.8 Catalog, field policy, and context changes
 
 - New events: `invitation_revoked` (enrollment family); `enrollment_transferred` (learner intervention family, entity `:enrollment`, reference roles `source_user` and `source_section`); `clickhouse_backfill_scheduled`, `clickhouse_backfill_canceled`, `clickhouse_backfill_deleted`, `clickhouse_backfill_outcome` (administrative operations family, entity `:clickhouse_backfill_run`, actor kinds `[:author, :system]`).
-- `clickhouse_admin_operation_outcome` outcomes become `[:succeeded, :failed]`; the never-emitted `administrative_operation` event is removed, and `learner_attempt_reset` is removed (D2). The `administrative_operation` entity type stays if another event uses it. Names never emitted are removed from `released_event_names.txt` too, as PR-04 and PR-05 did.
+- `clickhouse_admin_operation_outcome` outcomes become `[:succeeded, :failed]`; the never-emitted `administrative_operation` event is removed, `learner_attempt_reset`, `manual_grade_changed`, and `learner_regraded` are removed, and `learner_progress_restored` becomes `learner_progress_merged` (D2). The `administrative_operation` entity type stays if another event uses it. Names never emitted are removed from `released_event_names.txt` too, as PR-04 and PR-05 did.
 - New system actor `api_client` (D6); `payment_code_administered` admits it and gains the `:api_key` reference role.
 - `discussion` details gain `reply_ids`, `reply_ids_truncated`, and `moderation`; `learner_intervention` details gain `moved_count`, `deleted_count`, `payment_moved`; `preferences` change fields gain `cookie_consent` (accepted categories only), with `Oli.Consent.CookiesConsent` added to `Fields.schema_sources/0`; `payments` details gain `operation` and `target_product_id`; `administrative_operations` details gain `run_kind`, `target_table`, `format`, `dry_run`, `error_code`.
 - `Oli.Auditing.LegacyAdapter` loses its last two clauses and is removed with `Auditing.log_admin_action` and `capture/4` if nothing else uses them; its tests move to the facades.
@@ -424,7 +426,7 @@ Same policy as PR-03 to PR-05: each command gets tests of its mutation-and-event
   - The regression command in `plan.md` phase 6, plus the test files listed in section 2.1's sources.
 - Manual checks: Boundary forbidden-reference check for each new facade; latency at checkpoint I (bulk invitation of 200 emails, LTI launch, manual scoring of a multi-part attempt, progress restoration of a large change list, payment code generation of a full batch, preference toggle); full `mix test` with the leak check.
 
-Database safety: `mix test` targets `oli_test` after checking `DATABASE_URL` is unset. No migration is planned; if one becomes necessary, it runs against `oli_dev` only with owner approval and a prior `pg_dump -Fc` backup under `~/db_backups/`.
+Database safety: `mix test` targets `oli_test` after checking `DATABASE_URL` is unset. One migration replaces the event names in `audit_events_v2_learner_check` and `audit_events_v2_progress_restore_check` (D2); it runs against `oli_dev` only with owner approval and a prior `pg_dump -Fc` backup under `~/db_backups/`.
 
 ## 7. Risks & Open Questions
 
@@ -450,7 +452,7 @@ Database safety: `mix test` targets `oli_test` after checking `DATABASE_URL` is 
   - The MER-6116 Jira description is not modified.
 - Owner decisions (2026-12-01, design review):
   - **D1 (decided 2026-12-01). Facade topology** as in section 3.1: five new facades by owning context, plus `Sections.Audited` and `Accounts.Audited` extended.
-  - **D2 (decided 2026-12-01). Regrading.** No instructor attempt-reset or regrade feature exists. `learner_regraded` records the two instructor actions that rescore a learner's attempt: submitting a student's open attempt (`StudentResourceView`) and resolving a stale attempt (`ScoringLive`). `learner_attempt_reset`, never emitted, is removed; this PR adds no reset feature.
+  - **D2 (decided 2026-12-01, names revised the same day). Instructor scoring actions.** No instructor attempt-reset or regrade feature exists. Each scoring action records its own event: the page score override `learner_score_overridden`, manual scoring of a part `manual_scoring_applied`, the stale attempt resolution (`ScoringLive`) `stale_attempt_resolved`, and the submission of a student's open attempt (`StudentResourceView`) `attempt_submitted_for_learner`. `manual_grade_changed`, `learner_regraded`, and `learner_attempt_reset`, never emitted, are removed; this PR adds no reset feature. The progress restoration records `learner_progress_merged` instead of `learner_progress_restored`: it brings into a student's account, page by page, the progress the student made with another of their accounts, and never overwrites what the account already has. A migration replaces the names in `audit_events_v2_learner_check` and `audit_events_v2_progress_restore_check`, so the database still requires the section, the affected learner, and, on the page-scoped events, the resource.
   - **D3 (decided 2026-12-01). Enrollment transfer** (admin action that moves one learner's progress and payment to another enrollment and deletes the target's progress) records one new event, `enrollment_transferred`, in the learner intervention family: scope = the target section, affected = the target learner, references to the source learner and section, details with the counts moved and deleted and `payment_moved`. No separate payment event.
   - **D4 (decided 2026-12-01). Backfill events** as four new events in the administrative operations family (section 4.6), and the outcome rules of section 4.6.
   - **D5 (decided 2026-12-01). Technical enrollments.** The hidden instructor created when an admin enters a section, and the author's preview enrollment in a template, record nothing.

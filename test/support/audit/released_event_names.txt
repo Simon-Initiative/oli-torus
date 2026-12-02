@@ -42,10 +42,11 @@ discussion_post_deleted
 discussion_thread_deleted
 discussion_moderated
 resource_attempt_deleted
-learner_attempt_reset
-learner_progress_restored
-manual_grade_changed
-learner_regraded
+learner_progress_merged
+learner_score_overridden
+manual_scoring_applied
+stale_attempt_resolved
+attempt_submitted_for_learner
 project_settings_changed
 authoring_settings_changed
 learning_objectives_changed

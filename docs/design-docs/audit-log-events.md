@@ -56,7 +56,7 @@ columns an event sets; omitted columns are `NULL`, `{}`, or `[]`.
 | Remix | `section_remix_saved` |
 | Destructive content | `authoring_content_removed`, `authoring_content_replaced`, `bank_question_deleted`, `media_deleted`, `google_doc_imported` |
 | Discussion | `discussion_post_deleted`, `discussion_thread_deleted`, `discussion_moderated` |
-| Learner intervention | `resource_attempt_deleted`, `learner_attempt_reset`, `learner_progress_restored`, `manual_grade_changed`, `learner_regraded` |
+| Learner intervention | `resource_attempt_deleted`, `learner_progress_merged`, `learner_score_overridden`, `manual_scoring_applied`, `stale_attempt_resolved`, `attempt_submitted_for_learner` |
 | Project settings | `project_settings_changed` |
 | Authoring configuration | `authoring_settings_changed`, `learning_objectives_changed`, `curriculum_changed` |
 | Section lifecycle and settings | `section_created`, `section_deleted`, `section_archived`, `section_settings_changed`, `product_created`, `product_deleted`, `product_archived`, `product_settings_changed` |
@@ -1937,7 +1937,7 @@ Example:
 | Rule | Value |
 | --- | --- |
 | Actors | `user`, `author` |
-| Entity types | `resource_attempt`, `resource_access`, `enrollment` |
+| Entity types | `resource_attempt`, `resource_access`, `part_attempt`, `enrollment` |
 | Required columns | `section_id`, `resource_id` |
 | At least one of | none |
 | Affected person | `user` (required) |
@@ -1973,58 +1973,14 @@ Example:
 }
 ```
 
-### `learner_attempt_reset`
+### `learner_progress_merged`
 
-**Attempt reset.** A student's attempts at one resource were reset so they can start again.
-
-| Rule | Value |
-| --- | --- |
-| Actors | `user`, `author` |
-| Entity types | `resource_attempt`, `resource_access`, `enrollment` |
-| Required columns | `section_id`, `resource_id` |
-| At least one of | none |
-| Affected person | `user` (required) |
-| Outcomes | `succeeded`, `partial`, `failed` |
-| No-op policy | `lifecycle` (written without changes) |
-| Change fields | `attempt_number`, `lifecycle_state`, `out_of`, `score` |
-| Detail keys | `attempt_guid`, `attempt_number`, `resource_access_id`, `reason`, `grade_sync_triggered` |
-| Reference roles | none |
-| Status | active |
-
-Example:
-
-```json
-{
-  "inserted_at": "2026-10-29T14:05:08.123456Z",
-  "occurred_at": "2026-10-29T14:05:08.123456Z",
-  "schema_version": 2,
-  "event_type": "learner_attempt_reset",
-  "outcome": "succeeded",
-  "actor_type": "user",
-  "user_id": 41,
-  "actor_snapshot": {"email":"grace.hopper@example.edu","id":41,"name":"Grace Hopper"},
-  "entity_type": "resource_access",
-  "entity_id": "66010",
-  "affected_user_id": 77,
-  "section_id": 301,
-  "resource_id": 4512,
-  "changes": {"attempt_number":{"after":0,"before":3,"operation":"reset"}},
-  "details": {"reason":"technical issue"},
-  "source": "ui",
-  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "access:66010:reset",
-  "search_text": "Grace Hopper grace.hopper@example.edu"
-}
-```
-
-### `learner_progress_restored`
-
-**Progress restored.** A student's progress in a section was restored from earlier records.
+**Progress merged.** An admin merged into a student's account the progress the student made in the same section with another of their accounts.
 
 | Rule | Value |
 | --- | --- |
 | Actors | `user`, `author` |
-| Entity types | `resource_attempt`, `resource_access`, `enrollment` |
+| Entity types | `resource_attempt`, `resource_access`, `part_attempt`, `enrollment` |
 | Required columns | `section_id` |
 | At least one of | none |
 | Affected person | `user` (required) |
@@ -2042,7 +1998,7 @@ Example:
   "inserted_at": "2026-10-29T14:05:08.123456Z",
   "occurred_at": "2026-10-29T14:05:08.123456Z",
   "schema_version": 2,
-  "event_type": "learner_progress_restored",
+  "event_type": "learner_progress_merged",
   "outcome": "partial",
   "actor_type": "author",
   "author_id": 5,
@@ -2053,19 +2009,19 @@ Example:
   "section_id": 301,
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "enrollment:8812:progress_restored",
+  "event_key": "enrollment:8812:progress_merged",
   "search_text": "Alan Admin alan.admin@example.edu"
 }
 ```
 
-### `manual_grade_changed`
+### `learner_score_overridden`
 
-**Manual grade changed.** An instructor set or changed a manually scored grade.
+**Score overridden.** An instructor or admin set a student's page score by hand.
 
 | Rule | Value |
 | --- | --- |
 | Actors | `user`, `author` |
-| Entity types | `resource_attempt`, `resource_access`, `enrollment` |
+| Entity types | `resource_attempt`, `resource_access`, `part_attempt`, `enrollment` |
 | Required columns | `section_id`, `resource_id` |
 | At least one of | none |
 | Affected person | `user` (required) |
@@ -2083,32 +2039,76 @@ Example:
   "inserted_at": "2026-10-29T14:05:08.123456Z",
   "occurred_at": "2026-10-29T14:05:08.123456Z",
   "schema_version": 2,
-  "event_type": "manual_grade_changed",
+  "event_type": "learner_score_overridden",
   "outcome": "succeeded",
   "actor_type": "user",
   "user_id": 41,
   "actor_snapshot": {"email":"grace.hopper@example.edu","id":41,"name":"Grace Hopper"},
-  "entity_type": "resource_attempt",
-  "entity_id": "attempt-3f9c2d",
+  "entity_type": "resource_access",
+  "entity_id": "66010",
   "affected_user_id": 77,
   "section_id": 301,
   "resource_id": 4512,
-  "changes": {"out_of":{"after":10.0,"before":10.0,"operation":"set"},"score":{"after":8.5,"before":6.0,"operation":"set"}},
+  "changes": {"out_of":{"after":10.0,"before":10.0,"operation":"set"},"score":{"after":8.0,"before":6.0,"operation":"set"}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "attempt:attempt-3f9c2d:manual_grade_changed",
+  "event_key": "access:66010:score_overridden",
   "search_text": "Grace Hopper grace.hopper@example.edu"
 }
 ```
 
-### `learner_regraded`
+### `manual_scoring_applied`
 
-**Learner regraded.** A student's attempt was re-evaluated and its score may have changed.
+**Manual scoring applied.** An instructor scored one part of a student's submitted activity by hand.
 
 | Rule | Value |
 | --- | --- |
 | Actors | `user`, `author` |
-| Entity types | `resource_attempt`, `resource_access`, `enrollment` |
+| Entity types | `resource_attempt`, `resource_access`, `part_attempt`, `enrollment` |
+| Required columns | `section_id`, `resource_id` |
+| At least one of | none |
+| Affected person | `user` (required) |
+| Outcomes | `succeeded`, `partial`, `failed` |
+| No-op policy | `skip` (an event with no changes is not written) |
+| Change fields | `attempt_number`, `lifecycle_state`, `out_of`, `score` |
+| Detail keys | `attempt_guid`, `attempt_number`, `resource_access_id`, `reason`, `grade_sync_triggered` |
+| Reference roles | none |
+| Status | active |
+
+Example:
+
+```json
+{
+  "inserted_at": "2026-10-29T14:05:08.123456Z",
+  "occurred_at": "2026-10-29T14:05:08.123456Z",
+  "schema_version": 2,
+  "event_type": "manual_scoring_applied",
+  "outcome": "succeeded",
+  "actor_type": "user",
+  "user_id": 41,
+  "actor_snapshot": {"email":"grace.hopper@example.edu","id":41,"name":"Grace Hopper"},
+  "entity_type": "part_attempt",
+  "entity_id": "part-attempt-81ad0e",
+  "affected_user_id": 77,
+  "section_id": 301,
+  "resource_id": 4512,
+  "changes": {"out_of":{"after":10.0,"before":null,"operation":"set"},"score":{"after":8.5,"before":null,"operation":"set"}},
+  "details": {"attempt_guid":"attempt-3f9c2d","resource_access_id":66010},
+  "source": "ui",
+  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "event_key": "part_attempt:part-attempt-81ad0e:manual_scoring_applied",
+  "search_text": "Grace Hopper grace.hopper@example.edu"
+}
+```
+
+### `stale_attempt_resolved`
+
+**Stale attempt resolved.** An instructor finalized a student's manual scoring item whose parts were already scored.
+
+| Rule | Value |
+| --- | --- |
+| Actors | `user`, `author` |
+| Entity types | `resource_attempt`, `resource_access`, `part_attempt`, `enrollment` |
 | Required columns | `section_id`, `resource_id` |
 | At least one of | none |
 | Affected person | `user` (required) |
@@ -2126,7 +2126,7 @@ Example:
   "inserted_at": "2026-10-29T14:05:08.123456Z",
   "occurred_at": "2026-10-29T14:05:08.123456Z",
   "schema_version": 2,
-  "event_type": "learner_regraded",
+  "event_type": "stale_attempt_resolved",
   "outcome": "succeeded",
   "actor_type": "user",
   "user_id": 41,
@@ -2136,10 +2136,55 @@ Example:
   "affected_user_id": 77,
   "section_id": 301,
   "resource_id": 4512,
-  "changes": {"score":{"after":7.5,"before":7.0,"operation":"set"}},
+  "changes": {"lifecycle_state":{"after":"evaluated","before":"submitted","operation":"set"},"out_of":{"after":10.0,"before":null,"operation":"set"},"score":{"after":7.5,"before":null,"operation":"set"}},
+  "details": {"attempt_guid":"attempt-3f9c2d","attempt_number":2,"resource_access_id":66010},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "attempt:attempt-3f9c2d:regraded",
+  "event_key": "attempt:attempt-3f9c2d:stale_attempt_resolved",
+  "search_text": "Grace Hopper grace.hopper@example.edu"
+}
+```
+
+### `attempt_submitted_for_learner`
+
+**Attempt submitted for student.** An instructor submitted a student's open page attempt on the student's behalf, and it was scored.
+
+| Rule | Value |
+| --- | --- |
+| Actors | `user`, `author` |
+| Entity types | `resource_attempt`, `resource_access`, `part_attempt`, `enrollment` |
+| Required columns | `section_id`, `resource_id` |
+| At least one of | none |
+| Affected person | `user` (required) |
+| Outcomes | `succeeded`, `partial`, `failed` |
+| No-op policy | `lifecycle` (written without changes) |
+| Change fields | `attempt_number`, `lifecycle_state`, `out_of`, `score` |
+| Detail keys | `attempt_guid`, `attempt_number`, `resource_access_id`, `reason`, `grade_sync_triggered` |
+| Reference roles | none |
+| Status | active |
+
+Example:
+
+```json
+{
+  "inserted_at": "2026-10-29T14:05:08.123456Z",
+  "occurred_at": "2026-10-29T14:05:08.123456Z",
+  "schema_version": 2,
+  "event_type": "attempt_submitted_for_learner",
+  "outcome": "succeeded",
+  "actor_type": "user",
+  "user_id": 41,
+  "actor_snapshot": {"email":"grace.hopper@example.edu","id":41,"name":"Grace Hopper"},
+  "entity_type": "resource_attempt",
+  "entity_id": "attempt-3f9c2d",
+  "affected_user_id": 77,
+  "section_id": 301,
+  "resource_id": 4512,
+  "changes": {"lifecycle_state":{"after":"evaluated","before":"active","operation":"set"},"out_of":{"after":10.0,"before":null,"operation":"set"},"score":{"after":7.5,"before":null,"operation":"set"}},
+  "details": {"attempt_guid":"attempt-3f9c2d","attempt_number":2,"resource_access_id":66010},
+  "source": "ui",
+  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "event_key": "attempt:attempt-3f9c2d:attempt_submitted_for_learner",
   "search_text": "Grace Hopper grace.hopper@example.edu"
 }
 ```

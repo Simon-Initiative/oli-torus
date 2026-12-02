@@ -26,8 +26,8 @@ defmodule Oli.Auditing.EventCatalogTest do
         media_deleted google_doc_imported)a,
     discussion: ~w(discussion_post_deleted discussion_thread_deleted discussion_moderated)a,
     learner_intervention:
-      ~w(resource_attempt_deleted learner_attempt_reset learner_progress_restored
-        manual_grade_changed learner_regraded)a,
+      ~w(resource_attempt_deleted learner_progress_merged learner_score_overridden
+        manual_scoring_applied stale_attempt_resolved attempt_submitted_for_learner)a,
     project_settings: ~w(project_settings_changed)a,
     authoring_configuration:
       ~w(authoring_settings_changed learning_objectives_changed curriculum_changed)a,
@@ -59,10 +59,11 @@ defmodule Oli.Auditing.EventCatalogTest do
   }
 
   # Names the database checks treat as affected-learner events (section, resource, and
-  # affected user required). Kept here so the catalog cannot drift from the DDL silently.
+  # affected user required). Kept here so the catalog cannot drift from the DDL silently; the
+  # constraint tests insert rows that break the check for the learner intervention names.
   @db_learner_events ~w(student_exception_created student_exception_updated
-    student_exception_deleted resource_attempt_deleted
-    learner_attempt_reset manual_grade_changed learner_regraded)a
+    student_exception_deleted resource_attempt_deleted learner_score_overridden
+    manual_scoring_applied stale_attempt_resolved attempt_submitted_for_learner)a
 
   @existing_events ~w(user_deleted author_deleted author_role_changed project_published
     section_created feature_flag_enabled feature_flag_disabled feature_flag_removed
@@ -78,7 +79,7 @@ defmodule Oli.Auditing.EventCatalogTest do
       end)
 
     assert actual == @expected
-    assert length(EventCatalog.names()) == 104
+    assert length(EventCatalog.names()) == 105
     assert length(EventCatalog.families()) == 25
   end
 
@@ -160,7 +161,7 @@ defmodule Oli.Auditing.EventCatalogTest do
       assert contract.affected_required and contract.affected_kinds == [:user]
     end
 
-    progress = EventCatalog.contract!(:learner_progress_restored)
+    progress = EventCatalog.contract!(:learner_progress_merged)
     assert progress.required == [:section_id]
     assert progress.affected_required and progress.affected_kinds == [:user]
   end
