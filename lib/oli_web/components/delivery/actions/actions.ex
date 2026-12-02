@@ -232,7 +232,7 @@ defmodule OliWeb.Components.Delivery.Actions do
           size={:sm}
           text_behavior={:wrap}
           width="w-fit max-w-full"
-          class="min-h-[2rem]"
+          class="min-h-[2rem] disabled:bg-Fill-Buttons-fill-muted-hover disabled:text-Text-text-white"
           disabled={@has_payment or match?({:error, _}, @payment_details)}
           phx-click="display_bypass_modal"
           phx-target={@myself}
