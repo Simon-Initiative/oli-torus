@@ -1269,6 +1269,47 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
       end
     end
 
+    test "forged instructor_view values do not grant Instructor View", %{
+      section: section,
+      page_revision: page_revision
+    } do
+      forged_session = %{"instructor_view" => true, "preview_mode" => true}
+      ordinary_lesson_path = "/sections/#{section.slug}/lesson/#{page_revision.slug}"
+
+      student = user_fixture(%{independent_learner: false})
+      enroll_user_to_section(student, section, :context_learner)
+      Sections.mark_section_visited_for_student(section, student)
+
+      student_conn =
+        build_conn() |> log_in_user(student) |> Plug.Test.init_test_session(forged_session)
+
+      assert redirected_to(
+               get(student_conn, PreviewRoutes.lesson_path(section.slug, page_revision.slug))
+             ) ==
+               ordinary_lesson_path
+
+      ordinary_learn_path = "/sections/#{section.slug}/learn"
+
+      assert {:error, {:redirect, %{to: ^ordinary_learn_path}}} =
+               live(student_conn, PreviewRoutes.learn_path(section.slug))
+
+      {:ok, _view, html} = live(student_conn, "/sections/#{section.slug}/learn")
+      refute html =~ ~s|id="instructor-preview-header"|
+
+      other_instructor = user_fixture(%{independent_learner: false})
+      enroll_user_to_section(other_instructor, insert(:section), :context_instructor)
+
+      other_conn =
+        build_conn()
+        |> log_in_user(other_instructor)
+        |> Plug.Test.init_test_session(forged_session)
+
+      assert html_response(
+               get(other_conn, PreviewRoutes.lesson_path(section.slug, page_revision.slug)),
+               403
+             )
+    end
+
     test "live navigation into another section's Instructor View is not authorized", %{
       conn: conn,
       user: user,
