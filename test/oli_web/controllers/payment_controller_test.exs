@@ -4,6 +4,7 @@ defmodule OliWeb.PaymentControllerTest do
   import Ecto.Query
   import Oli.Factory
 
+  alias Oli.Delivery.Paywall
   alias Oli.Delivery.Paywall.Payment
   alias Oli.Delivery.Paywall.PaymentCodeBatch
   alias Oli.Delivery.Sections
@@ -368,5 +369,108 @@ defmodule OliWeb.PaymentControllerTest do
 
       assert Repo.aggregate(PaymentCodeBatch, :count) == 0
     end
+  end
+
+  describe "downloading a batch" do
+    setup [:admin_conn]
+
+    setup do
+      product =
+        insert(:section, type: :blueprint, requires_payment: true, amount: Money.new(10, "USD"))
+
+      {:ok, product: product}
+    end
+
+    test "serves every code of that batch and no other code, even after newer codes were created",
+         %{conn: conn, product: product} do
+      {:ok, %{batch: batch, payments: [moved | _] = payments}} =
+        Paywall.create_payment_code_batch(product.slug, 3)
+
+      {:ok, %{payments: newer}} = Paywall.create_payment_code_batch(product.slug, 2)
+
+      Repo.update_all(from(p in Payment, where: p.id == ^moved.id),
+        set: [section_id: insert(:section).id]
+      )
+
+      response =
+        get(
+          conn,
+          ~p"/authoring/products/#{product.slug}/payments/download_codes?batch=#{batch.id}"
+        )
+
+      assert get_resp_header(response, "content-disposition") == [
+               ~s(attachment; filename="codes_#{product.slug}.txt")
+             ]
+
+      downloaded = String.split(response.resp_body, "\n")
+
+      assert Enum.sort(downloaded) ==
+               payments |> Enum.map(&Payment.to_human_readable(&1.code)) |> Enum.sort()
+
+      for payment <- newer do
+        refute Payment.to_human_readable(payment.code) in downloaded
+      end
+    end
+
+    test "a batch of another product downloads the error file", %{conn: conn, product: product} do
+      other_product =
+        insert(:section, type: :blueprint, requires_payment: true, amount: Money.new(10, "USD"))
+
+      {:ok, %{batch: other_batch}} = Paywall.create_payment_code_batch(other_product.slug, 2)
+
+      from_its_product =
+        get(
+          conn,
+          ~p"/authoring/products/#{other_product.slug}/payments/download_codes?batch=#{other_batch.id}"
+        )
+
+      assert from_its_product.resp_body |> String.split("\n") |> length() == 2
+
+      response =
+        get(
+          conn,
+          ~p"/authoring/products/#{product.slug}/payments/download_codes?batch=#{other_batch.id}"
+        )
+
+      assert_download_error_file(response, product)
+    end
+
+    test "a batch parameter that names no batch of the product downloads the error file", %{
+      conn: conn,
+      product: product
+    } do
+      {:ok, %{batch: batch}} = Paywall.create_payment_code_batch(product.slug, 1)
+
+      for value <- [
+            "abc",
+            "1.5",
+            "#{batch.id}x",
+            "",
+            "-1",
+            "0",
+            "#{batch.id + 1000}",
+            "9223372036854775808",
+            ["#{batch.id}"],
+            %{"id" => "#{batch.id}"}
+          ] do
+        response =
+          get(
+            conn,
+            ~p"/authoring/products/#{product.slug}/payments/download_codes?#{%{batch: value}}"
+          )
+
+        assert_download_error_file(response, product)
+      end
+    end
+  end
+
+  defp assert_download_error_file(response, product) do
+    assert response.status == 200
+
+    assert get_resp_header(response, "content-disposition") == [
+             ~s(attachment; filename="ERROR_codes_#{product.slug}.txt")
+           ]
+
+    assert response.resp_body == "Error in generating codes"
   end
 end

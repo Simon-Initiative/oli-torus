@@ -17,6 +17,7 @@ defmodule Oli.Delivery.Paywall do
 
   @maximum_batch_size 500
   @maximum_code_generation_attempts 3
+  @maximum_bigint 9_223_372_036_854_775_807
 
   @doc """
   Summarizes a users ability to access a course section, taking into account the paywall configuration
@@ -567,6 +568,34 @@ defmodule Oli.Delivery.Paywall do
 
     Repo.all(query)
   end
+
+  @doc """
+  Returns the codes of the payment code batch `batch_id` when that batch belongs to the product
+  `product_slug`, in the order they were created.
+
+  The codes are every member of the batch, including codes whose payment an enrollment transfer
+  moved to a course section.
+
+  Returns `{:ok, [%Payment{}]}`, or `{:error, :not_found}` when no batch with that id belongs to
+  the product.
+  """
+  def list_code_batch_payments(product_slug, batch_id)
+      when is_integer(batch_id) and batch_id > 0 and batch_id <= @maximum_bigint do
+    members = from(p in Payment, order_by: p.id)
+
+    from(b in PaymentCodeBatch,
+      join: s in assoc(b, :section),
+      where: b.id == ^batch_id and s.slug == ^product_slug,
+      preload: [payments: ^members]
+    )
+    |> Repo.one()
+    |> case do
+      nil -> {:error, :not_found}
+      batch -> {:ok, batch.payments}
+    end
+  end
+
+  def list_code_batch_payments(_, _), do: {:error, :not_found}
 
   @doc """
   Retrieve a payment for a specific provider and id.

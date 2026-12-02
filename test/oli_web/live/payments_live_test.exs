@@ -176,6 +176,31 @@ defmodule OliWeb.PaymentsLiveTest do
       assert creator_id == admin.id
     end
 
+    test "Download last created links to the batch Create made until the count changes", %{
+      conn: conn,
+      product: product
+    } do
+      {:ok, view, _html} = live(conn, live_view_payments_route(product.slug))
+
+      view
+      |> element("button[phx-click='create']")
+      |> render_click()
+
+      [batch] = Repo.all(from b in PaymentCodeBatch, where: b.section_id == ^product.id)
+
+      batch_download =
+        ~p"/authoring/products/#{product.slug}/payments/download_codes?batch=#{batch.id}"
+
+      assert has_element?(view, ~s(a[href="#{batch_download}"]), "Download last created")
+
+      view
+      |> element("input[phx-blur=\"change_count\"]")
+      |> render_blur(%{value: "3"})
+
+      refute has_element?(view, ~s(a[href="#{batch_download}"]))
+      assert has_element?(view, ~s(a.disabled[href="#"]), "Download last created")
+    end
+
     test "a count that is not a whole number keeps the page working and Create makes no codes",
          %{conn: conn, product: product} do
       {:ok, view, _html} = live(conn, live_view_payments_route(product.slug))
