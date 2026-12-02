@@ -48,7 +48,7 @@ defmodule OliWeb.Products.PaymentsView do
        limit: @limit,
        text_search: "",
        text_search_tooltip: @text_search_tooltip,
-       download_enabled: false
+       last_batch_id: nil
      )}
   end
 
@@ -59,7 +59,7 @@ defmodule OliWeb.Products.PaymentsView do
         disabled={!@product.requires_payment}
         count={@code_count}
         product_slug={@product_slug}
-        download_enabled={@download_enabled}
+        last_batch_id={@last_batch_id}
         create_codes="create"
         change="change_count"
       />
@@ -153,7 +153,7 @@ defmodule OliWeb.Products.PaymentsView do
       )
 
     case create_payment_codes do
-      {:ok, _} ->
+      {:ok, %{batch: batch}} ->
         payments =
           browse_payments(
             assigns.product_slug,
@@ -175,7 +175,7 @@ defmodule OliWeb.Products.PaymentsView do
          |> assign(
            total_count: total_count,
            table_model: table_model,
-           download_enabled: true
+           last_batch_id: batch.id
          )}
 
       _ ->
@@ -186,7 +186,7 @@ defmodule OliWeb.Products.PaymentsView do
   end
 
   def handle_event("change_count", params, socket) do
-    {:noreply, assign(socket, code_count: parse_count(params), download_enabled: false)}
+    {:noreply, assign(socket, code_count: parse_count(params), last_batch_id: nil)}
   end
 
   def handle_event(event, params, socket) do
