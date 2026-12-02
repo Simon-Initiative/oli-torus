@@ -38,17 +38,6 @@ config :oli,
   ],
   log_incomplete_requests: get_env_as_boolean.("LOG_INCOMPLETE_REQUESTS", "true")
 
-# ClickHouse OLAP configuration for local development
-config :oli, :clickhouse,
-  host: System.get_env("CLICKHOUSE_HOST", "localhost"),
-  http_port: System.get_env("CLICKHOUSE_HTTP_PORT", "8123") |> String.to_integer(),
-  native_port: System.get_env("CLICKHOUSE_NATIVE_PORT", "9090") |> String.to_integer(),
-  query_user: System.get_env("CLICKHOUSE_QUERY_USER"),
-  query_password: System.get_env("CLICKHOUSE_QUERY_PASSWORD"),
-  admin_user: System.get_env("CLICKHOUSE_ADMIN_USER"),
-  admin_password: System.get_env("CLICKHOUSE_ADMIN_PASSWORD"),
-  database: System.get_env("CLICKHOUSE_DATABASE", "oli_analytics_dev")
-
 config :oli, :vendor_property,
   workspace_logo:
     System.get_env("VENDOR_PROPERTY_WORKSPACE_LOGO", "/branding/dev/oli_torus_icon.png"),

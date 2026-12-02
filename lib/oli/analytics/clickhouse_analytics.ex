@@ -6,6 +6,7 @@ defmodule Oli.Analytics.ClickhouseAnalytics do
   for working with ClickHouse data.
   """
   alias Jason
+  alias Oli.Clickhouse.Connection
   require Logger
 
   defp clickhouse_config(role \\ :query) when role in [:query, :admin] do
@@ -22,6 +23,7 @@ defmodule Oli.Analytics.ClickhouseAnalytics do
     %{
       host: Map.get(config, :host),
       http_port: Map.get(config, :http_port),
+      secure: Map.get(config, :secure, false),
       native_port: Map.get(config, :native_port),
       database: Map.get(config, :database),
       user: Map.get(config, user_key),
@@ -502,7 +504,7 @@ defmodule Oli.Analytics.ClickhouseAnalytics do
           Keyword.get(opts, :database, true)
         )
 
-      url = build_clickhouse_url(config, query_params)
+      url = Connection.http_url(config, query_params)
 
       extra_headers = Keyword.get(opts, :headers, [])
 
@@ -671,11 +673,6 @@ defmodule Oli.Analytics.ClickhouseAnalytics do
     else
       Map.delete(params, "database")
     end
-  end
-
-  defp build_clickhouse_url(config, params) do
-    query_string = URI.encode_query(params)
-    "#{config.host}:#{config.http_port}/?#{query_string}"
   end
 
   defp normalize_query_params(params) when is_list(params) do

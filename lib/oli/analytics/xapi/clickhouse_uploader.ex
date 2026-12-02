@@ -5,9 +5,10 @@ defmodule Oli.Analytics.XAPI.ClickHouseUploader do
   S3/Lambda ETL and send data directly to our OLAP store.
   """
 
-  alias Oli.Analytics.XAPI.StatementBundle
-  alias Oli.HTTP
   alias Oli.Analytics.ClickhouseAnalytics
+  alias Oli.Analytics.XAPI.StatementBundle
+  alias Oli.Clickhouse.Connection
+  alias Oli.HTTP
 
   require Logger
 
@@ -35,8 +36,7 @@ defmodule Oli.Analytics.XAPI.ClickHouseUploader do
 
     config =
       raw_config
-      |> Map.take([:host, :database])
-      |> Map.put(:port, raw_config.http_port)
+      |> Map.take([:host, :http_port, :secure, :database])
       |> Map.put(:user, raw_config.admin_user)
       |> Map.put(:password, raw_config.admin_password)
 
@@ -764,8 +764,7 @@ defmodule Oli.Analytics.XAPI.ClickHouseUploader do
   defp escape_value(value), do: "'#{inspect(value)}'"
 
   defp execute_clickhouse_query(query, config) do
-    # Include database in the URL path for ClickHouse HTTP interface
-    url = "#{config.host}:#{config.port}/?database=#{config.database}"
+    url = Connection.http_url(config, database: config.database)
 
     headers = [
       {"Content-Type", "text/plain"},

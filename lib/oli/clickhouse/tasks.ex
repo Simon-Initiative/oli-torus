@@ -4,6 +4,8 @@ defmodule Oli.Clickhouse.Tasks do
   installed.
   """
 
+  alias Oli.Clickhouse.Connection
+
   @app :oli
 
   @type event_sink :: (map() -> term())
@@ -410,17 +412,34 @@ defmodule Oli.Clickhouse.Tasks do
   end
 
   defp build_database_url(config, database) do
-    host = clickhouse_host(config)
-    port = config[:native_port]
-    user = config[:user]
-    password = config[:password]
+    user = encode_url_component(config[:user])
+    password = encode_url_component(config[:password])
 
-    "tcp://#{user}:#{password}@#{host}:#{port}/#{database}"
+    config
+    |> native_uri(database)
+    |> Map.put(:userinfo, "#{user}:#{password}")
+    |> URI.to_string()
   end
 
-  @doc false
+  @doc "Returns the native migration endpoint with its TLS setting and without credentials."
   def clickhouse_native_endpoint(config, database) do
-    "tcp://#{clickhouse_host(config)}:#{config[:native_port]}/#{database}"
+    config
+    |> native_uri(database)
+    |> URI.to_string()
+  end
+
+  defp native_uri(config, database) do
+    %URI{
+      scheme: "tcp",
+      host: clickhouse_host(config),
+      port: config[:native_port],
+      path: "/" <> encode_url_component(database),
+      query: if(config[:secure], do: "secure=true")
+    }
+  end
+
+  defp encode_url_component(value) do
+    URI.encode(to_string(value), &URI.char_unreserved?/1)
   end
 
   defp configured_database!(config) do
@@ -436,36 +455,12 @@ defmodule Oli.Clickhouse.Tasks do
     end
   end
 
-  @doc false
+  @doc "Returns the ClickHouse HTTP endpoint, optionally selecting a database."
   def clickhouse_http_url(config, opts \\ []) do
-    host =
-      config
-      |> Map.get(:host, "localhost")
-      |> to_string()
-      |> String.trim()
-
-    uri =
-      case URI.parse(host) do
-        %URI{scheme: scheme} = uri when scheme in ["http", "https"] -> uri
-        %URI{scheme: "tcp"} = uri -> %{uri | scheme: "http"}
-        _ -> URI.parse("http://" <> host)
-      end
-
-    database = Keyword.get(opts, :database)
-
-    query =
-      case database do
-        nil -> nil
-        database -> URI.encode_query(%{"database" => database})
-      end
-
-    uri
-    |> Map.put(:userinfo, nil)
-    |> Map.put(:port, config[:http_port] || 8123)
-    |> Map.put(:path, "/")
-    |> Map.put(:query, query)
-    |> Map.put(:fragment, nil)
-    |> URI.to_string()
+    case Keyword.get(opts, :database) do
+      nil -> Connection.http_url(config)
+      database -> Connection.http_url(config, database: database)
+    end
   end
 
   defp clickhouse_host(config) do
@@ -488,6 +483,7 @@ defmodule Oli.Clickhouse.Tasks do
     [:admin_password, :query_password, :password]
     |> Enum.map(&config[&1])
     |> Enum.filter(&(is_binary(&1) and &1 != ""))
+    |> Enum.flat_map(&[encode_url_component(&1), &1])
     |> Enum.uniq()
     |> Enum.reduce(output, &String.replace(&2, &1, "[REDACTED]"))
   end

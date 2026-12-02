@@ -46,7 +46,8 @@ defmodule Oli.Analytics.ClickhouseAnalyticsTest do
 
   describe "execute_query/3 error handling" do
     test "uses query credentials by default" do
-      expect(MockHTTP, :post, fn _url, _body, headers, _opts ->
+      expect(MockHTTP, :post, fn url, _body, headers, _opts ->
+        assert url == "http://localhost:8123/?database=analytics"
         assert {"X-ClickHouse-User", "test"} in headers
         assert {"X-ClickHouse-Key", "secret"} in headers
         refute {"X-ClickHouse-User", "admin"} in headers
@@ -54,6 +55,29 @@ defmodule Oli.Analytics.ClickhouseAnalyticsTest do
       end)
 
       assert {:ok, _response} = ClickhouseAnalytics.execute_query("SELECT 1", "test query creds")
+    end
+
+    test "uses HTTPS and preserves query parameters in secure mode" do
+      config = Application.fetch_env!(:oli, :clickhouse)
+
+      Application.put_env(
+        :oli,
+        :clickhouse,
+        Map.merge(config, %{host: "clickhouse.test", http_port: 8443, secure: true})
+      )
+
+      expect(MockHTTP, :post, fn url, _body, _headers, _opts ->
+        assert %URI{scheme: "https", host: "clickhouse.test", port: 8443, query: params} =
+                 URI.parse(url)
+
+        assert URI.decode_query(params) == %{"database" => "analytics", "query_id" => "test/id"}
+        {:ok, %{status_code: 200, body: ~s({"data":[]})}}
+      end)
+
+      assert {:ok, _response} =
+               ClickhouseAnalytics.execute_query("SELECT 1", "secure query",
+                 query_params: %{query_id: "test/id"}
+               )
     end
 
     test "uses admin credentials only when explicitly requested" do

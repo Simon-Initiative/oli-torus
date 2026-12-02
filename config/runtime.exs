@@ -321,17 +321,28 @@ if clickhouse_olap_enabled do
   config :oli,
          :clickhouse_inventory,
          Keyword.merge(existing_inventory_config, inventory_overrides)
+end
 
-  # ClickHouse configuration for XAPI analytics
+# Local migrations and direct uploads can run with OLAP disabled in development.
+if clickhouse_olap_enabled or runtime_env == :dev do
+  clickhouse_tls_enabled = get_env_as_boolean.("CLICKHOUSE_TLS_ENABLED", "false")
+
+  {plaintext_native_port, database} =
+    if clickhouse_olap_enabled, do: {"9000", "default"}, else: {"9090", "oli_analytics_dev"}
+
+  {http_port, native_port} =
+    if clickhouse_tls_enabled, do: {"8443", "9440"}, else: {"8123", plaintext_native_port}
+
   config :oli, :clickhouse,
     host: System.get_env("CLICKHOUSE_HOST", "localhost"),
-    http_port: String.to_integer(System.get_env("CLICKHOUSE_HTTP_PORT", "8123")),
-    native_port: String.to_integer(System.get_env("CLICKHOUSE_NATIVE_PORT", "9000")),
+    secure: clickhouse_tls_enabled,
+    http_port: get_env_as_integer.("CLICKHOUSE_HTTP_PORT", http_port),
+    native_port: get_env_as_integer.("CLICKHOUSE_NATIVE_PORT", native_port),
     query_user: System.get_env("CLICKHOUSE_QUERY_USER"),
     query_password: System.get_env("CLICKHOUSE_QUERY_PASSWORD"),
     admin_user: System.get_env("CLICKHOUSE_ADMIN_USER"),
     admin_password: System.get_env("CLICKHOUSE_ADMIN_PASSWORD"),
-    database: System.get_env("CLICKHOUSE_DATABASE", "default")
+    database: System.get_env("CLICKHOUSE_DATABASE", database)
 end
 
 if runtime_env != :test do

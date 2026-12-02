@@ -42,6 +42,13 @@ defmodule Oli.Clickhouse.TasksTest do
       assert Tasks.clickhouse_http_url(config) == "https://clickhouse.example.com:8443/"
     end
 
+    test "uses HTTPS in secure mode even with an explicit HTTP host" do
+      config = %{host: "http://clickhouse.example.com", http_port: 8443, secure: true}
+
+      assert Tasks.clickhouse_http_url(config, database: "analytics") ==
+               "https://clickhouse.example.com:8443/?database=analytics"
+    end
+
     test "converts a TCP endpoint to an HTTP URL without retaining its native port or path" do
       config = %{
         host: "tcp://old:secret@clickhouse.example.com:9000/analytics",
@@ -54,6 +61,20 @@ defmodule Oli.Clickhouse.TasksTest do
   end
 
   describe "clickhouse_native_endpoint/2" do
+    test "adds the native TLS option used by Goose" do
+      config = %{host: "clickhouse.example.com", native_port: 9440, secure: true}
+
+      assert Tasks.clickhouse_native_endpoint(config, "analytics") ==
+               "tcp://clickhouse.example.com:9440/analytics?secure=true"
+    end
+
+    test "keeps URL delimiters in the database name separate from the native TLS option" do
+      config = %{host: "clickhouse.example.com", native_port: 9440, secure: true}
+
+      assert Tasks.clickhouse_native_endpoint(config, "analytics#stage?secure=false") ==
+               "tcp://clickhouse.example.com:9440/analytics%23stage%3Fsecure%3Dfalse?secure=true"
+    end
+
     test "removes an HTTP scheme from the host and excludes credentials" do
       config = %{
         host: "http://clickhouse-staging.oli.cmu.edu",

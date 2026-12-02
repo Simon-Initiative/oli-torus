@@ -1,5 +1,5 @@
 defmodule Oli.Analytics.XAPI.ClickHouseUploaderTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   import Mox
 
@@ -106,6 +106,26 @@ defmodule Oli.Analytics.XAPI.ClickHouseUploaderTest do
     end)
 
     assert {:ok, 4} = ClickHouseUploader.upload(bundle)
+  end
+
+  test "uploads events over HTTPS in secure mode" do
+    config = Application.fetch_env!(:oli, :clickhouse)
+
+    Application.put_env(
+      :oli,
+      :clickhouse,
+      Keyword.merge(config, host: "clickhouse.test", http_port: 8443, secure: true)
+    )
+
+    body = Jason.encode!(video_statement("https://w3id.org/xapi/video/verbs/played", %{}))
+    bundle = %StatementBundle{body: body, category: :video, bundle_id: "secure-upload"}
+
+    expect(MockHTTP, :post, fn url, _query, _headers ->
+      assert url == "https://clickhouse.test:8443/?database=analytics"
+      {:ok, %{status_code: 200, body: ""}}
+    end)
+
+    assert {:ok, 1} = ClickHouseUploader.upload(bundle)
   end
 
   test "upload accepts legacy attempt verbs and both OLI extension key schemes" do
