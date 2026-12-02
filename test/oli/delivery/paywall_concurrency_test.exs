@@ -248,6 +248,55 @@ defmodule Oli.Delivery.PaywallConcurrencyTest do
     end
   end
 
+  describe "transferring codes between templates while codes are created" do
+    setup do
+      slug = "concurrent-transfer-target-#{System.unique_integer([:positive])}"
+
+      on_exit(fn -> unboxed(fn -> purge_template(slug) end) end)
+
+      target =
+        unboxed(fn ->
+          Repo.insert!(%Section{
+            title: "Concurrent transfer target",
+            slug: slug,
+            type: :blueprint,
+            status: :active,
+            requires_payment: true,
+            amount: Money.new(100, "USD")
+          })
+        end)
+
+      %{target: target}
+    end
+
+    test "a transfer that starts while codes are being created moves the new batch whole with them",
+         %{product: product, target: target} do
+      creation = held(fn -> Paywall.create_payment_code_batch(product.slug, 2) end)
+
+      {transfer, backend_pid} =
+        started(fn -> Paywall.transfer_payment_codes(product.id, target.id) end)
+
+      transfer_state = await_lock_wait_or_reply(transfer, backend_pid)
+      send(creation.pid, :commit)
+
+      assert {:ok, {:ok, %{batch: batch}}} = Task.await(creation, 5_000)
+      transfer_result = reply(transfer_state, transfer)
+
+      assert unboxed(fn -> Repo.get!(PaymentCodeBatch, batch.id).section_id end) == target.id
+
+      assert unboxed(fn ->
+               Repo.all(
+                 from p in Payment,
+                   where: p.payment_code_batch_id == ^batch.id,
+                   select: p.section_id
+               )
+             end) == [target.id, target.id]
+
+      assert {moved, nil} = transfer_result
+      assert moved > 0
+    end
+  end
+
   defp redeem(code, student, course),
     do: Paywall.redeem_code(Payment.to_human_readable(code.code), student, course.slug)
 
@@ -367,6 +416,18 @@ defmodule Oli.Delivery.PaywallConcurrencyTest do
     Repo.delete_all(from e in Enrollment, where: e.section_id in ^course_ids)
     Repo.delete_all(from u in User, where: like(u.sub, ^pattern))
     Repo.delete_all(from s in Section, where: s.id in ^course_ids)
+  end
+
+  defp purge_template(slug) do
+    ids = Repo.all(from s in Section, where: s.slug == ^slug, select: s.id)
+    batch_ids = Repo.all(from b in PaymentCodeBatch, where: b.section_id in ^ids, select: b.id)
+
+    Repo.delete_all(
+      from p in Payment, where: p.section_id in ^ids or p.payment_code_batch_id in ^batch_ids
+    )
+
+    Repo.delete_all(from b in PaymentCodeBatch, where: b.id in ^batch_ids)
+    Repo.delete_all(from s in Section, where: s.id in ^ids)
   end
 
   defp await_lock_wait(backend_pid, attempts_left \\ 500)
