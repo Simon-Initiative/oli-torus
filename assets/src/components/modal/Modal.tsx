@@ -73,18 +73,16 @@ export const Modal = (props: PropsWithChildren<ModalProps>) => {
       // Bootstrap's implicit keyboard behavior; stop propagation so only this modal closes.
       // Scope to events ORIGINATING inside this modal so a still-mounted (e.g. dismiss-less)
       // modal does not swallow unrelated Escape presses elsewhere in the app.
-      if (
-        e.key === 'Escape' &&
-        props.keyboard !== false &&
-        modal.current.contains(e.target as Node)
-      ) {
+      if (e.key === 'Escape' && modal.current.contains(e.target as Node)) {
         e.preventDefault();
         e.stopPropagation();
 
-        if (requestClose.current) {
-          requestClose.current();
-        } else {
-          (window as any).$(modal.current).modal('hide');
+        if (props.keyboard !== false) {
+          if (requestClose.current) {
+            requestClose.current();
+          } else {
+            (window as any).$(modal.current).modal('hide');
+          }
         }
         return;
       }

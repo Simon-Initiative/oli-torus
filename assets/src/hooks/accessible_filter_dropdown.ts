@@ -86,35 +86,15 @@ export const AccessibleFilterDropdown: Hook<AccessibleFilterDropdownState> = {
     };
     this.onPanelKeydown = (event: Event) => {
       const keyboardEvent = event as KeyboardEvent;
-      const target = keyboardEvent.target as HTMLInputElement | HTMLSelectElement | null;
+      const target = keyboardEvent.target as HTMLElement | null;
       const usesNativeArrowNavigation =
-        target instanceof HTMLInputElement && ['number', 'radio'].includes(target.type);
+        target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
       const shouldUseCustomArrowNavigation =
         !usesNativeArrowNavigation && !(target instanceof HTMLSelectElement);
 
       const elements = focusableElements();
       const currentIndex = elements.indexOf(document.activeElement as HTMLElement);
       switch (keyboardEvent.key) {
-        case 'Tab':
-          if (elements.length === 0) {
-            keyboardEvent.preventDefault();
-            panel.focus({ preventScroll: true });
-            break;
-          }
-
-          if (currentIndex < 0) {
-            keyboardEvent.preventDefault();
-            elements[keyboardEvent.shiftKey ? elements.length - 1 : 0]?.focus({
-              preventScroll: true,
-            });
-          } else if (keyboardEvent.shiftKey && currentIndex === 0) {
-            keyboardEvent.preventDefault();
-            elements[elements.length - 1]?.focus({ preventScroll: true });
-          } else if (!keyboardEvent.shiftKey && currentIndex === elements.length - 1) {
-            keyboardEvent.preventDefault();
-            elements[0]?.focus({ preventScroll: true });
-          }
-          break;
         case 'ArrowDown':
         case 'ArrowRight':
           if (shouldUseCustomArrowNavigation && currentIndex >= 0) {
