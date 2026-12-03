@@ -1010,13 +1010,13 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
 
       for path <- [
             Utils.lesson_live_path(c.section.slug, c.page_1.slug),
-            ~p"/sections/#{c.section.slug}/preview/learn"
+            ~p"/sections/#{c.section.slug}/instructor/learn"
           ] do
         assert {:error, {:redirect, %{to: "/research_consent?" <> _}}} = live(c.conn, path)
       end
 
       assert {:ok, view, _html} =
-               live(c.conn, ~p"/sections/#{c.section.slug}/preview/lesson/#{c.page_1.slug}")
+               live(c.conn, ~p"/sections/#{c.section.slug}/instructor/lesson/#{c.page_1.slug}")
 
       assert has_element?(view, "#instructor-preview-lesson")
     end

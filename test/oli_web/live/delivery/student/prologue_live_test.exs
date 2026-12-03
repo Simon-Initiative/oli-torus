@@ -576,7 +576,7 @@ defmodule OliWeb.Delivery.Student.PrologueLiveTest do
       Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
       Sections.mark_section_visited_for_student(section, user)
 
-      conn = get(conn, "/sections/#{section.slug}/preview/prologue/#{page_3.slug}")
+      conn = get(conn, "/sections/#{section.slug}/instructor/prologue/#{page_3.slug}")
 
       assert html_response(conn, 404) =~ "Not Found"
     end

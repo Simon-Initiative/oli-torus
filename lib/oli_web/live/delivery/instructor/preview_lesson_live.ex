@@ -1576,7 +1576,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLive do
             case URI.parse(return_path) do
               %URI{path: path} ->
                 if path in [
-                     "/sections/#{section_slug}/preview/learn",
+                     "/sections/#{section_slug}/instructor/learn",
                      "/sections/#{section_slug}/learn"
                    ] do
                   PreviewRoutes.update_learn_path(
@@ -1630,7 +1630,10 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLive do
        ) do
     case URI.parse(request_path) do
       %URI{path: path} ->
-        if path in ["/sections/#{section_slug}/preview/learn", "/sections/#{section_slug}/learn"] do
+        if path in [
+             "/sections/#{section_slug}/instructor/learn",
+             "/sections/#{section_slug}/learn"
+           ] do
           PreviewRoutes.update_learn_path(
             request_path,
             section_slug,

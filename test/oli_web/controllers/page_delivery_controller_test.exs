@@ -2280,7 +2280,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
       conn =
         get(
           conn,
-          ~p"/sections/#{section.slug}/preview"
+          ~p"/sections/#{section.slug}/instructor"
         )
 
       assert html_response(conn, 200) =~ section.title
@@ -2297,7 +2297,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
       conn =
         get(
           conn,
-          ~p"/sections/#{section.slug}/preview"
+          ~p"/sections/#{section.slug}/instructor"
         )
 
       assert html_response(conn, 200) =~ section.title
@@ -2312,7 +2312,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
         Phoenix.Router.route_info(
           OliWeb.Router,
           "GET",
-          "/sections/#{section.slug}/preview/lesson/#{page_revision.slug}/selection/test_selection",
+          "/sections/#{section.slug}/instructor/lesson/#{page_revision.slug}/selection/test_selection",
           ""
         )
 
@@ -2414,7 +2414,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
     } do
       {:ok, conn: conn, admin: _admin} = admin_conn(%{conn: conn})
 
-      conn = get(conn, ~p"/sections/#{section.slug}/preview/explorations")
+      conn = get(conn, ~p"/sections/#{section.slug}/instructor/explorations")
 
       assert html_response(conn, 200) =~ "Your Exploration Activities"
     end
@@ -2558,7 +2558,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
     } do
       {:ok, conn: conn, admin: _admin} = admin_conn(%{conn: conn})
 
-      conn = get(conn, ~p"/sections/#{section.slug}/preview/discussions")
+      conn = get(conn, ~p"/sections/#{section.slug}/instructor/discussions")
 
       assert html_response(conn, 200) =~ "Your Latest Discussion Activity"
     end
@@ -2676,7 +2676,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
       conn =
         recycle(conn)
         |> log_in_user(user)
-        |> get(~p"/sections/#{section.slug}/preview/student_schedule")
+        |> get(~p"/sections/#{section.slug}/instructor/student_schedule")
 
       assert html_response(conn, 200) =~ section.title
       assert html_response(conn, 200) =~ "Course content"

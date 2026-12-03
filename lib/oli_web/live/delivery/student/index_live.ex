@@ -1542,7 +1542,7 @@ defmodule OliWeb.Delivery.Student.IndexLive do
       |> maybe_put_return_to(preview_mode, preview_return)
 
     if preview_mode do
-      ~p"/sections/#{section_slug}/preview?#{params}"
+      ~p"/sections/#{section_slug}/instructor?#{params}"
     else
       ~p"/sections/#{section_slug}?#{params}"
     end

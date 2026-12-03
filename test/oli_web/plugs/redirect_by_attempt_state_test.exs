@@ -265,15 +265,15 @@ defmodule OliWeb.Plugs.RedirectByAttemptStateTest do
 
       conn =
         prepare_conn(conn, section, page_2_revision, %{
-          request_path: "/sections/#{section.slug}/preview/page/#{page_2_revision.slug}",
-          query_string: "request_path=%2Fsections%2F#{section.slug}%2Fpreview%2Flearn"
+          request_path: "/sections/#{section.slug}/instructor/page/#{page_2_revision.slug}",
+          query_string: "request_path=%2Fsections%2F#{section.slug}%2Finstructor%2Flearn"
         })
 
       result_conn = RedirectByAttemptState.call(conn, [])
 
       assert_redirected_to_path(
         result_conn,
-        "/sections/#{section.slug}/preview/lesson/#{page_2_revision.slug}?request_path=%2Fsections%2F#{section.slug}%2Fpreview%2Flearn"
+        "/sections/#{section.slug}/instructor/lesson/#{page_2_revision.slug}?request_path=%2Fsections%2F#{section.slug}%2Finstructor%2Flearn"
       )
     end
 
@@ -307,15 +307,15 @@ defmodule OliWeb.Plugs.RedirectByAttemptStateTest do
 
       conn =
         prepare_conn(conn, section, page_2_revision, %{
-          request_path: "/sections/#{section.slug}/preview/page/#{page_2_revision.slug}",
-          query_string: "request_path=%2Fsections%2F#{section.slug}%2Fpreview%2Flearn"
+          request_path: "/sections/#{section.slug}/instructor/page/#{page_2_revision.slug}",
+          query_string: "request_path=%2Fsections%2F#{section.slug}%2Finstructor%2Flearn"
         })
 
       result_conn = RedirectByAttemptState.call(conn, [])
 
       assert_redirected_to_path(
         result_conn,
-        "/sections/#{section.slug}/preview/lesson/#{page_2_revision.slug}?request_path=%2Fsections%2F#{section.slug}%2Fpreview%2Flearn"
+        "/sections/#{section.slug}/instructor/lesson/#{page_2_revision.slug}?request_path=%2Fsections%2F#{section.slug}%2Finstructor%2Flearn"
       )
     end
 
@@ -349,7 +349,7 @@ defmodule OliWeb.Plugs.RedirectByAttemptStateTest do
 
       conn =
         prepare_conn(conn, section, page_2_revision, %{
-          request_path: "/sections/#{section.slug}/preview/page/#{page_2_revision.slug}",
+          request_path: "/sections/#{section.slug}/instructor/page/#{page_2_revision.slug}",
           query_string:
             "return_to=%2Fsections%2F#{section.slug}%2Finstructor_dashboard%2Foverview%2Fcourse_content"
         })
@@ -358,7 +358,7 @@ defmodule OliWeb.Plugs.RedirectByAttemptStateTest do
 
       assert_redirected_to_path(
         result_conn,
-        "/sections/#{section.slug}/preview/lesson/#{page_2_revision.slug}?return_to=%2Fsections%2F#{section.slug}%2Finstructor_dashboard%2Foverview%2Fcourse_content"
+        "/sections/#{section.slug}/instructor/lesson/#{page_2_revision.slug}?return_to=%2Fsections%2F#{section.slug}%2Finstructor_dashboard%2Foverview%2Fcourse_content"
       )
     end
 

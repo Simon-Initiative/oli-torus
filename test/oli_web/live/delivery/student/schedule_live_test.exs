@@ -623,10 +623,10 @@ defmodule OliWeb.Delivery.Student.ScheduleLiveTest do
       section: section,
       page_1: page_1
     } do
-      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
       Sections.mark_section_visited_for_student(section, user)
 
-      {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}/preview/student_schedule")
+      {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}/instructor/student_schedule")
 
       {:error, {:redirect, %{to: path}}} =
         view
@@ -894,10 +894,10 @@ defmodule OliWeb.Delivery.Student.ScheduleLiveTest do
       section: section,
       page_1: page_1
     } do
-      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
       Sections.mark_section_visited_for_student(section, user)
 
-      {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}/preview/student_schedule")
+      {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}/instructor/student_schedule")
 
       {:error, {:redirect, %{to: path}}} =
         view

@@ -151,7 +151,7 @@ const url = (
 ) =>
   sectionSlug
     ? isPreview
-      ? `/sections/${sectionSlug}/preview/${type}/${slug}`
+      ? `/sections/${sectionSlug}/instructor/${type}/${slug}`
       : `/sections/${sectionSlug}/${type}/${slug}`
     : `/authoring/project/${projectSlug}/preview/${slug}`;
 

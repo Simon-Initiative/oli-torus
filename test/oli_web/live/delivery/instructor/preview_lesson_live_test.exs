@@ -130,7 +130,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
       section: section,
       page_revision: page_revision
     } do
-      request_path = "/sections/#{section.slug}/preview/assignments"
+      request_path = "/sections/#{section.slug}/instructor/assignments"
 
       {:ok, view, _html} =
         live(
@@ -298,7 +298,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
       section: section,
       page_revision: page_revision
     } do
-      request_path = "/sections/#{section.slug}/preview/student_schedule"
+      request_path = "/sections/#{section.slug}/instructor/student_schedule"
 
       {:ok, view, _html} =
         live(
@@ -1140,6 +1140,184 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
                InstructorCustomizations.get_page_exclusions(section.id, page_resource_id),
                &(&1.kind == :embedded_activity and &1.excluded_resource_id == activity_resource_id)
              )
+    end
+  end
+
+  describe "instructor route scopes and legacy preview links" do
+    setup [:setup_preview_section]
+
+    test "serves Instructor View from both instructor route scopes", %{
+      conn: conn,
+      section: section,
+      page_revision: page_revision
+    } do
+      lesson_path = "/sections/#{section.slug}/instructor/lesson/#{page_revision.slug}"
+      learn_path = "/sections/#{section.slug}/instructor/learn"
+
+      assert PreviewRoutes.lesson_path(section.slug, page_revision.slug) == lesson_path
+      assert PreviewRoutes.learn_path(section.slug) == learn_path
+
+      {:ok, _view, html} = live(conn, lesson_path)
+      assert html =~ ~s|id="instructor-preview-header"|
+
+      {:ok, _view, html} = live(conn, learn_path)
+      assert html =~ ~s|id="instructor-preview-header"|
+    end
+
+    test "redirects legacy links to the matching instructor routes preserving query context", %{
+      conn: conn,
+      section: section,
+      page_revision: page_revision,
+      adaptive_page_revision: adaptive_page_revision
+    } do
+      query =
+        Plug.Conn.Query.encode(%{
+          "return_to" => "/sections/#{section.slug}/remix?from=curriculum",
+          "request_path" => "/sections/#{section.slug}/instructor/learn"
+        })
+
+      for legacy_suffix <- [
+            "",
+            "/learn",
+            "/student_schedule",
+            "/assignments",
+            "/lesson/#{page_revision.slug}",
+            "/lesson/#{page_revision.slug}/selection/selection-1",
+            "/container/#{page_revision.slug}",
+            "/page/#{adaptive_page_revision.slug}",
+            "/page/#{adaptive_page_revision.slug}/adaptive_screen/screen-1"
+          ] do
+        conn = get(conn, "/sections/#{section.slug}/preview#{legacy_suffix}?#{query}")
+
+        assert redirected_to(conn) ==
+                 "/sections/#{section.slug}/instructor#{legacy_suffix}?#{query}"
+      end
+    end
+
+    test "legacy links keep the product remix return destination", %{
+      conn: conn,
+      section: section,
+      page_revision: page_revision
+    } do
+      return_to = "/workspaces/course_author/history_of_football/products/#{section.slug}/remix"
+      query = Plug.Conn.Query.encode(%{"return_to" => return_to})
+
+      conn = get(conn, "/sections/#{section.slug}/preview/lesson/#{page_revision.slug}?#{query}")
+      redirect_path = redirected_to(conn)
+
+      assert redirect_path ==
+               PreviewRoutes.lesson_path(section.slug, page_revision.slug, %{
+                 "return_to" => return_to
+               })
+
+      {:ok, _view, html} = live(recycle(conn), redirect_path)
+
+      assert html =~ ~s|href="#{return_to}"|
+      assert html =~ "Return to Customize Content"
+    end
+
+    test "enrolled students are sent to ordinary delivery from both route families", %{
+      section: section,
+      page_revision: page_revision
+    } do
+      student = user_fixture(%{independent_learner: false})
+      enroll_user_to_section(student, section, :context_learner)
+      Sections.mark_section_visited_for_student(section, student)
+      student_conn = log_in_user(build_conn(), student)
+
+      for {path, ordinary_path} <- [
+            {PreviewRoutes.lesson_path(section.slug, page_revision.slug),
+             "/sections/#{section.slug}/lesson/#{page_revision.slug}"},
+            {"/sections/#{section.slug}/preview/lesson/#{page_revision.slug}",
+             "/sections/#{section.slug}/lesson/#{page_revision.slug}"},
+            {"/sections/#{section.slug}/instructor/lesson/instructor_notes",
+             "/sections/#{section.slug}/lesson/instructor_notes"},
+            {"/sections/#{section.slug}/instructor/learn?sidebar_expanded=true",
+             "/sections/#{section.slug}/learn?sidebar_expanded=true"},
+            {"/sections/#{section.slug}/preview/learn?sidebar_expanded=true",
+             "/sections/#{section.slug}/learn?sidebar_expanded=true"},
+            {"/sections/#{section.slug}/instructor", "/sections/#{section.slug}"}
+          ] do
+        assert redirected_to(get(student_conn, path)) == ordinary_path
+      end
+    end
+
+    test "instructors from other sections are not authorized on either route family", %{
+      section: section,
+      page_revision: page_revision
+    } do
+      other_instructor = user_fixture(%{independent_learner: false})
+      enroll_user_to_section(other_instructor, insert(:section), :context_instructor)
+      other_conn = log_in_user(build_conn(), other_instructor)
+
+      for path <- [
+            PreviewRoutes.lesson_path(section.slug, page_revision.slug),
+            "/sections/#{section.slug}/preview/lesson/#{page_revision.slug}"
+          ] do
+        assert html_response(get(other_conn, path), 403)
+      end
+
+      visited_conn =
+        Plug.Test.init_test_session(other_conn, %{"visited_sections" => %{section.slug => true}})
+
+      for path <- [
+            "/sections/#{section.slug}/instructor",
+            "/sections/#{section.slug}/instructor/learn"
+          ] do
+        assert redirected_to(get(other_conn, path)) == "/sections/#{section.slug}/welcome"
+        assert html_response(get(visited_conn, path), 403)
+      end
+    end
+
+    test "live navigation into another section's Instructor View is not authorized", %{
+      conn: conn,
+      user: user,
+      section: section,
+      page_revision: page_revision
+    } do
+      other_section = insert(:section)
+      other_section_path = "/sections/#{other_section.slug}"
+      enroll_user_to_section(user, other_section, :context_learner)
+
+      {:ok, lesson_view, _html} =
+        live(conn, PreviewRoutes.lesson_path(section.slug, page_revision.slug))
+
+      assert {:error, {:redirect, %{to: ^other_section_path}}} =
+               live_redirect(lesson_view,
+                 to: PreviewRoutes.lesson_path(other_section.slug, page_revision.slug)
+               )
+
+      {:ok, learn_view, _html} = live(conn, PreviewRoutes.learn_path(section.slug))
+
+      assert {:error, {:redirect, %{to: ^other_section_path}}} =
+               live_redirect(learn_view, to: PreviewRoutes.learn_path(other_section.slug))
+    end
+
+    test "legacy links with unsafe characters in the query still redirect", %{
+      conn: conn,
+      section: section,
+      page_revision: page_revision
+    } do
+      conn =
+        get(
+          conn,
+          "/sections/#{section.slug}/preview/lesson/#{page_revision.slug}?return_to=/%09evil.com"
+        )
+
+      assert redirected_to(conn) ==
+               PreviewRoutes.lesson_path(section.slug, page_revision.slug, %{
+                 "return_to" => "/\tevil.com"
+               })
+    end
+
+    test "unauthenticated legacy links go to log in with the legacy path as request_path", %{
+      section: section,
+      page_revision: page_revision
+    } do
+      legacy_path = "/sections/#{section.slug}/preview/lesson/#{page_revision.slug}"
+
+      assert redirected_to(get(build_conn(), legacy_path)) ==
+               "/users/log_in?request_path=#{URI.encode_www_form(legacy_path)}"
     end
   end
 

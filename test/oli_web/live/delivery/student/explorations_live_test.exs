@@ -295,13 +295,13 @@ defmodule OliWeb.Delivery.Student.ExplorationsLiveTest do
       section: section,
       exploration_1: exploration_1
     } do
-      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
       Sections.mark_section_visited_for_student(section, user)
 
       return_to = "/sections/#{section.slug}/instructor_dashboard/overview/course_content"
 
       {:ok, view, _html} =
-        live(conn, ~p"/sections/#{section.slug}/preview/explorations?return_to=#{return_to}")
+        live(conn, ~p"/sections/#{section.slug}/instructor/explorations?return_to=#{return_to}")
 
       {:error, {:redirect, %{to: actual}}} =
         view

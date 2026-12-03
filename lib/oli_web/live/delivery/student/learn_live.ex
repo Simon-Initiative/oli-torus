@@ -687,7 +687,7 @@ defmodule OliWeb.Delivery.Student.LearnLive do
 
     path =
       if socket.assigns[:preview_mode] do
-        ~p"/sections/#{section.slug}/preview/learn?#{params}"
+        ~p"/sections/#{section.slug}/instructor/learn?#{params}"
       else
         ~p"/sections/#{section.slug}/learn?#{params}"
       end
@@ -710,7 +710,7 @@ defmodule OliWeb.Delivery.Student.LearnLive do
 
     path =
       if socket.assigns[:preview_mode] do
-        ~p"/sections/#{socket.assigns.section.slug}/preview/learn?#{params}"
+        ~p"/sections/#{socket.assigns.section.slug}/instructor/learn?#{params}"
       else
         ~p"/sections/#{socket.assigns.section.slug}/learn?#{params}"
       end
