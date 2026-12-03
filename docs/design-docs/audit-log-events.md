@@ -70,7 +70,7 @@ columns an event sets; omitted columns are `NULL`, `{}`, or `[]`.
 | Integrations | `lms_settings_changed`, `lms_registration_declined`, `sso_settings_changed`, `lti_settings_changed`, `external_tool_settings_changed`, `roster_settings_changed`, `grade_passback_settings_changed` |
 | AI and credentials | `ai_service_settings_changed`, `credential_lifecycle_changed` |
 | Feature flags | `feature_flag_enabled`, `feature_flag_disabled`, `feature_flag_removed`, `feature_rollout_stage_changed`, `feature_rollout_stage_deleted`, `feature_rollout_exemption_upserted`, `feature_rollout_exemption_deleted` |
-| Administrative operations | `administrative_operation`, `clickhouse_admin_operation_initiated`, `clickhouse_admin_operation_outcome` |
+| Administrative operations | `clickhouse_schema_change_requested`, `clickhouse_schema_change_finished` |
 | Preferences | `preferences_changed` |
 
 ## Authentication
@@ -4453,55 +4453,14 @@ Example:
 
 ## Administrative operations
 
-### `administrative_operation`
+### `clickhouse_schema_change_requested`
 
-**Administrative operation.** A maintenance operation run by an admin or the system finished with the recorded outcome.
-
-| Rule | Value |
-| --- | --- |
-| Actors | `user`, `author`, `system` |
-| Entity types | `administrative_operation`, `clickhouse_operation` |
-| Required columns | none |
-| At least one of | none |
-| Affected person | none |
-| Outcomes | `succeeded`, `failed`, `canceled`, `partial`, `unknown` |
-| No-op policy | `lifecycle` (written without changes) |
-| Change fields | none |
-| Detail keys | `operation_id`, `kind`, `operation_label`, `message`, `actor_name`, `result_summary`, `job_ref` |
-| Reference roles | none |
-| Status | active |
-
-Example:
-
-```json
-{
-  "inserted_at": "2026-10-29T14:05:08.123456Z",
-  "occurred_at": "2026-10-29T14:05:08.123456Z",
-  "schema_version": 2,
-  "event_type": "administrative_operation",
-  "outcome": "succeeded",
-  "actor_type": "system",
-  "actor_key": "scheduled_maintenance",
-  "actor_snapshot": {"key":"scheduled_maintenance","label":"Scheduled maintenance"},
-  "entity_type": "administrative_operation",
-  "entity_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "entity_snapshot": {"label":"Partition maintenance"},
-  "details": {"kind":"partition_maintenance","result_summary":"1 partition created"},
-  "source": "job",
-  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "admin_operation:partition_maintenance:finished",
-  "search_text": "Scheduled maintenance scheduled_maintenance Partition maintenance"
-}
-```
-
-### `clickhouse_admin_operation_initiated`
-
-**ClickHouse operation initiated.** An admin requested a ClickHouse setup or migration; initiation does not imply it completed.
+**ClickHouse schema change requested.** An admin requested a ClickHouse database setup or migration; the request does not imply it completed.
 
 | Rule | Value |
 | --- | --- |
 | Actors | `author` |
-| Entity types | `administrative_operation`, `clickhouse_operation` |
+| Entity types | `clickhouse_operation` |
 | Required columns | none |
 | At least one of | none |
 | Affected person | none |
@@ -4519,34 +4478,34 @@ Example:
   "inserted_at": "2026-10-29T14:05:08.123456Z",
   "occurred_at": "2026-10-29T14:05:08.123456Z",
   "schema_version": 2,
-  "event_type": "clickhouse_admin_operation_initiated",
+  "event_type": "clickhouse_schema_change_requested",
   "outcome": "initiated",
   "actor_type": "author",
   "author_id": 5,
   "actor_snapshot": {"email":"alan.admin@example.edu","id":5,"name":"Alan Admin"},
   "entity_type": "clickhouse_operation",
-  "entity_id": "512",
-  "entity_snapshot": {"label":"Run ClickHouse migrations"},
-  "details": {"kind":"migrate_up","message":"Run ClickHouse migrations requested.","operation_id":512,"operation_label":"Run ClickHouse migrations"},
+  "entity_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "entity_snapshot": {"label":"Migrate up"},
+  "details": {"actor_name":"Ada Admin","kind":"migrate_up","message":"Migrate up requested.","operation_id":"6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34","operation_label":"Migrate up"},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "clickhouse:migrate_up:initiated",
-  "search_text": "Alan Admin alan.admin@example.edu Run ClickHouse migrations"
+  "event_key": "clickhouse:migrate_up:schema_change_requested",
+  "search_text": "Alan Admin alan.admin@example.edu Migrate up"
 }
 ```
 
-### `clickhouse_admin_operation_outcome`
+### `clickhouse_schema_change_finished`
 
-**ClickHouse operation finished.** A requested ClickHouse operation reached a terminal outcome.
+**ClickHouse schema change finished.** A requested ClickHouse database setup or migration succeeded or failed; a failure records a bounded code, never the error text.
 
 | Rule | Value |
 | --- | --- |
-| Actors | `user`, `author`, `system` |
-| Entity types | `administrative_operation`, `clickhouse_operation` |
+| Actors | `author` |
+| Entity types | `clickhouse_operation` |
 | Required columns | none |
 | At least one of | none |
 | Affected person | none |
-| Outcomes | `succeeded`, `failed`, `canceled`, `partial`, `unknown` |
+| Outcomes | `succeeded`, `failed` |
 | No-op policy | `lifecycle` (written without changes) |
 | Change fields | none |
 | Detail keys | `operation_id`, `kind`, `operation_label`, `message`, `actor_name`, `result_summary`, `job_ref` |
@@ -4560,19 +4519,19 @@ Example:
   "inserted_at": "2026-10-29T14:05:08.123456Z",
   "occurred_at": "2026-10-29T14:05:08.123456Z",
   "schema_version": 2,
-  "event_type": "clickhouse_admin_operation_outcome",
+  "event_type": "clickhouse_schema_change_finished",
   "outcome": "failed",
   "actor_type": "author",
   "author_id": 5,
   "actor_snapshot": {"email":"alan.admin@example.edu","id":5,"name":"Alan Admin"},
   "entity_type": "clickhouse_operation",
-  "entity_id": "512",
-  "entity_snapshot": {"label":"Run ClickHouse migrations"},
-  "details": {"job_ref":99812,"kind":"migrate_up","operation_id":512,"result_summary":"Migration 0042 timed out"},
+  "entity_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "entity_snapshot": {"label":"Migrate up"},
+  "details": {"kind":"migrate_up","operation_id":"6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34","operation_label":"Migrate up","result_summary":"migration_failed"},
   "source": "job",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "clickhouse:migrate_up:outcome",
-  "search_text": "Alan Admin alan.admin@example.edu Run ClickHouse migrations"
+  "event_key": "clickhouse:migrate_up:schema_change_finished",
+  "search_text": "Alan Admin alan.admin@example.edu Migrate up"
 }
 ```
 

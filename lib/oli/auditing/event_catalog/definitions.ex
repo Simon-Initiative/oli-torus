@@ -536,21 +536,19 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
        ]},
       {:administrative_operations, "Administrative operations",
        [
-         entity_types: [:administrative_operation, :clickhouse_operation],
+         entity_types: [:clickhouse_operation],
          actor_kinds: [:user, :author, :system],
          detail_keys:
            ~w(operation_id kind operation_label message actor_name result_summary job_ref)
        ],
        [
-         {:administrative_operation, "Administrative operation",
-          "A maintenance operation run by an admin or the system finished with the recorded " <>
-            "outcome.", outcomes: [:succeeded, :failed, :canceled, :partial, :unknown]},
-         {:clickhouse_admin_operation_initiated, "ClickHouse operation initiated",
-          "An admin requested a ClickHouse setup or migration; initiation does not imply it " <>
-            "completed.", actor_kinds: [:author], outcomes: [:initiated]},
-         {:clickhouse_admin_operation_outcome, "ClickHouse operation finished",
-          "A requested ClickHouse operation reached a terminal outcome.",
-          outcomes: [:succeeded, :failed, :canceled, :partial, :unknown]}
+         {:clickhouse_schema_change_requested, "ClickHouse schema change requested",
+          "An admin requested a ClickHouse database setup or migration; the request does not " <>
+            "imply it completed.", actor_kinds: [:author], outcomes: [:initiated]},
+         {:clickhouse_schema_change_finished, "ClickHouse schema change finished",
+          "A requested ClickHouse database setup or migration succeeded or failed; a failure " <>
+            "records a bounded code, never the error text.",
+          actor_kinds: [:author], outcomes: [:succeeded, :failed]}
        ]},
       {:preferences, "Preferences",
        [

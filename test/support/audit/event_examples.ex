@@ -1313,41 +1313,33 @@ defmodule Oli.Auditing.EventExamples do
 
   # Administrative operations
 
-  defp spec(:administrative_operation),
-    do: [
-      actor: {:system, :scheduled_maintenance},
-      source: :job,
-      entity: {:administrative_operation, @operation_id, %{label: "Partition maintenance"}},
-      key: "admin_operation:partition_maintenance:finished",
-      details: %{"kind" => "partition_maintenance", "result_summary" => "1 partition created"}
-    ]
-
-  defp spec(:clickhouse_admin_operation_initiated),
+  defp spec(:clickhouse_schema_change_requested),
     do: [
       actor: :admin,
-      entity: {:clickhouse_operation, "512", %{label: "Run ClickHouse migrations"}},
-      key: "clickhouse:migrate_up:initiated",
+      entity: {:clickhouse_operation, @operation_id, %{label: "Migrate up"}},
+      key: "clickhouse:migrate_up:schema_change_requested",
       outcome: :initiated,
       details: %{
-        "operation_id" => 512,
+        "operation_id" => @operation_id,
         "kind" => "migrate_up",
-        "operation_label" => "Run ClickHouse migrations",
-        "message" => "Run ClickHouse migrations requested."
+        "operation_label" => "Migrate up",
+        "message" => "Migrate up requested.",
+        "actor_name" => "Ada Admin"
       }
     ]
 
-  defp spec(:clickhouse_admin_operation_outcome),
+  defp spec(:clickhouse_schema_change_finished),
     do: [
       actor: :admin,
       source: :job,
-      entity: {:clickhouse_operation, "512", %{label: "Run ClickHouse migrations"}},
-      key: "clickhouse:migrate_up:outcome",
+      entity: {:clickhouse_operation, @operation_id, %{label: "Migrate up"}},
+      key: "clickhouse:migrate_up:schema_change_finished",
       outcome: :failed,
       details: %{
-        "operation_id" => 512,
+        "operation_id" => @operation_id,
         "kind" => "migrate_up",
-        "result_summary" => "Migration 0042 timed out",
-        "job_ref" => 99_812
+        "operation_label" => "Migrate up",
+        "result_summary" => "migration_failed"
       }
     ]
 

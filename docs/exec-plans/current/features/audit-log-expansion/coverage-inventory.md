@@ -347,7 +347,7 @@ PR-01 preserves all 16 meanings and compatibility; final relocation/atomicity is
 | `section_created` | PR-05 |
 | `google_doc_imported` | PR-04 |
 | `resource_attempt_deleted` | PR-06 |
-| `clickhouse_admin_operation_initiated` | PR-06 |
+| `clickhouse_admin_operation_initiated` (now `clickhouse_schema_change_requested`) | PR-06 |
 | `feature_flag_enabled`, `feature_flag_disabled`, `feature_flag_removed` | PR-03 |
 | `feature_rollout_stage_changed`, `feature_rollout_stage_deleted` | PR-03 |
 | `feature_rollout_exemption_upserted`, `feature_rollout_exemption_deleted` | PR-03 |

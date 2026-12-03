@@ -6,9 +6,6 @@ defmodule Oli.Auditing do
   `Ecto.Multi`) or `insert/1`. Every row is validated against the envelope rules and its
   contract in `Oli.Auditing.EventCatalog`, and failures are reported as `Oli.Auditing.Error`
   values that never contain the rejected data.
-
-  `capture/4` keeps the call shape of the producers written before the catalog; it maps them
-  to version 2 rows through `Oli.Auditing.LegacyAdapter`.
   """
 
   import Ecto.Query, warn: false
@@ -22,7 +19,6 @@ defmodule Oli.Auditing do
     BrowseOptions,
     Context,
     Error,
-    LegacyAdapter,
     LogEvent,
     Partitions,
     Snapshot
@@ -269,50 +265,6 @@ defmodule Oli.Auditing do
   end
 
   @doc """
-  Records an event with the call shape used before the event catalog.
-
-  `actor` must be a `User` or an `Author`; a `nil` actor returns
-  `{:error, %Oli.Auditing.Error{code: :invalid_event}}` (no system actor is invented). A row
-  that does not satisfy its contract returns `{:error, changeset}`, built from the mapped
-  values, so existing callers that match on a changeset keep working.
-
-  ## Examples
-
-      iex> capture(user, :section_created, section, %{"section_title" => "Biology 101"})
-      {:ok, %LogEvent{}}
-  """
-  @spec capture(%User{} | %Author{} | nil, atom(), struct() | nil, map()) ::
-          {:ok, LogEvent.t()} | {:error, Error.t() | Changeset.t()}
-  def capture(actor, event_type, resource \\ nil, details \\ %{}) do
-    with {:ok, context, proposal} <-
-           LegacyAdapter.to_proposal(actor, event_type, resource, details),
-         {:ok, changeset} <- build(context, proposal) do
-      insert(changeset)
-    else
-      {:error, :invalid_event} -> {:error, report(Error.new(:invalid_event, event_type))}
-      {:error, :no_changes} -> {:error, Error.new(:no_changes, event_type)}
-      {:error, %Changeset{} = changeset} -> report_changeset(changeset)
-    end
-  end
-
-  defp report_changeset(changeset) do
-    report(invalid_error(changeset))
-    {:error, changeset}
-  end
-
-  @doc """
-  Like `capture/4`, but raises on failure.
-  """
-  @spec capture!(%User{} | %Author{} | nil, atom(), struct() | nil, map()) :: LogEvent.t()
-  def capture!(actor, event_type, resource \\ nil, details \\ %{}) do
-    case capture(actor, event_type, resource, details) do
-      {:ok, event} -> event
-      {:error, %Error{code: code}} -> raise "Failed to capture audit event: #{code}"
-      {:error, %Changeset{}} -> raise "Failed to capture audit event: invalid_event"
-    end
-  end
-
-  @doc """
   Lists audit events with optional filters, newest first.
 
   ## Options
@@ -361,14 +313,6 @@ defmodule Oli.Auditing do
     |> Repo.one!()
     |> preload_associations()
   end
-
-  @doc """
-  Records an action performed by an administrator. Same as `capture/4`.
-  """
-  @spec log_admin_action(%User{} | %Author{} | nil, atom(), struct() | nil, map()) ::
-          {:ok, LogEvent.t()} | {:error, Error.t() | Changeset.t()}
-  def log_admin_action(admin, event_type, resource \\ nil, details \\ %{}),
-    do: capture(admin, event_type, resource, details)
 
   # Preload associations for display purposes
   defp preload_associations(events) when is_list(events) do

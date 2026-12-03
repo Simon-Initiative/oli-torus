@@ -2,7 +2,10 @@ defmodule OliWeb.Admin.ClickHouseAnalyticsView do
   use OliWeb, :live_view
 
   alias Oli.Analytics.ClickhouseAnalytics
+  alias Oli.Accounts.Author
+  alias Oli.Auditing.Context
   alias Oli.Clickhouse.AdminOperations
+  alias Oli.Clickhouse.Audited, as: ClickhouseAudited
   alias Oli.Features
   import OliWeb.Components.Modal
   alias OliWeb.Common.Breadcrumb
@@ -74,7 +77,9 @@ defmodule OliWeb.Admin.ClickHouseAnalyticsView do
   end
 
   defp run_clickhouse_operation(socket, operation_kind) do
-    case AdminOperations.start(operation_kind, socket.assigns.current_author) do
+    author = socket.assigns.current_author
+
+    case ClickhouseAudited.start_operation(audit_context(author), author, operation_kind) do
       {:ok, operation} ->
         socket
         |> put_flash(:info, operation_started_message(operation_kind))
@@ -110,6 +115,9 @@ defmodule OliWeb.Admin.ClickHouseAnalyticsView do
 
       {:error, :operation_in_progress} ->
         put_flash(socket, :error, gettext("A ClickHouse admin operation is already running."))
+
+      {:error, %error{}} when error in [Ecto.Changeset, Oli.Auditing.Error] ->
+        put_flash(socket, :error, gettext("Could not record the ClickHouse operation request."))
 
       {:error, reason} ->
         put_flash(socket, :error, format_error(reason))
@@ -517,6 +525,9 @@ defmodule OliWeb.Admin.ClickHouseAnalyticsView do
   defp div_rem(value, divisor) do
     {div(value, divisor), rem(value, divisor)}
   end
+
+  defp audit_context(%Author{} = author), do: Context.for_actor(author, source: :ui)
+  defp audit_context(_author), do: nil
 
   defp format_error(reason) when is_binary(reason), do: reason
   defp format_error(reason), do: inspect(reason)

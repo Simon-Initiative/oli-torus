@@ -8,48 +8,6 @@ defmodule Oli.AuditingTest do
   alias Oli.Auditing.{Context, Error, EventExamples, LogEvent}
   alias Oli.Authoring.Course.Project
 
-  describe "capture/4" do
-    test "records an author actor" do
-      admin = insert(:author)
-
-      assert {:ok, %LogEvent{} = event} =
-               Auditing.capture(admin, :clickhouse_admin_operation_initiated, nil, operation())
-
-      assert event.author_id == admin.id
-      assert event.user_id == nil
-      assert event.actor_snapshot["email"] == admin.email
-    end
-
-    test "drops detail keys outside the event contract" do
-      admin = insert(:author)
-      details = operation()
-
-      assert {:ok, event} =
-               Auditing.log_admin_action(
-                 admin,
-                 :clickhouse_admin_operation_initiated,
-                 nil,
-                 Map.put(details, "setting", "maintenance_mode")
-               )
-
-      refute Map.has_key?(event.details, "setting")
-    end
-
-    test "rejects event types outside the legacy producers" do
-      user = insert(:user)
-
-      assert {:error, %Error{code: :invalid_event}} =
-               Auditing.capture(user, :invalid_event_type, nil, %{})
-    end
-
-    test "rejects a nil actor without inventing a system actor" do
-      user = insert(:user)
-
-      assert {:error, %Error{code: :invalid_event, event_type: :user_deleted}} =
-               Auditing.capture(nil, :user_deleted, user, %{})
-    end
-  end
-
   describe "build/2 and insert/1" do
     test "writes an event that satisfies its contract" do
       author = insert(:author)
@@ -468,13 +426,5 @@ defmodule Oli.AuditingTest do
       })
 
     Auditing.insert(changeset)
-  end
-
-  defp operation do
-    %{
-      "operation_id" => System.unique_integer([:positive]),
-      "kind" => "migrate_up",
-      "operation_label" => "Run ClickHouse migrations"
-    }
   end
 end

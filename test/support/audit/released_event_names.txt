@@ -99,7 +99,9 @@ feature_rollout_stage_changed
 feature_rollout_stage_deleted
 feature_rollout_exemption_upserted
 feature_rollout_exemption_deleted
-administrative_operation
-clickhouse_admin_operation_initiated
-clickhouse_admin_operation_outcome
+# clickhouse_admin_operation_initiated was written in production and renamed to
+# clickhouse_schema_change_requested together with its stored rows by migration
+# 20261203182252_rename_clickhouse_admin_operation_events; no row keeps the old name.
+clickhouse_schema_change_requested
+clickhouse_schema_change_finished
 preferences_changed

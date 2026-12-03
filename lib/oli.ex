@@ -5,6 +5,7 @@ defmodule Oli do
     deps: [
       Oli.Accounts.Audited,
       Oli.Activities.Audited,
+      Oli.Clickhouse.Audited,
       Oli.Authoring.Audited,
       Oli.Delivery.Attempts.Audited,
       Oli.Delivery.Certificates.Audited,

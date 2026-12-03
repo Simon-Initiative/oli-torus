@@ -342,9 +342,10 @@ requirements:
       feature_rollout_stage_changed, feature_rollout_stage_deleted, feature_rollout_exemption_upserted,
       and feature_rollout_exemption_deleted semantics.
   - id: AC-071
-    title: clickhouse_admin_operation_initiated remains recognizable as initiation in both historical
-      and new records. Existing audit consumers continue to read migrated legacy events without treating
-      initiation as completion.
+    title: clickhouse_schema_change_requested (formerly clickhouse_admin_operation_initiated, whose stored
+      rows a migration renames) remains recognizable as initiation in both historical and new records.
+      Existing audit consumers continue to read migrated legacy events without treating initiation as
+      completion.
 - id: FR-030
   title: Exclude secrets and preserve historical identification
   acceptance_criteria:
