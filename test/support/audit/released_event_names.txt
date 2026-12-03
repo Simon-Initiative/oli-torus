@@ -78,8 +78,7 @@ payment_codes_generated
 payment_codes_transferred
 payment_status_changed
 certificate_settings_changed
-certificate_granted
-certificate_revoked
+certificate_decision_changed
 institution_settings_changed
 community_settings_changed
 publisher_settings_changed

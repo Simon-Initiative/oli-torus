@@ -2,9 +2,11 @@ defmodule Oli.Delivery.Certificates.Audited.Support do
   @moduledoc false
   # Transaction and event helpers shared by the commands of `Oli.Delivery.Certificates.Audited`.
 
+  import Ecto.Query, only: [from: 2]
+
   alias Oli.Auditing
   alias Oli.Auditing.Context
-  alias Oli.Delivery.Sections.Section
+  alias Oli.Delivery.Sections.{Certificate, Section}
   alias Oli.Repo
 
   # Builds and inserts the event of `proposal`; an event that records nothing without changes
@@ -43,5 +45,11 @@ defmodule Oli.Delivery.Certificates.Audited.Support do
       institution_id: section.institution_id
     }
     |> Map.reject(fn {_column, value} -> not is_integer(value) end)
+  end
+
+  # The certificate of the section; the first one if a section has several
+  def certificate_of(%Section{} = section) do
+    from(c in Certificate, where: c.section_id == ^section.id, order_by: [asc: c.id], limit: 1)
+    |> Repo.one()
   end
 end

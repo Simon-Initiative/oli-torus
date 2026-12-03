@@ -7,7 +7,9 @@ defmodule Oli.Delivery.Certificates.Audited.Settings do
   # by the client, and a logo removal writes only that logo.
 
   import Ecto.Query, only: [from: 2]
-  import Oli.Delivery.Certificates.Audited.Support, only: [record: 2, transaction: 1, scope: 1]
+
+  import Oli.Delivery.Certificates.Audited.Support,
+    only: [record: 2, transaction: 1, scope: 1, certificate_of: 1]
 
   alias Oli.Auditing.{Changes, Context}
   alias Oli.Auditing.EventCatalog.Fields
@@ -60,11 +62,6 @@ defmodule Oli.Delivery.Certificates.Audited.Settings do
       nil -> {:error, :not_found}
       _id -> :ok
     end
-  end
-
-  defp certificate_of(section) do
-    from(c in Certificate, where: c.section_id == ^section.id, order_by: [asc: c.id], limit: 1)
-    |> Repo.one()
   end
 
   defp record_settings(context, section, before, certificate) do

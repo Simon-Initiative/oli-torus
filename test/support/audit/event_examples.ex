@@ -1062,24 +1062,14 @@ defmodule Oli.Auditing.EventExamples do
       }
     ]
 
-  defp spec(:certificate_granted),
+  defp spec(:certificate_decision_changed),
     do: [
       actor: :instructor,
       entity: {:granted_certificate, %{id: 3301}},
       scope: [section_id: 301],
       affected: {:user, 77},
-      key: "granted_certificate:3301:granted",
+      key: "granted_certificate:3301:decision_changed",
       changes: %{"state" => %{"operation" => "set", "before" => "pending", "after" => "earned"}}
-    ]
-
-  defp spec(:certificate_revoked),
-    do: [
-      actor: :instructor,
-      entity: {:granted_certificate, %{id: 3301}},
-      scope: [section_id: 301],
-      affected: {:user, 77},
-      key: "granted_certificate:3301:revoked",
-      changes: %{"state" => %{"operation" => "set", "before" => "earned", "after" => "denied"}}
     ]
 
   # Organizations

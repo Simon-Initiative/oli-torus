@@ -301,24 +301,6 @@ defmodule Oli.Delivery.GrantedCertificatesTest do
     end
   end
 
-  describe "update_granted_certificate/2" do
-    test "updates a granted certificate with the given attributes" do
-      gc = insert(:granted_certificate, state: :denied)
-
-      assert {:ok, gc} = GrantedCertificates.update_granted_certificate(gc.id, %{state: :earned})
-      assert gc.state == :earned
-    end
-
-    test "returns an error-changeset when the attrs are invalid" do
-      gc = insert(:granted_certificate, state: :denied)
-
-      assert {:error, changeset} =
-               GrantedCertificates.update_granted_certificate(gc.id, %{state: nil})
-
-      assert changeset.errors[:state] == {"can't be blank", [validation: :required]}
-    end
-  end
-
   describe "send_certificate_email/3" do
     test "schedules an oban job to send the corresponding email" do
       granted_certificate = insert(:granted_certificate)

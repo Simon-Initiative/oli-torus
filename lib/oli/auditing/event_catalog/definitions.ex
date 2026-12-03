@@ -440,12 +440,11 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
           "Certificates were turned on or off for a section or product, or its certificate " <>
             "requirements or design were changed; logos record only that they changed.",
           no_op: :skip, change_fields: Fields.certificate_settings()},
-         {:certificate_granted, "Certificate granted",
-          "An instructor approved or granted a student's certificate.",
-          affected_required: true, change_fields: Fields.certificate_decision()},
-         {:certificate_revoked, "Certificate revoked",
-          "An instructor denied or revoked a student's certificate.",
-          affected_required: true, change_fields: Fields.certificate_decision()}
+         {:certificate_decision_changed, "Certificate decision changed",
+          "An instructor approved or denied a student's certificate, whether it was pending, " <>
+            "already decided, or not yet granted; certificates granted automatically record " <>
+            "nothing.",
+          affected_required: true, no_op: :skip, change_fields: Fields.certificate_decision()}
        ]},
       {:organizations, "Organizations",
        [

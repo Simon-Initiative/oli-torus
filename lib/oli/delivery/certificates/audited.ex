@@ -1,12 +1,15 @@
 defmodule Oli.Delivery.Certificates.Audited do
   @moduledoc """
   Application boundary for audited administrative changes to the certificate of a section or
-  product: its requirements and its design.
+  product, its requirements and its design, and to instructor decisions on a student's
+  certificate.
 
   Each command changes only the certificate of the section it receives, writes the change, and
-  records `certificate_settings_changed` in one transaction, so a change is never committed
-  without its event. The event carries each changed field before and after; a logo records
-  only that it changed, never the image. A save that changes nothing records nothing.
+  records its event in one transaction, so a change is never committed without its event:
+  `certificate_settings_changed` for settings and `certificate_decision_changed` for
+  decisions. The event carries each changed field before and after; a logo records only that it
+  changed, never the image. A command that changes no recorded field records nothing.
+  Certificates granted automatically when a student qualifies record nothing.
 
   Turning certificates on or off for a section is a section setting:
   `Oli.Delivery.Sections.Audited.set_certificate_enabled/3`.
@@ -24,8 +27,8 @@ defmodule Oli.Delivery.Certificates.Audited do
   use Boundary, top_level?: true, exports: [], check: [out: false]
 
   alias Oli.Auditing.Context
-  alias Oli.Delivery.Certificates.Audited.Settings
-  alias Oli.Delivery.Sections.{Certificate, Section}
+  alias Oli.Delivery.Certificates.Audited.{Decisions, Settings}
+  alias Oli.Delivery.Sections.{Certificate, GrantedCertificate, Section}
 
   @logo_fields [:logo1, :logo2, :logo3]
 
@@ -64,4 +67,46 @@ defmodule Oli.Delivery.Certificates.Audited do
       do: Settings.remove_logo(context, section, logo_field)
 
   def remove_certificate_logo(_context, _section, _logo_field), do: {:error, :invalid_request}
+
+  @doc """
+  Approves (`:earned`) or denies (`:denied`) the certificate of `student_id` in `section` and
+  records `certificate_decision_changed` with the student as affected person. `branch` is the
+  write the caller makes:
+
+    * `:create` creates the certificate of a student without one, issued by the actor, and
+      schedules its PDF when approved.
+    * `:edit` changes a certificate's state with a new GUID, no URL, and the email marked as not
+      sent, which invalidates its earlier PDF, and schedules a new PDF when approved, unless
+      `generate_pdf?: false`.
+    * `:pending` approves or denies a pending certificate, changing only its state, and
+      schedules its PDF when approved; a certificate that is not pending is `:invalid_request`.
+
+  PDFs are scheduled in the same transaction, without email. A section without a certificate,
+  or a student without one for `:edit` or `:pending`, is `:not_found`.
+  """
+  @spec decide_certificate(
+          Context.t(),
+          %Section{},
+          pos_integer(),
+          :create | :edit | :pending,
+          :earned | :denied,
+          keyword()
+        ) :: {:ok, %GrantedCertificate{}} | {:error, command_error()}
+  def decide_certificate(context, section, student_id, branch, required_state, opts \\ [])
+
+  def decide_certificate(
+        %Context{actor_type: actor_type} = context,
+        %Section{} = section,
+        student_id,
+        branch,
+        required_state,
+        opts
+      )
+      when actor_type in [:user, :author] and is_integer(student_id) and student_id > 0 and
+             branch in [:create, :edit, :pending] and required_state in [:earned, :denied] and
+             is_list(opts),
+      do: Decisions.decide(context, section, student_id, branch, required_state, opts)
+
+  def decide_certificate(_context, _section, _student_id, _branch, _required_state, _opts),
+    do: {:error, :invalid_request}
 end

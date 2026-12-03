@@ -65,7 +65,7 @@ columns an event sets; omitted columns are `NULL`, `{}`, or `[]`.
 | Gating and scheduling | `gating_changed`, `prerequisite_changed`, `curriculum_schedule_changed` |
 | Support configuration | `discussion_settings_changed`, `notes_settings_changed` |
 | Payments | `payment_settings_changed`, `pricing_changed`, `discount_changed`, `payment_codes_generated`, `payment_codes_transferred`, `payment_status_changed` |
-| Certificates | `certificate_settings_changed`, `certificate_granted`, `certificate_revoked` |
+| Certificates | `certificate_settings_changed`, `certificate_decision_changed` |
 | Organizations | `institution_settings_changed`, `community_settings_changed`, `publisher_settings_changed`, `research_consent_settings_changed` |
 | Integrations | `lms_settings_changed`, `lms_registration_declined`, `sso_settings_changed`, `lti_settings_changed`, `external_tool_settings_changed`, `roster_settings_changed`, `grade_passback_settings_changed` |
 | AI and credentials | `ai_service_settings_changed`, `credential_lifecycle_changed` |
@@ -3570,9 +3570,9 @@ Example:
 }
 ```
 
-### `certificate_granted`
+### `certificate_decision_changed`
 
-**Certificate granted.** An instructor approved or granted a student's certificate.
+**Certificate decision changed.** An instructor approved or denied a student's certificate, whether it was pending, already decided, or not yet granted; certificates granted automatically record nothing.
 
 | Rule | Value |
 | --- | --- |
@@ -3582,7 +3582,7 @@ Example:
 | At least one of | none |
 | Affected person | `user` (required) |
 | Outcomes | `succeeded` |
-| No-op policy | `lifecycle` (written without changes) |
+| No-op policy | `skip` (an event with no changes is not written) |
 | Change fields | `state`, `with_distinction` |
 | Detail keys | none |
 | Reference roles | none |
@@ -3595,7 +3595,7 @@ Example:
   "inserted_at": "2026-10-29T14:05:08.123456Z",
   "occurred_at": "2026-10-29T14:05:08.123456Z",
   "schema_version": 2,
-  "event_type": "certificate_granted",
+  "event_type": "certificate_decision_changed",
   "outcome": "succeeded",
   "actor_type": "user",
   "user_id": 41,
@@ -3608,50 +3608,7 @@ Example:
   "changes": {"state":{"after":"earned","before":"pending","operation":"set"}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "granted_certificate:3301:granted",
-  "search_text": "Grace Hopper grace.hopper@example.edu"
-}
-```
-
-### `certificate_revoked`
-
-**Certificate revoked.** An instructor denied or revoked a student's certificate.
-
-| Rule | Value |
-| --- | --- |
-| Actors | `user`, `author` |
-| Entity types | `section`, `product`, `certificate`, `granted_certificate` |
-| Required columns | `section_id` |
-| At least one of | none |
-| Affected person | `user` (required) |
-| Outcomes | `succeeded` |
-| No-op policy | `lifecycle` (written without changes) |
-| Change fields | `state`, `with_distinction` |
-| Detail keys | none |
-| Reference roles | none |
-| Status | active |
-
-Example:
-
-```json
-{
-  "inserted_at": "2026-10-29T14:05:08.123456Z",
-  "occurred_at": "2026-10-29T14:05:08.123456Z",
-  "schema_version": 2,
-  "event_type": "certificate_revoked",
-  "outcome": "succeeded",
-  "actor_type": "user",
-  "user_id": 41,
-  "actor_snapshot": {"email":"grace.hopper@example.edu","id":41,"name":"Grace Hopper"},
-  "entity_type": "granted_certificate",
-  "entity_id": "3301",
-  "entity_snapshot": {"id":3301},
-  "affected_user_id": 77,
-  "section_id": 301,
-  "changes": {"state":{"after":"denied","before":"earned","operation":"set"}},
-  "source": "ui",
-  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "granted_certificate:3301:revoked",
+  "event_key": "granted_certificate:3301:decision_changed",
   "search_text": "Grace Hopper grace.hopper@example.edu"
 }
 ```

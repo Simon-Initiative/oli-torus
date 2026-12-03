@@ -153,5 +153,13 @@ defmodule Oli.Scenarios.CertificateDirectivesTest do
 
     assert {toggle.source, settings.source} == {:scenario, :scenario}
     assert settings.changes["title"]["after"] == "Completion Certificate"
+
+    # the qualification that made the certificate pending records nothing
+    decision = assert_audited(:certificate_decision_changed)
+    assert {decision.source, decision.actor_type} == {:scenario, :user}
+
+    assert decision.changes == %{
+             "state" => %{"operation" => "set", "before" => "pending", "after" => "earned"}
+           }
   end
 end
