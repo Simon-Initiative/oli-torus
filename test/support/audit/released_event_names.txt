@@ -74,8 +74,9 @@ notes_settings_changed
 payment_settings_changed
 pricing_changed
 discount_changed
-payment_code_administered
-entitlement_changed
+payment_codes_generated
+payment_codes_transferred
+payment_status_changed
 certificate_settings_changed
 certificate_granted
 certificate_revoked

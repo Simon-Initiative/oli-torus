@@ -7,8 +7,8 @@ defmodule Oli.Delivery.Paywall.Audited.Discounts do
   # another product is `:not_found`.
 
   import Ecto.Query, only: [from: 2]
+  import Oli.Delivery.Paywall.Audited.Support, only: [record: 2, transaction: 1]
 
-  alias Oli.Auditing
   alias Oli.Auditing.{Changes, Context}
   alias Oli.Delivery.Paywall.Discount
   alias Oli.Repo
@@ -95,13 +95,7 @@ defmodule Oli.Delivery.Paywall.Audited.Discounts do
       changes: changes(before, after_state)
     }
 
-    with {:ok, changeset} <- Auditing.build(context, proposal),
-         {:ok, _event} <- Auditing.insert(changeset) do
-      :ok
-    else
-      {:error, :no_changes} -> :ok
-      error -> error
-    end
+    record(context, proposal)
   end
 
   # A created discount records only the fields it sets, a deleted one only those it had
@@ -127,19 +121,4 @@ defmodule Oli.Delivery.Paywall.Audited.Discounts do
   end
 
   defp scope({:institution, institution}, _discount), do: %{institution_id: institution.id}
-
-  defp transaction(fun) do
-    case Repo.in_transaction?() do
-      true ->
-        {:error, :nested_transaction}
-
-      false ->
-        Repo.transaction(fn ->
-          case fun.() do
-            {:ok, result} -> result
-            {:error, reason} -> Repo.rollback(reason)
-          end
-        end)
-    end
-  end
 end

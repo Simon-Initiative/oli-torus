@@ -3,6 +3,7 @@ defmodule OliWeb.Components.Delivery.Actions do
   use OliWeb.Common.Modal
 
   alias Oli.Auditing.Context
+  alias Oli.Delivery.Paywall.Audited, as: PaywallAudited
   alias Oli.Delivery.Sections.Audited, as: SectionsAudited
   alias OliWeb.Common.Confirm
   alias Phoenix.LiveView.JS
@@ -193,16 +194,18 @@ defmodule OliWeb.Components.Delivery.Actions do
   end
 
   def handle_event("invalidate_payment", _params, socket) do
-    with {:ok, active_payment} <-
-           Paywall.get_active_payment_for(socket.assigns.enrollment.id, socket.assigns.section),
-         {:ok, _updated_payment} <-
-           Paywall.update_payment(active_payment, %{
-             type: :invalidated,
-             invalidated_by_user_id: socket.assigns.bypassed_by_user_id
-           }) do
-      {:noreply, assign(socket, has_payment: false)}
-    else
-      _ ->
+    %{section: section, enrollment: enrollment, bypassed_by_user_id: by_user_id} = socket.assigns
+
+    case PaywallAudited.invalidate_payment(
+           audit_context(socket),
+           section,
+           enrollment && enrollment.id,
+           by_user_id
+         ) do
+      {:ok, _updated_payment} ->
+        {:noreply, assign(socket, has_payment: false)}
+
+      {:error, _reason} ->
         send(
           self(),
           {:put_flash, :error, "Could not update payment status."}
@@ -330,24 +333,20 @@ defmodule OliWeb.Components.Delivery.Actions do
 
   # Bypass payment
 
-  def handle_event(
-        "bypass_payment",
-        %{"bypassed_by_user_id" => bypassed_by_user_id, "enrollment_id" => enrollment_id},
-        socket
-      ) do
-    case Paywall.create_payment(%{
-           type: :bypass,
-           generation_date: DateTime.utc_now(),
-           application_date: DateTime.utc_now(),
-           amount: Money.new(0, "USD"),
-           section_id: socket.assigns.section.id,
-           enrollment_id: enrollment_id,
-           bypassed_by_user_id: bypassed_by_user_id
-         }) do
+  def handle_event("bypass_payment", _params, socket) do
+    %{section: section, enrollment: enrollment, bypassed_by_user_id: by_user_id} = socket.assigns
+
+    case PaywallAudited.bypass_payment(
+           audit_context(socket),
+           section,
+           enrollment && enrollment.id,
+           by_user_id
+         ) do
       {:ok, _payment} ->
         {:noreply, assign(socket, has_payment: !socket.assigns.has_payment)}
 
-      {:error, _} ->
+      {:error, _reason} ->
+        send(self(), {:put_flash, :error, "Could not bypass the payment."})
         {:noreply, socket}
     end
   end
@@ -356,14 +355,7 @@ defmodule OliWeb.Components.Delivery.Actions do
     modal_assigns = %{
       title: "Bypass payment",
       id: "bypass_payment_modal",
-      ok:
-        JS.push("bypass_payment",
-          target: socket.assigns.myself,
-          value: %{
-            "bypassed_by_user_id" => socket.assigns.bypassed_by_user_id,
-            "enrollment_id" => socket.assigns.enrollment.id
-          }
-        ),
+      ok: JS.push("bypass_payment", target: socket.assigns.myself),
       cancel:
         JS.push("cancel_confirm_modal",
           target: socket.assigns.myself

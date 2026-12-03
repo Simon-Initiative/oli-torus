@@ -63,7 +63,8 @@ defmodule Oli.Delivery.PaywallTest do
 
       Sections.enroll(user1.id, section.id, [ContextRoles.get_role(:context_learner)])
 
-      {:ok, codes1} = Paywall.create_payment_codes(product.slug, 10)
+      {:ok, codes1} =
+        Oli.Delivery.Paywall.Audited.generate_payment_codes(audit_context(), product.slug, 10)
 
       %{
         product: product,
@@ -276,8 +277,11 @@ defmodule Oli.Delivery.PaywallTest do
       Sections.enroll(user1.id, section.id, [ContextRoles.get_role(:context_learner)])
       Sections.enroll(user3.id, section.id, [ContextRoles.get_role(:context_learner)])
 
-      {:ok, codes1} = Paywall.create_payment_codes(product.slug, 10)
-      {:ok, codes2} = Paywall.create_payment_codes(product2.slug, 10)
+      {:ok, codes1} =
+        Oli.Delivery.Paywall.Audited.generate_payment_codes(audit_context(), product.slug, 10)
+
+      {:ok, codes2} =
+        Oli.Delivery.Paywall.Audited.generate_payment_codes(audit_context(), product2.slug, 10)
 
       %{
         product: product,
@@ -782,31 +786,6 @@ defmodule Oli.Delivery.PaywallTest do
     test "has_payment_codes?/1 returns false if the product has no payment codes created", %{
       product: product
     } do
-      refute Paywall.has_payment_codes?(product.id)
-    end
-
-    test "transfer payment codes works correctly", %{
-      product: product
-    } do
-      product_2 =
-        insert(:section, %{
-          type: :blueprint,
-          requires_payment: true,
-          amount: Money.new(100, "USD"),
-          base_project: product.base_project,
-          base_project_id: product.base_project_id
-        })
-
-      insert(:payment, section: product, code: 123_456_789)
-      insert(:payment, section: product, code: 987_654_321)
-
-      assert Paywall.has_payment_codes?(product.id)
-      refute Paywall.has_payment_codes?(product_2.id)
-
-      {count, nil} = Paywall.transfer_payment_codes(product.id, product_2.id)
-
-      assert count == 2
-      assert Paywall.has_payment_codes?(product_2.id)
       refute Paywall.has_payment_codes?(product.id)
     end
   end

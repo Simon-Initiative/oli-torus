@@ -405,7 +405,7 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
            :enrollment
          ],
          required_one_of: [:section_id, :institution_id],
-         detail_keys: ~w(code_count)
+         detail_keys: ~w(code_count transferred_count)
        ],
        [
          {:payment_settings_changed, "Payment settings changed",
@@ -416,10 +416,17 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
          {:discount_changed, "Discount changed",
           "An institution or section discount was created, changed, or removed.",
           no_op: :skip, change_fields: Fields.discount()},
-         {:payment_code_administered, "Payment codes administered",
-          "A batch of payment codes was generated or invalidated; codes are never recorded.", []},
-         {:entitlement_changed, "Entitlement changed",
-          "A learner's paid access was granted, bypassed, or invalidated by an admin.",
+         # The payments API generates codes as the `api_client` system actor, with the API key
+         # as its `credential` reference.
+         {:payment_codes_generated, "Payment codes generated",
+          "A batch of payment codes was generated for a product; codes are never recorded.",
+          actor_kinds: [:user, :author, :system], ref_roles: [:credential]},
+         {:payment_codes_transferred, "Payment codes transferred",
+          "The payment codes of a product were moved to another product of the same project; " <>
+            "codes are never recorded.", ref_roles: [:destination]},
+         {:payment_status_changed, "Payment status changed",
+          "An instructor or admin marked a student as paid without a payment (bypass) or " <>
+            "invalidated the student's payment.",
           affected_kinds: [:user], affected_required: true, change_fields: Fields.entitlement()}
        ]},
       {:certificates, "Certificates",

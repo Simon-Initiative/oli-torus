@@ -20,7 +20,9 @@ defmodule OliWeb.PaymentsLiveTest do
     user = insert(:user)
     insert(:enrollment, section: product, user: user)
 
-    {:ok, [payment | _]} = Paywall.create_payment_codes(product.slug, 1)
+    {:ok, [payment | _]} =
+      Oli.Delivery.Paywall.Audited.generate_payment_codes(audit_context(), product.slug, 1)
+
     code_to_test = Payment.to_human_readable(payment.code)
 
     Paywall.redeem_code(code_to_test, user, product.slug)
@@ -108,6 +110,7 @@ defmodule OliWeb.PaymentsLiveTest do
 
     test "When create codes button is clicked, codes are created and displayed in a table", %{
       conn: conn,
+      admin: admin,
       product: product
     } do
       {:ok, view, _html} = live(conn, live_view_payments_route(product.slug))
@@ -131,6 +134,9 @@ defmodule OliWeb.PaymentsLiveTest do
 
       # Test that payment codes were obtained.
       assert length(codes) == 1
+
+      event = assert_audited(:payment_codes_generated, section_id: product.id, actor: admin)
+      assert event.details == %{"code_count" => 1}
 
       # Test that the table contains at least one code
       assert view

@@ -55,15 +55,27 @@ defmodule Oli.Interop do
     validate(code, :automation_setup_enabled)
   end
 
-  defp validate(code, field) do
+  @doc """
+  Returns the enabled key for the payments scope that `code` matches, or `nil`. The payments
+  API records the key as a reference of the codes it generates.
+  """
+  @spec payments_key(String.t()) :: %ApiKey{} | nil
+  def payments_key(code), do: enabled_key(code, :payments_enabled)
+
+  defp validate(code, field), do: not is_nil(enabled_key(code, field))
+
+  defp enabled_key(code, field) do
     hash = :crypto.hash(:md5, code) |> Base.encode16()
 
     case Repo.get_by(ApiKey, hash: hash) do
       nil ->
-        false
+        nil
 
       key ->
-        Map.get(key, field) == true and key.status == :enabled
+        case Map.get(key, field) == true and key.status == :enabled do
+          true -> key
+          false -> nil
+        end
     end
   end
 

@@ -1018,22 +1018,34 @@ defmodule Oli.Auditing.EventExamples do
       changes: %{"percentage" => %{"operation" => "set", "before" => 10.0, "after" => 20.0}}
     ]
 
-  defp spec(:payment_code_administered),
+  defp spec(:payment_codes_generated),
     do: [
-      actor: :admin,
+      actor: {:system, :api_client},
+      source: :api,
       entity: {:payment_code_batch, @operation_id, %{}},
-      scope: [section_id: 290],
-      key: "product:290:payment_codes:generated",
+      scope: [section_id: 290, project_id: 88],
+      key: "product:290:payment_codes_generated",
+      refs: [ref(:credential, :api_key, 7, "Bookstore integration")],
       details: %{"code_count" => 50}
     ]
 
-  defp spec(:entitlement_changed),
+  defp spec(:payment_codes_transferred),
+    do: [
+      actor: :admin,
+      entity: {:product, @product},
+      scope: [section_id: 290, project_id: 88],
+      key: "product:290:payment_codes_transferred:291",
+      refs: [ref(:destination, :product, 291, "Intro Biology (Fall)")],
+      details: %{"transferred_count" => 120}
+    ]
+
+  defp spec(:payment_status_changed),
     do: [
       actor: :admin,
       entity: {:enrollment, "8812", %{}},
       scope: [section_id: 301],
       affected: {:user, 77},
-      key: "enrollment:8812:entitlement_changed",
+      key: "enrollment:8812:payment_status_changed",
       changes: %{"type" => %{"operation" => "set", "before" => nil, "after" => "bypass"}}
     ]
 

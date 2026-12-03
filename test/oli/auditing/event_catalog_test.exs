@@ -40,9 +40,8 @@ defmodule Oli.Auditing.EventCatalogTest do
     publication_application: ~w(publication_applied publication_update_policy_changed)a,
     gating: ~w(gating_changed prerequisite_changed curriculum_schedule_changed)a,
     support_configuration: ~w(discussion_settings_changed notes_settings_changed)a,
-    payments:
-      ~w(payment_settings_changed pricing_changed discount_changed payment_code_administered
-        entitlement_changed)a,
+    payments: ~w(payment_settings_changed pricing_changed discount_changed payment_codes_generated
+        payment_codes_transferred payment_status_changed)a,
     certificates: ~w(certificate_settings_changed certificate_granted certificate_revoked)a,
     organizations:
       ~w(institution_settings_changed community_settings_changed publisher_settings_changed
@@ -80,7 +79,7 @@ defmodule Oli.Auditing.EventCatalogTest do
       end)
 
     assert actual == @expected
-    assert length(EventCatalog.names()) == 106
+    assert length(EventCatalog.names()) == 107
     assert length(EventCatalog.families()) == 25
   end
 

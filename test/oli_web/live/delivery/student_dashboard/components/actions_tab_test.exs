@@ -399,12 +399,13 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
       assert has_element?(view, "button", "Apply Bypass Payment")
     end
 
-    test "allow bypass payment for a user", %{conn: conn, section: section} do
+    test "allow bypass payment for a user", %{conn: conn, section: section, admin: admin} do
       student = insert(:user)
 
-      Sections.enroll(student.id, section.id, [
-        ContextRoles.get_role(:context_learner)
-      ])
+      {:ok, enrollment} =
+        Sections.enroll(student.id, section.id, [
+          ContextRoles.get_role(:context_learner)
+        ])
 
       {:ok, view, _html} =
         live(
@@ -439,6 +440,50 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
 
       # and the update payment status action is now visible (since there is an active payment that could be invalidated)
       assert has_element?(view, "span", "Update payment status")
+
+      event =
+        assert_audited(:payment_status_changed,
+          entity_id: "#{enrollment.id}",
+          affected_user_id: student.id,
+          actor: admin,
+          source: :ui
+        )
+
+      assert event.changes["type"]["after"] == "bypass"
+    end
+
+    test "a bypass ignores the enrollment and admin sent by the client", %{
+      conn: conn,
+      section: section,
+      admin: admin
+    } do
+      student = insert(:user)
+      other_section = insert(:section, requires_payment: true, amount: Money.new(1000, "USD"))
+
+      {:ok, enrollment} =
+        Sections.enroll(student.id, section.id, [ContextRoles.get_role(:context_learner)])
+
+      {:ok, foreign} =
+        Sections.enroll(insert(:user).id, other_section.id, [
+          ContextRoles.get_role(:context_learner)
+        ])
+
+      {:ok, view, _html} =
+        live(conn, live_view_students_actions_route(section.slug, student.id, :actions))
+
+      view
+      |> with_target("#student_actions")
+      |> render_click("bypass_payment", %{
+        "bypassed_by_user_id" => 999_999,
+        "enrollment_id" => foreign.id
+      })
+
+      refute Oli.Repo.get_by(Payment, enrollment_id: foreign.id)
+
+      payment = Oli.Repo.get_by!(Payment, enrollment_id: enrollment.id)
+      assert {payment.type, payment.bypassed_by_user_id} == {:bypass, admin.id}
+
+      assert_audited(:payment_status_changed, entity_id: "#{enrollment.id}", actor: admin)
     end
   end
 
@@ -813,6 +858,18 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
 
       assert updated_payment.type == :invalidated
       assert updated_payment.invalidated_by_user_id == admin.id
+
+      event =
+        assert_audited(:payment_status_changed,
+          entity_id: "#{enrollment_id}",
+          affected_user_id: student.id,
+          actor: admin,
+          source: :ui
+        )
+
+      assert event.changes == %{
+               "type" => %{"operation" => "set", "before" => "direct", "after" => "invalidated"}
+             }
     end
   end
 

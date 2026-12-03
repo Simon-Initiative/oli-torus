@@ -20,7 +20,8 @@ defmodule OliWeb.ApiPaymentControllerTest do
     test "can create batches of payment codes", %{
       conn: conn,
       map: map,
-      api_key: api_key
+      api_key: api_key,
+      key: key
     } do
       conn = Plug.Conn.put_req_header(conn, "authorization", "Bearer " <> Base.encode64(api_key))
 
@@ -33,6 +34,34 @@ defmodule OliWeb.ApiPaymentControllerTest do
 
       assert %{"result" => "success", "codes" => codes} = json_response(conn, 200)
       assert length(codes) == 50
+
+      event =
+        assert_audited(:payment_codes_generated,
+          section_id: map.prod1.id,
+          actor: {:system, :api_client},
+          source: :api
+        )
+
+      assert event.details == %{"code_count" => 50}
+
+      assert event.refs == [
+               %{"role" => "credential", "type" => "api_key", "id" => key.id, "label" => "hint"}
+             ]
+
+      stored = inspect(stored_audit_fields(event))
+      refute stored =~ api_key
+      refute Enum.any?(codes, &(stored =~ &1))
+    end
+
+    test "creating codes from a GET download records the admin", %{conn: conn, map: map} do
+      {:ok, conn: conn, admin: admin} = admin_conn(%{conn: conn})
+
+      conn = get(conn, Routes.payment_path(conn, :download_codes, map.prod1.slug, 3))
+
+      assert length(String.split(response(conn, 200), "\n")) == 3
+
+      assert assert_audited(:payment_codes_generated, section_id: map.prod1.id, actor: admin).details ==
+               %{"code_count" => 3}
     end
 
     test "invalid product code fails", %{

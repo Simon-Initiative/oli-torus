@@ -571,8 +571,7 @@ defmodule Oli.Auditing.EventCatalog.Fields do
           )
           |> Map.merge(%{
             code: "redeemable payment code, never recorded",
-            generation_date:
-              "set when codes are generated; recorded by payment_code_administered",
+            generation_date: "set when codes are generated; recorded by payment_codes_generated",
             amount: "amount charged by the provider, not edited by admins",
             enrollment_id: "the entitled enrollment; recorded in entity_id"
           })

@@ -60,7 +60,7 @@ defmodule OliWeb.ProductsLiveTest do
       insert(:section, type: :blueprint, requires_payment: true, amount: Money.new(10, "USD"))
 
     stub_real_current_time()
-    Paywall.create_payment_codes(product.slug, 20)
+    Oli.Delivery.Paywall.Audited.generate_payment_codes(audit_context(), product.slug, 20)
 
     [product: product]
   end
@@ -843,7 +843,11 @@ defmodule OliWeb.ProductsLiveTest do
              )
     end
 
-    test "transfers payment codes to another product", %{conn: conn, product: product} do
+    test "transfers payment codes to another product", %{
+      conn: conn,
+      admin: admin,
+      product: product
+    } do
       product_2 =
         insert(:section,
           type: :blueprint,
@@ -877,6 +881,33 @@ defmodule OliWeb.ProductsLiveTest do
         )
 
       assert flash["info"] == "Payment codes transferred successfully"
+
+      event =
+        assert_audited(:payment_codes_transferred,
+          section_id: product.id,
+          actor: admin,
+          source: :ui
+        )
+
+      assert event.details == %{"transferred_count" => 20}
+    end
+
+    test "does not transfer payment codes to a product of another project", %{
+      conn: conn,
+      product: product
+    } do
+      foreign = insert(:section, type: :blueprint)
+      allow_transfer_payment_codes(product.base_project)
+
+      {:ok, view, _html} = live(conn, ~p"/authoring/products/#{product.slug}")
+
+      assert render_hook(view, "submit_transfer_payment_codes", %{
+               "product_id" => "#{foreign.id}"
+             }) =~ "Could not transfer payment codes"
+
+      assert Paywall.has_payment_codes?(product.id)
+      refute Paywall.has_payment_codes?(foreign.id)
+      assert audit_events(:payment_codes_transferred) == []
     end
   end
 

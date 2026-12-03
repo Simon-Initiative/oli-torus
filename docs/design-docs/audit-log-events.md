@@ -18,7 +18,7 @@ columns an event sets; omitted columns are `NULL`, `{}`, or `[]`.
 | `event_type` | What happened. One of the catalog names below. |
 | `outcome` | Result: `succeeded`, `initiated`, `failed`, `canceled`, `partial`, `unknown`. |
 | `actor_type` | Who acted: `user`, `author`, `system`; `unknown` only on migrated rows without an actor. |
-| `actor_key` | System actor key when `actor_type` is `system`: `dev_seeds`, `playwright_setup`, `playwright_teardown`, `provider_provisioning`, `scheduled_maintenance`, `unauthenticated_request`. |
+| `actor_key` | System actor key when `actor_type` is `system`: `api_client`, `dev_seeds`, `playwright_setup`, `playwright_teardown`, `provider_provisioning`, `scheduled_maintenance`, `unauthenticated_request`. |
 | `user_id` | Acting user, when the actor is a user. |
 | `author_id` | Acting author, when the actor is an author. |
 | `actor_snapshot` | Actor identity at the time: `id`, `name`, `email` for accounts; `key`, `label` for system actors. |
@@ -31,7 +31,7 @@ columns an event sets; omitted columns are `NULL`, `{}`, or `[]`.
 | `section_id` | Section, product, or blueprint the event belongs to, whenever known. |
 | `resource_id` | Resource (page, assessment, container, objective) the event belongs to, whenever known. |
 | `institution_id` | Institution the event belongs to, whenever known. |
-| `refs` | Other related records as `{role, type, id, label}`; roles: `scope`, `source`, `previous`, `resulting`, `linked`, `provider`. |
+| `refs` | Other related records as `{role, type, id, label}`; roles: `scope`, `source`, `previous`, `resulting`, `linked`, `provider`, `destination`, `credential`. |
 | `changes` | Per-field records `{operation, before, after, ...}` limited to the contract's fields; secret fields only record `redacted: true`; at most 65536 bytes. |
 | `details` | Extra facts limited to the contract's keys; at most 16384 bytes. |
 | `source` | Where the change originated: `system`, `ui`, `api`, `mcp`, `job`, `scenario`, `application`. |
@@ -64,7 +64,7 @@ columns an event sets; omitted columns are `NULL`, `{}`, or `[]`.
 | Publication application | `publication_applied`, `publication_update_policy_changed` |
 | Gating and scheduling | `gating_changed`, `prerequisite_changed`, `curriculum_schedule_changed` |
 | Support configuration | `discussion_settings_changed`, `notes_settings_changed` |
-| Payments | `payment_settings_changed`, `pricing_changed`, `discount_changed`, `payment_code_administered`, `entitlement_changed` |
+| Payments | `payment_settings_changed`, `pricing_changed`, `discount_changed`, `payment_codes_generated`, `payment_codes_transferred`, `payment_status_changed` |
 | Certificates | `certificate_settings_changed`, `certificate_granted`, `certificate_revoked` |
 | Organizations | `institution_settings_changed`, `community_settings_changed`, `publisher_settings_changed`, `research_consent_settings_changed` |
 | Integrations | `lms_settings_changed`, `lms_registration_declined`, `sso_settings_changed`, `lti_settings_changed`, `external_tool_settings_changed`, `roster_settings_changed`, `grade_passback_settings_changed` |
@@ -3284,7 +3284,7 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
 | Change fields | `grace_period_days`, `grace_period_strategy`, `has_grace_period`, `pay_by_institution`, `payment_options`, `requires_payment` |
-| Detail keys | `code_count` |
+| Detail keys | `code_count`, `transferred_count` |
 | Reference roles | none |
 | Status | active |
 
@@ -3326,7 +3326,7 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
 | Change fields | `amount` |
-| Detail keys | `code_count` |
+| Detail keys | `code_count`, `transferred_count` |
 | Reference roles | none |
 | Status | active |
 
@@ -3368,7 +3368,7 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
 | Change fields | `amount`, `bypass_paywall`, `percentage`, `type` |
-| Detail keys | `code_count` |
+| Detail keys | `code_count`, `transferred_count` |
 | Reference roles | none |
 | Status | active |
 
@@ -3397,9 +3397,52 @@ Example:
 }
 ```
 
-### `payment_code_administered`
+### `payment_codes_generated`
 
-**Payment codes administered.** A batch of payment codes was generated or invalidated; codes are never recorded.
+**Payment codes generated.** A batch of payment codes was generated for a product; codes are never recorded.
+
+| Rule | Value |
+| --- | --- |
+| Actors | `user`, `author`, `system` |
+| Entity types | `product`, `section`, `institution`, `discount`, `payment_code_batch`, `enrollment` |
+| Required columns | none |
+| At least one of | `section_id`, `institution_id` |
+| Affected person | none |
+| Outcomes | `succeeded` |
+| No-op policy | `lifecycle` (written without changes) |
+| Change fields | none |
+| Detail keys | `code_count`, `transferred_count` |
+| Reference roles | `credential` |
+| Status | active |
+
+Example:
+
+```json
+{
+  "inserted_at": "2026-10-29T14:05:08.123456Z",
+  "occurred_at": "2026-10-29T14:05:08.123456Z",
+  "schema_version": 2,
+  "event_type": "payment_codes_generated",
+  "outcome": "succeeded",
+  "actor_type": "system",
+  "actor_key": "api_client",
+  "actor_snapshot": {"key":"api_client","label":"API client"},
+  "entity_type": "payment_code_batch",
+  "entity_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "project_id": 88,
+  "section_id": 290,
+  "refs": [{"id":7,"label":"Bookstore integration","role":"credential","type":"api_key"}],
+  "details": {"code_count":50},
+  "source": "api",
+  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "event_key": "product:290:payment_codes_generated",
+  "search_text": "API client api_client Bookstore integration"
+}
+```
+
+### `payment_codes_transferred`
+
+**Payment codes transferred.** The payment codes of a product were moved to another product of the same project; codes are never recorded.
 
 | Rule | Value |
 | --- | --- |
@@ -3411,8 +3454,8 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `lifecycle` (written without changes) |
 | Change fields | none |
-| Detail keys | `code_count` |
-| Reference roles | none |
+| Detail keys | `code_count`, `transferred_count` |
+| Reference roles | `destination` |
 | Status | active |
 
 Example:
@@ -3422,25 +3465,28 @@ Example:
   "inserted_at": "2026-10-29T14:05:08.123456Z",
   "occurred_at": "2026-10-29T14:05:08.123456Z",
   "schema_version": 2,
-  "event_type": "payment_code_administered",
+  "event_type": "payment_codes_transferred",
   "outcome": "succeeded",
   "actor_type": "author",
   "author_id": 5,
   "actor_snapshot": {"email":"alan.admin@example.edu","id":5,"name":"Alan Admin"},
-  "entity_type": "payment_code_batch",
-  "entity_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "entity_type": "product",
+  "entity_id": "290",
+  "entity_snapshot": {"id":290,"slug":"intro_bio_product","title":"Intro Biology Product"},
+  "project_id": 88,
   "section_id": 290,
-  "details": {"code_count":50},
+  "refs": [{"id":291,"label":"Intro Biology (Fall)","role":"destination","type":"product"}],
+  "details": {"transferred_count":120},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "product:290:payment_codes:generated",
-  "search_text": "Alan Admin alan.admin@example.edu"
+  "event_key": "product:290:payment_codes_transferred:291",
+  "search_text": "Alan Admin alan.admin@example.edu Intro Biology Product intro_bio_product Intro Biology (Fall)"
 }
 ```
 
-### `entitlement_changed`
+### `payment_status_changed`
 
-**Entitlement changed.** A learner's paid access was granted, bypassed, or invalidated by an admin.
+**Payment status changed.** An instructor or admin marked a student as paid without a payment (bypass) or invalidated the student's payment.
 
 | Rule | Value |
 | --- | --- |
@@ -3452,7 +3498,7 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `lifecycle` (written without changes) |
 | Change fields | `application_date`, `type` |
-| Detail keys | `code_count` |
+| Detail keys | `code_count`, `transferred_count` |
 | Reference roles | none |
 | Status | active |
 
@@ -3463,7 +3509,7 @@ Example:
   "inserted_at": "2026-10-29T14:05:08.123456Z",
   "occurred_at": "2026-10-29T14:05:08.123456Z",
   "schema_version": 2,
-  "event_type": "entitlement_changed",
+  "event_type": "payment_status_changed",
   "outcome": "succeeded",
   "actor_type": "author",
   "author_id": 5,
@@ -3475,7 +3521,7 @@ Example:
   "changes": {"type":{"after":"bypass","before":null,"operation":"set"}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "enrollment:8812:entitlement_changed",
+  "event_key": "enrollment:8812:payment_status_changed",
   "search_text": "Alan Admin alan.admin@example.edu"
 }
 ```
