@@ -19,8 +19,8 @@ defmodule OliWeb.PaymentsLiveTest do
     [product: product]
   end
 
-  defp create_payment_code(product) do
-    user = insert(:user)
+  defp create_payment_code(product, user_attrs \\ []) do
+    user = insert(:user, user_attrs)
     insert(:enrollment, section: product, user: user)
 
     {:ok, [payment | _]} = Paywall.create_payment_codes(product.slug, 1)
@@ -32,6 +32,18 @@ defmodule OliWeb.PaymentsLiveTest do
 
   defp live_view_payments_route(product_slug) do
     Routes.live_path(OliWeb.Endpoint, OliWeb.Products.PaymentsView, product_slug)
+  end
+
+  defp sort_by_user(view) do
+    view
+    |> element("th[phx-click='paged_table_sort']:first-of-type")
+    |> render_click(%{sort_by: "user"})
+  end
+
+  defp row_code(view, row) do
+    view
+    |> element("tr:nth-child(#{row}) > td:first-child")
+    |> render()
   end
 
   describe "user cannot access when is not logged in" do
@@ -312,27 +324,23 @@ defmodule OliWeb.PaymentsLiveTest do
     end
 
     test "applies sorting", %{conn: conn, product: product} do
-      {_, _product, payment1} = create_payment_code(product)
-      {_, _product, payment2} = create_payment_code(product)
+      {_, _product, payment1} = create_payment_code(product, given_name: "Bob")
+      {_, _product, payment2} = create_payment_code(product, given_name: "Ann")
 
       {:ok, view, _html} = live(conn, live_view_payments_route(product.slug))
 
       code1 = Paywall.Payment.to_human_readable(payment1.code)
       code2 = Paywall.Payment.to_human_readable(payment2.code)
 
-      assert view
-             |> element("tr:first-child > td:first-child")
-             |> render() =~
-               code1
+      sort_by_user(view)
 
-      view
-      |> element("th[phx-click='paged_table_sort']:first-of-type")
-      |> render_click(%{sort_by: "user"})
+      assert row_code(view, 1) =~ code1
+      assert row_code(view, 2) =~ code2
 
-      assert view
-             |> element("tr:first-child > td:first-child")
-             |> render() =~
-               code2
+      sort_by_user(view)
+
+      assert row_code(view, 1) =~ code2
+      assert row_code(view, 2) =~ code1
     end
   end
 end
