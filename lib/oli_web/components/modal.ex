@@ -313,6 +313,11 @@ defmodule OliWeb.Components.Modal do
   def show_modal(js \\ %JS{}, id) when is_binary(id) do
     js
     |> JS.push_focus()
+    |> show_modal_without_focus(id)
+  end
+
+  def show_modal_without_focus(js \\ %JS{}, id) when is_binary(id) do
+    js
     |> JS.show(to: "##{id}")
     |> JS.show(
       to: "##{id}-bg",
