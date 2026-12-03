@@ -258,7 +258,7 @@ Commands follow the PR-02 shape: a wrapper that owns the transaction and returns
 - `provision_lti_enrollment` joins the launch transaction (`*_multi` style); actor `provider_provisioning`, affected = the launching user; it keeps today's suspension skip and role replacement, and records `enrollment_changed` or `instructor_access_changed` only for a new enrollment or a role or status change.
 - `self_enroll`: actor = the learner (`for_actor(user, source: :ui)`), records only creation or a status change.
 - Role mapping: a change that adds or removes the instructor role records `instructor_access_changed`; any other role or status change records `enrollment_changed`.
-- `set_certificate_enabled` locks the section, writes the column, and records `certificate_settings_changed` (section scope).
+- `set_certificate_enabled` locks the section, writes the column, and records `certificate_settings_changed` (section scope, entity `:section` or `:product` by type) through the settings command; an unchanged value records nothing.
 
 ### 4.2 Discussion moderation (`Oli.Resources.Collaboration.Audited`)
 
@@ -319,8 +319,8 @@ Commands follow the PR-02 shape: a wrapper that owns the transaction and returns
 @spec decide_certificate(Context.t(), Section.t(), pos_integer(), :earned | :denied) :: {:ok, GrantedCertificate.t()} | {:error, command_error()}
 ```
 
-- `save_certificate_settings` locks the section's certificate (or inserts it), writes the fields the tab offers (thresholds or design), and records `certificate_settings_changed`; logos record only that they changed. Today's overwrite of `title` and `description` from the section on every threshold save is kept but records only real changes.
-- `remove_certificate_logo` writes only that logo field on the persisted row; unsaved form changes are not persisted (P7).
+- `save_certificate_settings` locks the section row (the certificate has no unique index on `section_id`, so the section serializes its writers), reads the section's certificate or inserts one, writes only the fields the tab offers (thresholds or design; any `section_id` from the client is ignored), and records `certificate_settings_changed`; logos are `:secret` in `Fields.certificate_settings/0`, so they record only that they changed. Today's overwrite of `title` and `description` from the section on every threshold save is kept but records only real changes. A design save without a certificate keeps today's result: the required-field errors, with nothing written.
+- `remove_certificate_logo` writes only that logo field on the persisted row; unsaved form changes are not persisted and stay in the form, and a field other than `logo1`..`logo3` is `:invalid_request` (P7).
 - `decide_certificate` covers the three component branches (create for a learner without a certificate, edit of a decided state, approve or deny of a pending one): it locks the granted certificate (or the enrollment for a creation), writes the state, inserts the PDF job in the same transaction as today's jobs, and records `certificate_granted` (earned) or `certificate_revoked` (denied) with the decision-maker as actor and the learner as affected person. The `issued_by` columns keep today's values; the event's actor is the Context.
 - Automatic qualification composes `GrantedCertificates.create_granted_certificate/2` directly and records nothing.
 
@@ -369,6 +369,7 @@ Commands follow the PR-02 shape: a wrapper that owns the transaction and returns
 - `discussion` details gain `reply_ids`, `reply_ids_truncated`, and `moderation`; `enrollment_transferred` has the details `moved_count`, `deleted_count`, and `payment_moved`, and `learner_progress_merged` the details `source_enrollment_id`, `page_count`, `pages`, and `pages_truncated`, both with the `source` reference role; `preferences` change fields gain `cookie_consent` (accepted categories only), with `Oli.Consent.CookiesConsent` added to `Fields.schema_sources/0`; `payments` details gain `transferred_count`; `administrative_operations` details gain `run_kind`, `target_table`, `format`, `dry_run`, `error_code`.
 - `Oli.Auditing.LegacyAdapter` loses its last two clauses and is removed with `Auditing.log_admin_action` and `capture/4` if nothing else uses them; its tests move to the facades.
 - `SectionFields.open/0` removed; `audited/0` gains the payment, pricing, and certificate columns.
+- The certificates family admits the `:section` and `:product` entities, for `certificate_enabled`.
 - Regenerate `docs/design-docs/audit-log-events.md` at every checkpoint that changes the catalog.
 
 ## 5. Data Flow & Edge Cases

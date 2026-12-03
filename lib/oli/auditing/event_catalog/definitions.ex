@@ -431,13 +431,14 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
        ]},
       {:certificates, "Certificates",
        [
-         entity_types: [:certificate, :granted_certificate],
+         entity_types: [:section, :product, :certificate, :granted_certificate],
          required: [:section_id],
          affected_kinds: [:user]
        ],
        [
          {:certificate_settings_changed, "Certificate settings changed",
-          "Certificate requirements or design of a section were changed.",
+          "Certificates were turned on or off for a section or product, or its certificate " <>
+            "requirements or design were changed; logos record only that they changed.",
           no_op: :skip, change_fields: Fields.certificate_settings()},
          {:certificate_granted, "Certificate granted",
           "An instructor approved or granted a student's certificate.",

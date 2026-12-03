@@ -458,17 +458,11 @@ defmodule Oli.SectionsTest do
       assert {:error, %Ecto.Changeset{}} = Sections.create_section(@invalid_title)
     end
 
-    test "update_section/2 writes system-derived and not yet audited fields", %{
-      section: section
-    } do
+    test "update_section/2 writes system-derived fields", %{section: section} do
       assert {:ok, %Section{} = section} =
-               Sections.update_section(section, %{
-                 context_id: "some updated context_id",
-                 certificate_enabled: true
-               })
+               Sections.update_section(section, %{context_id: "some updated context_id"})
 
-      assert {section.context_id, section.certificate_enabled} ==
-               {"some updated context_id", true}
+      assert section.context_id == "some updated context_id"
     end
 
     test "update_section/2 rejects settings recorded in the Audit Log and LMS-supplied fields",
@@ -477,6 +471,7 @@ defmodule Oli.SectionsTest do
             @update_attrs,
             %{"title" => "Through raw params"},
             %{assistant_enabled: true},
+            %{certificate_enabled: true},
             %{collab_space_config: %{}},
             %{grade_passback_enabled: true}
           ] do

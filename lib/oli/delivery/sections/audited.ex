@@ -25,7 +25,8 @@ defmodule Oli.Delivery.Sections.Audited do
   Settings commands write only the fields the caller allows, the fields its form renders for
   that user, and record one event per family that changed (`<kind>_settings_changed`,
   `publication_update_policy_changed`, the DOT events, `discussion_settings_changed`,
-  `notes_settings_changed`); a save that changes nothing records nothing.
+  `notes_settings_changed`, the payment and pricing events, and `certificate_settings_changed`
+  when certificates are turned on or off); a save that changes nothing records nothing.
 
   Commands do not authorize the actor: callers keep their existing authorization, and checks
   that already lived in a moved function (such as the course builder's creation rights) still
@@ -209,12 +210,12 @@ defmodule Oli.Delivery.Sections.Audited do
   to `section` and records what changed: `<kind>_settings_changed` for the section settings,
   `<kind>_archived` or `<kind>_deleted` when the status moves to that value,
   `publication_update_policy_changed` for `apply_major_updates`, `payment_settings_changed` for
-  the payment requirements and grace period, and `pricing_changed` for the price, with its
-  currency. Other keys of `attrs` are ignored, so a form writes only the fields it renders.
+  the payment requirements and grace period, `pricing_changed` for the price, with its
+  currency, and `certificate_settings_changed` for `certificate_enabled`. Other keys of `attrs`
+  are ignored, so a form writes only the fields it renders.
 
-  `allowed` lists the fields the caller's form offers to the user; it may include certificate
-  fields, which are written without an event until their own events exist. Any other field
-  (LTI service fields, system-derived fields, DOT settings) returns `:invalid_request`.
+  `allowed` lists the fields the caller's form offers to the user. Any other field (LTI service
+  fields, system-derived fields, DOT settings) returns `:invalid_request`.
   """
   @spec update_section_settings(Context.t(), Section.t(), map(), [atom()]) ::
           {:ok, Section.t()} | {:error, command_error()}
@@ -247,6 +248,26 @@ defmodule Oli.Delivery.Sections.Audited do
       do: SectionSettings.update(context, section, attrs, allowed, SectionSettings.dot_fields())
 
   def update_section_dot(_context, _section, _attrs, _allowed), do: {:error, :invalid_request}
+
+  @doc """
+  Turns certificates on or off for `section` (a section or a product) and records
+  `certificate_settings_changed` when the value changed. The certificate's requirements and
+  design are written by `Oli.Delivery.Certificates.Audited`.
+  """
+  @spec set_certificate_enabled(Context.t(), Section.t(), boolean()) ::
+          {:ok, Section.t()} | {:error, command_error()}
+  def set_certificate_enabled(%Context{} = context, %Section{} = section, enabled)
+      when is_boolean(enabled),
+      do:
+        SectionSettings.update(
+          context,
+          section,
+          %{certificate_enabled: enabled},
+          [:certificate_enabled],
+          [:certificate_enabled]
+        )
+
+  def set_certificate_enabled(_context, _section, _enabled), do: {:error, :invalid_request}
 
   @doc """
   Requires the students of `section` to take its base project's survey before starting, and

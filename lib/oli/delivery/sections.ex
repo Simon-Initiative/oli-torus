@@ -1637,9 +1637,8 @@ defmodule Oli.Delivery.Sections do
   end
 
   @doc """
-  Updates a section's system-derived fields (indexes, version markers, content flags) or the
-  settings that have no audited command yet (payment, pricing, certificates), as listed by
-  `Oli.Delivery.Sections.SectionFields.generic/0`.
+  Updates a section's system-derived fields (indexes, version markers, content flags), as listed
+  by `Oli.Delivery.Sections.SectionFields.generic/0`.
 
   Settings recorded in the Audit Log are written only by `Oli.Delivery.Sections.Audited`, and
   the LTI service fields only by `sync_lti_services/2`; passing one returns
@@ -1648,8 +1647,6 @@ defmodule Oli.Delivery.Sections do
   ## Examples
       iex> update_section(section, %{previous_next_index: index})
       {:ok, %Section{}}
-      iex> update_section(section, %{amount: bad_value})
-      {:error, %Ecto.Changeset{}}
       iex> update_section(section, %{title: "New title"})
       {:error, :protected}
   """

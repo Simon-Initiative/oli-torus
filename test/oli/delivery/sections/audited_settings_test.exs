@@ -299,6 +299,47 @@ defmodule Oli.Delivery.Sections.AuditedSettingsTest do
     end
   end
 
+  describe "certificates toggle" do
+    test "records turning certificates on and nothing when unchanged", %{section: section} do
+      assert {:ok, %Section{certificate_enabled: true} = enabled} =
+               Audited.set_certificate_enabled(audit_context(), section, true)
+
+      assert {:ok, _same} = Audited.set_certificate_enabled(audit_context(), enabled, true)
+
+      event =
+        assert_audited(:certificate_settings_changed,
+          entity_type: :section,
+          entity_id: "#{section.id}"
+        )
+
+      assert event.section_id == section.id
+
+      assert event.changes == %{
+               "certificate_enabled" => %{
+                 "operation" => "set",
+                 "before" => false,
+                 "after" => true
+               }
+             }
+
+      assert audit_events(:section_settings_changed, section_id: section.id) == []
+    end
+
+    test "a product records the product as entity" do
+      product = insert(:section, type: :blueprint, certificate_enabled: true)
+
+      assert {:ok, %Section{certificate_enabled: false}} =
+               Audited.set_certificate_enabled(audit_context(), product, false)
+
+      assert_audited(:certificate_settings_changed, entity_type: :product)
+    end
+
+    test "rejects a value that is not a boolean", %{section: section} do
+      assert {:error, :invalid_request} =
+               Audited.set_certificate_enabled(audit_context(), section, "on")
+    end
+  end
+
   describe "required survey" do
     test "is required and removed with a settings event", %{section: section, survey: survey} do
       assert {:ok, with_survey} = Audited.create_section_survey(audit_context(), section)

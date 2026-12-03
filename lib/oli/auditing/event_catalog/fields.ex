@@ -213,7 +213,8 @@ defmodule Oli.Auditing.EventCatalog.Fields do
     values(~w(certificate_enabled required_discussion_posts required_class_notes
       min_percentage_for_completion min_percentage_for_distinction assessments_apply_to
       custom_assessments requires_instructor_approval title description admin_name1
-      admin_name2 admin_name3 admin_title1 admin_title2 admin_title3 logo1 logo2 logo3)a)
+      admin_name2 admin_name3 admin_title1 admin_title2 admin_title3)a)
+    |> Map.merge(secrets(~w(logo1 logo2 logo3)a))
   end
 
   @doc "Granted certificate decision state."

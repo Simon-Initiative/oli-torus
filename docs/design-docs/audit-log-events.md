@@ -3530,18 +3530,18 @@ Example:
 
 ### `certificate_settings_changed`
 
-**Certificate settings changed.** Certificate requirements or design of a section were changed.
+**Certificate settings changed.** Certificates were turned on or off for a section or product, or its certificate requirements or design were changed; logos record only that they changed.
 
 | Rule | Value |
 | --- | --- |
 | Actors | `user`, `author` |
-| Entity types | `certificate`, `granted_certificate` |
+| Entity types | `section`, `product`, `certificate`, `granted_certificate` |
 | Required columns | `section_id` |
 | At least one of | none |
 | Affected person | `user` (optional) |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `admin_name1`, `admin_name2`, `admin_name3`, `admin_title1`, `admin_title2`, `admin_title3`, `assessments_apply_to`, `certificate_enabled`, `custom_assessments`, `description`, `logo1`, `logo2`, `logo3`, `min_percentage_for_completion`, `min_percentage_for_distinction`, `required_class_notes`, `required_discussion_posts`, `requires_instructor_approval`, `title` |
+| Change fields | `admin_name1`, `admin_name2`, `admin_name3`, `admin_title1`, `admin_title2`, `admin_title3`, `assessments_apply_to`, `certificate_enabled`, `custom_assessments`, `description`, `logo1` (secret), `logo2` (secret), `logo3` (secret), `min_percentage_for_completion`, `min_percentage_for_distinction`, `required_class_notes`, `required_discussion_posts`, `requires_instructor_approval`, `title` |
 | Detail keys | none |
 | Reference roles | none |
 | Status | active |
@@ -3577,7 +3577,7 @@ Example:
 | Rule | Value |
 | --- | --- |
 | Actors | `user`, `author` |
-| Entity types | `certificate`, `granted_certificate` |
+| Entity types | `section`, `product`, `certificate`, `granted_certificate` |
 | Required columns | `section_id` |
 | At least one of | none |
 | Affected person | `user` (required) |
@@ -3620,7 +3620,7 @@ Example:
 | Rule | Value |
 | --- | --- |
 | Actors | `user`, `author` |
-| Entity types | `certificate`, `granted_certificate` |
+| Entity types | `section`, `product`, `certificate`, `granted_certificate` |
 | Required columns | `section_id` |
 | At least one of | none |
 | Affected person | `user` (required) |

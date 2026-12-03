@@ -147,5 +147,11 @@ defmodule Oli.Scenarios.CertificateDirectivesTest do
 
     assert result.errors == []
     assert Enum.all?(result.verifications, & &1.passed)
+
+    toggle = assert_audited(:certificate_settings_changed, entity_type: :product)
+    settings = assert_audited(:certificate_settings_changed, entity_type: :certificate)
+
+    assert {toggle.source, settings.source} == {:scenario, :scenario}
+    assert settings.changes["title"]["after"] == "Completion Certificate"
   end
 end

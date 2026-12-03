@@ -20,7 +20,8 @@ defmodule OliWeb.Certificates.Components.DesignTabTest do
           id: "certificate_design_component",
           certificate: certificate,
           section: section,
-          read_only: false
+          read_only: false,
+          actor: insert(:author)
         })
 
       # Check for static text and key form elements
@@ -42,7 +43,8 @@ defmodule OliWeb.Certificates.Components.DesignTabTest do
           id: "certificate_design_component",
           certificate: certificate,
           section: section,
-          read_only: false
+          read_only: false,
+          actor: insert(:author)
         })
 
       # Simulate a change on the certificate form (triggers the "validate" event)
@@ -67,7 +69,8 @@ defmodule OliWeb.Certificates.Components.DesignTabTest do
           id: "certificate_design_component",
           certificate: certificate,
           section: section,
-          read_only: false
+          read_only: false,
+          actor: insert(:author)
         })
 
       # Simulate form change with unknown fields (like _unused_* fields from Phoenix)
@@ -105,7 +108,8 @@ defmodule OliWeb.Certificates.Components.DesignTabTest do
           id: "certificate_design_component",
           certificate: certificate,
           section: section,
-          read_only: false
+          read_only: false,
+          actor: insert(:author)
         })
 
       # Fill in the form
@@ -139,7 +143,8 @@ defmodule OliWeb.Certificates.Components.DesignTabTest do
           id: "certificate_design_component",
           certificate: certificate,
           section: section,
-          read_only: false
+          read_only: false,
+          actor: insert(:author)
         })
 
       # Fill and submit form
@@ -159,6 +164,99 @@ defmodule OliWeb.Certificates.Components.DesignTabTest do
       # Preview should appear immediately
       assert has_element?(comp, ".fixed.inset-0.z-50", "Certificate Preview")
       assert has_element?(comp, "iframe")
+    end
+  end
+
+  describe "certificate design component audit" do
+    setup [:setup_certificate]
+
+    test "a save records the design change with the actor", ctx do
+      actor = insert(:author)
+
+      {:ok, comp, _html} =
+        live_component_isolated(ctx.conn, DesignTab, %{
+          id: "certificate_design_component",
+          certificate: ctx.certificate,
+          section: ctx.section,
+          read_only: false,
+          actor: actor
+        })
+
+      comp
+      |> element("form#certificate-settings-design-form")
+      |> render_change(%{"certificate" => %{"admin_name1" => "Dr. Jones"}})
+
+      comp |> element("form#certificate-settings-design-form") |> render_submit()
+
+      event =
+        assert_audited(:certificate_settings_changed,
+          entity_id: "#{ctx.certificate.id}",
+          actor: actor
+        )
+
+      assert event.changes == %{
+               "admin_name1" => %{"operation" => "set", "before" => nil, "after" => "Dr. Jones"}
+             }
+    end
+
+    test "removing a logo writes only the logo and keeps unsaved edits in the form", ctx do
+      section = insert(:section)
+
+      certificate =
+        insert(:certificate,
+          section: section,
+          logo1: "data:image/png;base64, AAAA",
+          admin_name1: "Keep me"
+        )
+
+      {:ok, comp, _html} =
+        live_component_isolated(ctx.conn, DesignTab, %{
+          id: "certificate_design_component",
+          certificate: certificate,
+          section: section,
+          read_only: false,
+          actor: insert(:author)
+        })
+
+      comp
+      |> element("form#certificate-settings-design-form")
+      |> render_change(%{"certificate" => %{"title" => "Unsaved title"}})
+
+      comp |> element("button[phx-value-id=logo1]") |> render_click()
+
+      stored = Oli.Repo.get!(Oli.Delivery.Sections.Certificate, certificate.id)
+      assert {stored.logo1, stored.title} == {nil, certificate.title}
+      assert has_element?(comp, "input[value='Unsaved title']")
+
+      event = assert_audited(:certificate_settings_changed, entity_id: "#{certificate.id}")
+      assert event.changes == %{"logo1" => Oli.Auditing.Changes.secret_record()}
+    end
+
+    test "remove_logo with a field that is not a logo writes nothing", ctx do
+      section = insert(:section)
+
+      certificate =
+        insert(:certificate,
+          section: section,
+          logo1: "data:image/png;base64, AAAA",
+          admin_name1: "Keep me"
+        )
+
+      {:ok, comp, _html} =
+        live_component_isolated(ctx.conn, DesignTab, %{
+          id: "certificate_design_component",
+          certificate: certificate,
+          section: section,
+          read_only: false,
+          actor: insert(:author)
+        })
+
+      comp |> element("button[phx-value-id=logo1]") |> render_click(%{"id" => "admin_name1"})
+
+      assert Oli.Repo.get!(Oli.Delivery.Sections.Certificate, certificate.id).admin_name1 ==
+               "Keep me"
+
+      assert audit_events(:certificate_settings_changed) == []
     end
   end
 
