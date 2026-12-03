@@ -63,42 +63,56 @@ export const Modal = (props: PropsWithChildren<ModalProps>) => {
   const size = props.size || 'lg';
 
   // Focus trap handler
-  const handleKeyDown = useCallback((e: KeyboardEvent) => {
-    if (!modal.current) return;
+  const handleKeyDown = useCallback(
+    (e: KeyboardEvent) => {
+      if (!modal.current) return;
 
-    // Contain Escape: an open modal must not let Escape bubble to ancestor handlers
-    // (e.g. a parent LiveView modal's phx-window-keydown), which would otherwise close
-    // them too. Bootstrap closes this modal on Escape via its own element-level handler;
-    // we stop propagation here (document fires before window) so only this modal closes.
-    // Scope to events ORIGINATING inside this modal so a still-mounted (e.g. dismiss-less)
-    // modal does not swallow unrelated Escape presses elsewhere in the app.
-    if (e.key === 'Escape' && modal.current.contains(e.target as Node)) {
-      e.stopPropagation();
-      return;
-    }
-
-    if (e.key !== 'Tab') return;
-
-    const focusableElements = modal.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
-    if (focusableElements.length === 0) return;
-
-    const firstElement = focusableElements[0];
-    const lastElement = focusableElements[focusableElements.length - 1];
-
-    if (e.shiftKey) {
-      // Shift + Tab: if on first element, go to last
-      if (document.activeElement === firstElement) {
+      // Contain Escape: an open modal must not let Escape bubble to ancestor handlers
+      // (e.g. a parent LiveView modal's phx-window-keydown), which would otherwise close
+      // them too. Handle dismissal here so custom/controlled modals do not depend on
+      // Bootstrap's implicit keyboard behavior; stop propagation so only this modal closes.
+      // Scope to events ORIGINATING inside this modal so a still-mounted (e.g. dismiss-less)
+      // modal does not swallow unrelated Escape presses elsewhere in the app.
+      if (
+        e.key === 'Escape' &&
+        props.keyboard !== false &&
+        modal.current.contains(e.target as Node)
+      ) {
         e.preventDefault();
-        lastElement.focus();
+        e.stopPropagation();
+
+        if (requestClose.current) {
+          requestClose.current();
+        } else {
+          (window as any).$(modal.current).modal('hide');
+        }
+        return;
       }
-    } else {
-      // Tab: if on last element, go to first
-      if (document.activeElement === lastElement) {
-        e.preventDefault();
-        firstElement.focus();
+
+      if (e.key !== 'Tab') return;
+
+      const focusableElements = modal.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
+      if (focusableElements.length === 0) return;
+
+      const firstElement = focusableElements[0];
+      const lastElement = focusableElements[focusableElements.length - 1];
+
+      if (e.shiftKey) {
+        // Shift + Tab: if on first element, go to last
+        if (document.activeElement === firstElement) {
+          e.preventDefault();
+          lastElement.focus();
+        }
+      } else {
+        // Tab: if on last element, go to first
+        if (document.activeElement === lastElement) {
+          e.preventDefault();
+          firstElement.focus();
+        }
       }
-    }
-  }, []);
+    },
+    [props.keyboard],
+  );
 
   useEffect(() => {
     if (modal.current) {

@@ -218,7 +218,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.AddActivitiesAndToolsModal do
           <p>
             <.link
               href="#"
-              phx-click={JS.push_focus() |> JS.dispatch("click", to: "#trigger-tech-support-modal")}
+              phx-click={JS.dispatch("click", to: "#trigger-tech-support-modal")}
             >
               Contact Support
             </.link>

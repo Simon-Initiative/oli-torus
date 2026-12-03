@@ -77,5 +77,8 @@ defmodule OliWeb.Delivery.Content.MultiSelectTest do
       assert html =~ ~s(data-filter-panel)
       assert html =~ ~s(phx-hook="AccessibleFilterDropdown")
     end
+
+    assert progress =~ ~s(aria-controls="progress-options-container")
+    assert progress =~ ~s(id="progress-options-container")
   end
 end

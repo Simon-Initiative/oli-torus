@@ -2,7 +2,9 @@ import type { Hook } from 'phoenix_live_view/assets/js/types/view_hook';
 
 type AccessibleFilterDropdownState = {
   onTriggerClick?: () => void;
+  onTriggerKeydown?: EventListener;
   onPanelKeydown?: EventListener;
+  onDocumentKeydown?: EventListener;
   onTabChange?: () => void;
   onPageLoadingStart?: () => void;
   onTabClick?: (event: MouseEvent) => void;
@@ -20,13 +22,38 @@ export const AccessibleFilterDropdown: Hook<AccessibleFilterDropdownState> = {
     const panel = this.el.querySelector('[data-filter-panel]') as HTMLElement | null;
     if (!trigger || !panel) return;
 
+    panel.tabIndex = -1;
+
+    const panelIsOpen = () => window.getComputedStyle(panel).display !== 'none';
     const syncExpanded = () => {
-      trigger.setAttribute('aria-expanded', panel.classList.contains('hidden') ? 'false' : 'true');
+      trigger.setAttribute('aria-expanded', panelIsOpen() ? 'true' : 'false');
     };
     const focusableElements = () =>
-      Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-        (element) => element.offsetParent !== null,
-      );
+      Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((element) => {
+        let currentElement: HTMLElement | null = element;
+
+        while (currentElement && currentElement !== this.el.parentElement) {
+          const styles = window.getComputedStyle(currentElement);
+          if (styles.display === 'none' || styles.visibility === 'hidden') return false;
+          currentElement = currentElement.parentElement;
+        }
+
+        return true;
+      });
+    const focusFirstControl = () => {
+      const focusTarget = focusableElements()[0] || panel;
+      focusTarget.focus({ preventScroll: true });
+    };
+    const syncExpandedAndFocus = () => {
+      syncExpanded();
+
+      if (
+        panelIsOpen() &&
+        (document.activeElement === trigger || document.activeElement === panel)
+      ) {
+        focusFirstControl();
+      }
+    };
     const closePanel = () => {
       panel.style.removeProperty('display');
       panel.classList.add('hidden');
@@ -43,7 +70,18 @@ export const AccessibleFilterDropdown: Hook<AccessibleFilterDropdownState> = {
     this.onTriggerClick = () => {
       requestAnimationFrame(() => {
         syncExpanded();
-        if (trigger.getAttribute('aria-expanded') === 'true') focusableElements()[0]?.focus();
+        if (trigger.getAttribute('aria-expanded') === 'true') {
+          focusFirstControl();
+        }
+      });
+    };
+    this.onTriggerKeydown = (event: Event) => {
+      const keyboardEvent = event as KeyboardEvent;
+      if (keyboardEvent.key !== 'Enter' && keyboardEvent.key !== ' ') return;
+
+      requestAnimationFrame(() => {
+        syncExpanded();
+        if (trigger.getAttribute('aria-expanded') === 'true') focusFirstControl();
       });
     };
     this.onPanelKeydown = (event: Event) => {
@@ -51,22 +89,42 @@ export const AccessibleFilterDropdown: Hook<AccessibleFilterDropdownState> = {
       const target = keyboardEvent.target as HTMLInputElement | HTMLSelectElement | null;
       const usesNativeArrowNavigation =
         target instanceof HTMLInputElement && ['number', 'radio'].includes(target.type);
-
-      if (usesNativeArrowNavigation || target instanceof HTMLSelectElement) return;
+      const shouldUseCustomArrowNavigation =
+        !usesNativeArrowNavigation && !(target instanceof HTMLSelectElement);
 
       const elements = focusableElements();
       const currentIndex = elements.indexOf(document.activeElement as HTMLElement);
       switch (keyboardEvent.key) {
+        case 'Tab':
+          if (elements.length === 0) {
+            keyboardEvent.preventDefault();
+            panel.focus({ preventScroll: true });
+            break;
+          }
+
+          if (currentIndex < 0) {
+            keyboardEvent.preventDefault();
+            elements[keyboardEvent.shiftKey ? elements.length - 1 : 0]?.focus({
+              preventScroll: true,
+            });
+          } else if (keyboardEvent.shiftKey && currentIndex === 0) {
+            keyboardEvent.preventDefault();
+            elements[elements.length - 1]?.focus({ preventScroll: true });
+          } else if (!keyboardEvent.shiftKey && currentIndex === elements.length - 1) {
+            keyboardEvent.preventDefault();
+            elements[0]?.focus({ preventScroll: true });
+          }
+          break;
         case 'ArrowDown':
         case 'ArrowRight':
-          if (currentIndex >= 0) {
+          if (shouldUseCustomArrowNavigation && currentIndex >= 0) {
             keyboardEvent.preventDefault();
             elements[(currentIndex + 1) % elements.length]?.focus();
           }
           break;
         case 'ArrowUp':
         case 'ArrowLeft':
-          if (currentIndex >= 0) {
+          if (shouldUseCustomArrowNavigation && currentIndex >= 0) {
             keyboardEvent.preventDefault();
             elements[(currentIndex - 1 + elements.length) % elements.length]?.focus();
           }
@@ -81,6 +139,24 @@ export const AccessibleFilterDropdown: Hook<AccessibleFilterDropdownState> = {
           break;
       }
     };
+    this.onDocumentKeydown = (event: Event) => {
+      const keyboardEvent = event as KeyboardEvent;
+      const eventTarget = keyboardEvent.target;
+      const activeElement = document.activeElement;
+      const focusIsInFilter =
+        (eventTarget instanceof Node &&
+          (panel.contains(eventTarget) || trigger.contains(eventTarget))) ||
+        panel.contains(activeElement) ||
+        trigger.contains(activeElement);
+
+      if (keyboardEvent.key !== 'Escape' || !panelIsOpen() || !focusIsInFilter) return;
+
+      keyboardEvent.preventDefault();
+      keyboardEvent.stopPropagation();
+      closePanel();
+      syncExpanded();
+      trigger.focus({ preventScroll: true });
+    };
     this.onTabChange = closePanel;
     this.onPageLoadingStart = closePanel;
     this.onTabClick = (event: MouseEvent) => {
@@ -90,12 +166,14 @@ export const AccessibleFilterDropdown: Hook<AccessibleFilterDropdownState> = {
     };
 
     trigger.addEventListener('click', this.onTriggerClick);
+    trigger.addEventListener('keydown', this.onTriggerKeydown);
     panel.addEventListener('keydown', this.onPanelKeydown);
+    document.addEventListener('keydown', this.onDocumentKeydown, true);
     document.addEventListener('click', this.onTabClick, true);
     document.addEventListener('phx:close-filter-dropdowns', this.onTabChange);
     window.addEventListener('phx:close-filter-dropdowns', this.onTabChange);
     window.addEventListener('phx:page-loading-start', this.onPageLoadingStart);
-    this.observer = new MutationObserver(syncExpanded);
+    this.observer = new MutationObserver(syncExpandedAndFocus);
     this.observer.observe(panel, { attributes: true, attributeFilter: ['class', 'style'] });
     this.activeTabHref = activeTabHref();
     syncExpanded();
@@ -116,7 +194,11 @@ export const AccessibleFilterDropdown: Hook<AccessibleFilterDropdownState> = {
     const trigger = this.el.querySelector('[data-filter-trigger]');
     const panel = this.el.querySelector('[data-filter-panel]');
     if (trigger && this.onTriggerClick) trigger.removeEventListener('click', this.onTriggerClick);
+    if (trigger && this.onTriggerKeydown)
+      trigger.removeEventListener('keydown', this.onTriggerKeydown);
     if (panel && this.onPanelKeydown) panel.removeEventListener('keydown', this.onPanelKeydown);
+    if (this.onDocumentKeydown)
+      document.removeEventListener('keydown', this.onDocumentKeydown, true);
     if (this.onTabChange)
       document.removeEventListener('phx:close-filter-dropdowns', this.onTabChange);
     if (this.onTabChange)
