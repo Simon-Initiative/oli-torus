@@ -266,6 +266,7 @@ defmodule OliWeb.Delivery.Pages.ActivitiesTableModel do
     <ActivityHelpers.rendered_activity
       activity={@current_activity}
       activity_types_map={@activity_types_map}
+      preserve_preview
     />
     """
   end

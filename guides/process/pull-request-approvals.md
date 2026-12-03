@@ -14,8 +14,8 @@ Configure required reviewers by target branch:
 
 | Target branches | Required reviewer | Required approval count |
 | --- | --- | --- |
-| Integration branches matching `integ-*`, `story/*`, `bug/*`, and `task/*` | `Simon-Initiative/development` (Development), matching all files (`*`) | One |
-| `master` | Both `Simon-Initiative/development` (Development) and `Simon-Initiative/torus-qa` (QA), each matching all files (`*`) | Two total, at least one from each team |
+| Integration branches matching `integ-*`, `story/*`, `bug/*`, and `task/*` | `Simon-Initiative/torus-dev` (Development), matching all files (`*`) | One |
+| `master` | Both `Simon-Initiative/torus-dev` (Development) and `Simon-Initiative/torus-qa` (QA), each matching all files (`*`) | Two total, at least one from each team |
 
 The integration ruleset covers both implementation and sync PRs. The master ruleset
 requires both team approvals for feature PRs and completed integration PRs.
@@ -40,10 +40,10 @@ All PRs into integration branches, including implementation and sync PRs, must u
 **Create a merge commit**. Enable merge commits in repository settings and require
 this method for integration branches while allowing non-linear history.
 
-Use the configured `Simon-Initiative/development` and `Simon-Initiative/torus-qa`
-teams for the master review requirements. `development` (Development) and
-`torus-dev` (Torus Dev) are separate teams; the Jira helper described below
-checks `torus-dev`, which does not establish membership in `development`.
+Use the configured `Simon-Initiative/torus-dev` and `Simon-Initiative/torus-qa`
+teams for the review requirements. The separate `development` team is not used
+by these rulesets: membership in `development` alone does not satisfy the
+Development requirement.
 
 Both teams must have repository write permission or higher. Configure the QA team
 and its membership before enabling the rule. Prefer separate Development and QA
@@ -73,6 +73,9 @@ QA records its sign-off with an approving GitHub PR review. QA can use Request
 changes to block a previously approved PR again. Changing the Jira ticket status
 alone does not grant or revoke merge approval.
 
+The [PR review labels](pull-request-review-labels.md) workflow labels each open PR
+with the team that must review it next and whether a reviewer already took it.
+
 ## Jira transitions
 
 The approval automation is currently stored in
@@ -81,10 +84,8 @@ The approval automation is currently stored in
 PRs from this repository, including drafts, regardless of the target branch.
 It loads its helper from the immutable PR base commit and checks the review
 author's active membership in `torus-dev` (Torus Dev), then `torus-qa` (QA).
-This helper's Development classification uses `torus-dev`; it does not check the
-`development` team required by the master ruleset. An approval satisfying the
-GitHub Development requirement therefore does not necessarily trigger a Jira
-transition. The helper behavior is unchanged by the branch workflow updates.
+This helper uses `torus-dev`, the same team the rulesets require for the
+Development approval. The helper behavior is unchanged by the branch workflow updates.
 Membership in the parent `torus` team alone does not qualify. Team maintainers and
 inherited members qualify. Development takes precedence for reviewers in both
 teams; their approval requests only the Development transition. A QA-only reviewer
