@@ -443,9 +443,14 @@ defmodule Oli.Repo.Migrations.AddPaymentCodeBatchesTest do
                  code_enabled: nil
                )
 
-      # a batch with payments cannot be deleted
-      assert {:error, %Postgrex.Error{postgres: %{code: :foreign_key_violation}}} =
-               query(schema, "DELETE FROM :s.payment_code_batches WHERE id = $1", [legacy])
+      # a batch with payments cannot be deleted; PostgreSQL 18 reports restrict_violation, 17
+      # foreign_key_violation
+      assert {:error,
+              %Postgrex.Error{
+                postgres: %{code: code, constraint: "payments_payment_code_batch_id_fkey"}
+              }} = query(schema, "DELETE FROM :s.payment_code_batches WHERE id = $1", [legacy])
+
+      assert code in [:foreign_key_violation, :restrict_violation]
 
       # source is one of four values; name is required, at most 255 characters, not unique
       assert {:ok, _} = insert_batch(schema, other_template, "admin", "Spring", author: author)
