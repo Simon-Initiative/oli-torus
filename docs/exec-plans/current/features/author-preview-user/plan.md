@@ -45,7 +45,7 @@ Present each to the user when its phase starts; record the outcome under Final c
 
 - **D1 (phase 4):** Which roles count as "admin" for the enrollment-role rule and promotion upgrade. Default: `Accounts.is_admin?/1` (system, account and content admin).
 - **D2 (phase 4):** Demotion from admin to a regular author. Default: no change to existing preview-user enrollments; new enrollments follow the current role.
-- **D3 (phase 2):** Generated preview-user attributes (display name, given/family name, email, research opt-out, `independent_learner`). Default: mirror the hidden-instructor synthetic user with a "Preview" display name, no email, research opt-out on, `hidden: false`.
+- **D3 (phase 2):** Generated preview-user attributes (display name, given/family name, email, research opt-out, `independent_learner`). Default: mirror the hidden-instructor synthetic user with a "Preview" display name, no email, research opt-out on, `hidden: false`. **Resolved:** name "Preview User" (given "Preview", family "User"), random UUID `sub`, no email, `research_opt_out: true`, `email_verified`/`age_verified: true` with `email_confirmed_at`, `independent_learner` default, `hidden: false`.
 - **D4 (phase 5):** How `link_user_author_account/2` and SSO/learner linking flows reject preview users (error tuple vs. no-op) and which entry points need the guard.
 
 ## Phase 1: Schema and migration
@@ -60,13 +60,15 @@ Evidence: migrate/rollback/migrate clean; `mix compile --warnings-as-errors` cle
 
 ## Phase 2: Resolver
 
-- [ ] Create `Oli.Accounts.PreviewUsers` with documented public API.
-- [ ] `resolve_preview_user(%Author{})`: in a transaction, lock the author row (`FOR UPDATE`), return the current preview user or insert one (`is_preview: true`, owner set, attributes per D3, no session token).
-- [ ] Handle a partial-unique-index violation by re-reading and returning the current user.
-- [ ] Return `{:error, reason}` on failure; never fall back to a real learner or hidden instructor.
-- [ ] Accept only an `%Author{}` (no raw IDs) so callers resolve for the authenticated author.
+- [x] Create `Oli.Accounts.PreviewUsers` with documented public API.
+- [x] `resolve_preview_user(%Author{})`: in a transaction, lock the author row (`FOR UPDATE`), return the current preview user or insert one (`is_preview: true`, owner set, attributes per D3, no session token).
+- [x] Partial-unique-index violation surfaces as `{:error, changeset}` via `unique_constraint/3` (deviation: no re-read; the author row lock serializes resolve/reset per author, so the index is a backstop; concurrency tests in phase 3 confirm).
+- [x] Return `{:error, reason}` on failure; never fall back to a real learner or hidden instructor.
+- [x] Accept only an `%Author{}` (no raw IDs) so callers resolve for the authenticated author.
 
 Verification: tests for first use creates, repeat use reuses, distinct authors get distinct users, `users.author_id` and real linked learner accounts untouched, no user session token created.
+
+Evidence: `test/oli/accounts/preview_users_test.exs` 9 tests, 0 failures (also covers deleted author → `{:error, :author_not_found}`, partial unique index, check constraint, owner nilified on author delete); accounts tests still pass.
 
 ## Phase 3: Reset and concurrency
 
