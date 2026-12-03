@@ -31,6 +31,28 @@ defmodule Oli.Accounts.PreviewUsers do
     end)
   end
 
+  @doc """
+  Replaces the author's current preview user with a new one.
+
+  The previous preview user is marked as superseded and keeps its enrollments, attempts and
+  progress; it is no longer returned by `resolve_preview_user/1`. If the author has no
+  current preview user, a new one is created. Both steps run in one transaction, so on
+  failure the previous preview user stays current.
+
+  Returns `{:ok, %User{}}` with the new preview user, or `{:error, reason}`.
+  """
+  def reset_preview_user(%Author{id: author_id}) do
+    Repo.transaction(fn ->
+      with :ok <- lock_author(author_id),
+           :ok <- supersede_current_preview_user(author_id),
+           {:ok, user} <- insert_preview_user(author_id) do
+        user
+      else
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
+  end
+
   # Serializes preview user operations for the same author.
   defp lock_author(author_id) do
     case Repo.one(from a in Author, where: a.id == ^author_id, select: a.id, lock: "FOR UPDATE") do
@@ -46,13 +68,24 @@ defmodule Oli.Accounts.PreviewUsers do
     end
   end
 
-  defp current_preview_user(author_id) do
-    Repo.one(
-      from u in User,
-        where:
-          u.is_preview and u.preview_owner_author_id == ^author_id and
-            is_nil(u.preview_superseded_at)
-    )
+  defp current_preview_user(author_id),
+    do: author_id |> current_preview_user_query() |> Repo.one()
+
+  defp current_preview_user_query(author_id) do
+    from u in User,
+      where:
+        u.is_preview and u.preview_owner_author_id == ^author_id and
+          is_nil(u.preview_superseded_at)
+  end
+
+  defp supersede_current_preview_user(author_id) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    author_id
+    |> current_preview_user_query()
+    |> Repo.update_all(set: [preview_superseded_at: now, updated_at: now])
+
+    :ok
   end
 
   defp insert_preview_user(author_id) do

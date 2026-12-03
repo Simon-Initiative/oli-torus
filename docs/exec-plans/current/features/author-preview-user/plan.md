@@ -72,11 +72,13 @@ Evidence: `test/oli/accounts/preview_users_test.exs` 9 tests, 0 failures (also c
 
 ## Phase 3: Reset and concurrency
 
-- [ ] `reset_preview_user(%Author{})`: in one transaction with the author lock, set `preview_superseded_at` on the current user (if any) and insert a new current user.
-- [ ] On any failure roll back so the previous user stays current.
-- [ ] Superseded users keep enrollments, attempts and progress; no section is recreated or modified.
+- [x] `reset_preview_user(%Author{})`: in one transaction with the author lock, set `preview_superseded_at` on the current user (if any) and insert a new current user.
+- [x] On any failure roll back so the previous user stays current.
+- [x] Superseded users keep enrollments, attempts and progress; no section is recreated or modified.
 
 Verification: tests for new identity returned by later resolves; old user's enrollments/progress intact; other author unaffected; failure (forced insert error) keeps the previous current user; repeated resets classify correctly with the queries above; concurrent first-use resolves (`Task.async`, shared sandbox) yield one current user; concurrent resolve/reset leaves exactly one current user.
+
+Evidence: `preview_users_test.exs` reset tests (insert failure forced with a temporary `NOT VALID` check constraint inside the sandbox transaction; previous user stays current) and `preview_users_concurrency_test.exs` (real connections via `Sandbox.unboxed_run/2`, 10 concurrent operations; fails when the author `FOR UPDATE` lock is removed). Accounts tests: 162 tests, 0 failures; compile clean.
 
 ## Phase 4: Enrollment-role rule and promotion upgrade
 
