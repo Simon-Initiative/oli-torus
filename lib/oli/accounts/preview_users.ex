@@ -6,6 +6,19 @@ defmodule Oli.Accounts.PreviewUsers do
   Each author has at most one current preview user, created lazily on first use. Preview
   users are marked with `is_preview`, owned through `preview_owner_author_id`, and are never
   linked through `author_id` nor logged in.
+
+  A reset supersedes the current preview user (`preview_superseded_at` is set) and creates a
+  new one; superseded users keep their enrollments, attempts and progress.
+
+  ## Contract for consumers
+
+    * Resolve preview users only through this module, passing the authenticated author.
+    * Authorize the author's access to the project or section before using the preview user;
+      this module does not perform that authorization.
+    * Do not log the preview user in or create session tokens for it.
+    * Exclude preview users (`is_preview`) from real-learner listings, rosters and analytics.
+    * The legacy section hidden instructor (`hidden`) is a separate mechanism and is not a
+      preview user.
   """
 
   import Ecto.Query, warn: false

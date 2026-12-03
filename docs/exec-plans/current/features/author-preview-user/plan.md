@@ -46,7 +46,7 @@ Present each to the user when its phase starts; record the outcome under Final c
 - **D1 (phase 4):** Which roles count as "admin" for the enrollment-role rule and promotion upgrade. Default: `Accounts.is_admin?/1` (system, account and content admin). **Resolved:** `Accounts.is_admin?/1` (all three admin roles).
 - **D2 (phase 4):** Demotion from admin to a regular author. Default: no change to existing preview-user enrollments; new enrollments follow the current role. **Resolved:** existing enrollments are kept; `enroll_preview_user/2` only creates missing enrollments (never replaces roles), so new sections follow the current role and a reset after demotion yields a learner preview user.
 - **D3 (phase 2):** Generated preview-user attributes (display name, given/family name, email, research opt-out, `independent_learner`). Default: mirror the hidden-instructor synthetic user with a "Preview" display name, no email, research opt-out on, `hidden: false`. **Resolved:** name "Preview User" (given "Preview", family "User"), random UUID `sub`, no email, `research_opt_out: true`, `email_verified`/`age_verified: true` with `email_confirmed_at`, `independent_learner` default, `hidden: false`.
-- **D4 (phase 5):** How `link_user_author_account/2` and SSO/learner linking flows reject preview users (error tuple vs. no-op) and which entry points need the guard.
+- **D4 (phase 5):** How `link_user_author_account/2` and SSO/learner linking flows reject preview users (error tuple vs. no-op) and which entry points need the guard. **Resolved:** single guard in `Accounts.link_user_author_account/2` returning `{:error, :preview_user}`; it is the only writer used by all three linking paths (author login after link request, `LinkAccountLive`, SSO setup), which already handle `{:error, _}`.
 
 ## Phase 1: Schema and migration
 
@@ -92,11 +92,13 @@ Evidence: `preview_users_test.exs` 28 tests, 0 failures (role rule for all admin
 
 ## Phase 5: Isolation and documentation
 
-- [ ] Guard `Accounts.link_user_author_account/2` and learner/SSO linking entry points against preview users (per D4).
-- [ ] Confirm the legacy hidden-instructor lookup, Page/Question Preview and Section Reset Preview are unchanged.
-- [ ] Document the consumer contract in `Oli.Accounts.PreviewUsers` moduledoc: consumers receive the preview user struct/ID, authorize the project or section themselves, never log the preview user in, and exclude preview users from real-learner listings with `is_preview`.
+- [x] Guard `Accounts.link_user_author_account/2` and learner/SSO linking entry points against preview users (per D4).
+- [x] Confirm the legacy hidden-instructor lookup, Page/Question Preview and Section Reset Preview are unchanged.
+- [x] Document the consumer contract in `Oli.Accounts.PreviewUsers` moduledoc: consumers receive the preview user struct/ID, authorize the project or section themselves, never log the preview user in, and exclude preview users from real-learner listings with `is_preview`.
 
 Verification: linking tests reject preview users; existing hidden-instructor, template preview and linking tests pass.
+
+Evidence: `preview_users_test.exs` 30 tests, 0 failures (preview user link rejected, real user link unchanged). Existing suites for hidden instructor, template preview, products preview launch, remix, instructor workspace, link account, user auth/settings, accounts: 511 tests, 0 failures; Cognito SSO and author auth: 75 tests, 0 failures. No changes to legacy preview code paths.
 
 ## Final completion
 

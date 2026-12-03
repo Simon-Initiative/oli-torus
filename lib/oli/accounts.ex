@@ -494,14 +494,18 @@ defmodule Oli.Accounts do
   def preload_linked_author(nil), do: nil
 
   @doc """
-  Links a User to Author account
+  Links a User to Author account. Author preview users cannot be linked.
 
   ## Examples
       iex> link_user_author_account(user, author_id)
       {:ok, %User{}}
       iex> update_user(user, %{field: bad_value})
       {:error, %Ecto.Changeset{}}
+      iex> link_user_author_account(%User{is_preview: true}, author)
+      {:error, :preview_user}
   """
+  def link_user_author_account(%User{is_preview: true}, _author), do: {:error, :preview_user}
+
   def link_user_author_account(user, author) do
     update_user(user, %{author_id: author.id})
   end

@@ -352,6 +352,26 @@ defmodule Oli.Accounts.PreviewUsersTest do
     end
   end
 
+  describe "linking to author accounts" do
+    test "a preview user cannot be linked to an author account" do
+      author = insert(:author)
+      other_author = insert(:author)
+      {:ok, user} = PreviewUsers.resolve_preview_user(author)
+
+      assert {:error, :preview_user} = Accounts.link_user_author_account(user, author)
+      assert {:error, :preview_user} = Accounts.link_user_author_account(user, other_author)
+      assert is_nil(Repo.reload!(user).author_id)
+    end
+
+    test "real users can still be linked" do
+      author = insert(:author)
+      user = insert(:user, author: nil)
+
+      assert {:ok, linked} = Accounts.link_user_author_account(user, author)
+      assert linked.author_id == author.id
+    end
+  end
+
   describe "database constraints" do
     test "allow at most one current preview user per author" do
       author = insert(:author)
