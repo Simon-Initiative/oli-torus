@@ -15,7 +15,8 @@ defmodule Oli.Accounts do
     UserBrowseOptions,
     AuthorBrowseOptions,
     AuthorPreferences,
-    UserPreferences
+    UserPreferences,
+    PreviewUsers
   }
 
   alias Oli.Authoring.Authors.AuthorProject
@@ -2146,6 +2147,8 @@ defmodule Oli.Accounts do
   Updates an author on behalf of an admin. Role changes are restricted to system
   admins and recorded atomically with the update, including identity snapshots.
   Reloads and locks the author so the audit reflects the persisted previous role.
+  When the author is promoted to an admin role, their current preview user's enrollments
+  are upgraded to instructor (see `Oli.Accounts.PreviewUsers.upgrade_on_admin_promotion/2`).
   """
   def admin_update_author(%Author{} = author, attrs, %Author{} = admin) do
     Repo.transaction(fn ->
@@ -2163,7 +2166,8 @@ defmodule Oli.Accounts do
         end
 
       with {:ok, updated} <- Repo.update(changeset),
-           {:ok, _event} <- audit_author_role_change(admin, previous, updated) do
+           {:ok, _event} <- audit_author_role_change(admin, previous, updated),
+           :ok <- PreviewUsers.upgrade_on_admin_promotion(previous, updated) do
         updated
       else
         {:error, error} -> Repo.rollback(error)

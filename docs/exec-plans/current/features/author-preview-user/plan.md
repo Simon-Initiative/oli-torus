@@ -43,8 +43,8 @@ Schema comments must explain each field's purpose briefly and neutrally (what it
 
 Present each to the user when its phase starts; record the outcome under Final completion.
 
-- **D1 (phase 4):** Which roles count as "admin" for the enrollment-role rule and promotion upgrade. Default: `Accounts.is_admin?/1` (system, account and content admin).
-- **D2 (phase 4):** Demotion from admin to a regular author. Default: no change to existing preview-user enrollments; new enrollments follow the current role.
+- **D1 (phase 4):** Which roles count as "admin" for the enrollment-role rule and promotion upgrade. Default: `Accounts.is_admin?/1` (system, account and content admin). **Resolved:** `Accounts.is_admin?/1` (all three admin roles).
+- **D2 (phase 4):** Demotion from admin to a regular author. Default: no change to existing preview-user enrollments; new enrollments follow the current role. **Resolved:** existing enrollments are kept; `enroll_preview_user/2` only creates missing enrollments (never replaces roles), so new sections follow the current role and a reset after demotion yields a learner preview user.
 - **D3 (phase 2):** Generated preview-user attributes (display name, given/family name, email, research opt-out, `independent_learner`). Default: mirror the hidden-instructor synthetic user with a "Preview" display name, no email, research opt-out on, `hidden: false`. **Resolved:** name "Preview User" (given "Preview", family "User"), random UUID `sub`, no email, `research_opt_out: true`, `email_verified`/`age_verified: true` with `email_confirmed_at`, `independent_learner` default, `hidden: false`.
 - **D4 (phase 5):** How `link_user_author_account/2` and SSO/learner linking flows reject preview users (error tuple vs. no-op) and which entry points need the guard.
 
@@ -82,11 +82,13 @@ Evidence: `preview_users_test.exs` reset tests (insert failure forced with a tem
 
 ## Phase 4: Enrollment-role rule and promotion upgrade
 
-- [ ] `preview_enrollment_role(%Author{})`: `:context_instructor` for admins (per D1), `:context_learner` otherwise.
-- [ ] `enroll_preview_user(%Author{}, section)`: resolve the current preview user and enroll it with the role rule via `Sections.enroll/4`; idempotent.
-- [ ] In `Accounts.admin_update_author/3`, inside its transaction, when the role changes from non-admin to admin and a current preview user exists, set that user's section enrollments to instructor. Do not create a preview user on promotion; do not touch superseded users. Apply D2 for demotion.
+- [x] `preview_enrollment_role(%Author{})`: `:context_instructor` for admins (per D1), `:context_learner` otherwise.
+- [x] `enroll_preview_user(%Author{}, section)`: under the author lock, resolve the current preview user and, only if not already enrolled, enroll it via `Sections.enroll/4` with the role computed from the stored (locked) author row.
+- [x] In `Accounts.admin_update_author/3`, inside its transaction, when the role changes from non-admin to admin and a current preview user exists, set that user's section enrollments to instructor. Do not create a preview user on promotion; do not touch superseded users. Apply D2 for demotion.
 
 Verification: tests for regular author → learner, admin → instructor, no global system role granted to the user; promotion with a preview user upgrades existing enrollments and preserves progress; promotion without one creates none; reset after promotion enrolls new sections as instructor; role-change audit still recorded.
+
+Evidence: `preview_users_test.exs` 28 tests, 0 failures (role rule for all admin roles, idempotency, stale author struct, demotion keeps existing enrollments, promotion upgrade incl. superseded untouched and progress kept, non-promotion role change no-op, audit recorded); mutation removing the `admin_update_author/3` hook fails the promotion test. Related suites (`accounts*`, `author_detail_view_test`, `sections_test`) 321 tests, 0 failures. `admin_update_author/3` is the only role-change entry point used by the UI.
 
 ## Phase 5: Isolation and documentation
 

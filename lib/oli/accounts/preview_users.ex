@@ -10,7 +10,11 @@ defmodule Oli.Accounts.PreviewUsers do
 
   import Ecto.Query, warn: false
 
+  alias Lti_1p3.Roles.ContextRoles
+  alias Oli.Accounts
   alias Oli.Accounts.{Author, User}
+  alias Oli.Delivery.Sections
+  alias Oli.Delivery.Sections.{Enrollment, EnrollmentContextRole, Section}
   alias Oli.Repo
 
   @doc """
@@ -22,7 +26,7 @@ defmodule Oli.Accounts.PreviewUsers do
   """
   def resolve_preview_user(%Author{id: author_id}) do
     Repo.transaction(fn ->
-      with :ok <- lock_author(author_id),
+      with {:ok, _author} <- lock_author(author_id),
            {:ok, user} <- current_or_new_preview_user(author_id) do
         user
       else
@@ -43,7 +47,7 @@ defmodule Oli.Accounts.PreviewUsers do
   """
   def reset_preview_user(%Author{id: author_id}) do
     Repo.transaction(fn ->
-      with :ok <- lock_author(author_id),
+      with {:ok, _author} <- lock_author(author_id),
            :ok <- supersede_current_preview_user(author_id),
            {:ok, user} <- insert_preview_user(author_id) do
         user
@@ -53,12 +57,92 @@ defmodule Oli.Accounts.PreviewUsers do
     end)
   end
 
+  @doc """
+  Returns the context role the author's preview user gets when enrolled in a section:
+  `:context_instructor` for admins (see `Oli.Accounts.is_admin?/1`), `:context_learner`
+  otherwise. It does not grant any system role to the preview user.
+  """
+  def preview_enrollment_role(%Author{} = author) do
+    case Accounts.is_admin?(author) do
+      true -> :context_instructor
+      false -> :context_learner
+    end
+  end
+
+  @doc """
+  Resolves the author's current preview user and enrolls it in the given section with the
+  role from `preview_enrollment_role/1`, using the author's role as currently stored.
+
+  If the preview user is already enrolled in the section, the existing enrollment is kept
+  unchanged. Returns `{:ok, %User{}}` with the preview user, or `{:error, reason}`.
+  The caller is responsible for authorizing the author's access to the section.
+  """
+  def enroll_preview_user(%Author{id: author_id}, %Section{id: section_id}) do
+    Repo.transaction(fn ->
+      with {:ok, author} <- lock_author(author_id),
+           {:ok, user} <- current_or_new_preview_user(author_id),
+           {:ok, _enrollment} <- ensure_enrollment(user, section_id, author) do
+        user
+      else
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
+  end
+
+  @doc """
+  Upgrades the enrollments of the author's current preview user to instructor when the
+  author changes from a non-admin to an admin role. Superseded preview users are not
+  changed, and no preview user is created. Any other role change is a no-op.
+
+  Must be called inside the transaction that updates the author's role.
+  """
+  def upgrade_on_admin_promotion(%Author{} = previous, %Author{} = updated) do
+    case {Accounts.is_admin?(previous), Accounts.is_admin?(updated)} do
+      {false, true} -> upgrade_enrollments_to_instructor(updated.id)
+      _ -> :ok
+    end
+  end
+
   # Serializes preview user operations for the same author.
   defp lock_author(author_id) do
-    case Repo.one(from a in Author, where: a.id == ^author_id, select: a.id, lock: "FOR UPDATE") do
+    case Repo.one(from a in Author, where: a.id == ^author_id, lock: "FOR UPDATE") do
       nil -> {:error, :author_not_found}
-      _id -> :ok
+      author -> {:ok, author}
     end
+  end
+
+  defp ensure_enrollment(%User{id: user_id}, section_id, author) do
+    case Repo.get_by(Enrollment, user_id: user_id, section_id: section_id) do
+      nil ->
+        role = ContextRoles.get_role(preview_enrollment_role(author))
+        Sections.enroll(user_id, section_id, [role])
+
+      enrollment ->
+        {:ok, enrollment}
+    end
+  end
+
+  defp upgrade_enrollments_to_instructor(author_id) do
+    enrollment_ids =
+      from(e in Enrollment,
+        join: u in subquery(current_preview_user_query(author_id)),
+        on: u.id == e.user_id,
+        select: e.id
+      )
+      |> Repo.all()
+
+    instructor_role_id = ContextRoles.get_role(:context_instructor).id
+
+    Repo.delete_all(
+      from ecr in EnrollmentContextRole, where: ecr.enrollment_id in ^enrollment_ids
+    )
+
+    Repo.insert_all(
+      EnrollmentContextRole,
+      Enum.map(enrollment_ids, &%{enrollment_id: &1, context_role_id: instructor_role_id})
+    )
+
+    :ok
   end
 
   defp current_or_new_preview_user(author_id) do
