@@ -12,6 +12,13 @@ export class AdministrationTask {
     this.adminP = new AdminDashboardPO(page);
   }
 
+  @step('Open Manage Institutions from the admin panel')
+  async openInstitutions() {
+    await this.menu.open();
+    await this.menu.goToAdminPanel();
+    await this.adminP.clickInAccess('Manage Institutions');
+  }
+
   /**
    * Allow user to create section
    * @param searchEmail - The email address used to search for the user in the admin panel.
