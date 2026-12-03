@@ -14,7 +14,9 @@ defmodule Oli.Accounts.PreviewUsers do
 
     * Resolve preview users only through this module, passing the authenticated author.
     * Authorize the author's access to the project or section before using the preview user;
-      this module does not perform that authorization.
+      this module does not perform that authorization. Base instructor-level access on the
+      author's current role, not on the preview user's enrollment role: enrollments created
+      while the author was an admin keep the instructor role after a demotion.
     * Do not log the preview user in or create session tokens for it.
     * Exclude preview users (`is_preview`) from real-learner listings, rosters and analytics.
     * The legacy section hidden instructor (`hidden`) is a separate mechanism and is not a
@@ -86,8 +88,8 @@ defmodule Oli.Accounts.PreviewUsers do
   Resolves the author's current preview user and enrolls it in the given section with the
   role from `preview_enrollment_role/1`, using the author's role as currently stored.
 
-  If the preview user is already enrolled in the section, the existing enrollment is kept
-  unchanged. Returns `{:ok, %User{}}` with the preview user, or `{:error, reason}`.
+  If the preview user is already enrolled in the section, the existing enrollment and its
+  roles are kept (an inactive enrollment is reactivated). Returns `{:ok, %User{}}` with the preview user, or `{:error, reason}`.
   The caller is responsible for authorizing the author's access to the section.
   """
   def enroll_preview_user(%Author{id: author_id}, %Section{id: section_id}) do
@@ -118,7 +120,7 @@ defmodule Oli.Accounts.PreviewUsers do
 
   # Serializes preview user operations for the same author.
   defp lock_author(author_id) do
-    case Repo.one(from a in Author, where: a.id == ^author_id, lock: "FOR UPDATE") do
+    case Repo.one(from a in Author, where: a.id == ^author_id, lock: "FOR NO KEY UPDATE") do
       nil -> {:error, :author_not_found}
       author -> {:ok, author}
     end
@@ -130,29 +132,33 @@ defmodule Oli.Accounts.PreviewUsers do
         role = ContextRoles.get_role(preview_enrollment_role(author))
         Sections.enroll(user_id, section_id, [role])
 
-      enrollment ->
+      %Enrollment{status: :enrolled} = enrollment ->
         {:ok, enrollment}
+
+      enrollment ->
+        enrollment
+        |> Enrollment.changeset(%{status: :enrolled})
+        |> Repo.update()
     end
   end
 
   defp upgrade_enrollments_to_instructor(author_id) do
-    enrollment_ids =
+    enrollments =
       from(e in Enrollment,
         join: u in subquery(current_preview_user_query(author_id)),
-        on: u.id == e.user_id,
-        select: e.id
+        on: u.id == e.user_id
       )
-      |> Repo.all()
 
     instructor_role_id = ContextRoles.get_role(:context_instructor).id
 
     Repo.delete_all(
-      from ecr in EnrollmentContextRole, where: ecr.enrollment_id in ^enrollment_ids
+      from ecr in EnrollmentContextRole,
+        where: ecr.enrollment_id in subquery(select(enrollments, [e], e.id))
     )
 
     Repo.insert_all(
       EnrollmentContextRole,
-      Enum.map(enrollment_ids, &%{enrollment_id: &1, context_role_id: instructor_role_id})
+      select(enrollments, [e], %{enrollment_id: e.id, context_role_id: ^instructor_role_id})
     )
 
     :ok

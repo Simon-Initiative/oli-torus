@@ -264,6 +264,19 @@ defmodule Oli.Accounts.PreviewUsersTest do
       assert enrollment_roles(new_user, section) == [:context_learner]
     end
 
+    test "reactivates an inactive enrollment and keeps its roles" do
+      author = insert(:author, system_role_id: SystemRole.role_id().content_admin)
+      section = insert(:section)
+      {:ok, user} = PreviewUsers.enroll_preview_user(author, section)
+      enrollment = Repo.get_by!(Enrollment, user_id: user.id, section_id: section.id)
+      enrollment |> Ecto.Changeset.change(status: :suspended) |> Repo.update!()
+
+      {:ok, ^user} = PreviewUsers.enroll_preview_user(author, section)
+
+      assert Repo.reload!(enrollment).status == :enrolled
+      assert enrollment_roles(user, section) == [:context_instructor]
+    end
+
     test "returns an error when the author does not exist" do
       author = insert(:author)
       section = insert(:section)
@@ -334,6 +347,22 @@ defmodule Oli.Accounts.PreviewUsersTest do
       assert enrollment_roles(user, section) == [:context_instructor]
     end
 
+    test "a role change rejected for a non-system admin does not upgrade enrollments" do
+      account_admin = insert(:author, system_role_id: SystemRole.role_id().account_admin)
+      author = insert(:author)
+      section = insert(:section)
+      {:ok, user} = PreviewUsers.enroll_preview_user(author, section)
+
+      {:ok, _} =
+        Accounts.admin_update_author(
+          author,
+          %{system_role_id: SystemRole.role_id().system_admin},
+          account_admin
+        )
+
+      assert enrollment_roles(user, section) == [:context_learner]
+    end
+
     test "role changes that are not a promotion leave enrollments unchanged", %{admin: admin} do
       author = insert(:author, system_role_id: SystemRole.role_id().content_admin)
       section = insert(:section)
@@ -349,6 +378,21 @@ defmodule Oli.Accounts.PreviewUsersTest do
         )
 
       assert enrollment_roles(user, section) == [:context_learner]
+    end
+  end
+
+  describe "login" do
+    test "a preview user cannot log in with a password even if one is set" do
+      author = insert(:author)
+      {:ok, user} = PreviewUsers.resolve_preview_user(author)
+      password = "a valid password 123"
+
+      user
+      |> User.password_changeset(%{password: password})
+      |> Ecto.Changeset.put_change(:email, "preview@example.edu")
+      |> Repo.update!()
+
+      refute Accounts.get_independent_user_by_email_and_password("preview@example.edu", password)
     end
   end
 
@@ -395,6 +439,15 @@ defmodule Oli.Accounts.PreviewUsersTest do
           is_preview: false,
           preview_owner_author_id: author.id
         })
+      end
+    end
+
+    test "prevent linking a preview user through author_id" do
+      author = insert(:author)
+      {:ok, user} = PreviewUsers.resolve_preview_user(author)
+
+      assert_raise Ecto.ConstraintError, ~r/preview_user_without_author_link/, fn ->
+        user |> Ecto.Changeset.change(author_id: author.id) |> Repo.update!()
       end
     end
 

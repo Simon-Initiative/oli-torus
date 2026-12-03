@@ -1093,7 +1093,8 @@ defmodule Oli.Accounts do
   """
   def get_independent_user_by_email_and_password(email, password)
       when is_binary(email) and is_binary(password) do
-    user = Repo.get_by(User, email: email, independent_learner: true)
+    # Author preview users can never log in.
+    user = Repo.get_by(User, email: email, independent_learner: true, is_preview: false)
     if User.valid_password?(user, password), do: user
   end
 
