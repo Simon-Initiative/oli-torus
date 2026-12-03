@@ -45,7 +45,7 @@ defmodule OliWeb.TechSupportLive do
       id="trigger-tech-support-modal"
       class="hidden"
       aria-label="Open tech support"
-      phx-click={Modal.show_modal(@modal_id)}
+      phx-click={Modal.show_modal_without_focus(@modal_id)}
       data-hide_modal={Modal.hide_modal(@modal_id)}
     />
     <Modal.modal

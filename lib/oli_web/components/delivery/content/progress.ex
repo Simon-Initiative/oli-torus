@@ -18,19 +18,24 @@ defmodule OliWeb.Delivery.Content.PercentageSelector do
     assigns = assign(assigns, :selector, assigns.selector || :is_equal_to)
 
     ~H"""
-    <div class="relative !z-50">
+    <div id={"#{@id}-filter-dropdown"} phx-hook="AccessibleFilterDropdown" class="relative !z-50">
       <div
         phx-click={
-          JS.toggle(to: "##{@id}_form", display: "flex")
+          JS.toggle(to: "##{@id}-options-container", display: "flex")
           |> JS.toggle(to: "##{@id}-down-icon")
           |> JS.toggle(to: "##{@id}-up-icon")
         }
         class="w-full h-9"
       >
         <button
+          id={"#{@id}-filter-trigger"}
+          data-filter-trigger
+          aria-label={@label}
+          aria-expanded="false"
+          aria-controls={"#{@id}-options-container"}
           class={[
-            "h-full flex-shrink-0 rounded z-10 inline-flex items-center py-2.5 px-2 text-[#353740] text-base font-semibold leading-none",
-            "outline outline-1",
+            "progress-filter-trigger h-full flex-shrink-0 rounded z-10 inline-flex items-center py-2.5 px-2 text-[#353740] text-base font-semibold leading-none",
+            "outline outline-1 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-white focus-visible:ring-offset-[#006CD9] dark:focus-visible:ring-[#EEEBF5] dark:focus-visible:ring-offset-[#4CA6FF]",
             if @percentage not in ["", nil] do
               "outline-[#006CD9] text-[#006CD9] dark:outline-[#4CA6FF] dark:text-[#4CA6FF]"
             else
@@ -48,78 +53,80 @@ defmodule OliWeb.Delivery.Content.PercentageSelector do
           </div>
         </button>
       </div>
-      <.form
-        for={%{}}
+      <div
+        data-filter-panel
+        class="hidden bg-white dark:bg-gray-800 mt-1 rounded border flex flex-col p-2 px-4 absolute w-auto"
+        id={"#{@id}-options-container"}
         phx-click-away={
-          JS.hide(to: "##{@id}_form")
+          JS.hide(to: "##{@id}-options-container")
           |> JS.hide(to: "##{@id}-up-icon")
           |> JS.show(to: "##{@id}-down-icon")
         }
-        class="hidden bg-white dark:bg-gray-800 mt-1 rounded border flex flex-col p-2 px-4 absolute w-auto"
-        phx-submit={@submit_event}
-        id={"#{@id}_form"}
-        phx-target={@target}
       >
-        <div class="progress-options mt-2">
-          {radio_button(:progress, :option, "is_equal_to",
-            field: "is_equal_to",
-            checked: @selector == :is_equal_to,
-            id: "#{@id}_is_equal_to"
-          )}
-          <label for={"#{@id}_is_equal_to"}>is =</label>
+        <.form for={%{}} phx-submit={@submit_event} phx-target={@target}>
+          <div class="progress-options mt-2">
+            {radio_button(:progress, :option, "is_equal_to",
+              field: "is_equal_to",
+              checked: @selector == :is_equal_to,
+              id: "#{@id}_is_equal_to"
+            )}
+            <label for={"#{@id}_is_equal_to"}>is =</label>
 
-          {radio_button(:progress, :option, "is_less_than_or_equal",
-            field: "is_less_than_or_equal",
-            checked: @selector == :is_less_than_or_equal,
-            id: "#{@id}_is_less_than_or_equal"
-          )}
-          <label for={"#{@id}_is_less_than_or_equal"}>&le;</label>
+            {radio_button(:progress, :option, "is_less_than_or_equal",
+              field: "is_less_than_or_equal",
+              checked: @selector == :is_less_than_or_equal,
+              id: "#{@id}_is_less_than_or_equal"
+            )}
+            <label for={"#{@id}_is_less_than_or_equal"}>&le;</label>
 
-          {radio_button(:progress, :option, "is_greather_than_or_equal",
-            field: "is_greather_than_or_equal",
-            checked: @selector == :is_greather_than_or_equal,
-            id: "#{@id}_is_greather_than_or_equal"
-          )}
-          <label for={"#{@id}_is_greather_than_or_equal"}>&ge;</label>
-        </div>
-        <div class="flex items-center gap-2 mt-4">
-          <.input
-            type="number"
-            min="0"
-            max="100"
-            name={@input_name}
-            value={@percentage || 100}
-            class="w-[75px] h-[27px] border border-slate-300 text-xs"
-          />
-          <span class="text-xs">&percnt;</span>
-        </div>
-        <div>
-          <div class="w-full border border-gray-200 my-4"></div>
-          <div class="flex flex-row items-center justify-end px-2 pb-2 gap-x-4">
-            <button
-              type="button"
-              phx-click={
-                JS.hide(to: "##{@id}_form")
-                |> JS.hide(to: "##{@id}-up-icon")
-                |> JS.show(to: "##{@id}-down-icon")
-              }
-              class="text-center text-[#006CD9] text-xs font-semibold leading-none dark:text-white"
-            >
-              Cancel
-            </button>
-            <button
-              phx-click={
-                JS.hide(to: "##{@id}_form")
-                |> JS.hide(to: "##{@id}-up-icon")
-                |> JS.show(to: "##{@id}-down-icon")
-              }
-              class="px-4 py-2 bg-[#0080FF] rounded justify-center items-center gap-2 inline-flex opacity-90 text-right text-white text-xs font-semibold leading-none"
-            >
-              Apply
-            </button>
+            {radio_button(:progress, :option, "is_greather_than_or_equal",
+              field: "is_greather_than_or_equal",
+              checked: @selector == :is_greather_than_or_equal,
+              id: "#{@id}_is_greather_than_or_equal"
+            )}
+            <label for={"#{@id}_is_greather_than_or_equal"}>&ge;</label>
           </div>
-        </div>
-      </.form>
+          <div class="flex items-center gap-2 mt-4">
+            <.input
+              type="number"
+              min="0"
+              max="100"
+              name={@input_name}
+              value={@percentage || 100}
+              class="w-[75px] h-[27px] border border-slate-300 text-xs"
+            />
+            <span class="text-xs">&percnt;</span>
+          </div>
+          <div>
+            <div class="w-full border border-gray-200 my-4"></div>
+            <div class="flex flex-row items-center justify-end px-2 pb-2 gap-x-4">
+              <button
+                type="button"
+                phx-click={
+                  JS.hide(to: "##{@id}-options-container")
+                  |> JS.hide(to: "##{@id}-up-icon")
+                  |> JS.show(to: "##{@id}-down-icon")
+                  |> JS.focus(to: "##{@id}-filter-trigger")
+                }
+                class="text-center text-[#006CD9] text-xs font-semibold leading-none dark:text-white"
+              >
+                Cancel
+              </button>
+              <button
+                phx-click={
+                  JS.hide(to: "##{@id}-options-container")
+                  |> JS.hide(to: "##{@id}-up-icon")
+                  |> JS.show(to: "##{@id}-down-icon")
+                  |> JS.focus(to: "##{@id}-filter-trigger")
+                }
+                class="px-4 py-2 bg-[#0080FF] rounded justify-center items-center gap-2 inline-flex opacity-90 text-right text-white text-xs font-semibold leading-none"
+              >
+                Apply
+              </button>
+            </div>
+          </div>
+        </.form>
+      </div>
     </div>
     """
   end
