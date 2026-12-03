@@ -15,7 +15,8 @@ defmodule Oli.Accounts do
     UserBrowseOptions,
     AuthorBrowseOptions,
     AuthorPreferences,
-    UserPreferences
+    UserPreferences,
+    PreviewUsers
   }
 
   alias Oli.Authoring.Authors.AuthorProject
@@ -493,14 +494,18 @@ defmodule Oli.Accounts do
   def preload_linked_author(nil), do: nil
 
   @doc """
-  Links a User to Author account
+  Links a User to Author account. Author preview users cannot be linked.
 
   ## Examples
       iex> link_user_author_account(user, author_id)
       {:ok, %User{}}
       iex> update_user(user, %{field: bad_value})
       {:error, %Ecto.Changeset{}}
+      iex> link_user_author_account(%User{is_preview: true}, author)
+      {:error, :preview_user}
   """
+  def link_user_author_account(%User{is_preview: true}, _author), do: {:error, :preview_user}
+
   def link_user_author_account(user, author) do
     update_user(user, %{author_id: author.id})
   end
@@ -1088,7 +1093,8 @@ defmodule Oli.Accounts do
   """
   def get_independent_user_by_email_and_password(email, password)
       when is_binary(email) and is_binary(password) do
-    user = Repo.get_by(User, email: email, independent_learner: true)
+    # Author preview users can never log in.
+    user = Repo.get_by(User, email: email, independent_learner: true, is_preview: false)
     if User.valid_password?(user, password), do: user
   end
 
@@ -2146,6 +2152,8 @@ defmodule Oli.Accounts do
   Updates an author on behalf of an admin. Role changes are restricted to system
   admins and recorded atomically with the update, including identity snapshots.
   Reloads and locks the author so the audit reflects the persisted previous role.
+  When the author is promoted to an admin role, their current preview user's enrollments
+  are upgraded to instructor (see `Oli.Accounts.PreviewUsers.upgrade_on_admin_promotion/2`).
   """
   def admin_update_author(%Author{} = author, attrs, %Author{} = admin) do
     Repo.transaction(fn ->
@@ -2163,7 +2171,8 @@ defmodule Oli.Accounts do
         end
 
       with {:ok, updated} <- Repo.update(changeset),
-           {:ok, _event} <- audit_author_role_change(admin, previous, updated) do
+           {:ok, _event} <- audit_author_role_change(admin, previous, updated),
+           :ok <- PreviewUsers.upgrade_on_admin_promotion(previous, updated) do
         updated
       else
         {:error, error} -> Repo.rollback(error)
