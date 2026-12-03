@@ -824,6 +824,10 @@ defmodule OliWeb.PageDeliveryController do
           isAuthor: !is_nil(author),
           isAdmin: Accounts.is_admin?(author),
           isInstructor: context.is_instructor,
+          # In review mode the context user is the attempt owner, not the viewer. Reviewing
+          # one's own attempt (as in Student Preview) must not show the instructor tools.
+          reviewingOwnAttempt:
+            context.review_mode and context.user.id == conn.assigns.current_user.id,
           debuggerURL:
             if context.review_mode && Accounts.at_least_content_admin?(author) do
               ~p"/sections/#{section_slug}/debugger/#{resource_attempt.attempt_guid}"

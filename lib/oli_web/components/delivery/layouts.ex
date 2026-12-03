@@ -812,7 +812,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
       </.nav_link>
 
       <.nav_link
-        :if={@notes_enabled || @discussions_enabled}
+        :if={@discussions_enabled || (@notes_enabled && not @instructor_view)}
         id={"#{@platform}_discussions_nav_link"}
         href={
           path_for(

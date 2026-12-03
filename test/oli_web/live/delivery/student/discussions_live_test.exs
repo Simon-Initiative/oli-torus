@@ -801,6 +801,47 @@ defmodule OliWeb.Delivery.Student.DiscussionsLiveTest do
 
       assert has_element?(view, "section#posts")
     end
+
+    test "creates a discussion and a reply in Instructor View without a certification check",
+         %{
+           conn: conn,
+           instructor: instructor,
+           section: section
+         } do
+      Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      section = Sections.update_section!(section, %{certificate_enabled: true})
+
+      {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}/instructor/discussions")
+
+      view
+      |> element("form[id=\"new_discussion_form\"]")
+      |> render_submit(%{
+        "post" => %{"anonymous" => "false", "content" => %{"message" => "Instructor discussion"}}
+      })
+
+      assert render(view) =~ "Instructor discussion"
+
+      post = Oli.Repo.get_by!(Collaboration.Post, user_id: instructor.id, section_id: section.id)
+
+      view
+      |> element("button[phx-click='toggle_post_replies'][phx-value-post-id='#{post.id}']")
+      |> render_click
+
+      view
+      |> element("form[phx-value-parent-post-id='#{post.id}']")
+      |> render_submit(%{
+        "anonymous" => "false",
+        "content" => "Instructor reply",
+        "parent-post-id" => "#{post.id}"
+      })
+
+      assert render(view) =~ "Instructor reply"
+
+      refute_enqueued(
+        worker: CheckCertification,
+        args: %{"user_id" => instructor.id, "section_id" => section.id}
+      )
+    end
   end
 
   describe "student with course collab space disabled" do

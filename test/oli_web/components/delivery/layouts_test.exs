@@ -294,6 +294,45 @@ defmodule OliWeb.Components.Delivery.LayoutsTest do
       assert html =~ ~s(aria-label="Settings")
       assert html =~ "Exit Course"
     end
+
+    test "shows the Notes link with lesson notes only on ordinary delivery, not in Instructor View" do
+      assigns = %{
+        ctx: %SessionContext{
+          user: %User{id: 1, name: "Test User", platform_roles: []},
+          browser_timezone: "America/Montevideo",
+          is_liveview: true,
+          author: nil,
+          local_tz: "America/Montevideo"
+        },
+        is_admin: false,
+        section: %Section{
+          id: 1,
+          title: "Test Section",
+          slug: "test-section",
+          brand: nil,
+          lti_1p3_deployment: nil
+        },
+        active_tab: :index,
+        sidebar_expanded: true,
+        notes_enabled: true,
+        discussions_enabled: false,
+        instructor_view: false,
+        has_scheduled_resources?: false,
+        notification_badges: %{}
+      }
+
+      assert render_component(&Layouts.sidebar_nav/1, assigns) =~
+               ~s(id="desktop_discussions_nav_link")
+
+      refute render_component(&Layouts.sidebar_nav/1, %{assigns | instructor_view: true}) =~
+               ~s(id="desktop_discussions_nav_link")
+
+      assert render_component(&Layouts.sidebar_nav/1, %{
+               assigns
+               | instructor_view: true,
+                 discussions_enabled: true
+             }) =~ ~s(id="desktop_discussions_nav_link")
+    end
   end
 
   describe "workspace_sidebar_nav/1" do

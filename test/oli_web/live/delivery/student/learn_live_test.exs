@@ -8,6 +8,7 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
 
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Delivery.Sections
+  alias Oli.Delivery.Sections.SectionResource
   alias Oli.Resources.ResourceType
   alias Oli.Delivery.Attempts.Core
   alias Oli.Delivery.Attempts.Core.ResourceAccess
@@ -3778,6 +3779,14 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
     } do
       Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
       enable_all_sidebar_links(section, author, page_1, page_2, page_3)
+
+      # Instructor View links to Notes only when Course Discussion is enabled
+      {:ok, _} =
+        SectionResource
+        |> Repo.get!(section.root_section_resource_id)
+        |> Sections.update_section_resource(%{
+          collab_space_config: %Oli.Resources.Collaboration.CollabSpaceConfig{status: :enabled}
+        })
 
       stub_current_time(~U[2023-11-04 20:00:00Z])
       {:ok, view, _html} = live(conn, "/sections/#{section.slug}/instructor")
