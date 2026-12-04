@@ -715,7 +715,10 @@ defmodule OliWeb.Plugs.RedirectByAttemptStateTest do
         ~p"/sections/#{section.slug}/adaptive_lesson/#{page_revision.slug}"
       )
 
-      assert get_session(result_conn, :preview_return_to) == return_to
+      assert get_session(result_conn, :preview_return_to) == %{
+               "revision" => page_revision.slug,
+               "path" => return_to
+             }
     end
 
     test "does not hand off an unsafe preview Return and clears the previous one",
@@ -729,7 +732,12 @@ defmodule OliWeb.Plugs.RedirectByAttemptStateTest do
 
       result_conn =
         conn
-        |> Plug.Test.init_test_session(%{preview_return_to: "/sections/#{section.slug}/manage"})
+        |> Plug.Test.init_test_session(%{
+          preview_return_to: %{
+            "revision" => page_revision.slug,
+            "path" => "/sections/#{section.slug}/manage"
+          }
+        })
         |> prepare_conn(section, page_revision, %{
           extra_params: %{"return_to" => "https://evil.example.com"}
         })

@@ -344,7 +344,9 @@ defmodule OliWeb.PageDeliveryControllerTest do
       conn =
         conn
         |> log_in_user(user)
-        |> Plug.Test.init_test_session(%{preview_return_to: return_to})
+        |> Plug.Test.init_test_session(%{
+          preview_return_to: %{"revision" => page_revision.slug, "path" => return_to}
+        })
         |> get(~p"/sections/#{section.slug}/adaptive_lesson/#{page_revision.slug}")
 
       html = html_response(conn, 200)
@@ -355,6 +357,32 @@ defmodule OliWeb.PageDeliveryControllerTest do
 
       assert html =~
                ~s(data-href="/sections/#{section.slug}/instructor/page/#{page_revision.slug}?#{URI.encode_query(%{"return_to" => return_to})}")
+    end
+
+    test "an adaptive lesson does not inherit the Return handed off to another page", %{
+      conn: conn
+    } do
+      %{section: section, page_revision: page_revision} = section_with_adaptive_screen_revision()
+      user = user_fixture(%{independent_learner: false})
+
+      enroll_as_instructor(%{section: section, user: user})
+      create_attempt(user, section, page_revision, %{lifecycle_state: :active})
+
+      html =
+        conn
+        |> log_in_user(user)
+        |> Plug.Test.init_test_session(%{
+          preview_return_to: %{
+            "revision" => "another-adaptive-page",
+            "path" => "/sections/#{section.slug}/manage"
+          }
+        })
+        |> get(~p"/sections/#{section.slug}/adaptive_lesson/#{page_revision.slug}")
+        |> html_response(200)
+
+      assert html =~ ~s(data-preview-view="student")
+      refute html =~ "Return to Manage"
+      assert html =~ "Return to Customize Content"
     end
 
     test "the Return survives opening an adaptive lesson from the lesson route", %{conn: conn} do
@@ -528,7 +556,9 @@ defmodule OliWeb.PageDeliveryControllerTest do
       html =
         conn
         |> log_in_user(instructor)
-        |> Plug.Test.init_test_session(%{preview_return_to: return_to})
+        |> Plug.Test.init_test_session(%{
+          preview_return_to: %{"revision" => page_revision.slug, "path" => return_to}
+        })
         |> get(
           ~p"/sections/#{section.slug}/adaptive_lesson/#{page_revision.slug}/attempt/#{attempt.attempt_guid}/review"
         )

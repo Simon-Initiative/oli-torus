@@ -353,7 +353,7 @@ defmodule OliWeb.PageDeliveryController do
       # preview header, so only the full-screen adaptive lesson renders it.
       conn =
         case String.contains?(conn.request_path, "/adaptive_lesson/") do
-          true -> assign_preview_header(conn, Plug.Conn.get_session(conn, :preview_return_to))
+          true -> assign_preview_header(conn, handed_off_return_to(conn, revision_slug))
           false -> conn
         end
 
@@ -1552,7 +1552,10 @@ defmodule OliWeb.PageDeliveryController do
         conn =
           case page_context.user do
             %{id: id} when id == user.id ->
-              assign_preview_header(conn, Plug.Conn.get_session(conn, :preview_return_to))
+              assign_preview_header(
+                conn,
+                handed_off_return_to(conn, conn.params["revision_slug"])
+              )
 
             _ ->
               conn
@@ -1818,6 +1821,15 @@ defmodule OliWeb.PageDeliveryController do
     case safe_preview_return_to(conn) || safe_return_to(handed_off_return_to, section_slug) do
       nil -> nil
       return_to -> PreviewReturn.resolve(section_slug, return_to)
+    end
+  end
+
+  # The Return handed off through the session by RedirectByAttemptState, only for the page it was
+  # handed to.
+  defp handed_off_return_to(conn, revision_slug) do
+    case Plug.Conn.get_session(conn, :preview_return_to) do
+      %{"revision" => ^revision_slug, "path" => return_to} -> return_to
+      _other_page_or_none -> nil
     end
   end
 
