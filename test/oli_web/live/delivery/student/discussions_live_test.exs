@@ -827,6 +827,8 @@ defmodule OliWeb.Delivery.Student.DiscussionsLiveTest do
       |> element("button[phx-click='toggle_post_replies'][phx-value-post-id='#{post.id}']")
       |> render_click
 
+      wait_while(fn -> has_element?(view, "svg.loading") end)
+
       view
       |> element("form[phx-value-parent-post-id='#{post.id}']")
       |> render_submit(%{
