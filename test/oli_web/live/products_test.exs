@@ -858,6 +858,20 @@ defmodule OliWeb.ProductsLiveTest do
       assert Paywall.has_payment_codes?(product.id)
       assert render(view) =~ "Could not transfer payment codes"
     end
+
+    test "shows an error when the transfer names a destination id out of range", %{
+      conn: conn,
+      product: product
+    } do
+      allow_transfer_payment_codes(product.base_project)
+
+      {:ok, view, _html} = live(conn, ~p"/authoring/products/#{product.slug}")
+
+      render_hook(view, "submit_transfer_payment_codes", %{"product_id" => "9223372036854775808"})
+
+      assert Paywall.has_payment_codes?(product.id)
+      assert render(view) =~ "Could not transfer payment codes"
+    end
   end
 
   defp allow_transfer_payment_codes(project) do

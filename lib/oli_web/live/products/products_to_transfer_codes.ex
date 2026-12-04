@@ -5,6 +5,8 @@ defmodule OliWeb.Products.ProductsToTransferCodes do
   alias OliWeb.Sections.Mount
   alias Phoenix.LiveView
 
+  @maximum_bigint 9_223_372_036_854_775_807
+
   @doc """
   Handles a submitted transfer of the socket's product payment codes to the template in
   `params["product_id"]`. It checks again that the current author may manage the product, lets
@@ -37,7 +39,7 @@ defmodule OliWeb.Products.ProductsToTransferCodes do
 
   defp parse_id(value) when is_binary(value) do
     case Integer.parse(value) do
-      {id, ""} -> {:ok, id}
+      {id, ""} when id > 0 and id <= @maximum_bigint -> {:ok, id}
       _ -> :error
     end
   end
