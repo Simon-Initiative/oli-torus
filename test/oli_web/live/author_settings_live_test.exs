@@ -348,6 +348,34 @@ defmodule OliWeb.AuthorSettingsLiveTest do
     end
   end
 
+  describe "preferences" do
+    test "records the author's editor and relative dates changes", %{conn: conn} do
+      author = author_fixture()
+
+      {:ok, lv, _html} =
+        conn
+        |> log_in_author(author)
+        |> live(~p"/authors/settings")
+
+      render_hook(lv, "update_preference", %{"id" => "editor", "value" => "markdown"})
+
+      render_hook(lv, "update_preference", %{
+        "id" => "show_relative_dates",
+        "checked" => false
+      })
+
+      assert Accounts.get_author_preference(author.id, :editor) == "markdown"
+      refute Accounts.get_author_preference(author.id, :show_relative_dates)
+
+      events = audit_events(:preferences_changed, actor: author, source: :ui)
+
+      assert Enum.map(events, &Map.keys(&1.changes)) == [
+               ["editor"],
+               ["show_relative_dates"]
+             ]
+    end
+  end
+
   describe "audited name update" do
     test "records the author's own name change", %{conn: conn} do
       author = author_fixture(%{given_name: "John", family_name: "Doe"})

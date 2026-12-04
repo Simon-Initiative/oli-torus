@@ -68,6 +68,9 @@ defmodule OliWeb.CookieConsentControllerTest do
       cookie = hd(cookies)
       assert cookie.name == "_cky_opt_choices"
       assert cookie.value == cookie_value
+
+      # The sign-in sync is not a choice made by the user
+      assert audit_events(:preferences_changed) == []
     end
 
     test "does NOT sync browser cookies if user already has preferences in database", %{
@@ -217,6 +220,31 @@ defmodule OliWeb.CookieConsentControllerTest do
                  "value" => "true"
                }
              ]
+    end
+
+    test "records the consent choices of the user and ignores unknown cookie names", %{
+      conn: conn,
+      user: user
+    } do
+      conn =
+        post(conn, Routes.cookie_consent_path(conn, :persist_cookies),
+          cookies: [
+            %{
+              expiresIso: "2027-04-26T18:17:21.264Z",
+              name: "_cky_opt_choices",
+              value:
+                ~s({"necessary":true,"functionality":true,"analytics":false,"targeting":false})
+            },
+            %{expiresIso: "2027-04-26T18:17:21.264Z", name: "unknown_cookie", value: "x"}
+          ]
+        )
+
+      assert json_response(conn, 200)["info"] == "cookies persisted"
+      assert [%{name: "_cky_opt_choices"}] = Consent.retrieve_cookies(user.id)
+
+      event = assert_audited(:preferences_changed, actor: user, source: :ui)
+
+      assert event.changes["cookie_consent"]["after"] == ["functionality", "necessary"]
     end
   end
 

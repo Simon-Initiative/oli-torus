@@ -368,19 +368,29 @@ defmodule OliWeb.AuthorSettingsLive do
       ) do
     %{current_author: current_author} = socket.assigns
 
-    {:ok, updated_author} =
-      Accounts.set_author_preference(current_author.id, :show_relative_dates, checked)
+    case update_preference(current_author, %{show_relative_dates: checked}) do
+      {:ok, updated_author} ->
+        {:noreply, assign(socket, current_author: updated_author, show_relative_dates: checked)}
 
-    {:noreply, assign(socket, current_author: updated_author, show_relative_dates: checked)}
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "We couldn't update your preference.")}
+    end
   end
 
   def handle_event("update_preference", %{"id" => "editor", "value" => value}, socket) do
     %{current_author: current_author} = socket.assigns
 
-    {:ok, updated_author} = Accounts.set_author_preference(current_author.id, :editor, value)
+    case update_preference(current_author, %{editor: value}) do
+      {:ok, updated_author} ->
+        {:noreply, assign(socket, current_author: updated_author, editor: value)}
 
-    {:noreply, assign(socket, current_author: updated_author, editor: value)}
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "We couldn't update your preference.")}
+    end
   end
+
+  defp update_preference(author, attrs),
+    do: Accounts.Audited.update_preferences(Context.for_actor(author, source: :ui), author, attrs)
 
   defp login_providers_and_statuses(%Author{} = author) do
     author_identity_providers_map =

@@ -369,11 +369,12 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     active_sidebar_panel =
       if socket.assigns.active_sidebar_panel != :outline, do: :outline, else: nil
 
-    Accounts.set_user_preference(
-      socket.assigns.current_user,
-      :page_outline_panel_active?,
-      active_sidebar_panel == :outline
-    )
+    user = socket.assigns.current_user
+
+    _ =
+      Accounts.Audited.update_preferences(Context.for_actor(user, source: :ui), user, %{
+        page_outline_panel_active?: active_sidebar_panel == :outline
+      })
 
     {:noreply, assign(socket, active_sidebar_panel: active_sidebar_panel)}
   end

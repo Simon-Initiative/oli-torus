@@ -2,8 +2,8 @@ defmodule Oli.Accounts.ProtectedKeys do
   @moduledoc """
   Rejects account attributes that only audited commands may write.
 
-  The generic account updates (`Oli.Accounts.update_user/2`, `Oli.Accounts.update_author/2`) and
-  the narrow audited commands accept a fixed set of fields. Any other field of the schema in the
+  The generic user update (`Oli.Accounts.update_user/2`) and the narrow audited commands accept a
+  fixed set of fields. Any other field of the schema in the
   submitted attributes adds a `:protected` error, so a caller that passes it fails visibly instead
   of having it silently dropped. Keys that are not schema fields (such as form bookkeeping keys)
   are ignored, as `Ecto.Changeset.cast/3` ignores them.

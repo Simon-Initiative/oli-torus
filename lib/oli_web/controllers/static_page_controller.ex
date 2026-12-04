@@ -4,6 +4,7 @@ defmodule OliWeb.StaticPageController do
   import Oli.Branding
 
   alias Oli.Accounts
+  alias Oli.Auditing.Context
 
   plug Oli.Plugs.RestrictAdminAccess when action in [:index]
 
@@ -98,12 +99,9 @@ defmodule OliWeb.StaticPageController do
       end
 
     conn =
-      with {:ok, conn} <- maybe_update_author_preference(conn, :timezone, timezone),
-           {:ok, conn} <- maybe_update_user_preference(conn, :timezone, timezone) do
-        put_flash(conn, :info, "Timezone updated successfully.")
-      else
-        {:error, _} ->
-          put_flash(conn, :error, "There was an error updating the timezone.")
+      case update_session_timezone(conn, timezone) do
+        :ok -> put_flash(conn, :info, "Timezone updated successfully.")
+        {:error, _} -> put_flash(conn, :error, "There was an error updating the timezone.")
       end
 
     redirect(conn, to: redirect_to)
@@ -121,7 +119,7 @@ defmodule OliWeb.StaticPageController do
 
     conn =
       case maybe_update_user_preference(conn, :show_math_previews?, value) do
-        {:ok, conn} -> put_flash(conn, :info, "Preference updated successfully.")
+        :ok -> put_flash(conn, :info, "Preference updated successfully.")
         {:error, _} -> put_flash(conn, :error, "There was an error updating the preference.")
       end
 
@@ -131,31 +129,35 @@ defmodule OliWeb.StaticPageController do
   defp validate_path(_, "/" <> _ = path), do: path
   defp validate_path(conn, _), do: Routes.static_page_path(conn, :index)
 
-  defp maybe_update_author_preference(
-         %Plug.Conn{assigns: %{current_author: author}} = conn,
-         key,
-         value
-       )
-       when not is_nil(author) do
-    case Accounts.set_author_preference(author, key, value) do
-      {:ok, _} -> {:ok, conn}
-      {:error, error} -> {:error, error}
+  # Updates the author and user of the session together; the first one acts.
+  defp update_session_timezone(conn, timezone) do
+    case Enum.reject([conn.assigns[:current_author], conn.assigns[:current_user]], &is_nil/1) do
+      [] ->
+        :ok
+
+      [account | _] = accounts ->
+        context = Context.for_actor(account, source: :ui)
+
+        case Accounts.Audited.update_timezone(context, accounts, timezone) do
+          {:ok, _accounts} -> :ok
+          {:error, error} -> {:error, error}
+        end
     end
   end
 
-  defp maybe_update_author_preference(conn, _key, _value), do: {:ok, conn}
-
   defp maybe_update_user_preference(
-         %Plug.Conn{assigns: %{current_user: user}} = conn,
+         %Plug.Conn{assigns: %{current_user: user}},
          key,
          value
        )
        when not is_nil(user) do
-    case Accounts.set_user_preference(user, key, value) do
-      {:ok, _} -> {:ok, conn}
+    context = Context.for_actor(user, source: :ui)
+
+    case Accounts.Audited.update_preferences(context, user, %{key => value}) do
+      {:ok, _} -> :ok
       {:error, error} -> {:error, error}
     end
   end
 
-  defp maybe_update_user_preference(conn, _key, _value), do: {:ok, conn}
+  defp maybe_update_user_preference(_conn, _key, _value), do: :ok
 end

@@ -3014,6 +3014,9 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
 
       # It stores the user preference
       assert Oli.Accounts.get_user_preference(user.id, :page_outline_panel_active?)
+
+      event = assert_audited(:preferences_changed, actor: user, source: :ui)
+      assert event.changes["page_outline_panel_active?"]["after"] == true
     end
 
     test "hides numbering in adaptive with chrome outline when curriculum numbering is disabled",

@@ -4,7 +4,6 @@ defmodule OliWeb.Workspaces.CourseAuthor.CurriculumLive do
 
   require Logger
 
-  import Oli.Utils, only: [value_or: 2]
   import Oli.Authoring.Editing.Utils
   import OliWeb.Curriculum.Utils
   alias Ecto.Changeset
@@ -137,9 +136,6 @@ defmodule OliWeb.Workspaces.CourseAuthor.CurriculumLive do
 
   @impl Phoenix.LiveView
   def handle_params(%{"view" => view}, _, socket) do
-    %{author: author} = socket.assigns
-    {:ok, _updated} = update_author_view_pref(author, view)
-
     {:noreply, assign(socket, view: view)}
   end
 
@@ -1296,15 +1292,6 @@ defmodule OliWeb.Workspaces.CourseAuthor.CurriculumLive do
     end
 
     {:noreply, show_modal(socket, modal, modal_assigns: modal_assigns)}
-  end
-
-  defp update_author_view_pref(author, curriculum_view) do
-    updated_preferences =
-      value_or(author.preferences, %Accounts.AuthorPreferences{})
-      |> Map.put(:curriculum_view, curriculum_view)
-      |> Map.from_struct()
-
-    Accounts.update_author(author, %{preferences: updated_preferences})
   end
 
   defp has_renderable_change?(page1, page2) do

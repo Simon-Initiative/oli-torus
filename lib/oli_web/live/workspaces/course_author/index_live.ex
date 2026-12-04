@@ -105,10 +105,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.IndexLive do
     {show_all, author} =
       case get_boolean_param(params, "show_all", show_all) do
         new_value when new_value != show_all and is_admin ->
-          {:ok, author} =
-            Accounts.set_author_preference(author, :admin_show_all_projects, new_value)
-
-          {new_value, author}
+          update_admin_preference(author, :admin_show_all_projects, new_value, show_all)
 
         old_value ->
           {old_value, author}
@@ -117,10 +114,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.IndexLive do
     {show_deleted, author} =
       case get_boolean_param(params, "show_deleted", show_deleted) do
         new_value when new_value != show_deleted ->
-          {:ok, author} =
-            Accounts.set_author_preference(author, :admin_show_deleted_projects, new_value)
-
-          {new_value, author}
+          update_admin_preference(author, :admin_show_deleted_projects, new_value, show_deleted)
 
         old_value ->
           {old_value, author}
@@ -441,5 +435,15 @@ defmodule OliWeb.Workspaces.CourseAuthor.IndexLive do
       direction: Params.get_param(params, "direction", @default_params.direction),
       field: Params.get_param(params, "field", @default_params.field)
     }
+  end
+
+  # Keeps the previous value when the preference cannot be saved.
+  defp update_admin_preference(author, key, new_value, old_value) do
+    context = Oli.Auditing.Context.for_actor(author, source: :ui)
+
+    case Accounts.Audited.update_preferences(context, author, %{key => new_value}) do
+      {:ok, author} -> {new_value, author}
+      {:error, _reason} -> {old_value, author}
+    end
   end
 end

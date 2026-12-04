@@ -254,9 +254,10 @@ defmodule Oli.Accounts do
   end
 
   @doc """
-  Updates the unprotected fields of a user: the LTI launch `state`, `research_opt_out`, and
-  `preferences`. Any other user field in `attrs` returns an error changeset with a `:protected`
-  error and writes nothing; those fields change only through `Oli.Accounts.Audited`.
+  Updates the unprotected fields of a user: the LTI launch `state` and `research_opt_out`. Any
+  other user field in `attrs`, preferences included, returns an error changeset with a
+  `:protected` error and writes nothing; those fields change only through
+  `Oli.Accounts.Audited`.
   ## Examples
       iex> update_user(user, %{research_opt_out: true})
       {:ok, %User{}}
@@ -487,22 +488,6 @@ defmodule Oli.Accounts do
   end
 
   @doc """
-  Updates the preferences of an author. Any other author field in `attrs` returns an error
-  changeset with a `:protected` error and writes nothing; those fields change only through
-  `Oli.Accounts.Audited`.
-  ## Examples
-      iex> update_author(author, %{preferences: %{editor: "markdown"}})
-      {:ok, %Author{}}
-      iex> update_author(author, %{system_role_id: 2})
-      {:error, %Ecto.Changeset{}}
-  """
-  def update_author(%Author{} = author, attrs) do
-    author
-    |> Author.unprotected_changeset(attrs)
-    |> Repo.update()
-  end
-
-  @doc """
   Gets a single author.
   Raises `Ecto.NoResultsError` if the Author does not exist.
   ## Examples
@@ -656,48 +641,6 @@ defmodule Oli.Accounts do
     preferences
     |> Map.get(key, default)
     |> value_or(default)
-  end
-
-  @doc """
-  Set's an author preference to the provided value at a given key
-
-  See AuthorPreferences for available key options
-  """
-  def set_author_preference(author_id, key, value) when is_integer(author_id) do
-    author_id
-    |> get_author!()
-    |> set_author_preference(key, value)
-  end
-
-  def set_author_preference(%Author{preferences: preferences} = author, key, value) do
-    updated_preferences =
-      preferences
-      |> value_or(%AuthorPreferences{})
-      |> Map.put(key, value)
-      |> Map.from_struct()
-
-    update_author(author, %{preferences: updated_preferences})
-  end
-
-  @doc """
-  Set's an user preference to the provided value at a given key
-
-  See UserPreferences for available key options
-  """
-  def set_user_preference(user_id, key, value) when is_integer(user_id) do
-    user_id
-    |> get_user!()
-    |> set_user_preference(key, value)
-  end
-
-  def set_user_preference(%User{preferences: preferences} = user, key, value) do
-    updated_preferences =
-      preferences
-      |> value_or(%UserPreferences{})
-      |> Map.put(key, value)
-      |> Map.from_struct()
-
-    update_user(user, %{preferences: updated_preferences})
   end
 
   @doc """

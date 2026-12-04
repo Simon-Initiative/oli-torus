@@ -106,59 +106,6 @@ defmodule Oli.AccountsTest do
       assert Accounts.get_author_preference(author, :timezone, "default") == "default"
     end
 
-    test "set_author_preference/3 sets an author preference" do
-      author = insert(:author)
-
-      assert {:ok, author} =
-               Accounts.set_author_preference(author, :timezone, "America/Los_Angeles")
-
-      assert author.preferences.timezone == "America/Los_Angeles"
-    end
-
-    test "set_author_preference/3 fetches an author by id and sets the preference" do
-      author = insert(:author)
-
-      assert {:ok, author} =
-               Accounts.set_author_preference(author.id, :timezone, "America/Los_Angeles")
-
-      assert author.preferences.timezone == "America/Los_Angeles"
-    end
-
-    test "update author data from edit account form successfully" do
-      author = insert(:author)
-
-      attrs = %{
-        "current_password" => "password_1",
-        "email" => "new_email@example.com",
-        "family_name" => "new family name",
-        "given_name" => "new given name"
-      }
-
-      assert {:error, changeset} = Accounts.update_author(author, attrs)
-
-      assert Keyword.keys(changeset.errors) |> Enum.sort() == [
-               :current_password,
-               :email,
-               :family_name,
-               :given_name
-             ]
-
-      assert Enum.all?(changeset.errors, fn {_field, {_msg, meta}} ->
-               meta[:validation] == :protected
-             end)
-
-      assert Accounts.get_author!(author.id).email == author.email
-    end
-
-    test "update_author/2 still updates preferences" do
-      author = insert(:author)
-
-      assert {:ok, %Author{} = updated} =
-               Accounts.update_author(author, %{preferences: %{editor: "markdown"}})
-
-      assert updated.preferences.editor == "markdown"
-    end
-
     test "update author data with an email used by another author fails" do
       author_1 = insert(:author)
       author_2 = insert(:author)
@@ -281,6 +228,14 @@ defmodule Oli.AccountsTest do
       reloaded = Accounts.get_user!(user.id)
       assert reloaded.email == user.email
       assert reloaded.research_opt_out == user.research_opt_out
+    end
+
+    test "update_user/2 rejects preferences and writes nothing", %{user: user} do
+      assert {:error, changeset} =
+               Accounts.update_user(user, %{preferences: %{timezone: "America/Lima"}})
+
+      assert {_message, [validation: :protected]} = changeset.errors[:preferences]
+      assert Accounts.get_user!(user.id).preferences == user.preferences
     end
 
     test "update_user/2 with invalid data returns error changeset", %{user: user} do
@@ -442,20 +397,6 @@ defmodule Oli.AccountsTest do
       user = insert(:user, preferences: %UserPreferences{})
 
       assert Accounts.get_user_preference(user, :show_math_previews?, false)
-    end
-
-    test "set_user_preference/3 sets an user preference" do
-      user = insert(:user)
-
-      assert {:ok, user} = Accounts.set_user_preference(user, :timezone, "America/Los_Angeles")
-      assert user.preferences.timezone == "America/Los_Angeles"
-    end
-
-    test "set_user_preference/3 fetches an user by id and sets the preference" do
-      user = insert(:user)
-
-      assert {:ok, user} = Accounts.set_user_preference(user.id, :timezone, "America/Los_Angeles")
-      assert user.preferences.timezone == "America/Los_Angeles"
     end
 
     test "get_users_by_email/1 returns the users from a list of emails" do

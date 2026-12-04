@@ -2,7 +2,8 @@ defmodule OliWeb.WorkspaceController do
   use OliWeb, :controller
 
   alias Oli.Accounts
-  alias Oli.Accounts.{Author, AuthorPreferences}
+  alias Oli.Accounts.Author
+  alias Oli.Auditing.Context
 
   def account(conn, _params) do
     author = conn.assigns.current_author
@@ -30,19 +31,14 @@ defmodule OliWeb.WorkspaceController do
 
   def update_preferences(conn, preferences) do
     author = conn.assigns.current_author
+    context = Context.for_actor(author, source: :api)
 
-    updated_preferences =
-      Oli.Utils.value_or(author.preferences, %AuthorPreferences{})
-      |> AuthorPreferences.changeset(preferences)
-      |> Ecto.Changeset.apply_action!(:update)
-      |> Map.from_struct()
-
-    case Accounts.update_author(author, %{preferences: updated_preferences}) do
+    case Accounts.Audited.update_preferences(context, author, preferences) do
       {:ok, _author} ->
         conn
         |> send_resp(200, "Ok")
 
-      {:error, _changeset} ->
+      {:error, _reason} ->
         conn
         |> send_resp(500, "Failed to update preferences")
     end

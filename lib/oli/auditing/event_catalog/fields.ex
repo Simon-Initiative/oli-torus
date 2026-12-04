@@ -47,10 +47,11 @@ defmodule Oli.Auditing.EventCatalog.Fields do
 
   @doc """
   Field names that match the secret-name pattern but hold no secret value. The catalog test
-  requires every other matching field to be declared `:secret`.
+  requires every other matching field to be declared `:secret`. `cookie_consent` holds only the
+  names of the accepted cookie categories.
   """
   @spec not_secret() :: [atom()]
-  def not_secret, do: [:auth_token_url, :tool_jwk_id]
+  def not_secret, do: [:auth_token_url, :tool_jwk_id, :cookie_consent]
 
   @doc "User account fields (`Oli.Accounts.User` changesets)."
   @spec user_account() :: policy()
@@ -258,12 +259,15 @@ defmodule Oli.Auditing.EventCatalog.Fields do
       registration_namespace automation_setup_enabled)a)
   end
 
-  @doc "Persisted user and author preferences."
+  @doc """
+  Persisted user and author preferences, and a user's cookie consent (`cookie_consent`: the
+  accepted categories, sorted).
+  """
   @spec preferences() :: policy()
   def preferences do
     values(~w(timezone page_outline_panel_active? show_math_previews?
       assessment_settings_scoring_mode_warning_dismissed admin_show_all_projects
-      admin_show_deleted_projects show_relative_dates editor)a)
+      admin_show_deleted_projects show_relative_dates editor cookie_consent)a)
   end
 
   @doc """
@@ -309,6 +313,19 @@ defmodule Oli.Auditing.EventCatalog.Fields do
       ),
       source(Oli.Accounts.UserPreferences, [:preferences]),
       source(Oli.Accounts.AuthorPreferences, [:preferences]),
+      source(Oli.Consent.CookiesConsent, [:preferences],
+        excluded:
+          row(:user)
+          |> Map.merge(%{
+            name: "consent cookie name; only the known names are written",
+            value: "raw cookie value; recorded through cookie_consent",
+            expiration: "cookie expiration renewed by the browser, not a choice",
+            user_id: "the consenting user; recorded as the entity and affected user"
+          }),
+        pseudo_keys: %{
+          cookie_consent: "categories accepted in the _cky_opt_choices cookie, sorted"
+        }
+      ),
       source(
         Oli.Delivery.Sections.SectionResource,
         [:assessment_settings, :gating, :remix, :dot_activation],

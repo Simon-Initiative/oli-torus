@@ -190,7 +190,7 @@ PR-05's criterion applies: one facade per context that owns the written data.
 | `Oli.Delivery.Certificates.Audited` (new) | `Settings`, `Decisions`, `Support` | `certificates`, `granted_certificates` |
 | `Oli.Clickhouse.Audited` (new) | `AdminOperations` | No table; the initiation and outcome events |
 | `Oli.Analytics.Backfill.Audited` (new) | `Runs`, `Events` | `clickhouse_backfill_runs`, `clickhouse_inventory_runs` and batches (cancel and delete) |
-| `Oli.Accounts.Audited` (PR-03, extended) | `Preferences` | `users.preferences`, `authors.preferences`, `cookies_consents` |
+| `Oli.Accounts.Audited` (PR-03, extended) | Preferences in the facade module itself, which holds the lock, transaction, and event helpers they reuse | `users.preferences`, `authors.preferences`, `cookies_consents` |
 
 Each new facade declares `use Boundary, top_level?: true, exports: [], check: [out: false]` and is added to `deps` in `lib/oli.ex`, `lib/oli_web.ex`, `lib/oli/constellation.ex`, and `test/support/live_component_tests.ex`. The first checkpoint that adds each facade verifies it with a temporary forbidden reference after `MIX_ENV=test mix compile --force` (recorded, not committed). Each public module keeps its commands' `@doc`, `@spec`, guards, and `{:error, :invalid_request}` fallback, and delegates to its private modules; each private module's header names where each moved write came from.
 
@@ -223,7 +223,7 @@ Each new facade declares `use Boundary, top_level?: true, exports: [], check: [o
 - `Sections.update_section/2`: `SectionFields.open/0` becomes empty and is removed; payment, pricing, and certificate columns join the audited set, so the generic writer rejects them with `:protected`. The classification test keeps four sets (audited, LMS-supplied, system-derived, and nothing open).
 - `Sections.update_enrollment/2`: rejects `status` and `context_roles` with `:protected`; `state` and navigation fields stay.
 - `Collaboration.update_post/2` becomes an owner-edit writer that casts only content fields; status goes through `moderate_post/4`. Client attributes never reach `status`, `user_id`, `section_id`, or thread fields.
-- `Accounts.update_user/2` and `update_author/2` reject `preferences` with `:protected`.
+- `Accounts.update_user/2` rejects `preferences` with `:protected`; `update_author/2`, which accepted only preferences, is removed with `Author.unprotected_changeset/2`.
 - A test per writer covers the rejection.
 
 ## 4. Interfaces & Signatures
@@ -359,8 +359,9 @@ Commands follow the PR-02 shape: a wrapper that owns the transaction and returns
 ```
 
 - Locks the account row, reads the persisted preferences, writes only the submitted keys of `Fields.preferences()` (unknown keys are rejected), and records `preferences_changed` with the changed keys; an unchanged value records nothing, so navigation that re-sends the same flag records nothing. The actor is the account holder; source `:ui` or `:api`.
-- `update_timezone` writes the user and author accounts of the session in one transaction, one event per account changed.
-- `update_cookie_consent(ctx, user, cookies)` (users only, as today) locks the user's consent rows, upserts only the known consent cookie names (`_cky_opt_in`, `_cky_opt_choices`, `_cky_opt_in_dismiss`; any other submitted name is ignored), and records `preferences_changed` with a `cookie_consent` change: the accepted categories before and after, parsed from `_cky_opt_choices`. Expiration renewals and unchanged choices record nothing. The sign-in sync in `UserAuth.maybe_sync_cookie_preferences` keeps writing directly and records nothing.
+- `update_timezone` writes the user and author accounts of the session in one transaction, one event per account changed. The Context belongs to one of the accounts; each event names its own account as the actor, under the Context's operation.
+- Callers that ignored or crashed on a failed write (the admin project-list flags, the settings page) keep the previous value or show a flash; the outline toggle ignores the result, as before. The API returns its existing 500 response for an unknown key.
+- `update_cookie_consent(ctx, user, cookies)` (users only, as today) locks the user's consent rows, upserts only the known consent cookie names (`_cky_opt_in`, `_cky_opt_choices`, `_cky_opt_in_dismiss`; any other submitted name is ignored), and records `preferences_changed` with a `cookie_consent` change: the accepted categories before and after, parsed from `_cky_opt_choices` as a sorted list of the keys set to true, without a fixed list of categories, so a new category in the banner needs no code change (a new cookie name would). Expiration renewals and unchanged choices record nothing. `cookie_consent` is listed in `Fields.not_secret/0`: it holds category names only. A failed write returns a 500 JSON response instead of raising. The sign-in sync in `UserAuth.maybe_sync_cookie_preferences` keeps writing directly and records nothing.
 
 ### 4.8 Catalog, field policy, and context changes
 

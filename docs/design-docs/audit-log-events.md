@@ -4710,7 +4710,7 @@ Example:
 | Affected person | `user`, `author` (required; equals the entity) |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `admin_show_all_projects`, `admin_show_deleted_projects`, `assessment_settings_scoring_mode_warning_dismissed`, `editor`, `page_outline_panel_active?`, `show_math_previews?`, `show_relative_dates`, `timezone` |
+| Change fields | `admin_show_all_projects`, `admin_show_deleted_projects`, `assessment_settings_scoring_mode_warning_dismissed`, `cookie_consent`, `editor`, `page_outline_panel_active?`, `show_math_previews?`, `show_relative_dates`, `timezone` |
 | Detail keys | none |
 | Reference roles | none |
 | Status | active |
