@@ -421,6 +421,7 @@ defmodule OliWeb.Delivery.Student.DiscussionsLiveTest do
       |> render_click
 
       refute render(view) =~ "My first discussion :)"
+      audit_count = audit_event_count()
 
       form(view, "form[id=\"new_discussion_form\"]")
       |> render_submit(%{
@@ -435,6 +436,9 @@ defmodule OliWeb.Delivery.Student.DiscussionsLiveTest do
       })
 
       assert render(view) =~ "My first discussion :)"
+
+      # Creating a post is learner activity, not administration
+      assert audit_event_count() == audit_count
     end
 
     test "can create a new discussion anonymously", %{

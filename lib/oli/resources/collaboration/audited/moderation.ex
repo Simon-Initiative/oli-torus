@@ -16,9 +16,10 @@ defmodule Oli.Resources.Collaboration.Audited.Moderation do
   alias Oli.Auditing.EventCatalog.Fields
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.Section
-  alias Oli.Delivery.Sections.SectionResource
+  alias Oli.Publishing.DeliveryResolver
   alias Oli.Repo
   alias Oli.Resources.Collaboration.Post
+  alias Oli.Resources.ResourceType
 
   require Logger
 
@@ -204,19 +205,17 @@ defmodule Oli.Resources.Collaboration.Audited.Moderation do
   defp affected(%Post{user_id: user_id}) when is_integer(user_id), do: {:user, user_id}
   defp affected(%Post{}), do: nil
 
-  # A post on the section's root container belongs to the course discussion board; a post on
-  # a page is a note, whether it is anchored to the page content or not.
-  defp post_kind(%Section{root_section_resource_id: root_id}, %Post{resource_id: resource_id})
-       when is_integer(root_id) do
-    from(sr in SectionResource, where: sr.id == ^root_id, select: sr.resource_id)
-    |> Repo.one()
-    |> case do
-      ^resource_id -> "discussion"
-      _other -> "note"
+  # A post on a page of the section is a note, whether it is anchored to the page content or
+  # not; any other post (the course discussion board on the root container, or a directed
+  # discussion activity) is a discussion.
+  defp post_kind(%Section{slug: slug}, %Post{resource_id: resource_id}) do
+    page_type_id = ResourceType.id_for_page()
+
+    case DeliveryResolver.from_resource_id(slug, resource_id) do
+      %{resource_type_id: ^page_type_id} -> "note"
+      _other -> "discussion"
     end
   end
-
-  defp post_kind(%Section{}, %Post{}), do: "note"
 
   defp maybe_put(map, _key, nil), do: map
   defp maybe_put(map, key, true), do: Map.put(map, key, true)

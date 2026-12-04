@@ -69,6 +69,33 @@ defmodule Oli.Analytics.Backfill.AuditedTest do
     end
   end
 
+  describe "schedule_inventory_run/3" do
+    defmodule UninsertableWorker do
+      def new(args), do: Oban.Job.new(args, worker: "Unused", max_attempts: 0)
+    end
+
+    test "a job that cannot be enqueued schedules and records nothing", %{
+      admin: admin,
+      context: context
+    } do
+      previous = Application.get_env(:oli, :inventory_orchestrator_worker)
+      Application.put_env(:oli, :inventory_orchestrator_worker, UninsertableWorker)
+
+      on_exit(fn ->
+        case previous do
+          nil -> Application.delete_env(:oli, :inventory_orchestrator_worker)
+          worker -> Application.put_env(:oli, :inventory_orchestrator_worker, worker)
+        end
+      end)
+
+      assert {:error, %Ecto.Changeset{}} =
+               Audited.schedule_inventory_run(context, admin, inventory_attrs())
+
+      assert Repo.aggregate(InventoryRun, :count) == 0
+      assert audit_events(:clickhouse_backfill_scheduled) == []
+    end
+  end
+
   describe "cancel_inventory_run/2" do
     test "records the cancellation, no outcome, and broadcasts after commit", %{
       admin: admin,
@@ -290,6 +317,16 @@ defmodule Oli.Analytics.Backfill.AuditedTest do
 
     event = assert_audited(:clickhouse_backfill_finished, actor: admin, outcome: :failed)
     assert event.details["error_code"] == "orchestration_failed"
+  end
+
+  defp inventory_attrs do
+    %{
+      inventory_date: "2025-10-05",
+      manifest_bucket: "secret-bucket",
+      manifest_prefix: "inventory",
+      target_table: "analytics.raw_events",
+      format: "JSONAsString"
+    }
   end
 
   defp backfill_attrs do

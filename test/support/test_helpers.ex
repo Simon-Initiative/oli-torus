@@ -673,6 +673,12 @@ defmodule Oli.TestHelpers do
   end
 
   @doc """
+  Returns the number of stored audit events of every type, so that a test can check that a
+  routine action records none.
+  """
+  def audit_event_count, do: Repo.aggregate(Oli.Auditing.LogEvent, :count)
+
+  @doc """
   Returns the audit events of `event_type` that match `filters`, oldest first.
 
   Filters are audit event fields compared for equality, such as `project_id: 7` or

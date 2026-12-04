@@ -60,6 +60,7 @@ defmodule Oli.Accounts.Audited do
   @admin_author_fields [:given_name, :family_name, :email, :system_role_id, :is_internal]
   @profile_fields [:name, :given_name, :family_name]
 
+  @max_consent_categories 10
   @consent_cookies ~w(_cky_opt_in _cky_opt_choices _cky_opt_in_dismiss)
 
   @routed_fields %{
@@ -812,11 +813,14 @@ defmodule Oli.Accounts.Audited do
   def update_cookie_consent(_context, _user, _cookies), do: {:error, :invalid_request}
 
   # The categories set to true in the consent choices JSON, sorted; nil when there are none
-  # stored or the value is not a JSON object.
+  # stored or the value is not a JSON object. The client writes this JSON, so only short
+  # lowercase names are recorded, at most `@max_consent_categories` of them.
   defp accepted_categories(value) when is_binary(value) do
     case Jason.decode(value) do
       {:ok, %{} = choices} ->
-        for({category, true} <- choices, do: category) |> Enum.sort()
+        for({category, true} <- choices, consent_category?(category), do: category)
+        |> Enum.sort()
+        |> Enum.take(@max_consent_categories)
 
       _invalid ->
         nil
@@ -824,6 +828,8 @@ defmodule Oli.Accounts.Audited do
   end
 
   defp accepted_categories(_value), do: nil
+
+  defp consent_category?(category), do: Regex.match?(~r/^[a-z_]{1,32}$/, category)
 
   defp session_contexts(context, accounts) do
     owns? = Enum.any?(accounts, &(own(context, &1, fn _kind -> :ok end) == :ok))

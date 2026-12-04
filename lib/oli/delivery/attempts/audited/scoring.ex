@@ -93,13 +93,14 @@ defmodule Oli.Delivery.Attempts.Audited.Scoring do
                ),
              :ok <- restore_original_responses(part_attempts),
              :ok <- roll_up(attempt.attempt_guid),
-             :ok <-
+             {:ok, grade_update} <-
                finalize_resource_attempt(section, attempt.graded, attempt.resource_attempt_guid),
              :ok <- record_part_scores(context, section, owner, attempt, manual_part_attempts) do
-          {:ok, Enum.map(manual_part_attempts, & &1.attempt_guid)}
+          {:ok, {Enum.map(manual_part_attempts, & &1.attempt_guid), grade_update}}
         end
       end
     end)
+    |> broadcast_grade_update()
   end
 
   # Locks the activity attempt and checks that it belongs to `section` and still awaits
@@ -213,7 +214,7 @@ defmodule Oli.Delivery.Attempts.Audited.Scoring do
       with {:ok, owner} <- lock_attempt(section, attempt),
            before <- attempt_state(owner.resource_access_id, attempt.resource_attempt_guid),
            :ok <- roll_up(attempt.attempt_guid),
-           :ok <-
+           {:ok, grade_update} <-
              finalize_resource_attempt(section, attempt.graded, attempt.resource_attempt_guid),
            :ok <-
              record_finalization(
@@ -224,9 +225,10 @@ defmodule Oli.Delivery.Attempts.Audited.Scoring do
                attempt.resource_attempt_guid,
                before
              ) do
-        {:ok, Repo.get(ResourceAccess, owner.resource_access_id)}
+        {:ok, {Repo.get(ResourceAccess, owner.resource_access_id), grade_update}}
       end
     end)
+    |> broadcast_grade_update()
   end
 
   # Locks the activity attempt of `section` and returns the learner and page it belongs to
@@ -339,14 +341,35 @@ defmodule Oli.Delivery.Attempts.Audited.Scoring do
     end
   end
 
+  # Returns the grade update job the finalization queued, if any, so that its `:queued`
+  # broadcast runs after the transaction commits
   defp finalize_resource_attempt(section, graded, resource_attempt_guid) do
     case maybe_finalize_resource_attempt(section, graded, resource_attempt_guid) do
-      {:ok, _} -> :ok
-      :ok -> :ok
-      {:error, reason} -> {:error, reason}
-      other -> {:error, other}
+      {:ok, {:grade_update, _section_id, _resource_access_id, _job} = grade_update} ->
+        {:ok, grade_update}
+
+      {:ok, _} ->
+        {:ok, nil}
+
+      :ok ->
+        {:ok, nil}
+
+      {:error, reason} ->
+        {:error, reason}
+
+      other ->
+        {:error, other}
     end
   end
+
+  defp broadcast_grade_update({:ok, {result, nil}}), do: {:ok, result}
+
+  defp broadcast_grade_update({:ok, {result, {:grade_update, section_id, access_id, job}}}) do
+    GradeUpdateWorker.broadcast_queued(section_id, access_id, job)
+    {:ok, result}
+  end
+
+  defp broadcast_grade_update(error), do: error
 
   defp maybe_finalize_resource_attempt(section, false, resource_attempt_guid) do
     resource_attempt =
@@ -424,7 +447,10 @@ defmodule Oli.Delivery.Attempts.Audited.Scoring do
          id: section_id,
          grade_passback_enabled: true
        }) do
-    GradeUpdateWorker.create(section_id, resource_access_id, :inline)
+    case GradeUpdateWorker.enqueue(section_id, resource_access_id, :inline) do
+      {:ok, job} -> {:ok, {:grade_update, section_id, resource_access_id, job}}
+      error -> error
+    end
   end
 
   defp maybe_initiate_grade_passback(other, _), do: other

@@ -1094,7 +1094,9 @@ defmodule OliWeb.CollaborationLiveTest do
 
       view
       |> element("form#edit_post_form_#{new_post_1.id}")
-      |> render_submit(%{"post" => %{content: %{message: "Another text"}, status: "archived"}})
+      |> render_submit(%{
+        "post" => %{content: %{message: "Another text"}, anonymous: "true", status: "archived"}
+      })
 
       assert view
              |> element("div.alert.alert-info")
@@ -1115,8 +1117,10 @@ defmodule OliWeb.CollaborationLiveTest do
       assert has_element?(view, ".post-content", "#{updated_post.content.message}")
       refute has_element?(view, ".post-content", "#{new_post_1.content.message}")
 
-      # An owner edit changes only the content and records nothing
-      assert Collaboration.get_post_by(%{id: new_post_1.id}).status == :approved
+      # An owner edit changes only the content and the anonymity, and records nothing
+      edited = Collaboration.get_post_by(%{id: new_post_1.id})
+      assert edited.status == :approved
+      assert edited.anonymous
       assert audit_events(:post_moderated, section_id: section.id) == []
     end
 

@@ -227,6 +227,25 @@ defmodule Oli.Accounts.AuditedPreferencesTest do
       assert audit_events(:preferences_changed) == []
     end
 
+    test "records only short lowercase category names, at most ten" do
+      user = insert(:user)
+      context = Context.for_actor(user, source: :ui)
+      many = Enum.map_join(1..12, ",", &~s("c#{<<?a + &1>>}":true))
+
+      assert {:ok, 1} =
+               Audited.update_cookie_consent(context, user, [
+                 choices(
+                   ~s({"analytics":true,"<b>x</b>":true,"#{String.duplicate("a", 33)}":true})
+                 )
+               ])
+
+      assert {:ok, 1} = Audited.update_cookie_consent(context, user, [choices("{#{many}}")])
+
+      assert [first, second] = audit_events(:preferences_changed, actor: user)
+      assert first.changes["cookie_consent"]["after"] == ["analytics"]
+      assert length(second.changes["cookie_consent"]["after"]) == 10
+    end
+
     test "a renewed expiration or the same choices record nothing" do
       user = insert(:user)
       context = Context.for_actor(user, source: :ui)

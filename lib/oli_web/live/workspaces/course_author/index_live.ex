@@ -102,23 +102,25 @@ defmodule OliWeb.Workspaces.CourseAuthor.IndexLive do
     table_model = SortableTableModel.update_from_params(table_model, params)
 
     # if author is an admin, get the show_all value and update if its changed
-    {show_all, author} =
+    {show_all, author, show_all_saved} =
       case get_boolean_param(params, "show_all", show_all) do
         new_value when new_value != show_all and is_admin ->
-          update_admin_preference(author, :admin_show_all_projects, new_value, show_all)
+          update_admin_preference(author, :admin_show_all_projects, new_value)
 
         old_value ->
-          {old_value, author}
+          {old_value, author, :ok}
       end
 
-    {show_deleted, author} =
+    {show_deleted, author, show_deleted_saved} =
       case get_boolean_param(params, "show_deleted", show_deleted) do
         new_value when new_value != show_deleted ->
-          update_admin_preference(author, :admin_show_deleted_projects, new_value, show_deleted)
+          update_admin_preference(author, :admin_show_deleted_projects, new_value)
 
         old_value ->
-          {old_value, author}
+          {old_value, author, :ok}
       end
+
+    socket = maybe_flash_unsaved_preference(socket, [show_all_saved, show_deleted_saved])
 
     params = decode_params(params)
 
@@ -437,13 +439,21 @@ defmodule OliWeb.Workspaces.CourseAuthor.IndexLive do
     }
   end
 
-  # Keeps the previous value when the preference cannot be saved.
-  defp update_admin_preference(author, key, new_value, old_value) do
+  # Applies the new value to this view even when the preference cannot be saved, so that the
+  # list matches the URL; the caller tells the user it was not saved.
+  defp update_admin_preference(author, key, new_value) do
     context = Oli.Auditing.Context.for_actor(author, source: :ui)
 
     case Accounts.Audited.update_preferences(context, author, %{key => new_value}) do
-      {:ok, author} -> {new_value, author}
-      {:error, _reason} -> {old_value, author}
+      {:ok, author} -> {new_value, author, :ok}
+      {:error, _reason} -> {new_value, author, :error}
+    end
+  end
+
+  defp maybe_flash_unsaved_preference(socket, results) do
+    case Enum.member?(results, :error) do
+      true -> put_flash(socket, :error, "We couldn't save this filter as your preference.")
+      false -> socket
     end
   end
 end

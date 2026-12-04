@@ -1558,6 +1558,35 @@ defmodule Oli.Delivery.Attempts.ManualGradingTest do
       assert policy_state.state["condition-a"]["posterior_beta"] == 1.0
     end
 
+    test "broadcasts the queued grade update only after the scoring commits", %{
+      section: section,
+      attempt_1a: attempt_1a
+    } do
+      section = Oli.Repo.update!(Ecto.Changeset.change(section, grade_passback_enabled: true))
+      Oli.Delivery.Attempts.PageLifecycle.Broadcaster.subscribe_to_lms_grade_update(section.id)
+      attempt = submitted_attempt(section, attempt_1a)
+
+      assert {:error, _reason} =
+               Audited.apply_manual_scoring(
+                 invalid_audit_context(audit_context()),
+                 section,
+                 attempt,
+                 create_score_feedbacks(attempt)
+               )
+
+      refute_receive {:lms_grade_update_result, %{status: :queued}}, 100
+
+      assert {:ok, [_guid]} =
+               Audited.apply_manual_scoring(
+                 audit_context(),
+                 section,
+                 attempt,
+                 create_score_feedbacks(attempt)
+               )
+
+      assert_receive {:lms_grade_update_result, %{status: :queued}}, 1_000
+    end
+
     test "nothing is scored when the page attempt cannot be finalized", %{
       section: section,
       attempt1: attempt1,
@@ -2107,5 +2136,16 @@ defmodule Oli.Delivery.Attempts.ManualGradingTest do
 
       assert Core.get_activity_attempt_by(id: stale_attempt.id).lifecycle_state == :submitted
     end
+  end
+
+  # The pending submission `activity_attempt` as the manual scoring queue lists it
+  defp submitted_attempt(section, activity_attempt) do
+    section
+    |> ManualGrading.browse_submitted_attempts(
+      %Paging{limit: 10, offset: 0},
+      %Sorting{field: :date_submitted, direction: :desc},
+      %BrowseOptions{user_ids: [], activity_ids: [], page_ids: [], graded: nil, text_search: nil}
+    )
+    |> Enum.find(&(&1.id == activity_attempt.id))
   end
 end

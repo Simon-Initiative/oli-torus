@@ -4,7 +4,8 @@ defmodule Oli.Analytics.Backfill.Audited.Runs do
   # `Oli.Analytics.Backfill.Audited`. The writes moved here from `Oli.Analytics.Backfill`
   # (`schedule_backfill/2`, `delete_run/1`) and `Oli.Analytics.Backfill.Inventory`
   # (`schedule_run/2`, `cancel_run/1`, `delete_run/1`) unchanged, except that each records its
-  # event in the same transaction and cancellation broadcasts after commit.
+  # event in the same transaction and cancellation broadcasts after commit. A failed schedule
+  # no longer deletes its run: the rollback already removed it, and the delete raised.
 
   require Logger
 
@@ -60,8 +61,7 @@ defmodule Oli.Analytics.Backfill.Audited.Runs do
       {:error, :run, changeset, _} ->
         {:error, changeset}
 
-      {:error, :job, reason, %{run: run}} ->
-        Repo.delete(run)
+      {:error, :job, reason, _changes} ->
         {:error, reason}
 
       {:error, _step, reason, _} ->
@@ -203,12 +203,10 @@ defmodule Oli.Analytics.Backfill.Audited.Runs do
       {:error, :run, changeset, _} ->
         {:error, changeset}
 
-      {:error, :job, reason, %{run: run}} ->
-        Repo.delete(run)
+      {:error, :job, reason, _changes} ->
         {:error, reason}
 
-      {:error, :annotated_run, changeset, %{run: run}} ->
-        Repo.delete(run)
+      {:error, :annotated_run, changeset, _changes} ->
         {:error, changeset}
 
       {:error, _step, reason, _} ->

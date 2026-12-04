@@ -8,10 +8,22 @@ defmodule Oli.Resources.Collaboration.AuditedTest do
   alias Oli.Delivery.Sections
   alias Oli.Resources.Collaboration
   alias Oli.Resources.Collaboration.{Audited, Post}
+  alias Oli.Delivery.Sections.SectionsProjectsPublications
+  alias Oli.Resources.ResourceType
 
   setup do
-    section = insert(:section)
-    resource = insert(:resource)
+    project = insert(:project)
+    publication = insert(:publication, project: project)
+    section = insert(:section, base_project: project)
+
+    insert(:section_project_publication,
+      section: section,
+      project: project,
+      publication: publication
+    )
+
+    resource = publish(section, project, publication, ResourceType.id_for_page())
+
     instructor = insert(:user)
     student = insert(:user)
 
@@ -307,27 +319,26 @@ defmodule Oli.Resources.Collaboration.AuditedTest do
 
   describe "post_kind" do
     setup %{section: section} do
-      root_resource = insert(:resource)
+      %SectionsProjectsPublications{project: project, publication: publication} =
+        Repo.get_by!(SectionsProjectsPublications, section_id: section.id)
+        |> Repo.preload([:project, :publication])
 
-      root_section_resource =
-        insert(:section_resource, section: section, resource_id: root_resource.id)
-
-      section =
-        section
-        |> Ecto.Changeset.change(root_section_resource_id: root_section_resource.id)
-        |> Repo.update!()
-
-      %{section: section, root_resource: root_resource}
+      %{
+        root_resource: publish(section, project, publication, ResourceType.id_for_container()),
+        activity_resource: publish(section, project, publication, ResourceType.id_for_activity())
+      }
     end
 
-    test "is discussion for a post on the root container and note for a post on a page", %{
+    test "is note for a post on a page and discussion for any other post", %{
       section: section,
       resource: page,
       root_resource: root_resource,
+      activity_resource: activity_resource,
       context: context
     } do
       discussion = insert(:post, section: section, resource: root_resource, status: :submitted)
       note = insert(:post, section: section, resource: page, status: :submitted)
+      directed = insert(:post, section: section, resource: activity_resource)
 
       assert {:ok, _} = Audited.moderate_post(context, section, discussion.id, :approved)
       assert {:ok, _} = Audited.moderate_post(context, section, note.id, :approved)
@@ -346,6 +357,11 @@ defmodule Oli.Resources.Collaboration.AuditedTest do
 
       assert assert_audited(:post_deleted, entity_id: "#{note.id}").details["post_kind"] ==
                "note"
+
+      assert {:ok, 1} = Audited.delete_post(context, section, directed.id)
+
+      assert assert_audited(:thread_deleted, entity_id: "#{directed.id}").details["post_kind"] ==
+               "discussion"
     end
   end
 
@@ -464,5 +480,14 @@ defmodule Oli.Resources.Collaboration.AuditedTest do
   defp capture_log_result(fun) do
     {result, _log} = ExUnit.CaptureLog.with_log(fun)
     result
+  end
+
+  # A resource of `type_id` published in `publication` and placed in `section`
+  defp publish(section, project, publication, type_id) do
+    resource = insert(:resource)
+    revision = insert(:revision, resource: resource, resource_type_id: type_id)
+    insert(:published_resource, publication: publication, resource: resource, revision: revision)
+    insert(:section_resource, section: section, project: project, resource_id: resource.id)
+    resource
   end
 end

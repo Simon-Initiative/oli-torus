@@ -71,6 +71,25 @@ defmodule OliWeb.Projects.ProjectsLiveTest do
              }
     end
 
+    test "a filter whose preference cannot be saved still applies and says so", %{
+      conn: conn,
+      admin: admin
+    } do
+      admin_project = create_project_with_owner(admin)
+      project = insert(:author) |> create_project_with_owner()
+
+      {:ok, view, _html} = live(conn, Routes.live_path(Endpoint, ProjectsLive))
+      reject_audit_inserts()
+
+      view
+      |> element("#allCheck")
+      |> render_click()
+
+      assert render(view) =~ "We couldn&#39;t save this filter as your preference."
+      assert has_element?(view, "##{admin_project.id}")
+      refute has_element?(view, "##{project.id}")
+    end
+
     test "records each change of the show-deleted preference", %{conn: conn, admin: admin} do
       {:ok, view, _html} = live(conn, Routes.live_path(Endpoint, ProjectsLive))
 

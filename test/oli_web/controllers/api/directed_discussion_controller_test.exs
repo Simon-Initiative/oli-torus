@@ -384,13 +384,16 @@ defmodule OliWeb.Api.DirectedDiscussionControllerTest do
 
       assert %{"result" => "success"} = json_response(conn, 200)
 
-      assert_audited(:thread_deleted,
-        section_id: section.id,
-        entity_id: "#{post.id}",
-        affected_user_id: user.id,
-        actor: user,
-        source: :api
-      )
+      event =
+        assert_audited(:thread_deleted,
+          section_id: section.id,
+          entity_id: "#{post.id}",
+          affected_user_id: user.id,
+          actor: user,
+          source: :api
+        )
+
+      assert event.details["post_kind"] == "discussion"
 
       # Wait for async task: a new attempt is created (original stays evaluated)
       Oli.TestHelpers.wait_until(

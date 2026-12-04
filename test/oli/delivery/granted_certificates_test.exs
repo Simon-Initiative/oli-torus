@@ -17,6 +17,7 @@ defmodule Oli.Delivery.GrantedCertificatesTest do
       %{student: student, section: section, page_1: page_1, page_2: page_2, page_3: page_3} = ctx
       student_id = student.id
       issued_by = ctx.creator.id
+      audit_count = audit_event_count()
 
       certificate =
         insert(:certificate,
@@ -146,6 +147,9 @@ defmodule Oli.Delivery.GrantedCertificatesTest do
         },
         worker: Oli.Delivery.Sections.Certificates.Workers.Mailer
       )
+
+      # Qualification is the system's decision, not an instructor's
+      assert audit_event_count() == audit_count
     end
   end
 

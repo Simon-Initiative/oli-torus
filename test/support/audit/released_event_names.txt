@@ -61,6 +61,7 @@ product_deleted
 product_archived
 product_settings_changed
 invitation_created
+invitation_revoked
 invitation_accepted
 enrollment_changed
 instructor_access_changed

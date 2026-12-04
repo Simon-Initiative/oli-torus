@@ -937,8 +937,9 @@ defmodule Oli.Resources.Collaboration do
 
   @doc """
   Updates the content of `post` from `attrs`, as its owner edits it. Only the message content
-  is cast: status changes go through `Oli.Resources.Collaboration.Audited`, and the author,
-  section, resource, and thread fields are fixed when the post is created.
+  and the `anonymous` flag are cast: status changes go through
+  `Oli.Resources.Collaboration.Audited`, and the author, section, resource, and thread fields
+  are fixed when the post is created.
 
   ## Examples
 
@@ -951,7 +952,7 @@ defmodule Oli.Resources.Collaboration do
   @spec update_post(%Post{}, map()) :: {:ok, %Post{}} | {:error, Ecto.Changeset.t()}
   def update_post(%Post{} = post, attrs) do
     post
-    |> Ecto.Changeset.cast(attrs, [])
+    |> Ecto.Changeset.cast(attrs, [:anonymous])
     |> Ecto.Changeset.cast_embed(:content)
     |> Repo.update()
   end

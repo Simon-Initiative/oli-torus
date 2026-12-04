@@ -90,7 +90,7 @@ Gathered at `feaf5055a9` from the callers, changesets, direct `Repo` writes, and
 | `CollabSpaceView` `"delete_posts"` (`collab_space_view.ex:352`) → `Collaboration.delete_posts/1` | `update_all` of the post, its children, and its thread when it is a root; no transaction | M: `delete_post/3` (`thread_deleted` for a root post, `post_deleted` otherwise, `cascade_count`); self-deletion and moderator deletion both record |
 | `CollabSpaceView` `"archive_post"`, `"unarchive_post"`, `"accept_post"` (`:372,392,412`) → `update_post/2` | Status change from a client post ID | M: `moderate_post/4` (`post_moderated`, status before and after) |
 | `CollabSpaceView` `"reject_post"` (`:432`) → `delete_posts/1` | Cascade | M: `delete_post/3` with `moderation: :rejected` in details |
-| `CollabSpaceView` `"edit_post"` (`:332`), `"create_post"` (`:288`) | Owner edits and new posts | X: routine; `update_post/2` keeps only content fields for the owner path (see P1) |
+| `CollabSpaceView` `"edit_post"` (`:332`), `"create_post"` (`:288`) | Owner edits and new posts | X: routine; `update_post/2` keeps only the content and the `anonymous` flag for the owner path (see P1) |
 | `DiscussionActivity` `"accept_post"`, `"reject_post"` (`discussion_activity.ex:164,186`) | Instructor dashboard moderation | M: same commands |
 | `DirectedDiscussionController.delete_post` (`directed_discussion_controller.ex:141`) | Owner self-delete with cascade | M: `delete_post/3`, source `:api` |
 | `DiscussionsLive` `"delete_post"` (`:490`), `LessonLive` `"delete_post"` (`:828`) → `soft_delete_post/2` | Owner, or a section instructor or admin; single post | M: `delete_post/3` with `cascade: false` |
@@ -199,7 +199,7 @@ Each new facade declares `use Boundary, top_level?: true, exports: [], check: [o
 | `Oli.Delivery.Sections` | `unenroll`, `unenroll_learner`, `re_enroll_learner`, `bulk_update_enrollment_status`, `ensure_student_enrollment` (kept as preview helper, D5); a private enrollment writer that reports created, changed, or unchanged per user | `enroll/4` (both forms; 126 test files and seeders), `create_hidden_instructor`, `fetch_hidden_instructor`, reads; `update_enrollment/2` restricted (section 3.3) |
 | `Oli.Accounts` | `update_user_context_role/2`, `delete_enrollment_invitation_tokens/2`, the invitation token insert from `InviteController`, `set_user_preference/3`, `set_author_preference/3` | `accept_user_invitation*` (they call the facade's step), `update_user/2` and `update_author/2` restricted to non-preference fields |
 | `Oli.Delivery.Sections.SectionInvites` | `create_section_invite/1`, the delete; `create_default_section_invite` removed | reads |
-| `Oli.Resources.Collaboration` | `delete_posts/1`, `soft_delete_post/2`, the status branch of `update_post/2`; `soft_delete_post/1` removed | `create_post`, reactions, read marks, an owner-edit function that casts content only, reads |
+| `Oli.Resources.Collaboration` | `delete_posts/1`, `soft_delete_post/2`, the status branch of `update_post/2`; `soft_delete_post/1` removed | `create_post`, reactions, read marks, an owner-edit function that casts content and `anonymous` only, reads |
 | `Oli.Delivery.Attempts.Core` | `delete_resource_attempt/3`, `delete_resource_accesses_by_section_and_user/2`, `update_resource_accesses_by_section_and_user/4` | `update_resource_access/2` (roll-up, grading, metrics), `track_access`, reads |
 | `Oli.Delivery.Attempts.ManualGrading` | `apply_manual_scoring/3`, `resolve_stale_attempt/2` | reads |
 | `Oli.Delivery.Transfer` | `transfer_enrollment/…` | reads |
@@ -222,7 +222,7 @@ Each new facade declares `use Boundary, top_level?: true, exports: [], check: [o
 
 - `Sections.update_section/2`: `SectionFields.open/0` becomes empty and is removed; payment, pricing, and certificate columns join the audited set, so the generic writer rejects them with `:protected`. The classification test keeps four sets (audited, LMS-supplied, system-derived, and nothing open).
 - `Sections.update_enrollment/2`: rejects `status` and `context_roles` with `:protected`; `state` and navigation fields stay.
-- `Collaboration.update_post/2` becomes an owner-edit writer that casts only content fields; status goes through `moderate_post/4`. Client attributes never reach `status`, `user_id`, `section_id`, or thread fields.
+- `Collaboration.update_post/2` becomes an owner-edit writer that casts only the content and the `anonymous` flag the edit form offers; status goes through `moderate_post/4`. Client attributes never reach `status`, `user_id`, `section_id`, or thread fields.
 - `Accounts.update_user/2` rejects `preferences` with `:protected`; `update_author/2`, which accepted only preferences, is removed with `Author.unprotected_changeset/2`.
 - A test per writer covers the rejection.
 

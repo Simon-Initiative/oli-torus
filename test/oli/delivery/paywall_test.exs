@@ -312,9 +312,13 @@ defmodule Oli.Delivery.PaywallTest do
       codes2: codes,
       user1: user
     } do
+      audit_count = audit_event_count()
       assert {:ok, payment} = Paywall.redeem_code(hd(codes) |> to_human(), user, section.slug)
       assert payment.section_id == product2.id
       assert payment.pending_section_id == section.id
+
+      # A learner redeeming a code is not a manual entitlement
+      assert audit_event_count() == audit_count
     end
 
     test "redeem_code/3 fails when section does not exist", %{

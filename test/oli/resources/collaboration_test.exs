@@ -502,7 +502,24 @@ defmodule Oli.Resources.CollaborationTest do
       assert updated_post.content.message == "Edited message"
     end
 
-    test "update_post/2 changes only the content" do
+    test "toggle_reaction/3 records no audit event" do
+      post = insert(:post)
+      user = insert(:user)
+      audit_count = audit_event_count()
+
+      assert {:ok, _} = Collaboration.toggle_reaction(post.id, user.id, :like)
+      assert audit_event_count() == audit_count
+    end
+
+    test "update_post/2 changes the anonymity" do
+      post = insert(:post, anonymous: false)
+
+      {:ok, _} = Collaboration.update_post(post, %{"anonymous" => "true"})
+
+      assert Collaboration.get_post_by(%{id: post.id}).anonymous
+    end
+
+    test "update_post/2 changes only the content and the anonymity" do
       post = insert(:post, status: :submitted)
       other_section = insert(:section)
       other_user = insert(:user)
