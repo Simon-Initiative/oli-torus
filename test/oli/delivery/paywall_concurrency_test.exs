@@ -246,6 +246,42 @@ defmodule Oli.Delivery.PaywallConcurrencyTest do
       assert unboxed(fn -> Repo.get!(Payment, c.first_code.id).enrollment_id end) == nil
       assert second_result == {:error, {:not_enrolled}}
     end
+
+    test "a transfer that waits on a change to the source enrollment copies the changed state",
+         c do
+      changed_state = %{"progress" => "changed while the transfer waited"}
+
+      first =
+        held(fn -> Sections.update_enrollment(c.first_enrollment, %{state: changed_state}) end)
+
+      {second, backend_pid} = started(fn -> transfer(c) end)
+
+      second_state = await_lock_wait_or_reply(second, backend_pid)
+      send(first.pid, :commit)
+
+      assert {:ok, {:ok, %Enrollment{}}} = Task.await(first, 5_000)
+      assert {:ok, _} = reply(second_state, second)
+
+      assert unboxed(fn -> Repo.get!(Enrollment, c.second_enrollment.id).state end) ==
+               changed_state
+    end
+
+    test "a transfer that waits on the student's unenrollment is refused as not enrolled", c do
+      assert {:ok, _} = unboxed(fn -> redeem(c.first_code, c.first_student, c.first_course) end)
+
+      first =
+        held(fn -> Sections.unenroll_learner(c.first_student.id, c.first_course.id) end)
+
+      {second, backend_pid} = started(fn -> transfer(c) end)
+
+      second_state = await_lock_wait_or_reply(second, backend_pid)
+      send(first.pid, :commit)
+
+      assert {:ok, {:ok, %Enrollment{status: :suspended}}} = Task.await(first, 5_000)
+
+      assert reply(second_state, second) == {:error, {:not_enrolled}}
+      assert payment_ids_of(c.first_enrollment) == [c.first_code.id]
+    end
   end
 
   describe "transferring codes between templates while codes are created" do
