@@ -774,6 +774,11 @@ defmodule OliWeb.PageDeliveryController do
 
     numbered_revisions = Sections.get_revision_indexes(section.slug)
 
+    # In review mode the context user is the attempt owner, not the viewer. Reviewing
+    # one's own attempt (as in Student Preview) must not show the instructor tools.
+    reviewing_own_attempt =
+      context.review_mode and context.user.id == conn.assigns.current_user.id
+
     render(conn, "advanced_delivery.html", %{
       app_params:
         %{
@@ -824,12 +829,10 @@ defmodule OliWeb.PageDeliveryController do
           isAuthor: !is_nil(author),
           isAdmin: Accounts.is_admin?(author),
           isInstructor: context.is_instructor,
-          # In review mode the context user is the attempt owner, not the viewer. Reviewing
-          # one's own attempt (as in Student Preview) must not show the instructor tools.
-          reviewingOwnAttempt:
-            context.review_mode and context.user.id == conn.assigns.current_user.id,
+          reviewingOwnAttempt: reviewing_own_attempt,
           debuggerURL:
-            if context.review_mode && Accounts.at_least_content_admin?(author) do
+            if context.review_mode && !reviewing_own_attempt &&
+                 Accounts.at_least_content_admin?(author) do
               ~p"/sections/#{section_slug}/debugger/#{resource_attempt.attempt_guid}"
             end
         }
