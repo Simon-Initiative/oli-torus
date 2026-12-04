@@ -196,3 +196,198 @@ Older releases that read credentials from registered models are unsupported. To 
 to such a release, stop the new processes and restore the pre-migration database backup
 together with the matching release. The migration's `down/0` restores the model key
 and connection columns empty; it does not copy Provider settings back into models.
+
+## Payment code batches
+
+The migration `20261201193540_add_payment_code_batches` creates `payment_code_batches`,
+adds `payments.payment_code_batch_id` and `payments.code_enabled`, and puts every existing
+payment code into one "Legacy Codes" batch for the template (blueprint section) that owns
+it. A code whose payment section is a template belongs to that template. A code whose
+payment section is not a template (for example, a course section after an enrollment
+transfer) belongs to the template that an approved mapping in the
+`PAYMENT_CODE_TEMPLATE_MAPPINGS` environment variable names for it; a mapping applies only
+while its payment still has the section and generation date written in it, so mappings
+written for another database are ignored. The migration then checks that no code is left
+without a batch, that every payment row and its existing columns are unchanged, and that
+each template has exactly one non-empty legacy batch, and adds the constraint
+`payments_code_requires_batch` (a payment with a code must belong to a batch).
+
+`PAYMENT_CODE_TEMPLATE_MAPPINGS` is read by the process that applies the migration. Unset,
+empty or `[]` means no mappings. Otherwise it is a JSON array of objects with exactly
+`payment_id`, `section_id`, `generation_date` (`"YYYY-MM-DD HH:MM:SS"`, or with a `T` between
+the date and the time) and `template_id`,
+such as `[{"payment_id": 101, "section_id": 20, "generation_date": "2025-01-24 15:29:18",
+"template_id": 7}]`. A value that is not such an array, or that maps a payment twice,
+aborts the migration before it changes anything.
+
+Everything runs in one transaction. A failed check, an error or a timeout rolls the whole
+migration back: no table, column or batch remains, and the migration is not recorded as
+applied.
+
+### Deployment
+
+Older releases cannot run on the migrated schema: they create codes without a batch, which
+the new constraint rejects, and their template code transfer moves codes without their
+batches. Stop older instances before applying the migration; mixed-version operation is
+unsupported. This applies to every environment that runs the migration. Merging to `master`
+starts the automatic deployment to the test server (`guides/process/deployment.md`,
+`.github/workflows/auto-deploy.yml`): before the PR lands, confirm that this deployment stops
+older instances before it migrates, or disable it for that merge (the `AUTO_DEPLOY_ENABLED`
+Actions variable), deploy the test server by the steps below, and enable it again.
+
+1. Keep a recoverable database backup and the previous release.
+2. Run the orphan codes query below. If it returns no rows, no code needs a mapping: leave
+   `PAYMENT_CODE_TEMPLATE_MAPPINGS` unset. Otherwise each row is a code the migration cannot
+   assign by itself, and it needs an owner approved by the people responsible for that data
+   before deploying. `same_second_templates` lists the templates that have codes generated in
+   the same second; `suggested_mapping` is filled only when exactly one template does, and it
+   is evidence, not an approval. Build the variable's value as a JSON array of the approved
+   mappings, run the preflight query below with that value, and confirm it returns no rows.
+   A row whose `section_id` or `generation_date` is empty cannot get a mapping: a mapping
+   needs both values, and the query suggests none for it. Such a payment comes only from a
+   manual change or old data; its row has to be repaired by the people responsible for that
+   data before the migration can apply, and until then the migration stops and names it.
+3. Stop every instance of the older release.
+4. Run the preflight again with the same value (an enrollment transfer made before step 3 can
+   add a code); it must still return no rows. Apply the migration (the release's
+   `bin/migrate`, with `PAYMENT_CODE_TEMPLATE_MAPPINGS` set to that value when there are
+   mappings), then run the invariant query below. It must return no rows.
+5. Start the new release.
+
+The migration starts with `SET LOCAL lock_timeout = '5s'` and
+`SET LOCAL statement_timeout = '60s'`. Both apply to the migration's own statements, and
+either one rolls the whole migration back, so nothing has changed when it fires:
+
+- A lock timeout (`lock_not_available`) means another session holds a lock the migration
+  needs, such as an instance that is still running or a long transaction; the migration
+  fails after 5 seconds instead of queueing every `payments` query behind it. Find that
+  session in `pg_stat_activity`, stop it, and apply the migration again.
+- A statement timeout (`query_canceled`) means one statement ran for more than 60 seconds.
+  Do not end other sessions to work around it; find out why the statement is slow before
+  applying the migration again.
+
+Orphan codes query, before stopping the older release (read-only):
+
+```sql
+WITH template_codes AS (
+  SELECT sibling.generation_date, sibling.section_id AS template_id, count(*) AS codes
+    FROM payments sibling
+    JOIN sections t ON t.id = sibling.section_id AND t.type = 'blueprint'
+   WHERE sibling.code IS NOT NULL
+   GROUP BY sibling.generation_date, sibling.section_id
+), same_second AS (
+  SELECT generation_date,
+         count(*) AS template_count,
+         min(template_id) AS only_template_id,
+         json_agg(json_build_object('template_id', template_id, 'codes', codes)
+                  ORDER BY template_id) AS templates
+    FROM template_codes
+   GROUP BY generation_date
+)
+SELECT p.id AS payment_id,
+       p.section_id,
+       p.generation_date,
+       course.blueprint_id AS course_blueprint_id,
+       coalesce(c.templates, '[]') AS same_second_templates,
+       CASE WHEN c.template_count = 1 AND p.section_id IS NOT NULL THEN
+         json_build_object('payment_id', p.id,
+                           'section_id', p.section_id,
+                           'generation_date', p.generation_date,
+                           'template_id', c.only_template_id)
+       END AS suggested_mapping
+  FROM payments p
+  LEFT JOIN sections course ON course.id = p.section_id
+  LEFT JOIN same_second c ON c.generation_date = p.generation_date
+ WHERE p.code IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sections s WHERE s.id = p.section_id AND s.type = 'blueprint')
+ ORDER BY p.id;
+```
+
+Preflight, before stopping the older release and again before applying the migration
+(read-only). Replace `[]` with the variable's value when there are mappings; with `[]` it
+lists every code that needs one. No rows means every code has an owner; it does not check the
+value's format, which the migration validates (an extra key, a repeated key or a payment
+mapped twice passes the preflight and aborts the migration):
+
+```sql
+WITH m AS (
+  SELECT *
+    FROM jsonb_to_recordset(CAST('[]' AS jsonb))
+         AS m(payment_id bigint, section_id bigint, generation_date timestamp, template_id bigint)
+)
+SELECT p.id, p.section_id, p.generation_date
+  FROM payments p
+ WHERE p.code IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM sections s WHERE s.id = p.section_id AND s.type = 'blueprint')
+   AND NOT EXISTS (SELECT 1
+                     FROM m
+                     JOIN sections t ON t.id = m.template_id AND t.type = 'blueprint'
+                    WHERE m.payment_id = p.id
+                      AND m.section_id = p.section_id
+                      AND m.generation_date = p.generation_date)
+ ORDER BY p.id;
+```
+
+Invariant, after the migration:
+
+```sql
+SELECT 'code payment without a batch' AS problem, p.id
+  FROM payments p
+ WHERE p.code IS NOT NULL AND p.payment_code_batch_id IS NULL
+UNION ALL
+SELECT 'constraint payments_code_requires_batch missing or not validated', NULL
+ WHERE NOT EXISTS (SELECT 1
+                     FROM pg_constraint
+                    WHERE conrelid = 'payments'::regclass
+                      AND conname = 'payments_code_requires_batch'
+                      AND convalidated)
+UNION ALL
+SELECT 'legacy batch without payments', b.id
+  FROM payment_code_batches b
+ WHERE b.source = 'legacy'
+   AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.payment_code_batch_id = b.id)
+UNION ALL
+SELECT 'template with more than one legacy batch', b.section_id
+  FROM payment_code_batches b
+ WHERE b.source = 'legacy'
+ GROUP BY b.section_id
+HAVING count(*) > 1
+UNION ALL
+SELECT 'legacy batch not owned by a template', b.id
+  FROM payment_code_batches b
+  LEFT JOIN sections s ON s.id = b.section_id
+ WHERE b.source = 'legacy'
+   AND s.type IS DISTINCT FROM 'blueprint';
+```
+
+### Rollback
+
+A routine rollback keeps the migrated schema and its batches: stop the new release and start
+the older one on the migrated schema, without rolling the migration back. The older release
+writes payment codes as it did before batches existed, so on this schema:
+
+- Creating codes (browser, API, create and download) fails: the older release writes a code
+  without a batch, and `payments_code_requires_batch` rejects it.
+- A template code transfer would move the codes without their batches, leaving a batch on one
+  template and its codes on another, and the older release does not refuse a transfer request
+  (the project's transfer setting only hides the action). Start the older release only with a
+  patch that refuses template code transfers and keeps the payment admin checks (last item).
+- Enrollment transfers and code redemption work as before. The older release ignores
+  `code_enabled`; nothing in this release sets it to false.
+- The older release lets any signed-in author, admin or not, open a template's payments page
+  and download its existing codes: the admin checks on those routes came with this release
+  (`OliWeb.Products.PaymentsView` mounts with `:ensure_admin`, and the two code download routes
+  pipe through `:require_authenticated_admin`). The patch must keep those checks, or the payment
+  routes must be blocked while the older release runs.
+
+Rolling the migration back is a destructive rollback for rehearsals and development, not for
+routine recovery. Stop the new release and roll the migration back before starting the older
+one: `bin/oli eval 'Oli.Release.rollback(Oli.Repo, 20261201193540)'`. Its `down/0` drops the
+constraint, the two payment columns and the batch table, and leaves the existing payment
+columns as they are. What only the dropped schema records is lost: each code's batch; each
+batch's name, source, creator and creation time; the template that owns a code whose payment
+an enrollment transfer moved to a course section; and `code_enabled`, so a disabled code is
+redeemable again under the older release. Applying the migration again later aborts on every
+code whose payment section is not a template and is not covered by
+`PAYMENT_CODE_TEMPLATE_MAPPINGS` (the preflight lists them); repeat step 2 before applying it
+again.

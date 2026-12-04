@@ -1,9 +1,14 @@
 defmodule OliWeb.PaymentControllerTest do
   use OliWeb.ConnCase
 
+  import Ecto.Query
   import Oli.Factory
 
+  alias Oli.Delivery.Paywall
+  alias Oli.Delivery.Paywall.Payment
+  alias Oli.Delivery.Paywall.PaymentCodeBatch
   alias Oli.Delivery.Sections
+  alias Oli.Repo
   alias Oli.VendorProperties
 
   describe "guard action" do
@@ -259,5 +264,265 @@ defmodule OliWeb.PaymentControllerTest do
       # Should redirect to the valid internal path
       assert redirected_to(conn) == "/sections/test-section/enroll"
     end
+  end
+
+  describe "payment code downloads require an admin" do
+    setup do
+      product =
+        insert(:section, type: :blueprint, requires_payment: true, amount: Money.new(10, "USD"))
+
+      {:ok, product: product}
+    end
+
+    test "an author without an admin role is redirected and no codes are created", %{
+      conn: conn,
+      product: product
+    } do
+      {:ok, conn: conn, author: _author} = author_conn(%{conn: conn})
+
+      for path <- [
+            ~p"/authoring/products/#{product.slug}/payments/download_codes?count=2",
+            ~p"/authoring/products/#{product.slug}/payments/3"
+          ] do
+        response = get(conn, path)
+
+        assert redirected_to(response) == "/workspaces/course_author"
+
+        assert Phoenix.Flash.get(response.assigns.flash, :error) ==
+                 "You are not authorized to access this page."
+      end
+
+      assert Repo.aggregate(Payment, :count) == 0
+    end
+
+    test "content, account and system admins download and create codes", %{
+      conn: conn,
+      product: product
+    } do
+      for log_in_role <- [&content_admin_conn/1, &account_admin_conn/1, &admin_conn/1] do
+        {:ok, logged_in} = log_in_role.(%{conn: conn})
+
+        for path <- [
+              ~p"/authoring/products/#{product.slug}/payments/1",
+              ~p"/authoring/products/#{product.slug}/payments/download_codes?count=1"
+            ] do
+          response = get(logged_in[:conn], path)
+
+          assert response.status == 200
+
+          assert get_resp_header(response, "content-disposition") == [
+                   ~s(attachment; filename="codes_#{product.slug}.txt")
+                 ]
+        end
+      end
+
+      assert Repo.aggregate(Payment, :count) == 3
+    end
+  end
+
+  describe "the create and download route" do
+    setup [:admin_conn]
+
+    setup do
+      product =
+        insert(:section, type: :blueprint, requires_payment: true, amount: Money.new(10, "USD"))
+
+      {:ok, product: product}
+    end
+
+    test "stores one batch made by the logged-in admin and downloads exactly its codes", %{
+      conn: conn,
+      admin: admin,
+      product: product
+    } do
+      response = get(conn, ~p"/authoring/products/#{product.slug}/payments/3")
+
+      assert response.status == 200
+
+      assert [%PaymentCodeBatch{source: :admin} = batch] =
+               Repo.all(from b in PaymentCodeBatch, where: b.section_id == ^product.id)
+
+      assert batch.created_by_author_id == admin.id
+
+      batch_codes =
+        Repo.all(from p in Payment, where: p.payment_code_batch_id == ^batch.id, select: p.code)
+
+      assert length(batch_codes) == 3
+
+      assert response.resp_body |> String.split("\n") |> Enum.sort() ==
+               batch_codes |> Enum.map(&Payment.to_human_readable/1) |> Enum.sort()
+    end
+
+    test "a count that is not a whole number from 1 to 500 downloads the error file and stores nothing",
+         %{conn: conn, product: product} do
+      for count <- ["abc", "1.5", "0", "501"] do
+        response = get(conn, ~p"/authoring/products/#{product.slug}/payments/#{count}")
+
+        assert response.status == 200
+
+        assert get_resp_header(response, "content-disposition") == [
+                 ~s(attachment; filename="ERROR_codes_#{product.slug}.txt")
+               ]
+
+        assert response.resp_body == "Error in generating codes"
+      end
+
+      assert Repo.aggregate(PaymentCodeBatch, :count) == 0
+    end
+  end
+
+  describe "downloading a batch" do
+    setup [:admin_conn]
+
+    setup do
+      product =
+        insert(:section, type: :blueprint, requires_payment: true, amount: Money.new(10, "USD"))
+
+      {:ok, product: product}
+    end
+
+    test "serves every code of that batch and no other code, even after newer codes were created",
+         %{conn: conn, product: product} do
+      {:ok, %{batch: batch, payments: [moved | _] = payments}} =
+        Paywall.create_payment_code_batch(product.slug, 3)
+
+      {:ok, %{payments: newer}} = Paywall.create_payment_code_batch(product.slug, 2)
+
+      Repo.update_all(from(p in Payment, where: p.id == ^moved.id),
+        set: [section_id: insert(:section).id]
+      )
+
+      response =
+        get(
+          conn,
+          ~p"/authoring/products/#{product.slug}/payments/download_codes?batch=#{batch.id}"
+        )
+
+      assert get_resp_header(response, "content-disposition") == [
+               ~s(attachment; filename="codes_#{product.slug}.txt")
+             ]
+
+      downloaded = String.split(response.resp_body, "\n")
+
+      assert Enum.sort(downloaded) ==
+               payments |> Enum.map(&Payment.to_human_readable(&1.code)) |> Enum.sort()
+
+      for payment <- newer do
+        refute Payment.to_human_readable(payment.code) in downloaded
+      end
+    end
+
+    test "a batch of another product downloads the error file", %{conn: conn, product: product} do
+      other_product =
+        insert(:section, type: :blueprint, requires_payment: true, amount: Money.new(10, "USD"))
+
+      {:ok, %{batch: other_batch}} = Paywall.create_payment_code_batch(other_product.slug, 2)
+
+      from_its_product =
+        get(
+          conn,
+          ~p"/authoring/products/#{other_product.slug}/payments/download_codes?batch=#{other_batch.id}"
+        )
+
+      assert from_its_product.resp_body |> String.split("\n") |> length() == 2
+
+      response =
+        get(
+          conn,
+          ~p"/authoring/products/#{product.slug}/payments/download_codes?batch=#{other_batch.id}"
+        )
+
+      assert_download_error_file(response, product)
+    end
+
+    test "a batch parameter that names no batch of the product downloads the error file", %{
+      conn: conn,
+      product: product
+    } do
+      {:ok, %{batch: batch}} = Paywall.create_payment_code_batch(product.slug, 1)
+
+      for value <- [
+            "abc",
+            "1.5",
+            "#{batch.id}x",
+            "",
+            "-1",
+            "0",
+            "#{batch.id + 1000}",
+            "9223372036854775808",
+            ["#{batch.id}"],
+            %{"id" => "#{batch.id}"}
+          ] do
+        response =
+          get(
+            conn,
+            ~p"/authoring/products/#{product.slug}/payments/download_codes?#{%{batch: value}}"
+          )
+
+        assert_download_error_file(response, product)
+      end
+    end
+  end
+
+  describe "applying a payment code" do
+    setup do
+      stub_recaptcha()
+
+      user = insert(:user)
+
+      product =
+        insert(:section, type: :blueprint, requires_payment: true, amount: Money.new(100, "USD"))
+
+      section =
+        insert(:section,
+          type: :enrollable,
+          open_and_free: true,
+          requires_enrollment: true,
+          requires_payment: true,
+          amount: Money.new(100, "USD")
+        )
+
+      insert(:enrollment, %{user: user, section: section})
+
+      {:ok, %{payments: [disabled, enabled]}} =
+        Paywall.create_payment_code_batch(product.slug, 2)
+
+      Repo.update_all(from(p in Payment, where: p.id == ^disabled.id), set: [code_enabled: false])
+
+      {:ok,
+       conn: log_in_user(build_conn(), user),
+       section: section,
+       disabled: Repo.get!(Payment, disabled.id),
+       enabled: enabled}
+    end
+
+    test "a disabled code shows the invalid-code page and stays unused; an enabled one applies",
+         %{conn: conn, section: section, disabled: disabled, enabled: enabled} do
+      response = apply_code(conn, section, disabled)
+
+      assert html_response(response, 200) =~ "This is an invalid code"
+      assert Repo.get!(Payment, disabled.id) == disabled
+
+      response = apply_code(conn, section, enabled)
+
+      assert html_response(response, 200) =~ "Your payment code was applied successfully."
+    end
+  end
+
+  defp apply_code(conn, section, payment) do
+    post(conn, ~p"/sections/#{section.slug}/payment/code", %{
+      "code" => %{"value" => Payment.to_human_readable(payment.code)},
+      "g-recaptcha-response" => "token"
+    })
+  end
+
+  defp assert_download_error_file(response, product) do
+    assert response.status == 200
+
+    assert get_resp_header(response, "content-disposition") == [
+             ~s(attachment; filename="ERROR_codes_#{product.slug}.txt")
+           ]
+
+    assert response.resp_body == "Error in generating codes"
   end
 end
