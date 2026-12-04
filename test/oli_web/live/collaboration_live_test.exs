@@ -1117,7 +1117,7 @@ defmodule OliWeb.CollaborationLiveTest do
 
       # An owner edit changes only the content and records nothing
       assert Collaboration.get_post_by(%{id: new_post_1.id}).status == :approved
-      assert audit_events(:discussion_moderated, section_id: section.id) == []
+      assert audit_events(:post_moderated, section_id: section.id) == []
     end
 
     test "deleting a post",
@@ -1197,7 +1197,7 @@ defmodule OliWeb.CollaborationLiveTest do
 
       refute has_element?(view, ".post-content", "#{post.content.message}")
 
-      assert_audited(:discussion_thread_deleted,
+      assert_audited(:thread_deleted,
         section_id: section.id,
         entity_id: "#{post_id}",
         affected_user_id: user.id,
@@ -1908,14 +1908,18 @@ defmodule OliWeb.CollaborationLiveTest do
       assert_receive {:post_deleted, ^parent_post_id, ^instructor_id}
 
       event =
-        assert_audited(:discussion_thread_deleted,
+        assert_audited(:thread_deleted,
           section_id: section.id,
           entity_id: "#{parent_post_id}",
           actor: instructor,
           source: :ui
         )
 
-      assert event.details == %{"cascade_count" => 1, "reply_ids" => [reply.id]}
+      assert event.details == %{
+               "post_kind" => "note",
+               "cascade_count" => 1,
+               "reply_ids" => [reply.id]
+             }
 
       posts =
         Collaboration.list_posts_for_instructor_in_page_section(
@@ -1978,7 +1982,7 @@ defmodule OliWeb.CollaborationLiveTest do
              )
 
       event =
-        assert_audited(:discussion_moderated,
+        assert_audited(:post_moderated,
           section_id: section.id,
           entity_id: "#{second_post.id}",
           affected_user_id: second_post.user_id,
@@ -2049,7 +2053,7 @@ defmodule OliWeb.CollaborationLiveTest do
       assert length(posts) == 1
 
       event =
-        assert_audited(:discussion_thread_deleted,
+        assert_audited(:thread_deleted,
           section_id: section.id,
           entity_id: "#{second_post.id}",
           actor: instructor,
@@ -2057,6 +2061,7 @@ defmodule OliWeb.CollaborationLiveTest do
         )
 
       assert event.details == %{
+               "post_kind" => "note",
                "cascade_count" => 1,
                "reply_ids" => [post.id],
                "moderation" => "rejected"
@@ -2126,7 +2131,7 @@ defmodule OliWeb.CollaborationLiveTest do
 
       for post <- [reply, first_post] do
         event =
-          assert_audited(:discussion_moderated,
+          assert_audited(:post_moderated,
             entity_id: "#{post.id}",
             actor: instructor,
             source: :ui
@@ -2203,7 +2208,7 @@ defmodule OliWeb.CollaborationLiveTest do
       assert has_element?(view, "#post_reply_#{reply.id}")
 
       for post <- [post, reply] do
-        event = assert_audited(:discussion_moderated, entity_id: "#{post.id}", actor: instructor)
+        event = assert_audited(:post_moderated, entity_id: "#{post.id}", actor: instructor)
         assert event.changes["status"]["after"] == "approved"
       end
     end
@@ -2241,8 +2246,8 @@ defmodule OliWeb.CollaborationLiveTest do
       assert view |> element("div.alert.alert-danger") |> render() =~ "Couldn&#39;t edit post"
 
       assert Collaboration.get_post_by(%{id: other_post.id}).status == :submitted
-      assert audit_events(:discussion_thread_deleted, entity_id: "#{other_post.id}") == []
-      assert audit_events(:discussion_moderated, entity_id: "#{other_post.id}") == []
+      assert audit_events(:thread_deleted, entity_id: "#{other_post.id}") == []
+      assert audit_events(:post_moderated, entity_id: "#{other_post.id}") == []
     end
   end
 

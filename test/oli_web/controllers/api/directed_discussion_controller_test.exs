@@ -384,7 +384,7 @@ defmodule OliWeb.Api.DirectedDiscussionControllerTest do
 
       assert %{"result" => "success"} = json_response(conn, 200)
 
-      assert_audited(:discussion_thread_deleted,
+      assert_audited(:thread_deleted,
         section_id: section.id,
         entity_id: "#{post.id}",
         affected_user_id: user.id,
@@ -533,7 +533,7 @@ defmodule OliWeb.Api.DirectedDiscussionControllerTest do
                json_response(conn, 200)
 
       assert Collaboration.get_post_by(%{id: post.id}).status == :approved
-      assert audit_events(:discussion_thread_deleted, entity_id: "#{post.id}") == []
+      assert audit_events(:thread_deleted, entity_id: "#{post.id}") == []
     end
   end
 

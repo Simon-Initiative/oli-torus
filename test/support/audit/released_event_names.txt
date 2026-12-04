@@ -38,9 +38,9 @@ authoring_content_replaced
 bank_question_deleted
 media_deleted
 google_doc_imported
-discussion_post_deleted
-discussion_thread_deleted
-discussion_moderated
+post_deleted
+thread_deleted
+post_moderated
 resource_attempt_deleted
 learner_progress_merged
 enrollment_transferred

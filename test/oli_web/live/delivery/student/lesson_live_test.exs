@@ -3748,13 +3748,16 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
 
       assert Collaboration.get_post_by(%{id: post.id}).status == :deleted
 
-      assert_audited(:discussion_post_deleted,
-        section_id: section.id,
-        entity_id: "#{post.id}",
-        affected_user_id: user.id,
-        actor: user,
-        source: :ui
-      )
+      event =
+        assert_audited(:post_deleted,
+          section_id: section.id,
+          entity_id: "#{post.id}",
+          affected_user_id: user.id,
+          actor: user,
+          source: :ui
+        )
+
+      assert event.details["post_kind"] == "note"
     end
 
     test "handles post deletion failure", %{

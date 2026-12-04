@@ -64,7 +64,7 @@ defmodule Oli.Resources.Collaboration.AuditedTest do
       assert status(other) == :approved
 
       event =
-        assert_audited(:discussion_thread_deleted,
+        assert_audited(:thread_deleted,
           section_id: section.id,
           resource_id: resource.id,
           entity_id: "#{root.id}",
@@ -73,8 +73,13 @@ defmodule Oli.Resources.Collaboration.AuditedTest do
           source: :ui
         )
 
-      assert event.details == %{"cascade_count" => 2, "reply_ids" => [reply.id, nested.id]}
-      assert audit_events(:discussion_post_deleted, section_id: section.id) == []
+      assert event.details == %{
+               "post_kind" => "note",
+               "cascade_count" => 2,
+               "reply_ids" => [reply.id, nested.id]
+             }
+
+      assert audit_events(:post_deleted, section_id: section.id) == []
     end
 
     test "deletes a reply with its own replies as a post", %{
@@ -89,8 +94,13 @@ defmodule Oli.Resources.Collaboration.AuditedTest do
       assert status(root) == :approved
       assert status(nested) == :deleted
 
-      event = assert_audited(:discussion_post_deleted, entity_id: "#{reply.id}")
-      assert event.details == %{"cascade_count" => 1, "reply_ids" => [nested.id]}
+      event = assert_audited(:post_deleted, entity_id: "#{reply.id}")
+
+      assert event.details == %{
+               "post_kind" => "note",
+               "cascade_count" => 1,
+               "reply_ids" => [nested.id]
+             }
     end
 
     test "a self-deletion names the author as actor and affected user", %{
@@ -102,7 +112,7 @@ defmodule Oli.Resources.Collaboration.AuditedTest do
 
       assert {:ok, _count} = Audited.delete_post(context, section, root.id)
 
-      assert_audited(:discussion_thread_deleted,
+      assert_audited(:thread_deleted,
         affected_user_id: student.id,
         actor: student,
         source: :api
@@ -116,9 +126,10 @@ defmodule Oli.Resources.Collaboration.AuditedTest do
     } do
       assert {:ok, 1} = Audited.delete_post(context, section, other.id, moderation: :rejected)
 
-      event = assert_audited(:discussion_thread_deleted, entity_id: "#{other.id}")
+      event = assert_audited(:thread_deleted, entity_id: "#{other.id}")
 
       assert event.details == %{
+               "post_kind" => "note",
                "cascade_count" => 0,
                "reply_ids" => [],
                "moderation" => "rejected"
@@ -139,8 +150,8 @@ defmodule Oli.Resources.Collaboration.AuditedTest do
       assert status(root) == :deleted
       assert status(reply) == :approved
 
-      event = assert_audited(:discussion_post_deleted, entity_id: "#{root.id}")
-      assert event.details == %{"cascade_count" => 0, "reply_ids" => []}
+      event = assert_audited(:post_deleted, entity_id: "#{root.id}")
+      assert event.details == %{"post_kind" => "note", "cascade_count" => 0, "reply_ids" => []}
     end
 
     test "a single-post deletion lets an instructor of the section delete", %{
@@ -155,7 +166,7 @@ defmodule Oli.Resources.Collaboration.AuditedTest do
                  authorize: instructor
                )
 
-      assert_audited(:discussion_post_deleted, entity_id: "#{other.id}", actor: instructor)
+      assert_audited(:post_deleted, entity_id: "#{other.id}", actor: instructor)
     end
 
     test "a single-post deletion by another learner is unauthorized", %{
@@ -174,7 +185,7 @@ defmodule Oli.Resources.Collaboration.AuditedTest do
                end)
 
       assert status(other) == :approved
-      assert audit_events(:discussion_post_deleted, section_id: section.id) == []
+      assert audit_events(:post_deleted, section_id: section.id) == []
     end
 
     test "a post of another section is not found", %{context: context, root: root} do
@@ -182,7 +193,7 @@ defmodule Oli.Resources.Collaboration.AuditedTest do
 
       assert {:error, :not_found} = Audited.delete_post(context, other_section, root.id)
       assert status(root) == :approved
-      assert audit_events(:discussion_thread_deleted, entity_id: "#{root.id}") == []
+      assert audit_events(:thread_deleted, entity_id: "#{root.id}") == []
     end
 
     test "a post already deleted records nothing", %{
@@ -193,7 +204,7 @@ defmodule Oli.Resources.Collaboration.AuditedTest do
       delete_post_fixture(other)
 
       assert {:ok, 0} = Audited.delete_post(context, section, other.id)
-      assert audit_events(:discussion_thread_deleted, entity_id: "#{other.id}") == []
+      assert audit_events(:thread_deleted, entity_id: "#{other.id}") == []
     end
 
     test "replies already deleted are not counted", %{
@@ -207,8 +218,13 @@ defmodule Oli.Resources.Collaboration.AuditedTest do
 
       assert {:ok, 2} = Audited.delete_post(context, section, root.id)
 
-      event = assert_audited(:discussion_thread_deleted, entity_id: "#{root.id}")
-      assert event.details == %{"cascade_count" => 1, "reply_ids" => [reply.id]}
+      event = assert_audited(:thread_deleted, entity_id: "#{root.id}")
+
+      assert event.details == %{
+               "post_kind" => "note",
+               "cascade_count" => 1,
+               "reply_ids" => [reply.id]
+             }
     end
 
     test "a thread with more than 1,000 replies records the first 1,000 IDs", %{
@@ -237,7 +253,7 @@ defmodule Oli.Resources.Collaboration.AuditedTest do
 
       assert {:ok, 1_002} = Audited.delete_post(context, section, other.id)
 
-      event = assert_audited(:discussion_thread_deleted, entity_id: "#{other.id}")
+      event = assert_audited(:thread_deleted, entity_id: "#{other.id}")
       assert event.details["cascade_count"] == 1_001
       assert event.details["reply_ids_truncated"] == true
 
@@ -289,6 +305,50 @@ defmodule Oli.Resources.Collaboration.AuditedTest do
     end
   end
 
+  describe "post_kind" do
+    setup %{section: section} do
+      root_resource = insert(:resource)
+
+      root_section_resource =
+        insert(:section_resource, section: section, resource_id: root_resource.id)
+
+      section =
+        section
+        |> Ecto.Changeset.change(root_section_resource_id: root_section_resource.id)
+        |> Repo.update!()
+
+      %{section: section, root_resource: root_resource}
+    end
+
+    test "is discussion for a post on the root container and note for a post on a page", %{
+      section: section,
+      resource: page,
+      root_resource: root_resource,
+      context: context
+    } do
+      discussion = insert(:post, section: section, resource: root_resource, status: :submitted)
+      note = insert(:post, section: section, resource: page, status: :submitted)
+
+      assert {:ok, _} = Audited.moderate_post(context, section, discussion.id, :approved)
+      assert {:ok, _} = Audited.moderate_post(context, section, note.id, :approved)
+      assert {:ok, 1} = Audited.delete_post(context, section, discussion.id)
+      assert {:ok, 1} = Audited.delete_post(context, section, note.id, cascade: false)
+
+      assert assert_audited(:post_moderated, entity_id: "#{discussion.id}").details ==
+               %{"post_kind" => "discussion"}
+
+      assert assert_audited(:post_moderated, entity_id: "#{note.id}").details ==
+               %{"post_kind" => "note"}
+
+      assert assert_audited(:thread_deleted, entity_id: "#{discussion.id}").details[
+               "post_kind"
+             ] == "discussion"
+
+      assert assert_audited(:post_deleted, entity_id: "#{note.id}").details["post_kind"] ==
+               "note"
+    end
+  end
+
   describe "moderate_post/4" do
     setup %{section: section, resource: resource, student: student} do
       %{
@@ -311,7 +371,7 @@ defmodule Oli.Resources.Collaboration.AuditedTest do
       assert status(post) == :approved
 
       event =
-        assert_audited(:discussion_moderated,
+        assert_audited(:post_moderated,
           section_id: section.id,
           resource_id: resource.id,
           entity_id: "#{post.id}",
@@ -335,7 +395,7 @@ defmodule Oli.Resources.Collaboration.AuditedTest do
                Audited.moderate_post(context, section, post.id, :approved)
 
       statuses =
-        :discussion_moderated
+        :post_moderated
         |> audit_events(entity_id: "#{post.id}")
         |> Enum.map(& &1.changes["status"]["after"])
 
@@ -348,7 +408,7 @@ defmodule Oli.Resources.Collaboration.AuditedTest do
       assert {:ok, %Post{status: :approved}} =
                Audited.moderate_post(context, section, post.id, :approved)
 
-      assert audit_events(:discussion_moderated, entity_id: "#{post.id}") == []
+      assert audit_events(:post_moderated, entity_id: "#{post.id}") == []
     end
 
     test "a deleted post is not found", %{section: section, context: context, post: post} do

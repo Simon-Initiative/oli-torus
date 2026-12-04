@@ -1,18 +1,21 @@
 defmodule Oli.Resources.Collaboration.Audited do
   @moduledoc """
-  Application boundary for audited moderation of discussion posts in a section: deleting a
-  post or a thread, rejecting a post, and approving or archiving it.
+  Application boundary for audited moderation of posts in a section, both course discussion
+  posts and page notes: deleting a post or a thread, rejecting a post, and approving or
+  archiving it.
 
   Each command locks the post, which must belong to the section it receives (otherwise
   `:not_found`), writes the change, and records its event in one transaction, so a change is
   never committed without its event and a failed change records nothing. Deleting a root
-  post with its replies records `discussion_thread_deleted`; deleting any other post, or a
-  root post alone, records `discussion_post_deleted`. Both carry `cascade_count`, the replies
-  deleted with the post, and `reply_ids`, their IDs (at most 1,000, with `reply_ids_truncated`
-  when there were more), so the event of any deleted post can be found. A status change records `discussion_moderated` with the status
-  before and after. The post author is the affected user, so a self-deletion names the same
-  person as actor and affected user. The message body is never recorded. A post that is
-  already deleted, or a status that does not change, records nothing.
+  post with its replies records `thread_deleted`; deleting any other post, or a root post
+  alone, records `post_deleted`. Both carry `cascade_count`, the replies deleted with the
+  post, and `reply_ids`, their IDs (at most 1,000, with `reply_ids_truncated` when there were
+  more), so the event of any deleted post can be found. A status change records
+  `post_moderated` with the status before and after. Every event carries `post_kind`:
+  `discussion` for a post on the section's root container (the course discussion board) and
+  `note` for a post on a page. The post author is the affected user, so a self-deletion names
+  the same person as actor and affected user. The message body is never recorded. A post that
+  is already deleted, or a status that does not change, records nothing.
 
   Commands do not authorize the actor: callers keep their existing authorization, and the
   single-post deletion's owner, instructor, or admin check, which lived in the moved function,
@@ -74,7 +77,7 @@ defmodule Oli.Resources.Collaboration.Audited do
 
   @doc """
   Sets the status of the post with `post_id` in `section` to `status` (`:approved` to approve
-  or unarchive it, `:archived` to archive it) and records `discussion_moderated`. A deleted
+  or unarchive it, `:archived` to archive it) and records `post_moderated`. A deleted
   post returns `:not_found`; an unchanged status records nothing.
   """
   @spec moderate_post(Context.t(), %Section{}, pos_integer(), :approved | :archived) ::

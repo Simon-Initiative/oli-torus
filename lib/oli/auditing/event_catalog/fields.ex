@@ -121,9 +121,9 @@ defmodule Oli.Auditing.EventCatalog.Fields do
       scoring_strategy_id duration_minutes)a)
   end
 
-  @doc "Discussion moderation state."
-  @spec discussion() :: policy()
-  def discussion, do: values(~w(status deleted)a)
+  @doc "Moderation state of a course discussion post or a page note."
+  @spec post() :: policy()
+  def post, do: values(~w(status deleted)a)
 
   @doc "Learner-record fields (attempts, access, enrollment progress)."
   @spec learner_record() :: policy()
@@ -505,7 +505,7 @@ defmodule Oli.Auditing.EventCatalog.Fields do
             revision_id: "page version attempted, fixed at start"
           })
       ),
-      source(Oli.Resources.Collaboration.Post, [:discussion],
+      source(Oli.Resources.Collaboration.Post, [:post],
         excluded:
           row(:post)
           |> Map.merge(scope(~w(section_id resource_id)a))

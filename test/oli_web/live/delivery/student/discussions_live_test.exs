@@ -314,13 +314,16 @@ defmodule OliWeb.Delivery.Student.DiscussionsLiveTest do
       assert Oli.Resources.Collaboration.get_post_by(%{id: course_discussion.id}).status ==
                :deleted
 
-      assert_audited(:discussion_post_deleted,
-        section_id: section.id,
-        entity_id: "#{course_discussion.id}",
-        affected_user_id: student.id,
-        actor: student,
-        source: :ui
-      )
+      event =
+        assert_audited(:post_deleted,
+          section_id: section.id,
+          entity_id: "#{course_discussion.id}",
+          affected_user_id: student.id,
+          actor: student,
+          source: :ui
+        )
+
+      assert event.details["post_kind"] == "discussion"
     end
 
     test "can see all details for a course discussion", %{

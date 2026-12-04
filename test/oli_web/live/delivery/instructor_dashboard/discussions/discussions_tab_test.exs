@@ -221,7 +221,7 @@ defmodule OliWeb.Delivery.InstructorDashboard.DiscussionsTabTest do
 
       approve(view, post)
 
-      assert_audited(:discussion_moderated, entity_id: "#{post.id}", actor: admin, source: :ui)
+      assert_audited(:post_moderated, entity_id: "#{post.id}", actor: admin, source: :ui)
     end
   end
 
@@ -242,7 +242,7 @@ defmodule OliWeb.Delivery.InstructorDashboard.DiscussionsTabTest do
       assert Oli.Resources.Collaboration.get_post_by(%{id: post.id}).status == :approved
 
       event =
-        assert_audited(:discussion_moderated,
+        assert_audited(:post_moderated,
           section_id: section.id,
           entity_id: "#{post.id}",
           affected_user_id: post.user_id,
@@ -267,7 +267,7 @@ defmodule OliWeb.Delivery.InstructorDashboard.DiscussionsTabTest do
       assert Oli.Resources.Collaboration.get_post_by(%{id: post.id}).status == :deleted
 
       event =
-        assert_audited(:discussion_thread_deleted,
+        assert_audited(:thread_deleted,
           section_id: section.id,
           entity_id: "#{post.id}",
           affected_user_id: post.user_id,
@@ -297,7 +297,7 @@ defmodule OliWeb.Delivery.InstructorDashboard.DiscussionsTabTest do
 
       assert render(view) =~ "Couldn&#39;t approve the post"
       assert Oli.Resources.Collaboration.get_post_by(%{id: other_post.id}).status == :submitted
-      assert audit_events(:discussion_moderated, entity_id: "#{other_post.id}") == []
+      assert audit_events(:post_moderated, entity_id: "#{other_post.id}") == []
     end
 
     test "cannot access page if not enrolled to section", %{conn: conn, section: section} do

@@ -55,7 +55,7 @@ columns an event sets; omitted columns are `NULL`, `{}`, or `[]`.
 | DOT and activation points | `dot_settings_changed`, `activation_settings_changed`, `instructor_ai_recommendation_changed` |
 | Remix | `section_remix_saved` |
 | Destructive content | `authoring_content_removed`, `authoring_content_replaced`, `bank_question_deleted`, `media_deleted`, `google_doc_imported` |
-| Discussion | `discussion_post_deleted`, `discussion_thread_deleted`, `discussion_moderated` |
+| Post | `post_deleted`, `thread_deleted`, `post_moderated` |
 | Learner intervention | `resource_attempt_deleted`, `learner_progress_merged`, `enrollment_transferred`, `learner_score_overridden`, `manual_scoring_applied`, `stale_attempt_resolved`, `attempt_submitted_for_learner` |
 | Project settings | `project_settings_changed` |
 | Authoring configuration | `authoring_settings_changed`, `learning_objectives_changed`, `curriculum_changed` |
@@ -1794,11 +1794,11 @@ Example:
 }
 ```
 
-## Discussion
+## Post
 
-### `discussion_post_deleted`
+### `post_deleted`
 
-**Discussion post deleted.** A discussion post was deleted; the message body is never recorded.
+**Post deleted.** A course discussion post or a page note was deleted (`post_kind`); the message body is never recorded.
 
 | Rule | Value |
 | --- | --- |
@@ -1810,7 +1810,7 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `lifecycle` (written without changes) |
 | Change fields | `deleted`, `status` |
-| Detail keys | `cascade_count`, `reply_ids`, `reply_ids_truncated`, `moderation` |
+| Detail keys | `post_kind`, `cascade_count`, `reply_ids`, `reply_ids_truncated`, `moderation` |
 | Reference roles | none |
 | Status | active |
 
@@ -1821,7 +1821,7 @@ Example:
   "inserted_at": "2026-10-29T14:05:08.123456Z",
   "occurred_at": "2026-10-29T14:05:08.123456Z",
   "schema_version": 2,
-  "event_type": "discussion_post_deleted",
+  "event_type": "post_deleted",
   "outcome": "succeeded",
   "actor_type": "user",
   "user_id": 41,
@@ -1832,7 +1832,7 @@ Example:
   "affected_user_id": 77,
   "section_id": 301,
   "resource_id": 4512,
-  "details": {"cascade_count":2,"moderation":"rejected","reply_ids":[5503,5504]},
+  "details": {"cascade_count":2,"moderation":"rejected","post_kind":"discussion","reply_ids":[5503,5504]},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "post:5501:deleted",
@@ -1840,9 +1840,9 @@ Example:
 }
 ```
 
-### `discussion_thread_deleted`
+### `thread_deleted`
 
-**Discussion thread deleted.** A discussion thread and its replies were deleted.
+**Thread deleted.** A course discussion thread or a page note thread and its replies were deleted (`post_kind`).
 
 | Rule | Value |
 | --- | --- |
@@ -1854,7 +1854,7 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `lifecycle` (written without changes) |
 | Change fields | `deleted`, `status` |
-| Detail keys | `cascade_count`, `reply_ids`, `reply_ids_truncated`, `moderation` |
+| Detail keys | `post_kind`, `cascade_count`, `reply_ids`, `reply_ids_truncated`, `moderation` |
 | Reference roles | none |
 | Status | active |
 
@@ -1865,7 +1865,7 @@ Example:
   "inserted_at": "2026-10-29T14:05:08.123456Z",
   "occurred_at": "2026-10-29T14:05:08.123456Z",
   "schema_version": 2,
-  "event_type": "discussion_thread_deleted",
+  "event_type": "thread_deleted",
   "outcome": "succeeded",
   "actor_type": "user",
   "user_id": 41,
@@ -1876,7 +1876,7 @@ Example:
   "affected_user_id": 77,
   "section_id": 301,
   "resource_id": 4512,
-  "details": {"cascade_count":3,"reply_ids":[5501,5502,5507]},
+  "details": {"cascade_count":3,"post_kind":"note","reply_ids":[5501,5502,5507]},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "thread:5500:deleted",
@@ -1884,9 +1884,9 @@ Example:
 }
 ```
 
-### `discussion_moderated`
+### `post_moderated`
 
-**Discussion moderated.** A post was approved, hidden, or otherwise moderated.
+**Post moderated.** A course discussion post or a page note was approved, hidden, or otherwise moderated (`post_kind`).
 
 | Rule | Value |
 | --- | --- |
@@ -1898,7 +1898,7 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
 | Change fields | `deleted`, `status` |
-| Detail keys | `cascade_count`, `reply_ids`, `reply_ids_truncated`, `moderation` |
+| Detail keys | `post_kind`, `cascade_count`, `reply_ids`, `reply_ids_truncated`, `moderation` |
 | Reference roles | none |
 | Status | active |
 
@@ -1909,7 +1909,7 @@ Example:
   "inserted_at": "2026-10-29T14:05:08.123456Z",
   "occurred_at": "2026-10-29T14:05:08.123456Z",
   "schema_version": 2,
-  "event_type": "discussion_moderated",
+  "event_type": "post_moderated",
   "outcome": "succeeded",
   "actor_type": "user",
   "user_id": 41,
@@ -1921,6 +1921,7 @@ Example:
   "section_id": 301,
   "resource_id": 4512,
   "changes": {"status":{"after":"approved","before":"submitted","operation":"set"}},
+  "details": {"post_kind":"discussion"},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "post:5502:moderated",

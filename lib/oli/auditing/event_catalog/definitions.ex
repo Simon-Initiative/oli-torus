@@ -233,21 +233,24 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
           detail_keys:
             ~w(file_id_hash page_revision_id page_resource_id page_title warning_codes warning_count duration_ms duration_bucket download_bytes uploaded_media_count reused_media_count failed_media_count skipped_media_count media_bytes_uploaded)}
        ]},
-      {:discussion, "Discussion",
+      {:post, "Post",
        [
          entity_types: [:post, :thread],
          required: [:section_id],
          affected_kinds: [:user],
-         change_fields: Fields.discussion(),
-         detail_keys: ~w(cascade_count reply_ids reply_ids_truncated moderation)
+         change_fields: Fields.post(),
+         detail_keys: ~w(post_kind cascade_count reply_ids reply_ids_truncated moderation)
        ],
        [
-         {:discussion_post_deleted, "Discussion post deleted",
-          "A discussion post was deleted; the message body is never recorded.", []},
-         {:discussion_thread_deleted, "Discussion thread deleted",
-          "A discussion thread and its replies were deleted.", []},
-         {:discussion_moderated, "Discussion moderated",
-          "A post was approved, hidden, or otherwise moderated.", no_op: :skip}
+         {:post_deleted, "Post deleted",
+          "A course discussion post or a page note was deleted (`post_kind`); the message body is never recorded.",
+          []},
+         {:thread_deleted, "Thread deleted",
+          "A course discussion thread or a page note thread and its replies were deleted (`post_kind`).",
+          []},
+         {:post_moderated, "Post moderated",
+          "A course discussion post or a page note was approved, hidden, or otherwise moderated (`post_kind`).",
+          no_op: :skip}
        ]},
       {:learner_intervention, "Learner intervention",
        [

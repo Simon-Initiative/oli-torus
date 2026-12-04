@@ -1,6 +1,6 @@
 defmodule Oli.Resources.Collaboration.Audited.Moderation do
   @moduledoc false
-  # Deletion and status moderation of discussion posts for
+  # Deletion and status moderation of posts (course discussion posts and page notes) for
   # `Oli.Resources.Collaboration.Audited`. Moved here:
   #   * `Collaboration.delete_posts/1` (the cascade deletion) and `soft_delete_post/2` (the
   #     single-post deletion with its owner, instructor, or admin check);
@@ -16,6 +16,7 @@ defmodule Oli.Resources.Collaboration.Audited.Moderation do
   alias Oli.Auditing.EventCatalog.Fields
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.Section
+  alias Oli.Delivery.Sections.SectionResource
   alias Oli.Repo
   alias Oli.Resources.Collaboration.Post
 
@@ -145,12 +146,16 @@ defmodule Oli.Resources.Collaboration.Audited.Moderation do
       end
 
     details =
-      %{"cascade_count" => length(reply_ids), "reply_ids" => Enum.take(reply_ids, @max_reply_ids)}
+      %{
+        "post_kind" => post_kind(section, post),
+        "cascade_count" => length(reply_ids),
+        "reply_ids" => Enum.take(reply_ids, @max_reply_ids)
+      }
       |> maybe_put("reply_ids_truncated", length(reply_ids) > @max_reply_ids || nil)
       |> maybe_put("moderation", Keyword.get(opts, :moderation))
 
     record(context, %{
-      event_type: :"discussion_#{kind}_deleted",
+      event_type: :"#{kind}_deleted",
       entity: {kind, post.id, %{}},
       scope: scope(section, post),
       affected: affected(post),
@@ -164,13 +169,13 @@ defmodule Oli.Resources.Collaboration.Audited.Moderation do
 
   defp record_moderation(context, section, post, updated) do
     record(context, %{
-      event_type: :discussion_moderated,
+      event_type: :post_moderated,
       entity: {:post, post.id, %{}},
       scope: scope(section, post),
       affected: affected(post),
       event_key: "post:#{post.id}:moderated",
-      changes:
-        Changes.diff(%{status: post.status}, %{status: updated.status}, Fields.discussion())
+      details: %{"post_kind" => post_kind(section, post)},
+      changes: Changes.diff(%{status: post.status}, %{status: updated.status}, Fields.post())
     })
   end
 
@@ -198,6 +203,20 @@ defmodule Oli.Resources.Collaboration.Audited.Moderation do
 
   defp affected(%Post{user_id: user_id}) when is_integer(user_id), do: {:user, user_id}
   defp affected(%Post{}), do: nil
+
+  # A post on the section's root container belongs to the course discussion board; a post on
+  # a page is a note, whether it is anchored to the page content or not.
+  defp post_kind(%Section{root_section_resource_id: root_id}, %Post{resource_id: resource_id})
+       when is_integer(root_id) do
+    from(sr in SectionResource, where: sr.id == ^root_id, select: sr.resource_id)
+    |> Repo.one()
+    |> case do
+      ^resource_id -> "discussion"
+      _other -> "note"
+    end
+  end
+
+  defp post_kind(%Section{}, %Post{}), do: "note"
 
   defp maybe_put(map, _key, nil), do: map
   defp maybe_put(map, key, true), do: Map.put(map, key, true)

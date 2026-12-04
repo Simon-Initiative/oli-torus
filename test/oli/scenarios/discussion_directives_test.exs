@@ -526,7 +526,7 @@ defmodule Oli.Scenarios.DiscussionDirectivesTest do
       rejected = Engine.get_discussion_post(result.state, "rejected_post")
       deleted = Engine.get_discussion_post(result.state, "deleted_post")
 
-      assert_audited(:discussion_moderated,
+      assert_audited(:post_moderated,
         entity_id: "#{approved.id}",
         affected_user_id: student.id,
         actor: instructor,
@@ -534,7 +534,7 @@ defmodule Oli.Scenarios.DiscussionDirectivesTest do
       )
 
       event =
-        assert_audited(:discussion_thread_deleted,
+        assert_audited(:thread_deleted,
           entity_id: "#{rejected.id}",
           actor: instructor,
           source: :scenario
@@ -542,7 +542,7 @@ defmodule Oli.Scenarios.DiscussionDirectivesTest do
 
       assert event.details["moderation"] == "rejected"
 
-      assert_audited(:discussion_post_deleted,
+      assert_audited(:post_deleted,
         entity_id: "#{deleted.id}",
         affected_user_id: student.id,
         actor: student,

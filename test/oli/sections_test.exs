@@ -14,7 +14,6 @@ defmodule Oli.SectionsTest do
   alias Oli.Publishing.DeliveryResolver
   alias Oli.Delivery.Hierarchy
   alias Oli.Delivery.Remix
-  alias Oli.Delivery.Attempts.Core
   alias Oli.Delivery.Transfer
   alias Oli.Resources.ResourceType
   alias Oli.Publishing.AuthoringResolver

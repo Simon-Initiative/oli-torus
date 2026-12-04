@@ -24,7 +24,7 @@ defmodule Oli.Auditing.EventCatalogTest do
     destructive_content:
       ~w(authoring_content_removed authoring_content_replaced bank_question_deleted
         media_deleted google_doc_imported)a,
-    discussion: ~w(discussion_post_deleted discussion_thread_deleted discussion_moderated)a,
+    post: ~w(post_deleted thread_deleted post_moderated)a,
     learner_intervention:
       ~w(resource_attempt_deleted learner_progress_merged enrollment_transferred
         learner_score_overridden manual_scoring_applied stale_attempt_resolved

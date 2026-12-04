@@ -506,35 +506,41 @@ defmodule Oli.Auditing.EventExamples do
       }
     ]
 
-  # Discussion
+  # Post
 
-  defp spec(:discussion_post_deleted),
+  defp spec(:post_deleted),
     do: [
       actor: :instructor,
       entity: {:post, %{id: 5501}},
       scope: [section_id: 301, resource_id: 4512],
       affected: {:user, 77},
       key: "post:5501:deleted",
-      details: %{"cascade_count" => 2, "reply_ids" => [5503, 5504], "moderation" => "rejected"}
+      details: %{
+        "post_kind" => "discussion",
+        "cascade_count" => 2,
+        "reply_ids" => [5503, 5504],
+        "moderation" => "rejected"
+      }
     ]
 
-  defp spec(:discussion_thread_deleted),
+  defp spec(:thread_deleted),
     do: [
       actor: :instructor,
       entity: {:thread, %{id: 5500}},
       scope: [section_id: 301, resource_id: 4512],
       affected: {:user, 77},
       key: "thread:5500:deleted",
-      details: %{"cascade_count" => 3, "reply_ids" => [5501, 5502, 5507]}
+      details: %{"post_kind" => "note", "cascade_count" => 3, "reply_ids" => [5501, 5502, 5507]}
     ]
 
-  defp spec(:discussion_moderated),
+  defp spec(:post_moderated),
     do: [
       actor: :instructor,
       entity: {:post, %{id: 5502}},
       scope: [section_id: 301, resource_id: 4512],
       affected: {:user, 77},
       key: "post:5502:moderated",
+      details: %{"post_kind" => "discussion"},
       changes: %{
         "status" => %{"operation" => "set", "before" => "submitted", "after" => "approved"}
       }
