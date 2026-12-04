@@ -512,21 +512,11 @@ defmodule OliWeb.Products.DetailsView do
      )}
   end
 
-  def handle_event("submit_transfer_payment_codes", %{"product_id" => product_id}, socket) do
-    socket = clear_flash(socket)
-
+  def handle_event("submit_transfer_payment_codes", params, socket) do
     socket =
-      case Paywall.transfer_payment_codes(socket.assigns.product.id, product_id) do
-        {0, _nil} ->
-          put_flash(socket, :error, "Could not transfer payment codes")
-
-        {_count, _} ->
-          socket = put_flash(socket, :info, "Payment codes transferred successfully")
-
-          redirect(socket,
-            to: ~p"/authoring/products/#{socket.assigns.product.slug}"
-          )
-      end
+      socket
+      |> clear_flash()
+      |> ProductsToTransferCodes.submit_transfer(params)
 
     {:noreply, hide_modal(socket, modal_assigns: nil)}
   end

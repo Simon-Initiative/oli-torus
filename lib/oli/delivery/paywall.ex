@@ -740,31 +740,59 @@ defmodule Oli.Delivery.Paywall do
   creation takes on its product, so a batch created on either product while the transfer runs
   ends whole on one product.
 
-  Returns `{n, nil}`, where `n` is the number of batches plus the number of payments moved.
+  `project_id` is the source's project as the caller saw it when it checked the actor's access.
+  The locked rows are checked before anything moves: the source must still be a template of that
+  project, the target a template of the same project, and the project must allow payment code
+  transfers. Returns `{:ok, n}`, where `n` is the number
+  of batches plus the number of payments moved, or `{:error, reason}` with nothing moved, where
+  `reason` is `:same_template`, `:invalid_source`, `:invalid_destination` or
+  `:transfer_disabled`.
   """
-  def transfer_payment_codes(current_section_id, target_section_id) do
-    {:ok, moved} =
-      Repo.transaction(fn ->
-        lock_products([current_section_id, target_section_id])
+  def transfer_payment_codes(same_id, same_id, _project_id), do: {:error, :same_template}
 
-        {batches, nil} =
-          from(b in PaymentCodeBatch, where: b.section_id == ^current_section_id)
-          |> Repo.update_all(set: [section_id: target_section_id])
+  def transfer_payment_codes(current_section_id, target_section_id, project_id) do
+    Repo.transaction(fn ->
+      locked = lock_products([current_section_id, target_section_id])
 
-        {payments, nil} =
-          from(p in Payment, where: p.section_id == ^current_section_id)
-          |> Repo.update_all(set: [section_id: target_section_id])
+      case check_transfer(locked[current_section_id], locked[target_section_id], project_id) do
+        :ok ->
+          {batches, nil} =
+            from(b in PaymentCodeBatch, where: b.section_id == ^current_section_id)
+            |> Repo.update_all(set: [section_id: target_section_id])
 
-        batches + payments
-      end)
+          {payments, nil} =
+            from(p in Payment, where: p.section_id == ^current_section_id)
+            |> Repo.update_all(set: [section_id: target_section_id])
 
-    {moved, nil}
+          batches + payments
+
+        {:error, reason} ->
+          Repo.rollback(reason)
+      end
+    end)
   end
 
   defp lock_products(ids) do
-    from(s in Section, where: s.id in ^ids, order_by: s.id, lock: "FOR UPDATE", select: s.id)
+    from(s in Section, where: s.id in ^ids, order_by: s.id, lock: "FOR UPDATE")
     |> Repo.all()
+    |> Map.new(&{&1.id, &1})
   end
+
+  defp check_transfer(%Section{type: :blueprint, base_project_id: project_id}, target, project_id)
+       when is_integer(project_id) do
+    case target do
+      %Section{type: :blueprint, base_project_id: ^project_id} ->
+        case Repo.get(Oli.Authoring.Course.Project, project_id) do
+          %{allow_transfer_payment_codes: true} -> :ok
+          _ -> {:error, :transfer_disabled}
+        end
+
+      _ ->
+        {:error, :invalid_destination}
+    end
+  end
+
+  defp check_transfer(_source, _target, _project_id), do: {:error, :invalid_source}
 
   # ------------------------------------------
   # Discounts

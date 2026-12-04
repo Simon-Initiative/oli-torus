@@ -430,6 +430,62 @@ defmodule OliWeb.Workspaces.CourseAuthor.Products.DetailsLiveTest do
       refute has_element?(live, "a[href='/authoring/communities/#{community.id}']")
       refute has_element?(live, "a[href='/admin/institutions/#{institution.id}']")
     end
+
+    test "a project author can transfer the template's payment codes to another template of the project",
+         ctx do
+      %{conn: conn, project: project, product: product} = ctx
+
+      {:ok, product} =
+        Oli.Delivery.Sections.update_section(product, %{
+          requires_payment: true,
+          amount: Money.new(10, "USD")
+        })
+
+      {:ok, _} = Oli.Delivery.Paywall.create_payment_code_batch(product.slug, 1)
+      {:ok, other_product} = Blueprint.create_blueprint(project.slug, "Other Product", nil)
+
+      {:ok, _} =
+        Oli.Authoring.Course.update_project(project, %{allow_transfer_payment_codes: true})
+
+      {:ok, live, _html} = live(conn, live_view_route(project.slug, product.slug, %{}))
+
+      render_hook(live, "submit_transfer_payment_codes", %{"product_id" => "#{other_product.id}"})
+
+      flash = assert_redirected(live, ~p"/authoring/products/#{product.slug}")
+      assert flash["info"] == "Payment codes transferred successfully"
+      refute Oli.Delivery.Paywall.has_payment_codes?(product.id)
+      assert Oli.Delivery.Paywall.has_payment_codes?(other_product.id)
+    end
+
+    test "an author removed from the project after opening the page cannot transfer its payment codes",
+         ctx do
+      %{conn: conn, author: author, project: project, product: product} = ctx
+
+      {:ok, product} =
+        Oli.Delivery.Sections.update_section(product, %{
+          requires_payment: true,
+          amount: Money.new(10, "USD")
+        })
+
+      {:ok, _} = Oli.Delivery.Paywall.create_payment_code_batch(product.slug, 1)
+      {:ok, other_product} = Blueprint.create_blueprint(project.slug, "Other Product", nil)
+
+      {:ok, _} =
+        Oli.Authoring.Course.update_project(project, %{allow_transfer_payment_codes: true})
+
+      {:ok, live, _html} = live(conn, live_view_route(project.slug, product.slug, %{}))
+
+      Oli.Repo.delete_all(
+        from ap in Oli.Authoring.Authors.AuthorProject,
+          where: ap.author_id == ^author.id and ap.project_id == ^project.id
+      )
+
+      render_hook(live, "submit_transfer_payment_codes", %{"product_id" => "#{other_product.id}"})
+
+      assert Oli.Delivery.Paywall.has_payment_codes?(product.id)
+      refute Oli.Delivery.Paywall.has_payment_codes?(other_product.id)
+      assert render(live) =~ "Could not transfer payment codes"
+    end
   end
 
   ##### HELPER FUNCTIONS #####

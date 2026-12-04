@@ -4,6 +4,7 @@ defmodule Oli.Delivery.PaywallConcurrencyTest do
   import Ecto.Query
 
   alias Oli.Accounts.User
+  alias Oli.Authoring.Course.Project
   alias Oli.Delivery.Paywall
   alias Oli.Delivery.Paywall.{Payment, PaymentCodeBatch}
   alias Oli.Delivery.Sections
@@ -285,20 +286,39 @@ defmodule Oli.Delivery.PaywallConcurrencyTest do
   end
 
   describe "transferring codes between templates while codes are created" do
-    setup do
+    setup %{product: product} do
       slug = "concurrent-transfer-target-#{System.unique_integer([:positive])}"
+      project_slug = "concurrent-transfer-project-#{System.unique_integer([:positive])}"
 
-      on_exit(fn -> unboxed(fn -> purge_template(slug) end) end)
+      on_exit(fn ->
+        unboxed(fn ->
+          purge_template(slug)
+          purge_project(project_slug, product.id)
+        end)
+      end)
 
       target =
         unboxed(fn ->
+          project =
+            Repo.insert!(%Project{
+              title: "Concurrent transfer project",
+              slug: project_slug,
+              version: "1",
+              allow_transfer_payment_codes: true
+            })
+
+          Repo.update_all(from(s in Section, where: s.id == ^product.id),
+            set: [base_project_id: project.id]
+          )
+
           Repo.insert!(%Section{
             title: "Concurrent transfer target",
             slug: slug,
             type: :blueprint,
             status: :active,
             requires_payment: true,
-            amount: Money.new(100, "USD")
+            amount: Money.new(100, "USD"),
+            base_project_id: project.id
           })
         end)
 
@@ -310,7 +330,9 @@ defmodule Oli.Delivery.PaywallConcurrencyTest do
       creation = held(fn -> Paywall.create_payment_code_batch(product.slug, 2) end)
 
       {transfer, backend_pid} =
-        started(fn -> Paywall.transfer_payment_codes(product.id, target.id) end)
+        started(fn ->
+          Paywall.transfer_payment_codes(product.id, target.id, target.base_project_id)
+        end)
 
       transfer_state = await_lock_wait_or_reply(transfer, backend_pid)
       send(creation.pid, :commit)
@@ -328,7 +350,7 @@ defmodule Oli.Delivery.PaywallConcurrencyTest do
                )
              end) == [target.id, target.id]
 
-      assert {moved, nil} = transfer_result
+      assert {:ok, moved} = transfer_result
       assert moved > 0
     end
   end
@@ -464,6 +486,11 @@ defmodule Oli.Delivery.PaywallConcurrencyTest do
 
     Repo.delete_all(from b in PaymentCodeBatch, where: b.id in ^batch_ids)
     Repo.delete_all(from s in Section, where: s.id in ^ids)
+  end
+
+  defp purge_project(slug, product_id) do
+    Repo.update_all(from(s in Section, where: s.id == ^product_id), set: [base_project_id: nil])
+    Repo.delete_all(from p in Project, where: p.slug == ^slug)
   end
 
   defp await_lock_wait(backend_pid, attempts_left \\ 500)
