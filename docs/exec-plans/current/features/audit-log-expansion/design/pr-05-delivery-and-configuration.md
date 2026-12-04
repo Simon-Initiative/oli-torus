@@ -49,7 +49,7 @@ These are design mappings, not implementation proof. `requirements.yml` gains no
 | FR-020 / AC-052 | `publication_update_policy_changed` for product `apply_major_updates`; the project `auto_update_sections` side is PR-04's; jobs carry the initiator's context (section 4.5) |
 | FR-021 / AC-053 | `gating_changed` (schedule and always-open conditions, with `affected_user_id` for student exceptions) and `prerequisite_changed` (started, finished, progress); derived index rebuilds record nothing |
 | FR-021 / AC-054 | `curriculum_schedule_changed` per section resource whose schedule changed, sharing the operation ID |
-| FR-022 / AC-055 | `discussion_settings_changed` (course and page discussion configuration in sections, page discussion configuration in projects), `notes_settings_changed` (the notes toggle); student-support configuration lives on publishers (PR-03) and in the DOT assistant setting (decision D3) |
+| FR-022 / AC-055 | `discussion_settings_changed` (the course discussion board of sections and products), `notes_settings_changed` (the notes configuration of pages, in sections and projects, and the toggles for every page); student-support configuration lives on publishers (PR-03) and in the DOT assistant setting (decision D3) |
 | FR-025 / AC-061 (section side) | The four LTI service fields mirror the LMS on each launch and record nothing (decision D4); the forms can no longer change them |
 | FR-029 / AC-069 | `section_created` keeps its name and details; the legacy adapter keeps only `resource_attempt_deleted` and `clickhouse_admin_operation_initiated` |
 | FR-033 / AC-083 to AC-086 | Conversion migration, rehearsal, drop of the table and its writers and readers; settings commands write only central events (section 4.4) |
@@ -96,7 +96,7 @@ Gathered at `3575b5cacc` from the callers, changesets, direct `Repo` writes, and
 | `ai_assistant_component.ex:124,142,161` | `assistant_enabled`, `triggers_enabled`, `page_prompt_template` | M: `update_section_dot/4` |
 | `instructor_ai_recommendations_component.ex:93,125` | `instructor_recommendations_enabled`, `instructor_recommendation_prompt_template` | M |
 | `course_discussions_component.ex:119,123,172` | Root section resource `collab_space_config` and `contains_discussions` (inside `Repo.transact`) | M: `update_course_discussions/4` |
-| `collab_space_config_view.ex:353,371,429,490` (delivery mode) | Section page `collab_space_config`, bulk enable and disable, `contains_discussions` | M: `discussion_settings_changed` per page, one transaction |
+| `collab_space_config_view.ex:353,371,429,490` (delivery mode) | Section page `collab_space_config`, `contains_discussions`; the bulk enable and disable handlers are reachable only from the project overview, so in delivery mode they write nothing | M: `notes_settings_changed` per page, one transaction |
 | `collab_space_config_view.ex:355,401,459` (authoring mode) → `Collaboration.upsert_collaborative_space/4`, `enable/disable_all_page_collab_spaces_for_project` | New page revision with `collab_space_config` in the working publication; bulk `update_all` of page revisions | M: `Oli.Authoring.Audited` (`update_project_page_discussions/5`, `set_project_discussions/3`), project scope; PR-04 left this writer to PR-05 |
 | `notes_component.ex:70,78` → `Collaboration.enable/disable_all_page_collab_spaces_for_section` | `update_all` of page `collab_space_config` | M: `set_section_notes/3`, one `notes_settings_changed` for the section |
 | `LtiController.get_and_update_lti_section_details` (`lti_controller.ex:260`) | LTI service fields on every launch | X: dedicated system writer, no event (decision D4) |
@@ -249,10 +249,10 @@ Sections 4.1, 4.2, and 4.5 are `Oli.Delivery.Sections.Audited`; 4.3 is `Oli.Deli
 | `triggers_enabled` | `activation_settings_changed` (section scope) |
 | `instructor_recommendations_enabled`, `instructor_recommendation_prompt_template` | `instructor_ai_recommendation_changed` |
 | Root `collab_space_config` subfields, `contains_discussions` | `discussion_settings_changed` (section) |
-| Page `collab_space_config` | `discussion_settings_changed` per page (entity `:resource`) |
+| Page `collab_space_config` | `notes_settings_changed` per page (entity `:resource`) |
 | Notes toggle | `notes_settings_changed`, one for the section, with the number of pages changed in details |
-| Project page `collab_space_config` (one page) | `discussion_settings_changed` per page, project scope, with previous and resulting revisions |
-| Project bulk enable or disable | `discussion_settings_changed`, one for the project, with the number of pages changed in details |
+| Project page `collab_space_config` (one page) | `notes_settings_changed` per page, project scope, with previous and resulting revisions |
+| Project bulk enable or disable | `notes_settings_changed`, one for the project, with the number of pages changed in details |
 
 - Each command locks the section row (`FOR NO KEY UPDATE`), reads the before-state, writes, diffs under the family policy, and appends one event per family that changed. A write that changes nothing writes nothing.
 - The project commands lock the working-publication mappings of the pages they change before reading the before-state, as PR-04's `Support.changing/5` does, and keep `upsert_collaborative_space`'s revision behavior.

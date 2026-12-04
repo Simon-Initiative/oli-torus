@@ -346,8 +346,7 @@ defmodule Oli.Auditing.EventCatalog.Fields do
           |> Map.merge(scope(~w(section_id resource_id)a))
           |> Map.merge(%{
             user_id: "the affected student; recorded in affected_user_id",
-            collab_space_config:
-              "discussion configuration; audited by discussion_settings_changed"
+            collab_space_config: "page notes configuration; audited by notes_settings_changed"
           }),
         pseudo_keys: %{
           late_policy:

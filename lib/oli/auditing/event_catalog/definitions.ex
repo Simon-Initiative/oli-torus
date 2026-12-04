@@ -370,9 +370,10 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
        ],
        [
          {:discussion_settings_changed, "Discussion settings changed",
-          "Discussion configuration of a page or section was changed.", []},
+          "Course discussion board configuration of a section was changed.", []},
          {:notes_settings_changed, "Notes settings changed",
-          "Class notes configuration was changed.", []}
+          "Notes configuration of a page, or of every page in a section or project, was changed.",
+          []}
        ]},
       {:payments, "Payments",
        [

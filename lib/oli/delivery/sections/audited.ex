@@ -277,9 +277,9 @@ defmodule Oli.Delivery.Sections.Audited do
     do: {:error, :invalid_request}
 
   @doc """
-  Writes `config_attrs` as the discussion configuration of the page with `resource_id` in
+  Writes `config_attrs` as the notes configuration of the page with `resource_id` in
   `section`, sets `contains_discussions` to match an enabled or disabled status, and records
-  `discussion_settings_changed` for the page.
+  `notes_settings_changed` for the page.
 
   Returns the updated section and section resource.
   """

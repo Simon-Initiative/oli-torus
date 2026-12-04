@@ -350,7 +350,7 @@ defmodule OliWeb.CollaborationLiveTest do
       assert_receive {:updated_collab_space_config, %CollabSpaceConfig{status: :enabled}}
 
       event =
-        assert_audited(:discussion_settings_changed,
+        assert_audited(:notes_settings_changed,
           section_id: section.id,
           resource_id: page_revision.resource_id,
           actor: instructor,
@@ -433,7 +433,7 @@ defmodule OliWeb.CollaborationLiveTest do
              )
     end
 
-    test "can enable Collab spaces for all pages in course", %{
+    test "the toggle for every page does nothing in a section", %{
       conn: conn,
       instructor: instructor,
       section: section,
@@ -453,83 +453,30 @@ defmodule OliWeb.CollaborationLiveTest do
           }
         )
 
-      assert element(view, "div[role='collab_space_page_summary']")
-             |> render() =~ "1 page currently has Notes enabled"
-
-      # can not trigger a JS command from a test to show the confirmation modal (hidden to the user),
-      # so we directly submit the form in the modal
-      element(view, ~s{form[phx-submit="enable_all_page_collab_spaces"]})
-      |> render_submit(%{
-        section_resource: %{
-          collab_space_config: %{
-            anonymous_posting: false,
-            auto_accept: true,
-            participation_min_posts: 0,
-            participation_min_replies: 0,
-            show_full_history: true,
-            status: :enabled,
-            threaded: true
+      # Sections turn notes on or off for every page from the notes component; the events are
+      # pushed directly, as a crafted request would
+      render_submit(view, "enable_all_page_collab_spaces", %{
+        "section_resource" => %{
+          "collab_space_config" => %{
+            "anonymous_posting" => "false",
+            "auto_accept" => "true",
+            "participation_min_posts" => "0",
+            "participation_min_replies" => "0",
+            "show_full_history" => "true",
+            "threaded" => "true"
           }
         }
       })
 
-      assert element(view, "div[role='collab_space_page_summary']")
-             |> render() =~ "All 2 pages currently have Notes enabled"
-
-      event =
-        assert_audited(:notes_settings_changed,
-          section_id: section.id,
-          actor: instructor,
-          source: :ui
-        )
-
-      assert event.details["page_count"] == 2
-    end
-
-    test "can disable Collab spaces for all pages in course", %{
-      conn: conn,
-      instructor: instructor,
-      section: section,
-      page_revision_cs: page_revision_cs
-    } do
-      {:ok, view, _html} =
-        live_isolated(
-          conn,
-          CollabSpaceConfigView,
-          session: %{
-            "current_user_id" => instructor.id,
-            "collab_space_config" => page_revision_cs.collab_space_config,
-            "section_slug" => section.slug,
-            "is_delivery" => true,
-            "resource_slug" => page_revision_cs.slug,
-            "is_overview_render" => true
-          }
-        )
+      render_click(view, "disable_all_page_collab_spaces", %{})
 
       assert element(view, "div[role='collab_space_page_summary']")
              |> render() =~ "1 page currently has Notes enabled"
 
-      # can not trigger a JS command from a test to show the confirmation modal (hidden to the user),
-      # so we directly confirm the modal
-      view
-      |> element(~s{div[id="disable_collab_space_modal"] button}, "OK")
-      |> render_click()
+      assert Collaboration.count_collab_spaces_enabled_in_pages_for_section(section.slug) ==
+               {1, 2}
 
-      assert element(view, "div[role='collab_space_page_summary']")
-             |> render() =~ "0 pages currently have Notes enabled"
-
-      event =
-        assert_audited(:notes_settings_changed,
-          section_id: section.id,
-          actor: instructor,
-          source: :ui
-        )
-
-      assert event.changes["status"] == %{
-               "operation" => "set",
-               "before" => "enabled",
-               "after" => "disabled"
-             }
+      assert audit_events(:notes_settings_changed, section_id: section.id) == []
     end
   end
 
@@ -573,7 +520,7 @@ defmodule OliWeb.CollaborationLiveTest do
       refute_receive {:updated_collab_space_config, _}
 
       event =
-        assert_audited(:discussion_settings_changed,
+        assert_audited(:notes_settings_changed,
           project_id: project.id,
           resource_id: page_revision.resource_id,
           actor: admin,
@@ -693,7 +640,7 @@ defmodule OliWeb.CollaborationLiveTest do
              |> render() =~ "All 2 pages currently have Notes enabled"
 
       event =
-        assert_audited(:discussion_settings_changed,
+        assert_audited(:notes_settings_changed,
           project_id: project.id,
           actor: admin,
           source: :ui

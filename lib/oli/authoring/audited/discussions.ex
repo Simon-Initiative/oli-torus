@@ -1,7 +1,7 @@
 defmodule Oli.Authoring.Audited.Discussions do
   @moduledoc false
-  # Discussion configuration of a project's pages, edited from the page editor and the project
-  # overview.
+  # Notes configuration of a project's pages (their `collab_space_config`), edited from the page
+  # editor and the project overview.
   #
   # Moved here:
   #   * `Oli.Resources.Collaboration.upsert_collaborative_space/4`, which creates the page's next
@@ -10,9 +10,9 @@ defmodule Oli.Authoring.Audited.Discussions do
   #     `disable_all_page_collab_spaces_for_project/1`, which rewrite the configuration of every
   #     page in the working publication.
   #
-  # A page records `discussion_settings_changed` with its previous and resulting revisions; the
-  # project-wide toggle records one `discussion_settings_changed` for the project with the
-  # number of pages written.
+  # A page records `notes_settings_changed` with its previous and resulting revisions; the
+  # project-wide toggle records one `notes_settings_changed` for the project with the number of
+  # pages written.
 
   import Ecto.Query, only: [from: 2, exclude: 2, select: 3, where: 3]
 
@@ -80,7 +80,7 @@ defmodule Oli.Authoring.Audited.Discussions do
 
       changes ->
         Support.record(context, %{
-          event_type: :discussion_settings_changed,
+          event_type: :notes_settings_changed,
           entity:
             {:resource, resulting.resource_id, %{title: resulting.title, slug: resulting.slug}},
           scope: %{project_id: project.id, resource_id: resulting.resource_id},
@@ -88,7 +88,7 @@ defmodule Oli.Authoring.Audited.Discussions do
             %{role: :previous, type: :revision, id: previous.id, label: previous.title},
             %{role: :resulting, type: :revision, id: resulting.id, label: resulting.title}
           ],
-          event_key: "resource:#{resulting.resource_id}:discussion_settings_changed",
+          event_key: "resource:#{resulting.resource_id}:notes_settings_changed",
           changes: changes
         })
     end
@@ -168,10 +168,10 @@ defmodule Oli.Authoring.Audited.Discussions do
 
       changes ->
         Support.record(context, %{
-          event_type: :discussion_settings_changed,
+          event_type: :notes_settings_changed,
           entity: {:project, project.id, project},
           scope: %{project_id: project.id},
-          event_key: "project:#{project.id}:discussion_settings_changed",
+          event_key: "project:#{project.id}:notes_settings_changed",
           changes: changes,
           details: %{page_count: count}
         })

@@ -340,5 +340,5 @@ defmodule OliWeb.OpenAndFreeController do
   # Router plugs handle user auth: an independent instructor acts as the user; otherwise the
   # signed-in author acts.
   defp audit_context(conn),
-    do: Context.for_actor(conn.assigns.current_user || conn.assigns.current_author, source: :api)
+    do: Context.for_actor(conn.assigns.current_user || conn.assigns.current_author, source: :ui)
 end

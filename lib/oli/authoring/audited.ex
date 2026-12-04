@@ -14,8 +14,8 @@ defmodule Oli.Authoring.Audited do
   key returns `{:error, :protected}`. The trigger switch records `activation_settings_changed`.
 
   Alternatives group changes record `project_settings_changed` with the group's title, strategy,
-  and options before and after. Page discussion settings record `discussion_settings_changed`,
-  per page or once for the whole project.
+  and options before and after. Page notes settings record `notes_settings_changed`, per page
+  or once for the whole project.
 
   Page saves record the settings, objectives, DOT settings, and triggers they change, and the
   activities whose references they remove; activity saves record their objectives and triggers.
@@ -262,8 +262,8 @@ defmodule Oli.Authoring.Audited do
   ## Page discussions
 
   @doc """
-  Writes the discussion configuration `attrs` of the page with `page_slug` as a new working
-  revision authored by `author`, and records `discussion_settings_changed` with the
+  Writes the notes configuration `attrs` of the page with `page_slug` as a new working
+  revision authored by `author`, and records `notes_settings_changed` with the
   configuration fields that changed and the previous and resulting revisions. A save that
   changes no field still creates the revision, as before, and records nothing.
 
@@ -286,9 +286,9 @@ defmodule Oli.Authoring.Audited do
     do: {:error, :invalid_request}
 
   @doc """
-  Writes `config` (a `CollabSpaceConfig`) as the discussion configuration of every page in the
-  project's working publication, or disables discussions on every page with `:disabled`, and
-  records one `discussion_settings_changed` for the project with the number of pages written.
+  Writes `config` (a `CollabSpaceConfig`) as the notes configuration of every page in the
+  project's working publication, or disables notes on every page with `:disabled`, and records
+  one `notes_settings_changed` for the project with the number of pages written.
   Returns that number.
   """
   @spec set_project_discussions(Context.t(), %Project{}, %CollabSpaceConfig{} | :disabled) ::
