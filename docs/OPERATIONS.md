@@ -353,8 +353,22 @@ SELECT 'legacy batch not owned by a template', b.id
 
 ### Rollback
 
-Stop the new release and roll the migration back before starting the older one:
-`bin/oli eval 'Oli.Release.rollback(Oli.Repo, 20261201193540)'`. Its `down/0` drops the
+A routine rollback keeps the migrated schema and its batches: stop the new release and start
+the older one on the migrated schema, without rolling the migration back. The older release
+writes payment codes as it did before batches existed, so on this schema:
+
+- Creating codes (browser, API, create and download) fails: the older release writes a code
+  without a batch, and `payments_code_requires_batch` rejects it.
+- A template code transfer would move the codes without their batches, leaving a batch on one
+  template and its codes on another, and the older release does not refuse a transfer request
+  (the project's transfer setting only hides the action). Start the older release only with a
+  patch that refuses template code transfers.
+- Enrollment transfers and code redemption work as before. The older release ignores
+  `code_enabled`; nothing in this release sets it to false.
+
+Rolling the migration back is a destructive rollback for rehearsals and development, not for
+routine recovery. Stop the new release and roll the migration back before starting the older
+one: `bin/oli eval 'Oli.Release.rollback(Oli.Repo, 20261201193540)'`. Its `down/0` drops the
 constraint, the two payment columns and the batch table, and leaves the existing payment
 columns as they are. What only the dropped schema records is lost: each code's batch; each
 batch's name, source, creator and creation time; the template that owns a code whose payment
