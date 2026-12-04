@@ -70,7 +70,7 @@ columns an event sets; omitted columns are `NULL`, `{}`, or `[]`.
 | Integrations | `lms_settings_changed`, `lms_registration_declined`, `sso_settings_changed`, `lti_settings_changed`, `external_tool_settings_changed`, `roster_settings_changed`, `grade_passback_settings_changed` |
 | AI and credentials | `ai_service_settings_changed`, `credential_lifecycle_changed` |
 | Feature flags | `feature_flag_enabled`, `feature_flag_disabled`, `feature_flag_removed`, `feature_rollout_stage_changed`, `feature_rollout_stage_deleted`, `feature_rollout_exemption_upserted`, `feature_rollout_exemption_deleted` |
-| Administrative operations | `clickhouse_schema_change_requested`, `clickhouse_schema_change_finished` |
+| Administrative operations | `clickhouse_schema_change_requested`, `clickhouse_schema_change_finished`, `clickhouse_backfill_scheduled`, `clickhouse_backfill_canceled`, `clickhouse_backfill_deleted`, `clickhouse_backfill_finished` |
 | Preferences | `preferences_changed` |
 
 ## Authentication
@@ -4467,7 +4467,7 @@ Example:
 | Outcomes | `initiated` |
 | No-op policy | `lifecycle` (written without changes) |
 | Change fields | none |
-| Detail keys | `operation_id`, `kind`, `operation_label`, `message`, `actor_name`, `result_summary`, `job_ref` |
+| Detail keys | `operation_id`, `kind`, `operation_label`, `message`, `actor_name`, `result_summary`, `job_ref`, `run_kind`, `target_table`, `format`, `dry_run`, `error_code` |
 | Reference roles | none |
 | Status | active |
 
@@ -4508,7 +4508,7 @@ Example:
 | Outcomes | `succeeded`, `failed` |
 | No-op policy | `lifecycle` (written without changes) |
 | Change fields | none |
-| Detail keys | `operation_id`, `kind`, `operation_label`, `message`, `actor_name`, `result_summary`, `job_ref` |
+| Detail keys | `operation_id`, `kind`, `operation_label`, `message`, `actor_name`, `result_summary`, `job_ref`, `run_kind`, `target_table`, `format`, `dry_run`, `error_code` |
 | Reference roles | none |
 | Status | active |
 
@@ -4532,6 +4532,166 @@ Example:
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "clickhouse:migrate_up:schema_change_finished",
   "search_text": "Alan Admin alan.admin@example.edu Migrate up"
+}
+```
+
+### `clickhouse_backfill_scheduled`
+
+**ClickHouse backfill scheduled.** An admin scheduled a ClickHouse backfill or inventory run; scheduling does not imply it completed.
+
+| Rule | Value |
+| --- | --- |
+| Actors | `author` |
+| Entity types | `clickhouse_backfill_run` |
+| Required columns | none |
+| At least one of | none |
+| Affected person | none |
+| Outcomes | `succeeded` |
+| No-op policy | `lifecycle` (written without changes) |
+| Change fields | none |
+| Detail keys | `operation_id`, `kind`, `operation_label`, `message`, `actor_name`, `result_summary`, `job_ref`, `run_kind`, `target_table`, `format`, `dry_run`, `error_code` |
+| Reference roles | none |
+| Status | active |
+
+Example:
+
+```json
+{
+  "inserted_at": "2026-10-29T14:05:08.123456Z",
+  "occurred_at": "2026-10-29T14:05:08.123456Z",
+  "schema_version": 2,
+  "event_type": "clickhouse_backfill_scheduled",
+  "outcome": "succeeded",
+  "actor_type": "author",
+  "author_id": 5,
+  "actor_snapshot": {"email":"alan.admin@example.edu","id":5,"name":"Alan Admin"},
+  "entity_type": "clickhouse_backfill_run",
+  "entity_id": "inventory_run:42",
+  "details": {"dry_run":false,"format":"JSONAsString","run_kind":"inventory","target_table":"analytics.raw_events"},
+  "source": "ui",
+  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "event_key": "clickhouse_backfill:inventory:scheduled",
+  "search_text": "Alan Admin alan.admin@example.edu"
+}
+```
+
+### `clickhouse_backfill_canceled`
+
+**ClickHouse backfill canceled.** An admin canceled a ClickHouse inventory run.
+
+| Rule | Value |
+| --- | --- |
+| Actors | `author` |
+| Entity types | `clickhouse_backfill_run` |
+| Required columns | none |
+| At least one of | none |
+| Affected person | none |
+| Outcomes | `succeeded` |
+| No-op policy | `lifecycle` (written without changes) |
+| Change fields | none |
+| Detail keys | `operation_id`, `kind`, `operation_label`, `message`, `actor_name`, `result_summary`, `job_ref`, `run_kind`, `target_table`, `format`, `dry_run`, `error_code` |
+| Reference roles | none |
+| Status | active |
+
+Example:
+
+```json
+{
+  "inserted_at": "2026-10-29T14:05:08.123456Z",
+  "occurred_at": "2026-10-29T14:05:08.123456Z",
+  "schema_version": 2,
+  "event_type": "clickhouse_backfill_canceled",
+  "outcome": "succeeded",
+  "actor_type": "author",
+  "author_id": 5,
+  "actor_snapshot": {"email":"alan.admin@example.edu","id":5,"name":"Alan Admin"},
+  "entity_type": "clickhouse_backfill_run",
+  "entity_id": "inventory_run:42",
+  "details": {"dry_run":false,"format":"JSONAsString","run_kind":"inventory","target_table":"analytics.raw_events"},
+  "source": "ui",
+  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "event_key": "clickhouse_backfill:inventory:canceled",
+  "search_text": "Alan Admin alan.admin@example.edu"
+}
+```
+
+### `clickhouse_backfill_deleted`
+
+**ClickHouse backfill deleted.** An admin deleted a finished ClickHouse backfill or inventory run.
+
+| Rule | Value |
+| --- | --- |
+| Actors | `author` |
+| Entity types | `clickhouse_backfill_run` |
+| Required columns | none |
+| At least one of | none |
+| Affected person | none |
+| Outcomes | `succeeded` |
+| No-op policy | `lifecycle` (written without changes) |
+| Change fields | none |
+| Detail keys | `operation_id`, `kind`, `operation_label`, `message`, `actor_name`, `result_summary`, `job_ref`, `run_kind`, `target_table`, `format`, `dry_run`, `error_code` |
+| Reference roles | none |
+| Status | active |
+
+Example:
+
+```json
+{
+  "inserted_at": "2026-10-29T14:05:08.123456Z",
+  "occurred_at": "2026-10-29T14:05:08.123456Z",
+  "schema_version": 2,
+  "event_type": "clickhouse_backfill_deleted",
+  "outcome": "succeeded",
+  "actor_type": "author",
+  "author_id": 5,
+  "actor_snapshot": {"email":"alan.admin@example.edu","id":5,"name":"Alan Admin"},
+  "entity_type": "clickhouse_backfill_run",
+  "entity_id": "backfill_run:17",
+  "details": {"dry_run":true,"format":"JSONAsString","run_kind":"backfill","target_table":"analytics.raw_events"},
+  "source": "ui",
+  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "event_key": "clickhouse_backfill:backfill:deleted",
+  "search_text": "Alan Admin alan.admin@example.edu"
+}
+```
+
+### `clickhouse_backfill_finished`
+
+**ClickHouse backfill finished.** A ClickHouse backfill or inventory run succeeded or failed; a failure records a bounded code, never the error text. Pausing, resuming, and retrying record nothing.
+
+| Rule | Value |
+| --- | --- |
+| Actors | `author`, `system` |
+| Entity types | `clickhouse_backfill_run` |
+| Required columns | none |
+| At least one of | none |
+| Affected person | none |
+| Outcomes | `succeeded`, `failed` |
+| No-op policy | `lifecycle` (written without changes) |
+| Change fields | none |
+| Detail keys | `operation_id`, `kind`, `operation_label`, `message`, `actor_name`, `result_summary`, `job_ref`, `run_kind`, `target_table`, `format`, `dry_run`, `error_code` |
+| Reference roles | none |
+| Status | active |
+
+Example:
+
+```json
+{
+  "inserted_at": "2026-10-29T14:05:08.123456Z",
+  "occurred_at": "2026-10-29T14:05:08.123456Z",
+  "schema_version": 2,
+  "event_type": "clickhouse_backfill_finished",
+  "outcome": "failed",
+  "actor_type": "author",
+  "author_id": 5,
+  "actor_snapshot": {"email":"alan.admin@example.edu","id":5,"name":"Alan Admin"},
+  "entity_type": "clickhouse_backfill_run",
+  "entity_id": "backfill_run:17",
+  "details": {"dry_run":false,"error_code":"query_failed","format":"JSONAsString","run_kind":"backfill","target_table":"analytics.raw_events"},
+  "source": "job",
+  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "event_key": "clickhouse_backfill:backfill:finished",
+  "search_text": "Alan Admin alan.admin@example.edu"
 }
 ```
 

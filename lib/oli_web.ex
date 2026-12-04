@@ -6,6 +6,7 @@ defmodule OliWeb do
       Oli.Accounts.Audited,
       Oli.Activities.Audited,
       Oli.Clickhouse.Audited,
+      Oli.Analytics.Backfill.Audited,
       Oli.Authoring.Audited,
       Oli.Delivery.Attempts.Audited,
       Oli.Delivery.Certificates.Audited,

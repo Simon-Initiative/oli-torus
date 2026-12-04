@@ -104,4 +104,8 @@ feature_rollout_exemption_deleted
 # 20261203182252_rename_clickhouse_admin_operation_events; no row keeps the old name.
 clickhouse_schema_change_requested
 clickhouse_schema_change_finished
+clickhouse_backfill_scheduled
+clickhouse_backfill_canceled
+clickhouse_backfill_deleted
+clickhouse_backfill_finished
 preferences_changed

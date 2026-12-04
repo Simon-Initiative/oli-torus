@@ -536,19 +536,38 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
        ]},
       {:administrative_operations, "Administrative operations",
        [
-         entity_types: [:clickhouse_operation],
+         entity_types: [:clickhouse_operation, :clickhouse_backfill_run],
          actor_kinds: [:user, :author, :system],
          detail_keys:
-           ~w(operation_id kind operation_label message actor_name result_summary job_ref)
+           ~w(operation_id kind operation_label message actor_name result_summary job_ref
+             run_kind target_table format dry_run error_code)
        ],
        [
          {:clickhouse_schema_change_requested, "ClickHouse schema change requested",
           "An admin requested a ClickHouse database setup or migration; the request does not " <>
-            "imply it completed.", actor_kinds: [:author], outcomes: [:initiated]},
+            "imply it completed.",
+          actor_kinds: [:author], entity_types: [:clickhouse_operation], outcomes: [:initiated]},
          {:clickhouse_schema_change_finished, "ClickHouse schema change finished",
           "A requested ClickHouse database setup or migration succeeded or failed; a failure " <>
             "records a bounded code, never the error text.",
-          actor_kinds: [:author], outcomes: [:succeeded, :failed]}
+          actor_kinds: [:author],
+          entity_types: [:clickhouse_operation],
+          outcomes: [:succeeded, :failed]},
+         {:clickhouse_backfill_scheduled, "ClickHouse backfill scheduled",
+          "An admin scheduled a ClickHouse backfill or inventory run; scheduling does not imply " <>
+            "it completed.", actor_kinds: [:author], entity_types: [:clickhouse_backfill_run]},
+         {:clickhouse_backfill_canceled, "ClickHouse backfill canceled",
+          "An admin canceled a ClickHouse inventory run.",
+          actor_kinds: [:author], entity_types: [:clickhouse_backfill_run]},
+         {:clickhouse_backfill_deleted, "ClickHouse backfill deleted",
+          "An admin deleted a finished ClickHouse backfill or inventory run.",
+          actor_kinds: [:author], entity_types: [:clickhouse_backfill_run]},
+         {:clickhouse_backfill_finished, "ClickHouse backfill finished",
+          "A ClickHouse backfill or inventory run succeeded or failed; a failure records a " <>
+            "bounded code, never the error text. Pausing, resuming, and retrying record nothing.",
+          actor_kinds: [:author, :system],
+          entity_types: [:clickhouse_backfill_run],
+          outcomes: [:succeeded, :failed]}
        ]},
       {:preferences, "Preferences",
        [

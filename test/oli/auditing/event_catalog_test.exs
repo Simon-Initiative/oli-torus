@@ -54,7 +54,9 @@ defmodule Oli.Auditing.EventCatalogTest do
         feature_rollout_stage_changed feature_rollout_stage_deleted
         feature_rollout_exemption_upserted feature_rollout_exemption_deleted)a,
     administrative_operations:
-      ~w(clickhouse_schema_change_requested clickhouse_schema_change_finished)a,
+      ~w(clickhouse_schema_change_requested clickhouse_schema_change_finished
+        clickhouse_backfill_scheduled clickhouse_backfill_canceled clickhouse_backfill_deleted
+        clickhouse_backfill_finished)a,
     preferences: ~w(preferences_changed)a
   }
 
@@ -79,7 +81,7 @@ defmodule Oli.Auditing.EventCatalogTest do
       end)
 
     assert actual == @expected
-    assert length(EventCatalog.names()) == 105
+    assert length(EventCatalog.names()) == 109
     assert length(EventCatalog.families()) == 25
   end
 

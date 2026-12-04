@@ -1343,6 +1343,61 @@ defmodule Oli.Auditing.EventExamples do
       }
     ]
 
+  defp spec(:clickhouse_backfill_scheduled),
+    do: [
+      actor: :admin,
+      entity: {:clickhouse_backfill_run, "inventory_run:42", %{}},
+      key: "clickhouse_backfill:inventory:scheduled",
+      details: %{
+        "run_kind" => "inventory",
+        "target_table" => "analytics.raw_events",
+        "format" => "JSONAsString",
+        "dry_run" => false
+      }
+    ]
+
+  defp spec(:clickhouse_backfill_canceled),
+    do: [
+      actor: :admin,
+      entity: {:clickhouse_backfill_run, "inventory_run:42", %{}},
+      key: "clickhouse_backfill:inventory:canceled",
+      details: %{
+        "run_kind" => "inventory",
+        "target_table" => "analytics.raw_events",
+        "format" => "JSONAsString",
+        "dry_run" => false
+      }
+    ]
+
+  defp spec(:clickhouse_backfill_deleted),
+    do: [
+      actor: :admin,
+      entity: {:clickhouse_backfill_run, "backfill_run:17", %{}},
+      key: "clickhouse_backfill:backfill:deleted",
+      details: %{
+        "run_kind" => "backfill",
+        "target_table" => "analytics.raw_events",
+        "format" => "JSONAsString",
+        "dry_run" => true
+      }
+    ]
+
+  defp spec(:clickhouse_backfill_finished),
+    do: [
+      actor: :admin,
+      source: :job,
+      entity: {:clickhouse_backfill_run, "backfill_run:17", %{}},
+      key: "clickhouse_backfill:backfill:finished",
+      outcome: :failed,
+      details: %{
+        "run_kind" => "backfill",
+        "target_table" => "analytics.raw_events",
+        "format" => "JSONAsString",
+        "dry_run" => false,
+        "error_code" => "query_failed"
+      }
+    ]
+
   # Preferences
 
   defp spec(:preferences_changed),

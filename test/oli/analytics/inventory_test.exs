@@ -1,7 +1,7 @@
 defmodule Oli.Analytics.InventoryTest do
   use Oli.DataCase, async: true
 
-  alias Oli.Analytics.Backfill.{Inventory, InventoryBatch, InventoryRun}
+  alias Oli.Analytics.Backfill.{Audited, Inventory, InventoryBatch, InventoryRun}
   alias Oli.Repo
 
   describe "recompute_run_aggregates/1" do
@@ -80,7 +80,7 @@ defmodule Oli.Analytics.InventoryTest do
     end
   end
 
-  describe "cancel_run/1" do
+  describe "Audited.cancel_inventory_run/2" do
     test "cancels the run and outstanding batches directly" do
       run_attrs = %{
         inventory_date: ~D[2025-10-05],
@@ -120,7 +120,7 @@ defmodule Oli.Analytics.InventoryTest do
         })
         |> Repo.insert!()
 
-      assert {:ok, cancelled_run} = Inventory.cancel_run(run)
+      assert {:ok, cancelled_run} = Audited.cancel_inventory_run(audit_context(), run)
       assert cancelled_run.status == :cancelled
 
       reloaded_run = Repo.get!(InventoryRun, run.id)
