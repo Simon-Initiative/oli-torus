@@ -911,6 +911,16 @@ defmodule Oli.Delivery.PaywallTest do
       refute Paywall.has_payment_codes?(product.id)
     end
 
+    test "has_payment_codes?/1 is true while a payment is on the product, whatever batch owns its code",
+         %{product: product} do
+      other_product = insert(:section, type: :blueprint)
+      other_batch = insert(:payment_code_batch, section: other_product)
+
+      insert(:payment, section: product, payment_code_batch: other_batch, code: 123_456_789)
+
+      assert Paywall.has_payment_codes?(product.id)
+    end
+
     test "transfer payment codes works correctly", %{
       product: product,
       batch: batch
@@ -1573,6 +1583,17 @@ defmodule Oli.Delivery.PaywallTest do
       assert {moved, nil} = Paywall.transfer_payment_codes(source.id, target.id)
       assert moved > 0
       assert Repo.get!(PaymentCodeBatch, batch.id).section_id == target.id
+    end
+
+    test "has_payment_codes?/1 is true while the template owns a batch whose codes are all in courses",
+         %{source: source, target: target} do
+      {:ok, %{payments: [code]}} = Paywall.create_payment_code_batch(source.slug, 1)
+
+      course = redeem_into_transferred_enrollment(code)
+
+      assert Repo.get!(Payment, code.id).section_id == course.id
+      assert Paywall.has_payment_codes?(source.id)
+      refute Paywall.has_payment_codes?(target.id)
     end
 
     test "transfer_payment_codes/2 returns {0, nil} when the source holds no codes",
