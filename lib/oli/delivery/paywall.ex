@@ -565,20 +565,19 @@ defmodule Oli.Delivery.Paywall do
 
   @spec has_payment_codes?(integer()) :: boolean()
   @doc """
-  Return if a product has any payment codes.
+  Returns whether a product has payments that a transfer of its payment codes would move: a
+  payment whose section is the product, or a code in a batch the product owns, wherever an
+  enrollment transfer has moved that code's payment.
   """
   def has_payment_codes?(product_id) do
-    count =
-      Repo.one(
+    Repo.exists?(from(p in Payment, where: p.section_id == ^product_id)) or
+      Repo.exists?(
         from(p in Payment,
-          join: s in Section,
-          on: s.id == p.section_id,
-          where: s.id == ^product_id,
-          select: count(p.id)
+          join: b in PaymentCodeBatch,
+          on: b.id == p.payment_code_batch_id,
+          where: b.section_id == ^product_id
         )
       )
-
-    if count > 0, do: true, else: false
   end
 
   @doc """
