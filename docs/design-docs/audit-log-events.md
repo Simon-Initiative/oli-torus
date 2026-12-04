@@ -3185,7 +3185,7 @@ Example:
 
 ### `discussion_settings_changed`
 
-**Discussion settings changed.** Discussion configuration of a page or section was changed.
+**Discussion settings changed.** Course discussion board configuration of a section was changed.
 
 | Rule | Value |
 | --- | --- |
@@ -3227,7 +3227,7 @@ Example:
 
 ### `notes_settings_changed`
 
-**Notes settings changed.** Class notes configuration was changed.
+**Notes settings changed.** Notes configuration of a page, or of every page in a section or project, was changed.
 
 | Rule | Value |
 | --- | --- |

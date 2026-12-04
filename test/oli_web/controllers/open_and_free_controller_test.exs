@@ -70,7 +70,7 @@ defmodule OliWeb.OpenAndFreeControllerTest do
         assert_audited(:section_settings_changed,
           section_id: section.id,
           actor: instructor,
-          source: :api
+          source: :ui
         )
 
       assert event.changes["title"]["after"] == "Renamed section"
@@ -139,7 +139,7 @@ defmodule OliWeb.OpenAndFreeControllerTest do
       section = Sections.get_section_by_slug(section_slug)
 
       event =
-        assert_audited(:section_created, section_id: section.id, actor: instructor, source: :api)
+        assert_audited(:section_created, section_id: section.id, actor: instructor, source: :ui)
 
       assert event.details["blueprint_id"] == product_1.id
       refute Phoenix.Flash.get(conn.assigns.flash, :section_created_setup)
@@ -181,7 +181,7 @@ defmodule OliWeb.OpenAndFreeControllerTest do
         section_id: section.id,
         project_id: project.id,
         actor: instructor,
-        source: :api
+        source: :ui
       )
     end
 

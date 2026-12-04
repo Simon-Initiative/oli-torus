@@ -84,7 +84,9 @@ Roll-forward is a normal deployment of the new version. The migration restores t
 
 ## Assessment Settings History Conversion
 
-Migration `20261119193918_convert_settings_changes_to_audit_events` converts each `settings_changes` row into one version 1 `assessment_setting_changed` event (`legacy_source = 'settings_changes'`, `legacy_id` = the original ID) and drops `settings_changes`. Password changes keep only the redaction marker; their values are not copied. It runs in one transaction and takes `SHARE` on `settings_changes` (writes to it wait; the application no longer writes it) and only row locks on `audit_log_events`, so the Audit Log stays readable. Design: `docs/exec-plans/current/features/audit-log-expansion/design/pr-05-delivery-and-configuration.md` (section 4.4).
+Migration `20261119193918_convert_settings_changes_to_audit_events` converts each `settings_changes` row into one version 1 `assessment_setting_changed` event (`legacy_source = 'settings_changes'`, `legacy_id` = the original ID) and drops `settings_changes`. Password changes keep only the redaction marker; their values are not copied. It runs in one transaction and takes `SHARE` on `settings_changes` (writes to it wait; the new application no longer writes it) and only row locks on `audit_log_events`, so the Audit Log stays readable. Design: `docs/exec-plans/current/features/audit-log-expansion/design/pr-05-delivery-and-configuration.md` (section 4.4).
+
+An old application binary still writes `settings_changes` in the same transaction as each assessment setting save. While the migration runs, those saves wait on its `SHARE` lock (rehearsal: about 17s); once the table is dropped, they fail and the instructor's change is rolled back. No node running the old binary should serve traffic once the migration starts.
 
 Rehearsal (`MIX_ENV=test mix run --no-start test/support/settings_changes_conversion_rehearsal.exs`, 439,180 synthetic rows, PostgreSQL 14): `up` 17.5s, `down` 11.6s, roll-forward 16.5s, all below the 60s threshold; about 600 MB of WAL for `up`; the longest concurrent read of `audit_log_events` waited under 0.2s. The converted rows take about 313 MB with indexes, against 60 MB for `settings_changes`.
 
@@ -122,6 +124,13 @@ Part of the normal `bin/migrate` run. If reconciliation fails (a history row wit
 ### Rollback
 
 `bin/oli eval 'Oli.Release.rollback(Oli.Repo, 20261119193918)'` recreates `settings_changes` with the original IDs, values, and times, resets its ID sequence, and deletes the converted events. Password values come back as `[redacted]`; they are not recoverable. Roll-forward is a normal deployment and converts the rows again with new central IDs.
+
+## Learner And ClickHouse Event Renames
+
+Two migrations rename events in `audit_log_events`; both are part of the normal `bin/migrate` run and each runs in one transaction.
+
+- `20261201204757_rename_learner_intervention_events_in_audit_checks` drops and re-adds `audit_events_v2_learner_check` and `audit_events_v2_progress_restore_check`. Adding a check takes `ACCESS EXCLUSIVE` on `audit_log_events` and every partition while it validates each version 2 row. Every audited write, from the old binary or the new one, and every Audit Log read wait until it commits. No row of the old binary breaks the new checks.
+- `20261203182252_rename_clickhouse_admin_operation_events` renames the stored `clickhouse_admin_operation_initiated` rows to `clickhouse_schema_change_requested`, with row locks only. A node still running the old binary after it ran writes the old name, which the new catalog cannot load (accepted risk). No node running the old binary should serve the ClickHouse admin page once the migration starts.
 
 ## Partition Maintenance
 

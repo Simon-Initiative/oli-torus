@@ -106,7 +106,7 @@ defmodule Oli.Resources.CollaborationTest do
   end
 
   describe "collaborative spaces" do
-    test "a project page's discussion settings are written as a new revision and recorded" do
+    test "a project page's notes settings are written as a new revision and recorded" do
       {:ok, %{project: project, page_revision: page_revision, author: author}} =
         create_project_with_collab_space_and_posts()
 
@@ -128,7 +128,7 @@ defmodule Oli.Resources.CollaborationTest do
                )
 
       event =
-        assert_audited(:discussion_settings_changed,
+        assert_audited(:notes_settings_changed,
           project_id: project.id,
           resource_id: page_revision.resource_id,
           actor: author
@@ -155,7 +155,7 @@ defmodule Oli.Resources.CollaborationTest do
       assert anonymous_posting == attrs.anonymous_posting
     end
 
-    test "a project page's discussion settings are updated" do
+    test "a project page's notes settings are updated" do
       {:ok,
        %{
          project: project,
@@ -222,7 +222,7 @@ defmodule Oli.Resources.CollaborationTest do
                )
 
       refute Resources.get_resource_from_slug(slug)
-      assert audit_events(:discussion_settings_changed, project_id: project.id) == []
+      assert audit_events(:notes_settings_changed, project_id: project.id) == []
     end
 
     test "list_collaborative_spaces_in_section/1 returns correctly when no collab spaces present" do
@@ -379,7 +379,7 @@ defmodule Oli.Resources.CollaborationTest do
                Collaboration.count_collab_spaces_enabled_in_pages_for_section(section.slug)
     end
 
-    test "disabling discussions on every project page records one project event" do
+    test "disabling notes on every project page records one project event" do
       %{project: %{slug: project_slug} = project} = build_project_with_one_collab_space()
 
       assert {:ok, 3} =
@@ -388,7 +388,7 @@ defmodule Oli.Resources.CollaborationTest do
       assert {0, 3} ==
                Collaboration.count_collab_spaces_enabled_in_pages_for_project(project_slug)
 
-      event = assert_audited(:discussion_settings_changed, project_id: project.id)
+      event = assert_audited(:notes_settings_changed, project_id: project.id)
       assert {event.entity_type, event.details["page_count"]} == {:project, 3}
 
       assert event.changes["status"] == %{
@@ -401,7 +401,7 @@ defmodule Oli.Resources.CollaborationTest do
       assert {:ok, 3} =
                Oli.Authoring.Audited.set_project_discussions(audit_context(), project, :disabled)
 
-      assert length(audit_events(:discussion_settings_changed, project_id: project.id)) == 1
+      assert length(audit_events(:notes_settings_changed, project_id: project.id)) == 1
     end
 
     test "disabling notes on every section page records one section event" do
@@ -421,7 +421,7 @@ defmodule Oli.Resources.CollaborationTest do
       assert {event.entity_id, event.details["page_count"]} == {to_string(section.id), 3}
     end
 
-    test "enabling discussions on every project page applies the given config" do
+    test "enabling notes on every project page applies the given config" do
       %{project: %{slug: project_slug} = project} = build_project_with_one_collab_space()
 
       collab_space_config =
@@ -437,7 +437,7 @@ defmodule Oli.Resources.CollaborationTest do
       assert {3, 3} ==
                Collaboration.count_collab_spaces_enabled_in_pages_for_project(project_slug)
 
-      event = assert_audited(:discussion_settings_changed, project_id: project.id)
+      event = assert_audited(:notes_settings_changed, project_id: project.id)
       assert event.changes["threaded"]["after"] == false
     end
 

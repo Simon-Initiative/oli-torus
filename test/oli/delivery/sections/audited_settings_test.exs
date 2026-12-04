@@ -406,7 +406,7 @@ defmodule Oli.Delivery.Sections.AuditedSettingsTest do
                updated_page.collab_space_config
 
       event =
-        assert_audited(:discussion_settings_changed,
+        assert_audited(:notes_settings_changed,
           section_id: section.id,
           resource_id: page.resource_id
         )

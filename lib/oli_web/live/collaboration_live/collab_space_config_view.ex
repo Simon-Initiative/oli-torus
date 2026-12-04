@@ -387,23 +387,18 @@ defmodule OliWeb.CollaborationLive.CollabSpaceConfigView do
     }
   end
 
+  # Only the project overview renders the toggle for every page; a section turns notes on or off
+  # for every page from `OliWeb.Live.Components.Sections.NotesComponent`.
+  defp set_all_page_collab_spaces(%{assigns: %{is_delivery: true}} = socket, _config),
+    do: {:noreply, socket}
+
   defp set_all_page_collab_spaces(socket, config) do
     result =
-      case socket.assigns.is_delivery do
-        true ->
-          SectionsAudited.set_section_notes(
-            audit_context(socket),
-            socket.assigns.parent_entity,
-            config
-          )
-
-        false ->
-          AuthoringAudited.set_project_discussions(
-            audit_context(socket),
-            socket.assigns.parent_entity,
-            config
-          )
-      end
+      AuthoringAudited.set_project_discussions(
+        audit_context(socket),
+        socket.assigns.parent_entity,
+        config
+      )
 
     case {result, config} do
       {{:ok, _count}, :disabled} ->

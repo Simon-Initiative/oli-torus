@@ -1,15 +1,16 @@
 defmodule Oli.Delivery.Sections.Audited.Discussions do
   @moduledoc false
   # Discussion and notes configuration of sections and products: the course discussion board
-  # (the root container's `collab_space_config` and `contains_discussions`), a page's
-  # discussion configuration, and the notes toggle for every page.
+  # (the root container's `collab_space_config` and `contains_discussions`), a page's notes
+  # configuration (the page's `collab_space_config`), and the notes toggle for every page.
   #
   # Moved here:
   #   * `Oli.Resources.Collaboration.enable_all_page_collab_spaces_for_section/2` and
   #     `disable_all_page_collab_spaces_for_section/1`.
   #
-  # The course board and each page record `discussion_settings_changed`; the notes toggle
-  # records one `notes_settings_changed` for the section with the number of pages written.
+  # The course board records `discussion_settings_changed`; a page records
+  # `notes_settings_changed`, and the notes toggle records one `notes_settings_changed` for the
+  # section with the number of pages written.
 
   import Ecto.Query, only: [from: 2]
 
@@ -123,10 +124,10 @@ defmodule Oli.Delivery.Sections.Audited.Discussions do
 
     case Support.record_many(context, [
            %{
-             event_type: :discussion_settings_changed,
+             event_type: :notes_settings_changed,
              entity: {:resource, page.resource_id, %{title: page.title, slug: page.slug}},
              scope: Map.put(Support.scope(updated), :resource_id, page.resource_id),
-             event_key: "resource:#{page.resource_id}:discussion_settings_changed",
+             event_key: "resource:#{page.resource_id}:notes_settings_changed",
              changes: changes
            }
          ]) do
