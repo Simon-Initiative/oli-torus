@@ -25,7 +25,9 @@ defmodule Oli.Accounts.Audited do
   A command whose write changes nothing writes no event.
   """
 
-  # This configuration is what makes CI fail when a caller bypasses this facade.
+  # This configuration makes CI fail when code outside this boundary references its private
+  # modules, which hold the raw writes. It does not detect writes made through other public
+  # functions or directly through the Repo.
   # Keep the boundary top-level and never export Mutations. Outgoing checks are off because
   # this boundary calls into Oli, which depends on it; incoming checks stay on.
   use Boundary, top_level?: true, exports: [], check: [out: false]
@@ -129,6 +131,21 @@ defmodule Oli.Accounts.Audited do
       create(context, :author, Author.invite_changeset(%Author{}, %{email: email}), "invitation")
 
   def invite_author(_context, _email), do: {:error, :invalid_request}
+
+  @doc """
+  Adds to `multi` the creation of an invited author for `email`, as `invite_author/2` does, for
+  callers that create the author inside their own transaction (collaborator invitations). The
+  result under `name` is the author.
+  """
+  @spec invite_author_multi(Multi.t(), Multi.name(), Context.t(), String.t()) :: Multi.t()
+  def invite_author_multi(%Multi{} = multi, name, %Context{} = context, email)
+      when is_binary(email) do
+    changeset = Author.invite_changeset(%Author{}, %{email: email})
+    create_multi(multi, name, context, :author, changeset, "invitation")
+  end
+
+  def invite_author_multi(%Multi{} = multi, name, _context, _email),
+    do: Multi.error(multi, name, :invalid_request)
 
   @doc """
   Adds to `multi` the creation of one invited user per email, with `context` (the inviter) as

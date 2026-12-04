@@ -132,8 +132,17 @@ defmodule Oli.AutomationSetup do
       project_sections =
         from(s in Section, where: s.base_project_id == ^project.id)
 
+      context = Oli.Auditing.Context.for_system(:playwright_teardown, source: :job)
+
       result =
         Multi.new()
+        # The deletion and its audit event commit together
+        |> Multi.run(:audit, fn _repo, _changes ->
+          case Oli.Authoring.Audited.record_project_teardown(context, project) do
+            :ok -> {:ok, :recorded}
+            error -> error
+          end
+        end)
         # Full-course archives can contain delivery sections in addition to the
         # section created by automation setup. Release every section owned by
         # this disposable project before revision deletion cascades into its
@@ -248,7 +257,8 @@ defmodule Oli.AutomationSetup do
   end
 
   defp publish_project(project, author_id) do
-    Oli.Publishing.publish_project(
+    Oli.Publishing.Audited.publish_project(
+      setup_context(),
       project,
       "Automated test setup",
       author_id
@@ -261,8 +271,11 @@ defmodule Oli.AutomationSetup do
   end
 
   defp create_project(archive_file, author) do
-    Oli.Interop.Ingest.ingest(archive_file, author)
+    Oli.Interop.Ingest.ingest(archive_file, author, setup_context())
   end
+
+  # End-to-end fixture setup is technical work, recorded under the Setup PW system actor.
+  defp setup_context, do: Oli.Auditing.Context.for_system(:playwright_setup, source: :api)
 
   defp create_section(false, _, _, _) do
     {:ok, nil}
