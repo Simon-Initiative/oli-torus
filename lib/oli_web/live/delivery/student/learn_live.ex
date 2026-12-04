@@ -660,6 +660,7 @@ defmodule OliWeb.Delivery.Student.LearnLive do
       else
         params
       end
+      |> then(&maybe_put_return_to(socket.assigns[:instructor_preview_return], &1))
 
     socket =
       socket
@@ -789,7 +790,13 @@ defmodule OliWeb.Delivery.Student.LearnLive do
           })
         )
       else
-        ~p"/sections/#{socket.assigns.section.slug}/learn?#{%{selected_view: selected_view, sidebar_expanded: socket.assigns.sidebar_expanded}}"
+        params =
+          maybe_put_return_to(socket.assigns[:instructor_preview_return], %{
+            selected_view: selected_view,
+            sidebar_expanded: socket.assigns.sidebar_expanded
+          })
+
+        ~p"/sections/#{socket.assigns.section.slug}/learn?#{params}"
       end
 
     {:noreply, push_patch(socket, to: path)}
@@ -1525,7 +1532,7 @@ defmodule OliWeb.Delivery.Student.LearnLive do
       </div>
       <div class={[
         "flex flex-col gap-2 sm:flex-row sm:justify-between sm:items-center sm:h-16 py-1 px-4 sm:py-3 md:p-[25px] sticky z-40 bg-delivery-body dark:bg-delivery-body-dark",
-        if(assigns[:instructor_view] == true,
+        if(assigns[:preview_view] in [:instructor, :student],
           do: "top-[136px]",
           else: "top-14"
         )
@@ -1610,7 +1617,7 @@ defmodule OliWeb.Delivery.Student.LearnLive do
       </div>
       <div class={[
         "flex flex-col gap-2 sm:flex-row sm:justify-between sm:items-center sm:h-16 py-1 px-4 sm:py-3 md:p-[25px] sticky z-40 bg-delivery-body dark:bg-delivery-body-dark",
-        if(assigns[:instructor_view] == true,
+        if(assigns[:preview_view] in [:instructor, :student],
           do: "top-[136px]",
           else: "top-14"
         )
@@ -3827,17 +3834,24 @@ defmodule OliWeb.Delivery.Student.LearnLive do
          selected_view,
          false,
          _params,
-         _instructor_preview_return
+         instructor_preview_return
        ) do
+    request_path =
+      Utils.learn_live_path(
+        section_slug,
+        maybe_put_return_to(instructor_preview_return, %{
+          "target_resource_id" => resource_id,
+          "selected_view" => selected_view
+        })
+      )
+
     Utils.lesson_live_path(
       section_slug,
       resource_slug,
-      request_path:
-        Utils.learn_live_path(section_slug,
-          target_resource_id: resource_id,
-          selected_view: selected_view
-        ),
-      selected_view: selected_view
+      maybe_put_return_to(instructor_preview_return, %{
+        "request_path" => request_path,
+        "selected_view" => selected_view
+      })
     )
   end
 
@@ -4241,7 +4255,10 @@ defmodule OliWeb.Delivery.Student.LearnLive do
   defp unit_scroll_offset(socket),
     do: @unit_scroll_offset + preview_scroll_offset(socket)
 
-  defp preview_scroll_offset(%{assigns: %{instructor_view: true}}), do: @preview_scroll_offset
+  defp preview_scroll_offset(%{assigns: %{preview_view: preview_view}})
+       when preview_view in [:instructor, :student],
+       do: @preview_scroll_offset
+
   defp preview_scroll_offset(_socket), do: 0
 
   _docp = """

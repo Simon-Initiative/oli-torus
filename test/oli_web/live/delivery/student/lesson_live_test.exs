@@ -2699,6 +2699,112 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
     end
   end
 
+  describe "student preview header" do
+    setup [:user_conn, :create_elixir_project]
+
+    test "shows instructors the view selector and keeps the Return across lesson navigation", %{
+      conn: conn,
+      section: section,
+      user: user,
+      page_1: page_1
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      return_to = "/sections/#{section.slug}/remix"
+      query = URI.encode_query(%{"return_to" => return_to})
+
+      {:ok, view, _html} =
+        live(conn, Utils.lesson_live_path(section.slug, page_1.slug, return_to: return_to))
+
+      ensure_content_is_visible(view)
+
+      assert has_element?(view, "#instructor-preview-header[data-preview-view='student']")
+      assert has_element?(view, "#preview-view-option-student[aria-selected='true']")
+
+      assert has_element?(
+               view,
+               ~s|#preview-view-option-instructor[data-href="/sections/#{section.slug}/instructor/lesson/#{page_1.slug}?#{query}"]|
+             )
+
+      assert has_element?(view, "#instructor-preview-return[href='#{return_to}']")
+      assert has_element?(view, ~s|div[data-role="next_page"] a[href*="#{query}"]|)
+
+      # Sticky elements sit below the taller preview header instead of under it.
+      assert has_element?(view, "#live_flash_container.top-\\[136px\\]")
+    end
+
+    test "keeps the Return in the lesson outline panel links", %{
+      conn: conn,
+      section: section,
+      user: user,
+      page_1: page_1
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      return_to = "/sections/#{section.slug}/manage"
+      query = URI.encode_query(%{"return_to" => return_to})
+
+      {:ok, view, _html} =
+        live(conn, Utils.lesson_live_path(section.slug, page_1.slug, return_to: return_to))
+
+      ensure_content_is_visible(view)
+
+      view
+      |> element(~s{button[data-role='toggle-outline-button'][data-view='desktop']})
+      |> render_click()
+
+      assert has_element?(view, ~s|a[id^="outline_item_"][href*="#{query}"]|)
+    end
+
+    test "keeps the Return when a graded attempt is finalized", %{
+      conn: conn,
+      section: section,
+      user: user,
+      page_3: graded_page
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      return_to = "/sections/#{section.slug}/manage"
+
+      resource_attempt =
+        create_attempt(user, section, graded_page, %{lifecycle_state: :active})
+
+      {:ok, view, _html} =
+        live(conn, Utils.lesson_live_path(section.slug, graded_page.slug, return_to: return_to))
+
+      ensure_content_is_visible(view)
+
+      send(view.pid, {:page_attempt_finalized, resource_attempt.attempt_guid})
+
+      {redirect_path, _flash} = assert_redirect(view)
+
+      assert redirect_path =~
+               "/sections/#{section.slug}/lesson/#{graded_page.slug}/attempt/#{resource_attempt.attempt_guid}/review"
+
+      assert redirect_path =~ URI.encode_query(%{"return_to" => return_to})
+    end
+
+    test "does not show learners the preview header", %{
+      conn: conn,
+      section: section,
+      user: user,
+      page_1: page_1
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+      Sections.mark_section_visited_for_student(section, user)
+
+      {:ok, view, _html} =
+        live(
+          conn,
+          Utils.lesson_live_path(section.slug, page_1.slug,
+            return_to: "/sections/#{section.slug}/remix"
+          )
+        )
+
+      ensure_content_is_visible(view)
+
+      refute has_element?(view, "#instructor-preview-header")
+      refute has_element?(view, "#preview-view-selector")
+    end
+  end
+
   describe "annotations panel" do
     setup [:user_conn, :create_elixir_project]
 

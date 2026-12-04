@@ -267,7 +267,7 @@ defmodule OliWeb.Delivery.Student.IndexLive do
       aria-label="Course home sections"
       class={[
         "md:hidden fixed left-0 right-0 z-40 h-12 bg-Surface-surface-primary shadow-[0px_2px_10px_0px_rgba(0,50,99,0.10)] hidden",
-        if(assigns[:instructor_view] == true,
+        if(assigns[:preview_view] in [:instructor, :student],
           do: "top-[136px]",
           else: "top-14"
         )
@@ -1600,7 +1600,8 @@ defmodule OliWeb.Delivery.Student.IndexLive do
     Utils.lesson_live_path(section_slug, lesson_slug, Enum.into(params, []))
   end
 
-  defp maybe_put_return_to(params, true, %{path: return_to})
+  # Instructor View and Student Preview keep the Return; learners never have a preview return.
+  defp maybe_put_return_to(params, _instructor_view, %{path: return_to})
        when is_binary(return_to) and return_to != "" do
     Map.put(params, :return_to, return_to)
   end

@@ -331,6 +331,104 @@ defmodule OliWeb.PageDeliveryControllerTest do
       refute html =~ "data-phx-session="
     end
 
+    test "adaptive fullscreen shows section instructors the Student Preview header", %{
+      conn: conn
+    } do
+      %{section: section, page_revision: page_revision} = section_with_adaptive_screen_revision()
+      user = user_fixture(%{independent_learner: false})
+      return_to = "/sections/#{section.slug}/manage"
+
+      enroll_as_instructor(%{section: section, user: user})
+      create_attempt(user, section, page_revision, %{lifecycle_state: :active})
+
+      conn =
+        conn
+        |> log_in_user(user)
+        |> Plug.Test.init_test_session(%{
+          preview_return_to: %{"revision" => page_revision.slug, "path" => return_to}
+        })
+        |> get(~p"/sections/#{section.slug}/adaptive_lesson/#{page_revision.slug}")
+
+      html = html_response(conn, 200)
+
+      assert html =~ ~s(data-preview-view="student")
+      assert html =~ ~s(class="adaptive-preview-shell pt-20")
+      assert html =~ "Return to Manage"
+
+      assert html =~
+               ~s(data-href="/sections/#{section.slug}/instructor/page/#{page_revision.slug}?#{URI.encode_query(%{"return_to" => return_to})}")
+    end
+
+    test "an adaptive lesson does not inherit the Return handed off to another page", %{
+      conn: conn
+    } do
+      %{section: section, page_revision: page_revision} = section_with_adaptive_screen_revision()
+      user = user_fixture(%{independent_learner: false})
+
+      enroll_as_instructor(%{section: section, user: user})
+      create_attempt(user, section, page_revision, %{lifecycle_state: :active})
+
+      html =
+        conn
+        |> log_in_user(user)
+        |> Plug.Test.init_test_session(%{
+          preview_return_to: %{
+            "revision" => "another-adaptive-page",
+            "path" => "/sections/#{section.slug}/manage"
+          }
+        })
+        |> get(~p"/sections/#{section.slug}/adaptive_lesson/#{page_revision.slug}")
+        |> html_response(200)
+
+      assert html =~ ~s(data-preview-view="student")
+      refute html =~ "Return to Manage"
+      assert html =~ "Return to Customize Content"
+    end
+
+    test "the Return survives opening an adaptive lesson from the lesson route", %{conn: conn} do
+      %{section: section, page_revision: page_revision} = section_with_adaptive_screen_revision()
+      user = user_fixture(%{independent_learner: false})
+      return_to = "/sections/#{section.slug}/manage"
+
+      enroll_as_instructor(%{section: section, user: user})
+      create_attempt(user, section, page_revision, %{lifecycle_state: :active})
+
+      conn =
+        conn
+        |> log_in_user(user)
+        |> get(
+          ~p"/sections/#{section.slug}/lesson/#{page_revision.slug}?#{[return_to: return_to]}"
+        )
+
+      adaptive_path = ~p"/sections/#{section.slug}/adaptive_lesson/#{page_revision.slug}"
+      assert redirected_to(conn) == adaptive_path
+
+      html = conn |> recycle() |> get(adaptive_path) |> html_response(200)
+
+      assert html =~ ~s(data-preview-view="student")
+      assert html =~ "Return to Manage"
+      assert html =~ ~s(href="#{return_to}")
+    end
+
+    test "the adaptive iframe of a page with chrome does not repeat the Student Preview header",
+         %{conn: conn} do
+      %{section: section, page_revision: page_revision} = section_with_adaptive_screen_revision()
+      user = user_fixture(%{independent_learner: false})
+
+      enroll_as_instructor(%{section: section, user: user})
+      create_attempt(user, section, page_revision, %{lifecycle_state: :active})
+
+      conn =
+        conn
+        |> log_in_user(user)
+        |> get(~p"/sections/#{section.slug}/page_fullscreen/#{page_revision.slug}")
+
+      html = html_response(conn, 200)
+
+      refute html =~ ~s(data-preview-view="student")
+      refute html =~ "adaptive-preview-shell"
+    end
+
     test "adaptive fullscreen disables idle timeout", %{conn: conn} do
       %{section: section, page_revision: page_revision} = section_with_adaptive_screen_revision()
       user = user_fixture(%{independent_learner: false})
@@ -443,6 +541,55 @@ defmodule OliWeb.PageDeliveryControllerTest do
 
       assert html =~ "reviewingOwnAttempt&quot;:false"
       assert html =~ "/sections/#{section.slug}/debugger/#{attempt.attempt_guid}"
+    end
+
+    test "adaptive review of one's own attempt shows the Student Preview header", %{conn: conn} do
+      %{section: section, page_revision: page_revision} = section_with_adaptive_screen_revision()
+      instructor = user_fixture(%{independent_learner: false})
+      return_to = "/sections/#{section.slug}/manage"
+
+      enroll_user_to_section(instructor, section, :context_instructor)
+
+      attempt =
+        create_attempt(instructor, section, page_revision, %{lifecycle_state: :evaluated})
+
+      html =
+        conn
+        |> log_in_user(instructor)
+        |> Plug.Test.init_test_session(%{
+          preview_return_to: %{"revision" => page_revision.slug, "path" => return_to}
+        })
+        |> get(
+          ~p"/sections/#{section.slug}/adaptive_lesson/#{page_revision.slug}/attempt/#{attempt.attempt_guid}/review"
+        )
+        |> html_response(200)
+
+      assert html =~ ~s(data-preview-view="student")
+      assert html =~ "Return to Manage"
+    end
+
+    test "adaptive review of a student's attempt does not show the Student Preview header", %{
+      conn: conn
+    } do
+      %{section: section, page_revision: page_revision} = section_with_adaptive_screen_revision()
+      instructor = user_fixture(%{independent_learner: false})
+      student = user_fixture(%{independent_learner: false})
+
+      enroll_user_to_section(instructor, section, :context_instructor)
+      enroll_as_student(%{section: section, user: student})
+
+      attempt = create_attempt(student, section, page_revision, %{lifecycle_state: :evaluated})
+
+      html =
+        conn
+        |> log_in_user(instructor)
+        |> get(
+          ~p"/sections/#{section.slug}/adaptive_lesson/#{page_revision.slug}/attempt/#{attempt.attempt_guid}/review"
+        )
+        |> html_response(200)
+
+      refute html =~ ~s(data-preview-view="student")
+      refute html =~ "adaptive-preview-shell"
     end
 
     test "handles student page access by a non enrolled student", %{
@@ -2234,6 +2381,42 @@ defmodule OliWeb.PageDeliveryControllerTest do
       # Unit title
       assert html_response(conn, 200) =~ "The first unit"
       assert html_response(conn, 200) =~ section.title
+    end
+
+    test "container pages show the preview view selector in both views", %{
+      conn: conn,
+      user: user
+    } do
+      {:ok,
+       section: section,
+       unit_one_revision: unit_one_revision,
+       page_revision: _page_revision,
+       page_2_revision: _page_2_revision} =
+        section_with_assessment(%{})
+
+      enroll_as_instructor(%{user: user, section: section})
+      query = URI.encode_query(%{"return_to" => "/sections/#{section.slug}/remix"})
+
+      html =
+        conn
+        |> get(PreviewRoutes.container_path(section.slug, unit_one_revision.slug) <> "?#{query}")
+        |> html_response(200)
+
+      assert html =~ ~s|data-preview-view="instructor"|
+      assert html =~ ~s|data-preview-view-selector-static="true"|
+
+      assert html =~
+               ~s|data-href="/sections/#{section.slug}/container/#{unit_one_revision.slug}?#{query}"|
+
+      html =
+        conn
+        |> get("/sections/#{section.slug}/container/#{unit_one_revision.slug}?#{query}")
+        |> html_response(200)
+
+      assert html =~ ~s|data-preview-view="student"|
+
+      assert html =~
+               ~s|data-href="#{PreviewRoutes.container_path(section.slug, unit_one_revision.slug)}?#{query}"|
     end
 
     test "page preview - redirects basic pages to instructor preview lesson", %{

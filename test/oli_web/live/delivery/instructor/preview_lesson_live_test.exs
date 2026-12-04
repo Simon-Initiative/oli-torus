@@ -1362,6 +1362,141 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
     end
   end
 
+  describe "preview view selector" do
+    setup [:setup_preview_section]
+
+    test "Instructor View offers Student Preview for the same lesson and keeps the Return", %{
+      conn: conn,
+      section: section,
+      page_revision: page_revision
+    } do
+      return_to = "/sections/#{section.slug}/remix?from=curriculum"
+
+      {:ok, view, _html} =
+        live(
+          conn,
+          PreviewRoutes.lesson_path(section.slug, page_revision.slug, %{
+            "return_to" => return_to,
+            "request_path" => PreviewRoutes.learn_path(section.slug)
+          })
+        )
+
+      assert has_element?(view, "#instructor-preview-header[data-preview-view='instructor']")
+
+      assert has_element?(
+               view,
+               "#preview-view-selector-trigger[aria-haspopup='listbox'][aria-expanded='false'][aria-label='View: Instructor view']"
+             )
+
+      assert has_element?(view, "#preview-view-option-instructor[aria-selected='true']")
+
+      assert has_element?(
+               view,
+               ~s|#preview-view-option-student[aria-selected="false"][data-href="#{"/sections/#{section.slug}/lesson/#{page_revision.slug}?" <> URI.encode_query(%{"return_to" => return_to})}"]|
+             )
+
+      assert has_element?(view, "#instructor-preview-return[href='#{return_to}']")
+    end
+
+    test "Student Preview shows the selector to instructors on ordinary routes", %{
+      conn: conn,
+      section: section
+    } do
+      return_to = "/sections/#{section.slug}/manage"
+      query = URI.encode_query(%{"return_to" => return_to})
+
+      {:ok, view, _html} = live(conn, "/sections/#{section.slug}/learn?#{query}")
+
+      assert has_element?(view, "#instructor-preview-header[data-preview-view='student']")
+
+      assert has_element?(
+               view,
+               "#preview-view-selector-trigger[aria-label='View: Student preview']"
+             )
+
+      assert has_element?(view, "#preview-view-option-student[aria-selected='true']")
+
+      assert has_element?(
+               view,
+               ~s|#preview-view-option-instructor[data-href="/sections/#{section.slug}/instructor/learn?#{query}"]|
+             )
+
+      assert has_element?(
+               view,
+               "#instructor-preview-return[href='#{return_to}']",
+               "Return to Manage"
+             )
+
+      assert has_element?(view, ~s|#desktop_learn_nav_link[href*="#{query}"]|)
+
+      # The mobile menu starts below the preview header instead of under it.
+      assert has_element?(view, "#mobile-nav-menu.top-20")
+    end
+
+    test "Student Preview rejects unsafe or cross-section Return destinations", %{
+      conn: conn,
+      section: section
+    } do
+      for return_to <- ["//evil.com", "https://evil.com", "/sections/other-section/manage"] do
+        {:ok, _view, html} =
+          live(
+            conn,
+            "/sections/#{section.slug}/learn?" <> URI.encode_query(%{"return_to" => return_to})
+          )
+
+        assert html =~ ~s|id="instructor-preview-header"|
+        refute html =~ "evil.com"
+        refute html =~ "other-section"
+        assert html =~ "Return to Customize Content"
+      end
+    end
+
+    test "Student Preview shows the selector to admins without a section role", %{
+      section: section
+    } do
+      admin = author_fixture(%{system_role_id: Oli.Accounts.SystemRole.role_id().system_admin})
+      unenrolled_user = user_fixture(%{independent_learner: false})
+
+      admin_conn =
+        build_conn()
+        |> log_in_user(unenrolled_user)
+        |> log_in_author(admin)
+
+      {:ok, view, _html} = live(admin_conn, "/sections/#{section.slug}/learn")
+
+      assert has_element?(view, "#instructor-preview-header[data-preview-view='student']")
+
+      assert has_element?(
+               view,
+               ~s|#preview-view-option-instructor[data-href="/sections/#{section.slug}/instructor/learn"]|
+             )
+    end
+
+    test "disables the other view when the page has no equivalent", %{
+      conn: conn,
+      section: section
+    } do
+      {:ok, view, _html} = live(conn, "/sections/#{section.slug}/certificate/missing-guid")
+
+      assert has_element?(view, "#instructor-preview-header[data-preview-view='student']")
+      assert has_element?(view, "#preview-view-option-instructor[aria-disabled='true']")
+      refute has_element?(view, "#preview-view-option-instructor[data-href]")
+    end
+
+    test "learners never get the preview header or selector", %{section: section} do
+      student = user_fixture(%{independent_learner: false})
+      enroll_user_to_section(student, section, :context_learner)
+      Sections.mark_section_visited_for_student(section, student)
+      student_conn = log_in_user(build_conn(), student)
+      query = URI.encode_query(%{"return_to" => "/sections/#{section.slug}/manage"})
+
+      {:ok, _view, html} = live(student_conn, "/sections/#{section.slug}/learn?#{query}")
+
+      refute html =~ ~s|id="instructor-preview-header"|
+      refute html =~ ~s|id="preview-view-selector"|
+    end
+  end
+
   describe "jump to section navigation" do
     setup [:setup_jump_preview_section]
 
