@@ -214,10 +214,11 @@ defmodule OliWeb.Delivery.Student.ScheduleLive do
     Timex.month_name(month)
   end
 
-  defp schedule_request_path(section_slug, true, sidebar_expanded, %{path: return_to})
+  # Instructor View and Student Preview keep the Return; learners never have a preview return.
+  defp schedule_request_path(section_slug, instructor_view, sidebar_expanded, %{path: return_to})
        when is_binary(return_to) and return_to != "" do
     StudentUtils.schedule_live_path(section_slug,
-      instructor_view: true,
+      instructor_view: instructor_view,
       sidebar_expanded: sidebar_expanded,
       return_to: return_to
     )

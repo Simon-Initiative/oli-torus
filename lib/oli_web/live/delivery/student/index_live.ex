@@ -1600,7 +1600,8 @@ defmodule OliWeb.Delivery.Student.IndexLive do
     Utils.lesson_live_path(section_slug, lesson_slug, Enum.into(params, []))
   end
 
-  defp maybe_put_return_to(params, true, %{path: return_to})
+  # Instructor View and Student Preview keep the Return; learners never have a preview return.
+  defp maybe_put_return_to(params, _instructor_view, %{path: return_to})
        when is_binary(return_to) and return_to != "" do
     Map.put(params, :return_to, return_to)
   end

@@ -137,6 +137,7 @@ defmodule OliWeb.Delivery.Student.PrologueLive do
           allow_attempt?={@allow_attempt?}
           section_slug={@section.slug}
           request_path={@request_path}
+          return_params={preview_return_params(assigns[:instructor_preview_return])}
         />
       </div>
     </div>
@@ -174,6 +175,7 @@ defmodule OliWeb.Delivery.Student.PrologueLive do
   attr :allow_attempt?, :boolean
   attr :section_slug, :string
   attr :request_path, :string
+  attr :return_params, :list, default: []
 
   defp assignment_terms(assigns) do
     ~H"""
@@ -208,6 +210,7 @@ defmodule OliWeb.Delivery.Student.PrologueLive do
           allow_attempt?={@allow_attempt?}
           section_slug={@section_slug}
           request_path={@request_path}
+          return_params={@return_params}
         />
       </div>
     </section>
@@ -321,6 +324,7 @@ defmodule OliWeb.Delivery.Student.PrologueLive do
   attr :allow_attempt?, :boolean
   attr :section_slug, :string
   attr :request_path, :string
+  attr :return_params, :list, default: []
 
   defp attempts_terms_card(assigns) do
     begin_attempt_click =
@@ -388,6 +392,7 @@ defmodule OliWeb.Delivery.Student.PrologueLive do
           ctx={@ctx}
           allow_review_submission?={@page_context.effective_settings.review_submission == :allow}
           request_path={@request_path}
+          return_params={@return_params}
         />
       </div>
     </aside>
@@ -461,6 +466,7 @@ defmodule OliWeb.Delivery.Student.PrologueLive do
   attr :section_slug, :string
   attr :page_revision_slug, :string
   attr :request_path, :string
+  attr :return_params, :list, default: []
 
   defp attempt_summary(assigns) do
     feedback_texts = Map.get(assigns.attempt, :feedback_texts, []) || []
@@ -527,10 +533,14 @@ defmodule OliWeb.Delivery.Student.PrologueLive do
                   @section_slug,
                   @page_revision_slug,
                   @attempt.attempt_guid,
-                  request_path:
-                    StudentUtils.prologue_live_path(@section_slug, @page_revision_slug,
-                      request_path: @request_path
-                    )
+                  [
+                    request_path:
+                      StudentUtils.prologue_live_path(
+                        @section_slug,
+                        @page_revision_slug,
+                        [request_path: @request_path] ++ @return_params
+                      )
+                  ] ++ @return_params
                 )
               }
               aria-label={"Review attempt #{@index}"}
@@ -632,7 +642,9 @@ defmodule OliWeb.Delivery.Student.PrologueLive do
     |> maybe_add_instructor_return(assigns)
   end
 
-  defp maybe_add_preview_params(params, _socket), do: params
+  # Student Preview has no instructor_view flag but keeps the original Return destination.
+  defp maybe_add_preview_params(params, %{assigns: assigns}),
+    do: maybe_add_instructor_return(params, assigns)
 
   defp maybe_add_instructor_return(params, %{instructor_preview_return: %{path: return_to}})
        when is_binary(return_to) and return_to != "" do
@@ -640,6 +652,11 @@ defmodule OliWeb.Delivery.Student.PrologueLive do
   end
 
   defp maybe_add_instructor_return(params, _assigns), do: params
+
+  defp preview_return_params(%{path: return_to}) when is_binary(return_to) and return_to != "",
+    do: [return_to: return_to]
+
+  defp preview_return_params(_instructor_preview_return), do: []
 
   defp assign_objectives(socket) do
     %{page_context: %{page: page}, current_user: current_user, section: section} =

@@ -214,7 +214,12 @@ defmodule OliWeb.Delivery.Student.ReviewLive do
           </section>
           <.link
             href={
-              Utils.lesson_live_path(@section.slug, @page_revision.slug, request_path: @request_path)
+              Utils.lesson_live_path(
+                @section.slug,
+                @page_revision.slug,
+                [request_path: @request_path] ++
+                  preview_return_params(assigns[:instructor_preview_return])
+              )
             }
             data-role="back-to-summary-link"
           >
@@ -259,4 +264,10 @@ defmodule OliWeb.Delivery.Student.ReviewLive do
       )
     end)
   end
+
+  # Student Preview keeps the original Return destination when leaving the review.
+  defp preview_return_params(%{path: return_to}) when is_binary(return_to) and return_to != "",
+    do: [return_to: return_to]
+
+  defp preview_return_params(_instructor_preview_return), do: []
 end

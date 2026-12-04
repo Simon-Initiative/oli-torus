@@ -439,10 +439,11 @@ defmodule OliWeb.Delivery.Student.AssignmentsLive do
     |> maybe_put_return_to(instructor_view, instructor_preview_return)
   end
 
+  # Instructor View and Student Preview keep the Return; learners never have a preview return.
   defp request_path_params(instructor_view, sidebar_expanded, %{path: return_to})
-       when instructor_view and is_binary(return_to) and return_to != "" do
+       when is_binary(return_to) and return_to != "" do
     [
-      instructor_view: true,
+      instructor_view: instructor_view,
       sidebar_expanded: sidebar_expanded,
       return_to: return_to
     ]
@@ -455,7 +456,7 @@ defmodule OliWeb.Delivery.Student.AssignmentsLive do
     ]
   end
 
-  defp maybe_put_return_to(params, true, %{path: return_to})
+  defp maybe_put_return_to(params, _instructor_view, %{path: return_to})
        when is_binary(return_to) and return_to != "" do
     Map.put(params, :return_to, return_to)
   end

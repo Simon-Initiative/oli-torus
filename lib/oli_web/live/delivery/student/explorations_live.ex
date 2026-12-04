@@ -135,14 +135,23 @@ defmodule OliWeb.Delivery.Student.ExplorationsLive do
          exploration,
          instructor_view,
          sidebar_expanded,
-         _instructor_preview_return
+         instructor_preview_return
        )
        when instructor_view != true do
-    Utils.lesson_live_path(section_slug, exploration.slug,
-      request_path:
-        Utils.explorations_live_path(section_slug,
-          sidebar_expanded: sidebar_expanded
+    # Student Preview keeps the Return; learners never have a preview return.
+    return_params = preview_return_params(instructor_preview_return)
+
+    Utils.lesson_live_path(
+      section_slug,
+      exploration.slug,
+      Map.put(
+        return_params,
+        :request_path,
+        Utils.explorations_live_path(
+          section_slug,
+          Map.put(return_params, :sidebar_expanded, sidebar_expanded)
         )
+      )
     )
   end
 

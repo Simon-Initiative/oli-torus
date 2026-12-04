@@ -323,10 +323,11 @@ defmodule OliWeb.Components.Delivery.Schedule do
     """
   end
 
-  defp lesson_path(section_slug, revision_slug, true, request_path, %{path: return_to})
+  # Instructor View and Student Preview keep the Return; learners never have a preview return.
+  defp lesson_path(section_slug, revision_slug, instructor_view, request_path, %{path: return_to})
        when is_binary(return_to) and return_to != "" do
     Utils.lesson_live_path(section_slug, revision_slug,
-      instructor_view: true,
+      instructor_view: instructor_view,
       request_path: request_path,
       return_to: return_to
     )
