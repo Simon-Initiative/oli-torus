@@ -4,43 +4,14 @@ defmodule Oli.Repo.Migrations.AddPaymentCodeBatches do
   # Approved owners for codes whose payment section is not a template. A row applies only while its
   # payment still has that section and generation date, so rows written for another database are ignored.
   #
-  # Filling PAYMENT_CODE_TEMPLATE_MAPPINGS (all steps and the preflight query: docs/OPERATIONS.md,
-  # "Payment code batches"):
+  # Filling PAYMENT_CODE_TEMPLATE_MAPPINGS (all steps, the orphan codes query and the preflight query:
+  # docs/OPERATIONS.md, "Payment code batches"):
   #
-  # 1. Before deploying, run this read-only query. No rows: leave the variable unset and the migration
-  #    applies. Each row is a code the migration cannot assign by itself. same_second_templates lists the
-  #    templates with codes generated in that same second; suggested_mapping is filled only when exactly
-  #    one template has them. It is evidence for the people who approve the owner, not an approval.
-  #
-  #      SELECT p.id AS payment_id,
-  #             p.section_id,
-  #             p.generation_date,
-  #             course.blueprint_id AS course_blueprint_id,
-  #             coalesce(c.templates, '[]') AS same_second_templates,
-  #             CASE WHEN c.template_count = 1 THEN
-  #               json_build_object('payment_id', p.id,
-  #                                 'section_id', p.section_id,
-  #                                 'generation_date', p.generation_date,
-  #                                 'template_id', c.only_template_id)
-  #             END AS suggested_mapping
-  #        FROM payments p
-  #        LEFT JOIN sections course ON course.id = p.section_id
-  #        CROSS JOIN LATERAL (
-  #              SELECT count(*) AS template_count,
-  #                     min(s.template_id) AS only_template_id,
-  #                     json_agg(json_build_object('template_id', s.template_id, 'codes', s.codes)
-  #                              ORDER BY s.template_id) AS templates
-  #                FROM (SELECT sibling.section_id AS template_id, count(*) AS codes
-  #                        FROM payments sibling
-  #                        JOIN sections t ON t.id = sibling.section_id AND t.type = 'blueprint'
-  #                       WHERE sibling.code IS NOT NULL
-  #                         AND sibling.generation_date = p.generation_date
-  #                       GROUP BY sibling.section_id) s
-  #             ) c
-  #       WHERE p.code IS NOT NULL
-  #         AND NOT EXISTS (SELECT 1 FROM sections s WHERE s.id = p.section_id AND s.type = 'blueprint')
-  #       ORDER BY p.id;
-  #
+  # 1. Before deploying, run the runbook's orphan codes query (read-only). No rows: leave the variable
+  #    unset and the migration applies. Each row is a code the migration cannot assign by itself.
+  #    same_second_templates lists the templates with codes generated in that same second;
+  #    suggested_mapping is filled only when exactly one template has them. It is evidence for the
+  #    people who approve the owner, not an approval.
   # 2. Put the approved owners in a JSON array, one object per code: the row's suggested_mapping, or the
   #    same object with the template the approvers chose. Exactly these four keys, positive integer ids,
   #    and a date with a space or a T between date and time:
