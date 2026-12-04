@@ -626,9 +626,9 @@ defmodule OliWeb.Delivery.Student.PrologueLive do
     end
   end
 
-  defp maybe_add_preview_params(params, %{assigns: %{preview_mode: true} = assigns}) do
+  defp maybe_add_preview_params(params, %{assigns: %{instructor_view: true} = assigns}) do
     params
-    |> Keyword.put(:preview_mode, true)
+    |> Keyword.put(:instructor_view, true)
     |> maybe_add_instructor_return(assigns)
   end
 

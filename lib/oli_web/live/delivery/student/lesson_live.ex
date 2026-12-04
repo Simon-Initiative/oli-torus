@@ -68,14 +68,14 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       thin_hierarchy = get_thin_hierarchy(socket.assigns.section)
 
       %{current_user: current_user, section: section, page_context: page_context} = socket.assigns
-      is_instructor = Sections.has_instructor_role?(current_user, section.slug)
+      instructor_view = socket.assigns[:instructor_view] == true
 
       async_load_annotations(
         section,
         page_context.page.resource_id,
         current_user,
         page_context.collab_space_config,
-        if(is_instructor, do: :public, else: :private),
+        if(instructor_view, do: :public, else: :private),
         nil
       )
 
@@ -86,9 +86,8 @@ defmodule OliWeb.Delivery.Student.LessonLive do
         |> assign_experiment_decisions()
         |> emit_page_viewed_event()
         |> assign_html_and_scripts()
-        |> annotations_assigns(page_context.collab_space_config, is_instructor)
+        |> annotations_assigns(page_context.collab_space_config, instructor_view)
         |> assign(
-          is_instructor: is_instructor,
           active_sidebar_panel:
             if(
               not SecureAssessment.restrict_navigation?(socket.assigns[:user_session]) and
@@ -399,7 +398,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
 
   def handle_event("toggle_annotation_point", params, socket) do
     %{
-      is_instructor: is_instructor,
+      instructor_view: instructor_view,
       annotations: %{selected_point: selected_point},
       page_resource_id: page_resource_id,
       collab_space_config: collab_space_config
@@ -419,7 +418,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
         page_resource_id,
         socket.assigns.current_user,
         collab_space_config,
-        visibility_for_active_tab(socket.assigns.annotations.active_tab, is_instructor),
+        visibility_for_active_tab(socket.assigns.annotations.active_tab, instructor_view),
         nil
       )
 
@@ -434,7 +433,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
         page_resource_id,
         socket.assigns.current_user,
         collab_space_config,
-        visibility_for_active_tab(socket.assigns.annotations.active_tab, is_instructor),
+        visibility_for_active_tab(socket.assigns.annotations.active_tab, instructor_view),
         point_marker_id
       )
 
@@ -461,7 +460,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   def handle_event("create_annotation", %{"content" => value} = params, socket) do
     %{
       current_user: current_user,
-      is_instructor: is_instructor,
+      instructor_view: instructor_view,
       section: section,
       page_resource_id: page_resource_id,
       collab_space_config: collab_space_config,
@@ -485,7 +484,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       annotated_block_id: selected_point,
       annotation_type: if(selected_point, do: :point, else: :none),
       anonymous: collab_space_config.anonymous_posting && params["anonymous"] == "true",
-      visibility: visibility_for_active_tab(active_tab, is_instructor),
+      visibility: visibility_for_active_tab(active_tab, instructor_view),
       content: %Collaboration.PostContent{message: value}
     }
 
@@ -507,7 +506,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   end
 
   def handle_event("select_tab", %{"tab" => tab}, socket) do
-    %{is_instructor: is_instructor} = socket.assigns
+    %{instructor_view: instructor_view} = socket.assigns
 
     tab =
       case tab do
@@ -531,7 +530,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
         section,
         page_resource_id,
         current_user,
-        visibility_for_active_tab(tab, is_instructor),
+        visibility_for_active_tab(tab, instructor_view),
         selected_point,
         search_term
       )
@@ -545,7 +544,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
         socket.assigns.page_resource_id,
         socket.assigns.current_user,
         socket.assigns.collab_space_config,
-        visibility_for_active_tab(tab, is_instructor),
+        visibility_for_active_tab(tab, instructor_view),
         socket.assigns.annotations.selected_point
       )
 
@@ -657,7 +656,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
 
     %{
       current_user: current_user,
-      is_instructor: is_instructor,
+      instructor_view: instructor_view,
       section: section,
       page_resource_id: page_resource_id,
       collab_space_config: collab_space_config,
@@ -681,7 +680,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       annotated_block_id: selected_point,
       annotation_type: if(selected_point, do: :point, else: :none),
       anonymous: collab_space_config.anonymous_posting && params["anonymous"] == "true",
-      visibility: visibility_for_active_tab(active_tab, is_instructor),
+      visibility: visibility_for_active_tab(active_tab, instructor_view),
       content: %Collaboration.PostContent{message: value},
       parent_post_id: parent_post_id,
       thread_root_id: parent_post_id
@@ -714,7 +713,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   def handle_event("search", %{"search_term" => search_term}, socket) do
     %{
       current_user: current_user,
-      is_instructor: is_instructor,
+      instructor_view: instructor_view,
       section: section,
       page_resource_id: page_resource_id,
       annotations: %{
@@ -727,7 +726,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       section,
       page_resource_id,
       current_user,
-      visibility_for_active_tab(active_tab, is_instructor),
+      visibility_for_active_tab(active_tab, instructor_view),
       selected_point,
       search_term
     )
@@ -743,7 +742,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       socket.assigns.collab_space_config,
       visibility_for_active_tab(
         socket.assigns.annotations.active_tab,
-        socket.assigns.is_instructor
+        socket.assigns.instructor_view
       ),
       socket.assigns.annotations.selected_point
     )
@@ -760,7 +759,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       section: section,
       page_resource_id: page_resource_id,
       current_user: current_user,
-      is_instructor: is_instructor,
+      instructor_view: instructor_view,
       annotations: %{
         active_tab: active_tab
       },
@@ -778,7 +777,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       page_resource_id,
       current_user,
       collab_space_config,
-      visibility_for_active_tab(active_tab, is_instructor),
+      visibility_for_active_tab(active_tab, instructor_view),
       point_marker_id,
       String.to_integer(post_id)
     )
@@ -1051,7 +1050,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
               create_new_annotation={@annotations.create_new_annotation}
               annotations={@annotations.posts}
               current_user={@current_user}
-              is_instructor={@is_instructor}
+              instructor_view={@instructor_view}
               active_tab={@annotations.active_tab}
               search_results={@annotations.search_results}
               search_term={@annotations.search_term}
@@ -1884,7 +1883,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     )
   end
 
-  defp annotations_assigns(socket, collab_space_config, is_instructor) do
+  defp annotations_assigns(socket, collab_space_config, instructor_view) do
     case collab_space_config do
       %CollabSpaceConfig{status: :enabled, auto_accept: auto_accept} ->
         assign(socket,
@@ -1893,7 +1892,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
             selected_point: nil,
             post_counts: nil,
             posts: nil,
-            active_tab: if(is_instructor, do: :class_notes, else: :my_notes),
+            active_tab: if(instructor_view, do: :class_notes, else: :my_notes),
             create_new_annotation: false,
             auto_approve_annotations: auto_accept,
             search_results: nil,

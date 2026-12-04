@@ -351,6 +351,100 @@ defmodule OliWeb.PageDeliveryControllerTest do
       refute html =~ "signoutUrl&quot;:&quot;/users/log_out&quot;"
     end
 
+    test "adaptive review flags an instructor reviewing their own attempt", %{conn: conn} do
+      %{section: section, page_revision: page_revision} = section_with_adaptive_screen_revision()
+      instructor = user_fixture(%{independent_learner: false})
+
+      enroll_user_to_section(instructor, section, :context_instructor)
+
+      attempt =
+        create_attempt(instructor, section, page_revision, %{lifecycle_state: :evaluated})
+
+      html =
+        conn
+        |> log_in_user(instructor)
+        |> get(
+          ~p"/sections/#{section.slug}/adaptive_lesson/#{page_revision.slug}/attempt/#{attempt.attempt_guid}/review"
+        )
+        |> html_response(200)
+
+      assert html =~ "reviewMode&quot;:true"
+      assert html =~ "reviewingOwnAttempt&quot;:true"
+    end
+
+    test "adaptive review does not flag an instructor reviewing a student's attempt", %{
+      conn: conn
+    } do
+      %{section: section, page_revision: page_revision} = section_with_adaptive_screen_revision()
+      instructor = user_fixture(%{independent_learner: false})
+      student = user_fixture(%{independent_learner: false})
+
+      enroll_user_to_section(instructor, section, :context_instructor)
+      enroll_as_student(%{section: section, user: student})
+
+      attempt = create_attempt(student, section, page_revision, %{lifecycle_state: :evaluated})
+
+      html =
+        conn
+        |> log_in_user(instructor)
+        |> get(
+          ~p"/sections/#{section.slug}/adaptive_lesson/#{page_revision.slug}/attempt/#{attempt.attempt_guid}/review"
+        )
+        |> html_response(200)
+
+      assert html =~ "reviewMode&quot;:true"
+      assert html =~ "reviewingOwnAttempt&quot;:false"
+    end
+
+    test "adaptive review hides the Debugger from an admin reviewing their own attempt", %{
+      conn: conn
+    } do
+      %{section: section, page_revision: page_revision} = section_with_adaptive_screen_revision()
+      {:ok, conn: conn, admin: _admin} = admin_conn(%{conn: conn})
+      instructor = user_fixture(%{independent_learner: false})
+
+      enroll_user_to_section(instructor, section, :context_instructor)
+
+      attempt =
+        create_attempt(instructor, section, page_revision, %{lifecycle_state: :evaluated})
+
+      html =
+        conn
+        |> log_in_user(instructor)
+        |> get(
+          ~p"/sections/#{section.slug}/adaptive_lesson/#{page_revision.slug}/attempt/#{attempt.attempt_guid}/review"
+        )
+        |> html_response(200)
+
+      assert html =~ "reviewingOwnAttempt&quot;:true"
+      refute html =~ "/debugger/#{attempt.attempt_guid}"
+    end
+
+    test "adaptive review shows the Debugger to an admin reviewing another user's attempt", %{
+      conn: conn
+    } do
+      %{section: section, page_revision: page_revision} = section_with_adaptive_screen_revision()
+      {:ok, conn: conn, admin: _admin} = admin_conn(%{conn: conn})
+      instructor = user_fixture(%{independent_learner: false})
+      student = user_fixture(%{independent_learner: false})
+
+      enroll_user_to_section(instructor, section, :context_instructor)
+      enroll_as_student(%{section: section, user: student})
+
+      attempt = create_attempt(student, section, page_revision, %{lifecycle_state: :evaluated})
+
+      html =
+        conn
+        |> log_in_user(instructor)
+        |> get(
+          ~p"/sections/#{section.slug}/adaptive_lesson/#{page_revision.slug}/attempt/#{attempt.attempt_guid}/review"
+        )
+        |> html_response(200)
+
+      assert html =~ "reviewingOwnAttempt&quot;:false"
+      assert html =~ "/sections/#{section.slug}/debugger/#{attempt.attempt_guid}"
+    end
+
     test "handles student page access by a non enrolled student", %{
       conn: conn,
       revision: revision,

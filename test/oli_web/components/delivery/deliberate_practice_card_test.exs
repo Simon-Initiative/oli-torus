@@ -16,7 +16,7 @@ defmodule OliWeb.Components.Delivery.DeliberatePracticeCardTest do
           poster_image: nil
         },
         section_slug: "test-section",
-        preview_mode: true
+        instructor_view: true
       }
 
       html = render_component(&DeliberatePractice.practice_card/1, assigns)

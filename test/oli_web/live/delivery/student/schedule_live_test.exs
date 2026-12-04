@@ -638,10 +638,10 @@ defmodule OliWeb.Delivery.Student.ScheduleLiveTest do
         StudentUtils.lesson_live_path(section.slug, page_1.slug,
           request_path:
             StudentUtils.schedule_live_path(section.slug,
-              preview_mode: true,
+              instructor_view: true,
               sidebar_expanded: true
             ),
-          preview_mode: true
+          instructor_view: true
         )
       )
     end
@@ -909,10 +909,10 @@ defmodule OliWeb.Delivery.Student.ScheduleLiveTest do
         StudentUtils.lesson_live_path(section.slug, page_1.slug,
           request_path:
             StudentUtils.schedule_live_path(section.slug,
-              preview_mode: true,
+              instructor_view: true,
               sidebar_expanded: true
             ),
-          preview_mode: true
+          instructor_view: true
         )
       )
     end

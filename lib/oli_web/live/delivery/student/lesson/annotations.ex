@@ -14,7 +14,7 @@ defmodule OliWeb.Delivery.Student.Lesson.Annotations do
   attr :create_new_annotation, :boolean, default: false
   attr :annotations, :any, required: true
   attr :current_user, Oli.Accounts.User, required: true
-  attr :is_instructor, :boolean, default: false
+  attr :instructor_view, :boolean, default: false
   attr :selected_point, :any, required: true
   attr :active_tab, :atom, default: :my_notes
   attr :search_results, :any, default: nil
@@ -49,10 +49,10 @@ defmodule OliWeb.Delivery.Student.Lesson.Annotations do
           <div class="flex flex-col flex-1 overflow-hidden sm:px-5">
             <h2 id="annotations_panel_title" class="sr-only">Notes Panel</h2>
             <.tab_group class="py-3">
-              <.tab :if={not @is_instructor} name={:my_notes} selected={@active_tab == :my_notes}>
+              <.tab :if={not @instructor_view} name={:my_notes} selected={@active_tab == :my_notes}>
                 <.user_icon class="mr-2" /> My Notes
               </.tab>
-              <.tab name={:class_notes} selected={@active_tab == :class_notes || @is_instructor}>
+              <.tab name={:class_notes} selected={@active_tab == :class_notes || @instructor_view}>
                 <.users_icon class="mr-2" /> Class Notes
               </.tab>
             </.tab_group>

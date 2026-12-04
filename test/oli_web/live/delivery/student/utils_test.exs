@@ -431,34 +431,34 @@ defmodule OliWeb.Delivery.Student.UtilsTest do
       assert Utils.section_home_path("math", true) == "/sections/math/instructor"
     end
 
-    test "builds preview-aware learn and lesson paths without leaking preview_mode into query params" do
+    test "builds preview-aware learn and lesson paths without leaking instructor_view into query params" do
       assert Utils.learn_live_path("math",
-               preview_mode: true,
+               instructor_view: true,
                request_path: "/sections/math/instructor"
              ) ==
                "/sections/math/instructor/learn?request_path=%2Fsections%2Fmath%2Finstructor"
 
       assert Utils.lesson_live_path("math", "intro",
-               preview_mode: true,
+               instructor_view: true,
                request_path: "/sections/math/instructor"
              ) ==
                "/sections/math/instructor/lesson/intro?request_path=%2Fsections%2Fmath%2Finstructor"
 
       assert Utils.prologue_live_path("math", "intro",
-               preview_mode: true,
+               instructor_view: true,
                request_path: "/sections/math/instructor/learn"
              ) ==
                "/sections/math/instructor/lesson/intro?request_path=%2Fsections%2Fmath%2Finstructor%2Flearn"
 
       assert Utils.lesson_live_path("math", "intro",
-               preview_mode: true,
+               instructor_view: true,
                request_path: "/sections/math/instructor/learn",
                return_to: "/sections/math/instructor_dashboard/overview/course_content"
              ) ==
                "/sections/math/instructor/lesson/intro?return_to=%2Fsections%2Fmath%2Finstructor_dashboard%2Foverview%2Fcourse_content&request_path=%2Fsections%2Fmath%2Finstructor%2Flearn"
 
       assert Utils.prologue_live_path("math", "intro",
-               preview_mode: true,
+               instructor_view: true,
                request_path: "/sections/math/instructor/learn",
                return_to: "/sections/math/instructor_dashboard/overview/course_content"
              ) ==
@@ -472,16 +472,16 @@ defmodule OliWeb.Delivery.Student.UtilsTest do
     end
 
     test "builds preview-aware section surfaces" do
-      assert Utils.schedule_live_path("math", preview_mode: true) ==
+      assert Utils.schedule_live_path("math", instructor_view: true) ==
                "/sections/math/instructor/student_schedule"
 
-      assert Utils.assignments_live_path("math", preview_mode: true) ==
+      assert Utils.assignments_live_path("math", instructor_view: true) ==
                "/sections/math/instructor/assignments"
 
-      assert Utils.explorations_live_path("math", preview_mode: true) ==
+      assert Utils.explorations_live_path("math", instructor_view: true) ==
                "/sections/math/instructor/explorations"
 
-      assert Utils.practice_live_path("math", preview_mode: true) ==
+      assert Utils.practice_live_path("math", instructor_view: true) ==
                "/sections/math/instructor/practice"
     end
   end

@@ -19,8 +19,12 @@ defmodule OliWeb.Components.Delivery.Utils do
 
   import Oli.Utils, only: [identity: 1]
 
+  @doc """
+  Returns true when the assigns render a preview: the delivery Instructor View (`instructor_view`)
+  or a dashboard or author preview (`preview_mode`).
+  """
   def is_preview_mode?(assigns) do
-    assigns[:preview_mode] == true
+    assigns[:instructor_view] == true or assigns[:preview_mode] == true
   end
 
   def user_signed_in?(assigns) do

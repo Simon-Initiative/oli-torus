@@ -20,7 +20,7 @@ defmodule OliWeb.Components.Delivery.Schedule do
   attr(:display_curriculum_item_numbering, :boolean, required: true)
   attr(:historical_graded_attempt_summary, HistoricalGradedAttemptSummary)
   attr(:request_path, :string, required: false)
-  attr(:preview_mode, :boolean, default: false)
+  attr(:instructor_view, :boolean, default: false)
   attr(:instructor_preview_return, :map, default: nil)
 
   def week(assigns) do
@@ -99,7 +99,7 @@ defmodule OliWeb.Components.Delivery.Schedule do
                               lesson_path(
                                 @section_slug,
                                 resource.revision_slug,
-                                @preview_mode,
+                                @instructor_view,
                                 @request_path,
                                 @instructor_preview_return
                               )
@@ -179,7 +179,7 @@ defmodule OliWeb.Components.Delivery.Schedule do
   attr(:display_curriculum_item_numbering, :boolean, required: true)
   attr(:historical_graded_attempt_summary, HistoricalGradedAttemptSummary)
   attr(:request_path, :string, required: false)
-  attr(:preview_mode, :boolean, default: false)
+  attr(:instructor_view, :boolean, default: false)
   attr(:instructor_preview_return, :map, default: nil)
 
   def non_scheduled_container_groups(assigns) do
@@ -227,7 +227,7 @@ defmodule OliWeb.Components.Delivery.Schedule do
                             lesson_path(
                               @section_slug,
                               resource.revision_slug,
-                              @preview_mode,
+                              @instructor_view,
                               @request_path,
                               @instructor_preview_return
                             )
@@ -326,15 +326,15 @@ defmodule OliWeb.Components.Delivery.Schedule do
   defp lesson_path(section_slug, revision_slug, true, request_path, %{path: return_to})
        when is_binary(return_to) and return_to != "" do
     Utils.lesson_live_path(section_slug, revision_slug,
-      preview_mode: true,
+      instructor_view: true,
       request_path: request_path,
       return_to: return_to
     )
   end
 
-  defp lesson_path(section_slug, revision_slug, preview_mode, request_path, _preview_return) do
+  defp lesson_path(section_slug, revision_slug, instructor_view, request_path, _preview_return) do
     Utils.lesson_live_path(section_slug, revision_slug,
-      preview_mode: preview_mode,
+      instructor_view: instructor_view,
       request_path: request_path
     )
   end

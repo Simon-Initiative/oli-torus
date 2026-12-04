@@ -1539,6 +1539,7 @@ defmodule OliWeb.Router do
           OliWeb.LiveSessionPlugs.AuthorizeSectionPreview,
           OliWeb.LiveSessionPlugs.EnsureResearchConsent,
           OliWeb.LiveSessionPlugs.SetScheduledResourcesFlag,
+          {OliWeb.LiveSessionPlugs.SetRequireCertificationCheck, :instructor_view},
           OliWeb.LiveSessionPlugs.SetBrand,
           OliWeb.LiveSessionPlugs.SetPreviewMode,
           OliWeb.LiveSessionPlugs.SetInstructorPreviewReturn,

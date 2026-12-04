@@ -316,7 +316,7 @@ defmodule OliWeb.Delivery.Student.ExplorationsLiveTest do
           return_to: return_to,
           request_path:
             StudentUtils.explorations_live_path(section.slug,
-              preview_mode: true,
+              instructor_view: true,
               sidebar_expanded: true,
               return_to: return_to
             )

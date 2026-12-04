@@ -686,7 +686,7 @@ defmodule OliWeb.Delivery.Student.LearnLive do
       |> Map.drop(["target_resource_id"])
 
     path =
-      if socket.assigns[:preview_mode] do
+      if socket.assigns[:instructor_view] do
         ~p"/sections/#{section.slug}/instructor/learn?#{params}"
       else
         ~p"/sections/#{section.slug}/learn?#{params}"
@@ -709,7 +709,7 @@ defmodule OliWeb.Delivery.Student.LearnLive do
     params = Map.drop(socket.assigns.params, ["search_term", "target_resource_id"])
 
     path =
-      if socket.assigns[:preview_mode] do
+      if socket.assigns[:instructor_view] do
         ~p"/sections/#{socket.assigns.section.slug}/instructor/learn?#{params}"
       else
         ~p"/sections/#{socket.assigns.section.slug}/learn?#{params}"
@@ -780,7 +780,7 @@ defmodule OliWeb.Delivery.Student.LearnLive do
 
   def handle_event("change_selected_view", %{"selected_view" => selected_view}, socket) do
     path =
-      if socket.assigns[:preview_mode] do
+      if socket.assigns[:instructor_view] do
         PreviewRoutes.learn_path(
           socket.assigns.section.slug,
           maybe_put_return_to(socket.assigns[:instructor_preview_return], %{
@@ -1101,7 +1101,7 @@ defmodule OliWeb.Delivery.Student.LearnLive do
            section_slug,
            resource_id,
            selected_view,
-           socket.assigns[:preview_mode] || false,
+           socket.assigns[:instructor_view] || false,
            socket.assigns.params,
            socket.assigns[:instructor_preview_return]
          )
@@ -1525,7 +1525,7 @@ defmodule OliWeb.Delivery.Student.LearnLive do
       </div>
       <div class={[
         "flex flex-col gap-2 sm:flex-row sm:justify-between sm:items-center sm:h-16 py-1 px-4 sm:py-3 md:p-[25px] sticky z-40 bg-delivery-body dark:bg-delivery-body-dark",
-        if(assigns[:preview_mode] == true,
+        if(assigns[:instructor_view] == true,
           do: "top-[136px]",
           else: "top-14"
         )
@@ -1610,7 +1610,7 @@ defmodule OliWeb.Delivery.Student.LearnLive do
       </div>
       <div class={[
         "flex flex-col gap-2 sm:flex-row sm:justify-between sm:items-center sm:h-16 py-1 px-4 sm:py-3 md:p-[25px] sticky z-40 bg-delivery-body dark:bg-delivery-body-dark",
-        if(assigns[:preview_mode] == true,
+        if(assigns[:instructor_view] == true,
           do: "top-[136px]",
           else: "top-14"
         )
@@ -3815,7 +3815,7 @@ defmodule OliWeb.Delivery.Student.LearnLive do
     preview_navigation_params =
       instructor_preview_return
       |> maybe_put_return_to(%{"request_path" => request_path})
-      |> Map.put("preview_mode", true)
+      |> Map.put("instructor_view", true)
 
     Utils.lesson_live_path(section_slug, resource_slug, preview_navigation_params)
   end
@@ -4241,7 +4241,7 @@ defmodule OliWeb.Delivery.Student.LearnLive do
   defp unit_scroll_offset(socket),
     do: @unit_scroll_offset + preview_scroll_offset(socket)
 
-  defp preview_scroll_offset(%{assigns: %{preview_mode: true}}), do: @preview_scroll_offset
+  defp preview_scroll_offset(%{assigns: %{instructor_view: true}}), do: @preview_scroll_offset
   defp preview_scroll_offset(_socket), do: 0
 
   _docp = """

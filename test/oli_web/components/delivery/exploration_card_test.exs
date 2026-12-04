@@ -15,7 +15,7 @@ defmodule OliWeb.Components.Delivery.ExplorationCardTest do
       assigns = %{
         exploration: exploration,
         section_slug: "test-section",
-        preview_mode: false,
+        instructor_view: false,
         dark: false
       }
 
@@ -36,7 +36,7 @@ defmodule OliWeb.Components.Delivery.ExplorationCardTest do
       assigns = %{
         exploration: exploration,
         section_slug: "test-section",
-        preview_mode: false,
+        instructor_view: false,
         dark: true
       }
 
@@ -57,7 +57,7 @@ defmodule OliWeb.Components.Delivery.ExplorationCardTest do
       assigns = %{
         exploration: exploration,
         section_slug: "test-section",
-        preview_mode: true,
+        instructor_view: true,
         dark: false
       }
 
@@ -76,7 +76,7 @@ defmodule OliWeb.Components.Delivery.ExplorationCardTest do
       assigns = %{
         exploration: exploration,
         section_slug: "test-section",
-        preview_mode: false,
+        instructor_view: false,
         dark: false
       }
 
@@ -94,7 +94,7 @@ defmodule OliWeb.Components.Delivery.ExplorationCardTest do
       assigns = %{
         exploration: exploration,
         section_slug: "test-section",
-        preview_mode: false,
+        instructor_view: false,
         dark: false
       }
 
@@ -123,7 +123,7 @@ defmodule OliWeb.Components.Delivery.ExplorationCardTest do
       assigns = %{
         exploration: exploration,
         section_slug: "test-section",
-        preview_mode: false,
+        instructor_view: false,
         dark: false
       }
 
@@ -144,7 +144,7 @@ defmodule OliWeb.Components.Delivery.ExplorationCardTest do
       assigns = %{
         exploration: exploration,
         section_slug: "test-section",
-        preview_mode: false,
+        instructor_view: false,
         dark: false
       }
 

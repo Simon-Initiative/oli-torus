@@ -618,7 +618,7 @@ defmodule OliWeb.Delivery.Instructor.BankSelectionManagerLive do
     ~H"""
     <div
       id="bank-selection-manager"
-      data-preview-mode={@preview_mode}
+      data-preview-mode={@instructor_view}
       class="bg-Surface-surface-primary"
     >
       <script>
@@ -630,7 +630,7 @@ defmodule OliWeb.Delivery.Instructor.BankSelectionManagerLive do
         ctx={@ctx}
         is_admin={@is_admin}
         section={@section}
-        preview_mode={@preview_mode}
+        instructor_view={@instructor_view}
         sidebar_expanded={@sidebar_expanded}
         instructor_preview_return={@instructor_preview_return}
         include_logo
