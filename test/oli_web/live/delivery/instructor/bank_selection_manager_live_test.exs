@@ -45,7 +45,9 @@ defmodule OliWeb.Delivery.Instructor.BankSelectionManagerLiveTest do
           })
         )
 
-      assert html =~ ~s|id="instructor-preview-header"|
+      # Bank management has no student equivalent, so the preview header and selector are hidden.
+      refute html =~ ~s|id="instructor-preview-header"|
+      refute html =~ ~s|id="preview-view-selector"|
       assert html =~ ~s|id="bank-selection-manager"|
       assert html =~ "Activity Bank Selection"
       assert html =~ "Selection criteria"
