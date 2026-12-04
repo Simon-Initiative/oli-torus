@@ -388,6 +388,67 @@ defmodule OliWeb.AuthorAuthTest do
     end
   end
 
+  describe "reauthorize/3 with :ensure_admin" do
+    test "keeps an author who is still an admin, reloaded from the database", %{conn: conn} do
+      admin = author_with_role(:content_admin)
+      session = session_for(conn, admin)
+
+      assert {:cont, socket} =
+               AuthorAuth.on_mount(:ensure_admin, %{}, session, role_hook_socket())
+
+      renamed = admin |> Ecto.Changeset.change(given_name: "Renamed") |> Oli.Repo.update!()
+
+      assert {:cont, socket} = AuthorAuth.reauthorize(socket, session, :ensure_admin)
+      assert socket.assigns.current_author.given_name == renamed.given_name
+    end
+
+    test "redirects an admin whose admin role was removed after the page mounted", %{conn: conn} do
+      admin = author_with_role(:system_admin)
+      session = session_for(conn, admin)
+
+      assert {:cont, socket} =
+               AuthorAuth.on_mount(:ensure_admin, %{}, session, role_hook_socket())
+
+      admin
+      |> Ecto.Changeset.change(system_role_id: Accounts.SystemRole.role_id().author)
+      |> Oli.Repo.update!()
+
+      assert {:halt, socket} = AuthorAuth.reauthorize(socket, session, :ensure_admin)
+      assert {:redirect, %{to: "/workspaces/course_author"}} = socket.redirected
+      assert socket.assigns.flash["error"] == "You are not authorized to access this page."
+    end
+
+    test "redirects an admin whose account was locked after the page mounted", %{conn: conn} do
+      admin = author_with_role(:system_admin)
+      session = session_for(conn, admin)
+
+      assert {:cont, socket} =
+               AuthorAuth.on_mount(:ensure_admin, %{}, session, role_hook_socket())
+
+      {:ok, _locked} = Accounts.lock_author(admin)
+
+      assert {:halt, socket} = AuthorAuth.reauthorize(socket, session, :ensure_admin)
+      assert {:redirect, %{to: "/authors/log_in"}} = socket.redirected
+
+      assert socket.assigns.flash["error"] ==
+               "Your account has been locked. Please contact support for assistance."
+    end
+
+    test "redirects an admin whose session was revoked after the page mounted", %{conn: conn} do
+      admin = author_with_role(:system_admin)
+      session = session_for(conn, admin)
+
+      assert {:cont, socket} =
+               AuthorAuth.on_mount(:ensure_admin, %{}, session, role_hook_socket())
+
+      :ok = Accounts.delete_author_session_token(session["author_token"])
+
+      assert {:halt, socket} = AuthorAuth.reauthorize(socket, session, :ensure_admin)
+      assert {:redirect, %{to: "/authors/log_in"}} = socket.redirected
+      assert socket.assigns.flash["error"] == "You must log in to access this page."
+    end
+  end
+
   defp author_with_role(:author), do: Oli.Utils.Seeder.AccountsFixtures.author_fixture()
 
   defp author_with_role(role) do

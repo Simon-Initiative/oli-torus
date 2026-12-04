@@ -249,18 +249,9 @@ defmodule OliWeb.AuthorAuth do
   end
 
   def on_mount(:ensure_authenticated, _params, session, socket) do
-    socket = mount_current_author(socket, session)
-
-    if socket.assigns.current_author do
-      {:cont, socket}
-    else
-      socket =
-        socket
-        |> Phoenix.LiveView.put_flash(:error, "You must log in to access this page.")
-        |> Phoenix.LiveView.redirect(to: ~p"/authors/log_in")
-
-      {:halt, socket}
-    end
+    socket
+    |> mount_current_author(session)
+    |> require_author()
   end
 
   def on_mount(:redirect_if_author_is_authenticated, _params, session, socket) do
@@ -303,9 +294,41 @@ defmodule OliWeb.AuthorAuth do
     )
   end
 
+  @doc """
+  Re-runs the `on_mount(:ensure_admin, ...)` checks against the database for a page that is
+  already open. Returns `{:cont, socket}`, or `{:halt, socket}` redirected as that mount would.
+  """
+  def reauthorize(socket, session, :ensure_admin) do
+    with {:cont, socket} <-
+           socket
+           |> Phoenix.Component.assign(:current_author, author_from_session(session))
+           |> maybe_is_admin()
+           |> require_author() do
+      authorize_role(socket, &Accounts.is_admin?/1, @admin_required_message)
+    end
+  end
+
+  defp require_author(socket) do
+    if socket.assigns.current_author do
+      {:cont, socket}
+    else
+      socket =
+        socket
+        |> Phoenix.LiveView.put_flash(:error, "You must log in to access this page.")
+        |> Phoenix.LiveView.redirect(to: ~p"/authors/log_in")
+
+      {:halt, socket}
+    end
+  end
+
   defp ensure_role(params, session, socket, authorized?, message) do
-    with {:cont, socket} <- on_mount(:ensure_authenticated, params, session, socket),
-         {:cont, socket} <- ensure_account_active(socket) do
+    with {:cont, socket} <- on_mount(:ensure_authenticated, params, session, socket) do
+      authorize_role(socket, authorized?, message)
+    end
+  end
+
+  defp authorize_role(socket, authorized?, message) do
+    with {:cont, socket} <- ensure_account_active(socket) do
       case authorized?.(socket.assigns.current_author) do
         true -> {:cont, socket}
         false -> halt_with_flash(socket, :error, message, ~p"/workspaces/course_author")
@@ -340,16 +363,13 @@ defmodule OliWeb.AuthorAuth do
 
   def mount_current_author(socket, session) do
     socket
-    |> Phoenix.Component.assign_new(:current_author, fn ->
-      if author_token = session["author_token"] do
-        if valid_token_format?(author_token) do
-          Accounts.get_author_by_session_token(author_token)
-        else
-          nil
-        end
-      end
-    end)
+    |> Phoenix.Component.assign_new(:current_author, fn -> author_from_session(session) end)
     |> maybe_is_admin()
+  end
+
+  defp author_from_session(session) do
+    token = session["author_token"]
+    if valid_token_format?(token), do: Accounts.get_author_by_session_token(token)
   end
 
   defp maybe_is_admin(socket) do

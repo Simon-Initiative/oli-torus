@@ -40,6 +40,12 @@ defmodule OliWeb.PaymentsLiveTest do
     |> render_click(%{sort_by: "user"})
   end
 
+  defp remove_admin_role(author) do
+    author
+    |> Ecto.Changeset.change(system_role_id: Oli.Accounts.SystemRole.role_id().author)
+    |> Repo.update!()
+  end
+
   defp row_code(view, row) do
     view
     |> element("tr:nth-child(#{row}) > td:first-child")
@@ -186,6 +192,58 @@ defmodule OliWeb.PaymentsLiveTest do
                Repo.all(from b in PaymentCodeBatch, where: b.section_id == ^product.id)
 
       assert creator_id == admin.id
+    end
+
+    test "Create makes no codes once the admin has lost the admin role, and sends them away", %{
+      conn: conn,
+      admin: admin,
+      product: product
+    } do
+      {:ok, view, _html} = live(conn, live_view_payments_route(product.slug))
+
+      remove_admin_role(admin)
+
+      view
+      |> element("button[phx-click='create']")
+      |> render_click()
+
+      flash = assert_redirected(view, "/workspaces/course_author")
+      assert flash["error"] == "You are not authorized to access this page."
+      assert Repo.all(from b in PaymentCodeBatch, where: b.section_id == ^product.id) == []
+    end
+
+    test "Create makes no codes once the admin's session was revoked, and sends them to log in",
+         %{
+           conn: conn,
+           admin: admin,
+           product: product
+         } do
+      {:ok, view, _html} = live(conn, live_view_payments_route(product.slug))
+
+      Repo.delete_all(Oli.Accounts.AuthorToken.author_and_contexts_query(admin, :all))
+
+      view
+      |> element("button[phx-click='create']")
+      |> render_click()
+
+      flash = assert_redirected(view, "/authors/log_in")
+      assert flash["error"] == "You must log in to access this page."
+      assert Repo.all(from b in PaymentCodeBatch, where: b.section_id == ^product.id) == []
+    end
+
+    test "sorting the codes table sends away an admin who has lost the admin role", %{
+      conn: conn,
+      admin: admin,
+      product: product
+    } do
+      {:ok, _} = Paywall.create_payment_code_batch(product.slug, 1)
+      {:ok, view, _html} = live(conn, live_view_payments_route(product.slug))
+
+      assert has_element?(view, "th[phx-click='paged_table_sort']")
+
+      remove_admin_role(admin)
+
+      assert {:error, {:redirect, %{to: "/workspaces/course_author"}}} = sort_by_user(view)
     end
 
     test "Download last created links to the batch Create made until the count changes", %{
