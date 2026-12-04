@@ -264,6 +264,21 @@ either one rolls the whole migration back, so nothing has changed when it fires:
 Orphan codes query, before stopping the older release (read-only):
 
 ```sql
+WITH template_codes AS (
+  SELECT sibling.generation_date, sibling.section_id AS template_id, count(*) AS codes
+    FROM payments sibling
+    JOIN sections t ON t.id = sibling.section_id AND t.type = 'blueprint'
+   WHERE sibling.code IS NOT NULL
+   GROUP BY sibling.generation_date, sibling.section_id
+), same_second AS (
+  SELECT generation_date,
+         count(*) AS template_count,
+         min(template_id) AS only_template_id,
+         json_agg(json_build_object('template_id', template_id, 'codes', codes)
+                  ORDER BY template_id) AS templates
+    FROM template_codes
+   GROUP BY generation_date
+)
 SELECT p.id AS payment_id,
        p.section_id,
        p.generation_date,
@@ -277,18 +292,7 @@ SELECT p.id AS payment_id,
        END AS suggested_mapping
   FROM payments p
   LEFT JOIN sections course ON course.id = p.section_id
-  CROSS JOIN LATERAL (
-        SELECT count(*) AS template_count,
-               min(s.template_id) AS only_template_id,
-               json_agg(json_build_object('template_id', s.template_id, 'codes', s.codes)
-                        ORDER BY s.template_id) AS templates
-          FROM (SELECT sibling.section_id AS template_id, count(*) AS codes
-                  FROM payments sibling
-                  JOIN sections t ON t.id = sibling.section_id AND t.type = 'blueprint'
-                 WHERE sibling.code IS NOT NULL
-                   AND sibling.generation_date = p.generation_date
-                 GROUP BY sibling.section_id) s
-       ) c
+  LEFT JOIN same_second c ON c.generation_date = p.generation_date
  WHERE p.code IS NOT NULL
    AND NOT EXISTS (SELECT 1 FROM sections s WHERE s.id = p.section_id AND s.type = 'blueprint')
  ORDER BY p.id;
