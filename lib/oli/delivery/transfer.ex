@@ -101,7 +101,9 @@ defmodule Oli.Delivery.Transfer do
   Transfers a student's enrollment data from one section to another.
 
   Both enrollments are locked before their payments are checked, so a code redeemed into
-  either of them while the transfer runs is either seen by the transfer or refused.
+  either of them while the transfer runs is either seen by the transfer or refused. The transfer
+  works on the locked rows: if either student was unenrolled while the transfer waited for its
+  locks, it returns `{:error, {:not_enrolled}}` and changes nothing.
   """
 
   def transfer_enrollment(current_section, current_student_id, target_section, target_student_id) do
@@ -110,9 +112,9 @@ defmodule Oli.Delivery.Transfer do
     target_enrollment = Sections.get_enrollment(target_section.slug, target_student_id)
 
     Repo.transaction(fn ->
-      lock_enrollments([current_enrollment.id, target_enrollment.id])
-
-      with {:ok, %Enrollment{}} <-
+      with {:ok, current_enrollment, target_enrollment} <-
+             lock_enrollments(current_enrollment, target_enrollment),
+           {:ok, %Enrollment{}} <-
              Sections.update_enrollment(target_enrollment, %{state: current_enrollment.state}),
            {:ok, _} <-
              maybe_transfer_payment(current_enrollment, target_enrollment, target_section.id),
@@ -130,6 +132,7 @@ defmodule Oli.Delivery.Transfer do
              ) do
         {:ok, "User successfully transfered"}
       else
+        {:error, {:not_enrolled}} -> Repo.rollback({:not_enrolled})
         error -> Repo.rollback(error)
       end
     end)
@@ -137,13 +140,22 @@ defmodule Oli.Delivery.Transfer do
 
   # Locked in id order, the same order as any other transfer, and before payments, as in
   # code redemption.
-  defp lock_enrollments(ids) do
-    from(e in Enrollment,
-      where: e.id in ^ids,
-      order_by: e.id,
-      lock: "FOR NO KEY UPDATE",
-      select: e.id
-    )
-    |> Repo.all()
+  defp lock_enrollments(current_enrollment, target_enrollment) do
+    locked =
+      from(e in Enrollment,
+        where: e.id in ^[current_enrollment.id, target_enrollment.id],
+        order_by: e.id,
+        lock: "FOR NO KEY UPDATE"
+      )
+      |> Repo.all()
+      |> Map.new(&{&1.id, &1})
+
+    case {locked[current_enrollment.id], locked[target_enrollment.id]} do
+      {%Enrollment{status: :enrolled} = current, %Enrollment{status: :enrolled} = target} ->
+        {:ok, current, target}
+
+      _ ->
+        {:error, {:not_enrolled}}
+    end
   end
 end
