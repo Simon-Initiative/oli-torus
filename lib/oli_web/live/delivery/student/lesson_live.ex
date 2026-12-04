@@ -23,6 +23,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   alias Oli.Resources.Collaboration
   alias Oli.Resources.Collaboration.CollabSpaceConfig
   alias Oli.Resources.Collaboration.Post
+  alias OliWeb.Delivery.Instructor.PreviewReturn
   alias OliWeb.Delivery.Student.Utils
   alias OliWeb.Delivery.Student.Lesson.Annotations
   alias OliWeb.Delivery.Student.Lesson.Components.OutlineComponent
@@ -1068,6 +1069,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
               page_resource_id={@page_resource_id}
               selected_view={@selected_view}
               display_curriculum_item_numbering={@section.display_curriculum_item_numbering}
+              return_to={assigns[:instructor_preview_return][:path]}
             />
           <% nil -> %>
             <div></div>
@@ -1157,6 +1159,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
           page_resource_id={@page_resource_id}
           selected_view={@selected_view}
           display_curriculum_item_numbering={@section.display_curriculum_item_numbering}
+          return_to={assigns[:instructor_preview_return][:path]}
         />
       </div>
     </div>
@@ -1179,6 +1182,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
           batch_scoring={@page_context.effective_settings.batch_scoring}
           current_score={@current_score}
           current_out_of={@current_out_of}
+          preview_header={assigns[:preview_view] in [:instructor, :student]}
         />
 
         <div class="flex-1 w-full max-w-[1170px] px-4 sm:px-[80px] lg:px-0 sm:pt-20 pb-24 lg:pb-10 flex-col justify-start items-center gap-10 inline-flex">
@@ -1237,6 +1241,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
           batch_scoring={@page_context.effective_settings.batch_scoring}
           current_score={@current_score}
           current_out_of={@current_out_of}
+          preview_header={assigns[:preview_view] in [:instructor, :student]}
         />
 
         <div class="flex-1 w-full max-w-[1040px] px-4 sm:px-[80px] pt-4 sm:pt-20 pb-10 flex-col justify-start items-center gap-10 inline-flex">
@@ -1393,6 +1398,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
           page_resource_id={@page_resource_id}
           selected_view={@selected_view}
           display_curriculum_item_numbering={@section.display_curriculum_item_numbering}
+          return_to={assigns[:instructor_preview_return][:path]}
         />
       </div>
     </div>
@@ -1509,10 +1515,15 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   attr :batch_scoring, :boolean, default: false
   attr :current_score, :float
   attr :current_out_of, :float
+  attr :preview_header, :boolean, default: false
 
   def score_header(%{batch_scoring: false} = assigns) do
     ~H"""
-    <div class="sticky top-14 z-[50] isolate w-full border-b border-Border-border-default bg-Surface-surface-background shadow-[0px_2px_10px_rgba(0,50,99,0.1)]">
+    <div class={[
+      "sticky",
+      if(@preview_header, do: "top-[136px]", else: "top-14"),
+      "z-[50] isolate w-full border-b border-Border-border-default bg-Surface-surface-background shadow-[0px_2px_10px_rgba(0,50,99,0.1)]"
+    ]}>
       <div class="mx-auto flex w-full max-w-[1040px] items-center justify-end px-4 py-3 sm:px-[80px]">
         <.score score={@current_score} out_of={@current_out_of} />
       </div>
@@ -1774,7 +1785,12 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       {:ok, %FinalizationSummary{graded: false}} ->
         {:noreply,
          redirect(socket,
-           to: Utils.lesson_live_path(section.slug, revision_slug, request_path: request_path)
+           to:
+             Utils.lesson_live_path(
+               section.slug,
+               revision_slug,
+               preview_return_params(socket, request_path: request_path)
+             )
          )}
 
       {:error, {:already_submitted}} ->
@@ -1812,15 +1828,30 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     redirect_to =
       case effective_settings.review_submission do
         :allow ->
-          Utils.review_live_path(section.slug, revision_slug, attempt_guid,
-            request_path: request_path
+          Utils.review_live_path(
+            section.slug,
+            revision_slug,
+            attempt_guid,
+            preview_return_params(socket, request_path: request_path)
           )
 
         _ ->
-          Utils.lesson_live_path(section.slug, revision_slug, request_path: request_path)
+          Utils.lesson_live_path(
+            section.slug,
+            revision_slug,
+            preview_return_params(socket, request_path: request_path)
+          )
       end
 
     {:noreply, redirect(socket, to: redirect_to)}
+  end
+
+  # Student Preview keeps the original Return destination across the post-submission redirect.
+  defp preview_return_params(socket, params) do
+    case PreviewReturn.return_to_params(socket.assigns[:instructor_preview_return]) do
+      %{"return_to" => return_to} -> params ++ [return_to: return_to]
+      _ -> params
+    end
   end
 
   defp auto_finalize_single_embedded?(%{

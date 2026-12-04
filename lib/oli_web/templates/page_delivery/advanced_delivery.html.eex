@@ -14,7 +14,12 @@
 
 <script type="text/javascript" src="<%= Routes.static_path(@conn, "/js/delivery.js") %>"></script>
 
-<div id="delivery_container">
+<% student_preview_header? = assigns[:preview_view] == :student and not OliWeb.Components.SecureAssessment.restrict_navigation?(@conn.assigns[:user_session]) %>
+<%= if student_preview_header? do %>
+  <%= render(OliWeb.PageDeliveryView, "_adaptive_preview_header.html", assigns) %>
+<% end %>
+
+<div id="delivery_container"<%= if student_preview_header?, do: raw(~s( class="adaptive-preview-shell pt-20")) %>>
   <%= if OliWeb.Components.SecureAssessment.restrict_navigation?(@conn.assigns[:user_session]) do %>
     <%= OliWeb.Components.SecureAssessment.shell(%{inner_block: [%{__slot__: :inner_block, inner_block: fn _, _ -> react_component("Components.Delivery", @app_params) end}]}) %>
   <% else %>

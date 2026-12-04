@@ -28,6 +28,7 @@ defmodule OliWeb.PageDeliveryController do
   alias OliWeb.Components.Delivery.AdaptiveIFrame
   alias OliWeb.Delivery.Instructor.PreviewReturn
   alias OliWeb.Delivery.Instructor.PreviewRoutes
+  alias OliWeb.Delivery.Instructor.PreviewViewSwitch
   alias OliWeb.Delivery.Student.Utils, as: StudentUtils
   alias OliWeb.PageDeliveryView
   alias Lti_1p3.Roles.ContextRoles
@@ -259,14 +260,17 @@ defmodule OliWeb.PageDeliveryController do
         conn
         |> put_root_layout(html: {OliWeb.LayoutView, :delivery})
         |> put_layout(html: {OliWeb.Layouts, :page})
+        |> assign_preview_header()
+
+      return_params = PreviewReturn.return_to_params(conn.assigns.instructor_preview_return)
 
       {page_link_url, container_link_url} =
         if instructor_view do
-          {&PreviewRoutes.lesson_path(section_slug, &1),
-           &Routes.page_delivery_path(conn, :container_preview, section_slug, &1)}
+          {&PreviewRoutes.lesson_path(section_slug, &1, return_params),
+           &PreviewRoutes.container_path(section_slug, &1, return_params)}
         else
-          {&Routes.page_delivery_path(conn, :page, section_slug, &1),
-           &Routes.page_delivery_path(conn, :container, section_slug, &1)}
+          {&StudentUtils.lesson_live_path(section_slug, &1, return_params),
+           &Routes.page_delivery_path(conn, :container, section_slug, &1, return_params)}
         end
 
       case Resolver.from_revision_slug(section_slug, revision_slug) do
@@ -343,6 +347,16 @@ defmodule OliWeb.PageDeliveryController do
     datashop_session_id = Plug.Conn.get_session(conn, :datashop_session_id)
 
     if Sections.is_enrolled?(user.id, section_slug) do
+      # Adaptive pages run without query params, so the Return destination is handed off through
+      # the session by the redirect that opened this page (see RedirectByAttemptState). The iframe
+      # of an adaptive page with chrome also lands here; the page around it already shows the
+      # preview header, so only the full-screen adaptive lesson renders it.
+      conn =
+        case String.contains?(conn.request_path, "/adaptive_lesson/") do
+          true -> assign_preview_header(conn, Plug.Conn.get_session(conn, :preview_return_to))
+          false -> conn
+        end
+
       PageContext.create_for_visit(section, revision_slug, user, datashop_session_id)
       |> render_adaptive_fullscreen_content(conn, section_slug, false)
     else
@@ -1273,7 +1287,14 @@ defmodule OliWeb.PageDeliveryController do
         preserveCapiIframeSize: Keyword.get(opts, :preserve_capi_iframe_size, false),
         isInstructor: Keyword.get(opts, :is_instructor, true)
       },
-      instructor_preview_return: resolve_preview_return(conn)
+      instructor_preview_return: resolve_preview_return(conn),
+      preview_switch_path:
+        PreviewViewSwitch.path(
+          request_path_with_query(conn),
+          section_slug,
+          :instructor,
+          explicit_preview_return(conn)
+        )
     )
   end
 
@@ -1748,6 +1769,55 @@ defmodule OliWeb.PageDeliveryController do
   defp before_start_date_message(conn, effective_settings) do
     "This assessment is not yet available. It will be available on #{date(effective_settings.start_date, conn: conn, precision: :minutes)}."
   end
+
+  # Assigns the preview header context (view, Return destination, and the same page in the other
+  # view) for controller-rendered delivery pages. Learners get `preview_view: nil`.
+  defp assign_preview_header(conn, handed_off_return_to \\ nil) do
+    section_slug = conn.assigns.section.slug
+
+    case PreviewViewSwitch.preview_view(conn.assigns) do
+      nil ->
+        assign(conn, preview_view: nil, preview_switch_path: nil, instructor_preview_return: nil)
+
+      preview_view ->
+        preview_return = explicit_preview_return(conn, handed_off_return_to)
+
+        assign(conn,
+          preview_view: preview_view,
+          instructor_preview_return: preview_return,
+          preview_switch_path:
+            PreviewViewSwitch.path(
+              request_path_with_query(conn),
+              section_slug,
+              preview_view,
+              preview_return
+            )
+        )
+    end
+  end
+
+  # The Return destination given in the request, without the Customize Content fallback, so
+  # navigation only carries a destination the instructor actually came from.
+  defp explicit_preview_return(conn, handed_off_return_to \\ nil) do
+    section_slug = preview_section_slug(conn)
+
+    case safe_preview_return_to(conn) || safe_return_to(handed_off_return_to, section_slug) do
+      nil -> nil
+      return_to -> PreviewReturn.resolve(section_slug, return_to)
+    end
+  end
+
+  defp safe_return_to(return_to, section_slug) when is_binary(return_to) and return_to != "" do
+    case PreviewReturn.sanitize_return_to(return_to, section_slug) do
+      ^return_to -> return_to
+      _unsafe -> nil
+    end
+  end
+
+  defp safe_return_to(_return_to, _section_slug), do: nil
+
+  defp request_path_with_query(%{query_string: ""} = conn), do: conn.request_path
+  defp request_path_with_query(conn), do: conn.request_path <> "?" <> conn.query_string
 
   defp resolve_preview_return(conn) do
     section_slug = preview_section_slug(conn)
