@@ -102,8 +102,9 @@ defmodule Oli.Delivery.Transfer do
 
   Both enrollments are locked before their payments are checked, so a code redeemed into
   either of them while the transfer runs is either seen by the transfer or refused. The transfer
-  works on the locked rows: if either student was unenrolled while the transfer waited for its
-  locks, it returns `{:error, {:not_enrolled}}` and changes nothing.
+  works on the locked rows: if either student is no longer enrolled when the transfer starts, or
+  was unenrolled while it waited for its locks, it returns `{:error, {:not_enrolled}}` and changes
+  nothing.
   """
 
   def transfer_enrollment(current_section, current_student_id, target_section, target_student_id) do
@@ -140,7 +141,7 @@ defmodule Oli.Delivery.Transfer do
 
   # Locked in id order, the same order as any other transfer, and before payments, as in
   # code redemption.
-  defp lock_enrollments(current_enrollment, target_enrollment) do
+  defp lock_enrollments(%Enrollment{} = current_enrollment, %Enrollment{} = target_enrollment) do
     locked =
       from(e in Enrollment,
         where: e.id in ^[current_enrollment.id, target_enrollment.id],
@@ -158,4 +159,6 @@ defmodule Oli.Delivery.Transfer do
         {:error, {:not_enrolled}}
     end
   end
+
+  defp lock_enrollments(_current_enrollment, _target_enrollment), do: {:error, {:not_enrolled}}
 end
