@@ -5,6 +5,7 @@ defmodule Oli.Delivery.TransferTest do
 
   alias Oli.Delivery.{Paywall, Transfer}
   alias Oli.Delivery.Paywall.Payment
+  alias Oli.Delivery.Sections.Enrollment
 
   describe "transfer_enrollment/4" do
     test "moves a redeemed code to the target enrollment and keeps the code in its batch" do
@@ -37,6 +38,28 @@ defmodule Oli.Delivery.TransferTest do
 
       assert {moved.enrollment_id, moved.section_id, moved.payment_code_batch_id} ==
                {target_enrollment.id, target.id, batch.id}
+    end
+
+    test "refuses a student who is no longer enrolled when the transfer starts, and changes nothing" do
+      for unenrolled <- [:source, :target] do
+        [source, target] = for _ <- 1..2, do: insert(:section, type: :enrollable)
+        student = insert(:user)
+        target_student = insert(:user)
+
+        source_enrollment =
+          insert(:enrollment, user: student, section: source, state: %{"progress" => "source"})
+
+        target_enrollment = insert(:enrollment, user: target_student, section: target)
+
+        %{source: source_enrollment, target: target_enrollment}[unenrolled]
+        |> Ecto.Changeset.change(status: :suspended)
+        |> Repo.update!()
+
+        assert Transfer.transfer_enrollment(source, student.id, target, target_student.id) ==
+                 {:error, {:not_enrolled}}
+
+        assert Repo.get!(Enrollment, target_enrollment.id).state == target_enrollment.state
+      end
     end
 
     @tag capture_log: true
