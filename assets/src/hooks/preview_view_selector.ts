@@ -103,7 +103,9 @@ export const initPreviewViewSelector = (root: HTMLElement): Cleanup => {
         close(true);
         break;
       case 'Tab':
-        close(false);
+        // Return focus to the trigger before the browser moves it, so Tab continues from the
+        // selector instead of from an option that is now hidden.
+        close(true);
         break;
       default:
         break;

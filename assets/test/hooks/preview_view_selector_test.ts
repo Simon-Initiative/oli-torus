@@ -163,7 +163,7 @@ describe('PreviewViewSelector', () => {
     expect(listbox.classList.contains('hidden')).toBe(false);
   });
 
-  it('moves with End, wraps around with ArrowUp and closes with Tab without taking focus', () => {
+  it('moves with End, wraps around with ArrowUp and closes with Tab from the trigger', () => {
     const { trigger, listbox, cleanup } = render();
 
     key(trigger, 'Enter');
@@ -177,7 +177,8 @@ describe('PreviewViewSelector', () => {
     key(listbox, 'Tab');
     expect(listbox.classList.contains('hidden')).toBe(true);
     expect(trigger.getAttribute('aria-expanded')).toBe('false');
-    expect(document.activeElement).not.toBe(trigger);
+    // Focus is back on the trigger, so the browser's own Tab move continues from the selector.
+    expect(document.activeElement).toBe(trigger);
 
     cleanup();
   });
