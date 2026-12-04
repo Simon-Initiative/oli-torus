@@ -242,6 +242,10 @@ Actions variable), deploy the test server by the steps below, and enable it agai
    the same second; `suggested_mapping` is filled only when exactly one template does, and it
    is evidence, not an approval. Build the variable's value as a JSON array of the approved
    mappings, run the preflight query below with that value, and confirm it returns no rows.
+   A row whose `section_id` or `generation_date` is empty cannot get a mapping: a mapping
+   needs both values, and the query suggests none for it. Such a payment comes only from a
+   manual change or old data; its row has to be repaired by the people responsible for that
+   data before the migration can apply, and until then the migration stops and names it.
 3. Stop every instance of the older release.
 4. Run the preflight again with the same value (an enrollment transfer made before step 3 can
    add a code); it must still return no rows. Apply the migration (the release's
@@ -284,7 +288,7 @@ SELECT p.id AS payment_id,
        p.generation_date,
        course.blueprint_id AS course_blueprint_id,
        coalesce(c.templates, '[]') AS same_second_templates,
-       CASE WHEN c.template_count = 1 THEN
+       CASE WHEN c.template_count = 1 AND p.section_id IS NOT NULL THEN
          json_build_object('payment_id', p.id,
                            'section_id', p.section_id,
                            'generation_date', p.generation_date,
