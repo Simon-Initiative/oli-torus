@@ -366,9 +366,14 @@ writes payment codes as it did before batches existed, so on this schema:
 - A template code transfer would move the codes without their batches, leaving a batch on one
   template and its codes on another, and the older release does not refuse a transfer request
   (the project's transfer setting only hides the action). Start the older release only with a
-  patch that refuses template code transfers.
+  patch that refuses template code transfers and keeps the payment admin checks (last item).
 - Enrollment transfers and code redemption work as before. The older release ignores
   `code_enabled`; nothing in this release sets it to false.
+- The older release lets any signed-in author, admin or not, open a template's payments page
+  and download its existing codes: the admin checks on those routes came with this release
+  (`OliWeb.Products.PaymentsView` mounts with `:ensure_admin`, and the two code download routes
+  pipe through `:require_authenticated_admin`). The patch must keep those checks, or the payment
+  routes must be blocked while the older release runs.
 
 Rolling the migration back is a destructive rollback for rehearsals and development, not for
 routine recovery. Stop the new release and roll the migration back before starting the older
