@@ -372,10 +372,11 @@ defmodule OliWeb.Plugs.RedirectByAttemptState do
   end
 
   # Only a safe, bounded Return destination for this section is kept; anything else clears the
-  # key, so a previous visit's value is not handed to this adaptive lesson.
+  # key, so a previous visit's value is not handed to this adaptive lesson. Real destinations are
+  # short instructor paths, and the cookie session must stay well under the browser's 4KB limit.
   defp put_preview_return_to(conn, section_slug) do
     case conn.params["return_to"] do
-      return_to when is_binary(return_to) and byte_size(return_to) <= 2_048 ->
+      return_to when is_binary(return_to) and byte_size(return_to) <= 512 ->
         case PreviewReturn.sanitize_return_to(return_to, section_slug) do
           ^return_to -> put_session(conn, :preview_return_to, return_to)
           _unsafe -> delete_session(conn, :preview_return_to)

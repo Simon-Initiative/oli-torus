@@ -741,6 +741,19 @@ defmodule OliWeb.Plugs.RedirectByAttemptStateTest do
       )
 
       assert get_session(result_conn, :preview_return_to) == nil
+
+      # A section path long enough to bloat the cookie session is dropped as well.
+      oversized_return_to = "/sections/#{section.slug}/manage?" <> String.duplicate("a", 600)
+
+      oversized_conn =
+        build_conn()
+        |> Plug.Test.init_test_session(%{})
+        |> prepare_conn(section, page_revision, %{
+          extra_params: %{"return_to" => oversized_return_to}
+        })
+        |> RedirectByAttemptState.call([])
+
+      assert get_session(oversized_conn, :preview_return_to) == nil
     end
 
     test "redirects submitted practice adaptive chromeless attempt to adaptive review when not review path",
