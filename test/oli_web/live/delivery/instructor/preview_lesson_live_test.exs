@@ -1428,6 +1428,9 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
              )
 
       assert has_element?(view, ~s|#desktop_learn_nav_link[href*="#{query}"]|)
+
+      # The mobile menu starts below the preview header instead of under it.
+      assert has_element?(view, "#mobile-nav-menu.top-20")
     end
 
     test "Student Preview rejects unsafe or cross-section Return destinations", %{

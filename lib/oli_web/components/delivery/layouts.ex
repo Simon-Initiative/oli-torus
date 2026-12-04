@@ -512,18 +512,16 @@ defmodule OliWeb.Components.Delivery.Layouts do
       </nav>
       <nav
         id="mobile-nav-menu"
-        class="
-        fixed
-        inset-0
-        z-50
-        hidden
-        md:hidden
-        flex-col
-        h-[100dvh]
-        shadow-sm
-        bg-delivery-navbar
-        dark:bg-delivery-navbar-dark
-      "
+        class={
+          [
+            "fixed inset-x-0 bottom-0 z-50 hidden md:hidden flex-col shadow-sm bg-delivery-navbar dark:bg-delivery-navbar-dark",
+            # The menu sits under the sticky headers, so it starts below the preview header.
+            if(preview_header?(assigns),
+              do: "top-20 h-[calc(100dvh-80px)]",
+              else: "top-0 h-[100dvh]"
+            )
+          ]
+        }
         phx-click-away={
           JS.hide(to: "#mobile-nav-menu")
           |> JS.show(to: "#mobile-nav-open")
