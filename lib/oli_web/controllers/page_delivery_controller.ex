@@ -1544,6 +1544,17 @@ defmodule OliWeb.PageDeliveryController do
            page_context,
            is_admin?: is_admin?
          ) do
+        # Only an instructor reviewing their own attempt is in Student Preview; like the adaptive
+        # lesson, the review gets the Return from the session hand-off.
+        conn =
+          case page_context.user do
+            %{id: id} when id == user.id ->
+              assign_preview_header(conn, Plug.Conn.get_session(conn, :preview_return_to))
+
+            _ ->
+              conn
+          end
+
         render_page(page_context, conn, section_slug, false)
       else
         render(conn, "not_authorized.html")

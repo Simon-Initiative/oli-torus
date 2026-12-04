@@ -257,6 +257,7 @@ defmodule OliWeb.Plugs.RedirectByAttemptState do
       conn
       |> halt()
       |> put_session(:request_path, conn.params["request_path"])
+      |> put_preview_return_to(section_slug)
       |> assign(:already_been_redirected?, true)
       |> Phoenix.Controller.redirect(
         to:
