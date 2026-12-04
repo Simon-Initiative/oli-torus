@@ -694,6 +694,55 @@ defmodule OliWeb.Plugs.RedirectByAttemptStateTest do
       )
     end
 
+    test "hands the preview Return off through the session when redirecting to an adaptive lesson",
+         %{conn: conn, section: section, page_revision: page_revision} do
+      page_revision
+      |> Changeset.change(%{
+        graded: false,
+        content: %{"advancedDelivery" => true, "displayApplicationChrome" => false}
+      })
+      |> Repo.update!()
+
+      return_to = "/sections/#{section.slug}/manage"
+
+      result_conn =
+        conn
+        |> prepare_conn(section, page_revision, %{extra_params: %{"return_to" => return_to}})
+        |> RedirectByAttemptState.call([])
+
+      assert_redirected_to_path(
+        result_conn,
+        ~p"/sections/#{section.slug}/adaptive_lesson/#{page_revision.slug}"
+      )
+
+      assert get_session(result_conn, :preview_return_to) == return_to
+    end
+
+    test "does not hand off an unsafe preview Return and clears the previous one",
+         %{conn: conn, section: section, page_revision: page_revision} do
+      page_revision
+      |> Changeset.change(%{
+        graded: false,
+        content: %{"advancedDelivery" => true, "displayApplicationChrome" => false}
+      })
+      |> Repo.update!()
+
+      result_conn =
+        conn
+        |> Plug.Test.init_test_session(%{preview_return_to: "/sections/#{section.slug}/manage"})
+        |> prepare_conn(section, page_revision, %{
+          extra_params: %{"return_to" => "https://evil.example.com"}
+        })
+        |> RedirectByAttemptState.call([])
+
+      assert_redirected_to_path(
+        result_conn,
+        ~p"/sections/#{section.slug}/adaptive_lesson/#{page_revision.slug}"
+      )
+
+      assert get_session(result_conn, :preview_return_to) == nil
+    end
+
     test "redirects submitted practice adaptive chromeless attempt to adaptive review when not review path",
          %{
            conn: conn,

@@ -16,7 +16,6 @@ defmodule OliWeb.Sections.OverviewView do
   alias OliWeb.Live.Components.Sections.NotesComponent
   alias OliWeb.Live.Components.Sections.CourseDiscussionsComponent
   alias OliWeb.Live.Components.Sections.SectionDefaultsHelpers
-  alias OliWeb.Delivery.Student.Utils, as: StudentUtils
   alias Oli.Repo
   alias OliWeb.Icons
 
@@ -201,7 +200,9 @@ defmodule OliWeb.Sections.OverviewView do
           <li>
             <a
               target="_blank"
-              href={StudentUtils.section_home_path(@section.slug)}
+              href={
+                ~p"/sections/#{@section.slug}?#{%{return_to: ~p"/sections/#{@section.slug}/manage"}}"
+              }
               class="text-[#006CD9] hover:text-[#1B67B2] dark:text-[#4CA6FF] dark:hover:text-[#99CCFF] hover:underline"
             >
               <span>Preview Course as Student</span>
