@@ -313,11 +313,13 @@ if Application.fetch_env!(:oli, :env) == :dev do
       |> Map.put("registration_open", true)
 
     section =
-      with {:ok, section} <- Oli.Delivery.Sections.create_section(section_params),
-           {:ok, section} <- Oli.Delivery.Sections.create_section_resources(section, publication) do
-        section
-      else
-        {:error, changeset} -> IO.inspect(changeset)
+      case Oli.Delivery.Sections.Audited.create_section_from_publication(
+             seeds_context,
+             publication,
+             section_params
+           ) do
+        {:ok, section} -> section
+        {:error, error} -> IO.inspect(error)
       end
 
     # create any seeds defined in seeds.json

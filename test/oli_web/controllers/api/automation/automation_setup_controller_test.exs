@@ -103,6 +103,7 @@ defmodule OliWeb.Api.AutomationSetupControllerTest do
       section = Oli.Delivery.Sections.get_section_by(slug: section_slug)
       assert section.id == section_id
       assert section.title == "Automation test section"
+      assert_audited(:section_created, [section_id: section_id] ++ setup_actor)
 
       publication = Repo.one!(from p in Publication, where: p.project_id == ^project.id, limit: 1)
 
@@ -159,6 +160,9 @@ defmodule OliWeb.Api.AutomationSetupControllerTest do
         },
         "section_deleted" => %{"success" => true}
       } = response
+
+      # The section teardown records its deletion as the teardown system actor
+      assert_audited(:section_deleted, actor: {:system, :playwright_teardown}, source: :api)
 
       assert is_integer(project_teardown_job_id)
 

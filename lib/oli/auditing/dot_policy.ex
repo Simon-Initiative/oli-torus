@@ -95,6 +95,49 @@ defmodule Oli.Auditing.DotPolicy do
     end
   end
 
+  @doc """
+  Returns `prompt` cut to #{@max_prompt} characters and whether it was cut, for prompts recorded
+  outside a trigger entry (the prompt templates of sections and products).
+
+      iex> Oli.Auditing.DotPolicy.truncate_prompt("Summarize")
+      {"Summarize", false}
+  """
+  @spec truncate_prompt(String.t() | nil) :: {String.t() | nil, boolean()}
+  def truncate_prompt(prompt) when is_binary(prompt) do
+    case String.length(prompt) > @max_prompt do
+      true -> {String.slice(prompt, 0, @max_prompt), true}
+      false -> {prompt, false}
+    end
+  end
+
+  def truncate_prompt(prompt), do: {prompt, false}
+
+  @doc """
+  Returns the value to record for a prompt stored outside a trigger entry, and whether it was
+  cut. A prompt up to #{@max_prompt} characters is recorded as is; a longer one is recorded as
+  a map with the cut prompt, the full prompt's length (`"prompt_length"`), and its SHA-256 in
+  lowercase hex (`"prompt_sha256"`), so an edit after the cut is still a visible change.
+
+      iex> Oli.Auditing.DotPolicy.recorded_prompt("Summarize")
+      {"Summarize", false}
+  """
+  @spec recorded_prompt(String.t() | nil) :: {String.t() | map() | nil, boolean()}
+  def recorded_prompt(prompt) when is_binary(prompt) do
+    case truncate_prompt(prompt) do
+      {cut, true} ->
+        {%{
+           "prompt" => cut,
+           "prompt_length" => String.length(prompt),
+           "prompt_sha256" => sha256(prompt)
+         }, true}
+
+      {prompt, false} ->
+        {prompt, false}
+    end
+  end
+
+  def recorded_prompt(prompt), do: {prompt, false}
+
   defp within_budget(record) do
     case byte_size(Jason.encode!(record)) > @max_changes_bytes do
       true ->
@@ -235,15 +278,15 @@ defmodule Oli.Auditing.DotPolicy do
     do: with_prompt(%{"path" => "part:#{id}", "trigger_type" => type}, prompt)
 
   defp with_prompt(entry, prompt) when is_binary(prompt) do
-    case String.length(prompt) > @max_prompt do
-      true ->
+    case truncate_prompt(prompt) do
+      {cut, true} ->
         entry
-        |> Map.put("prompt", String.slice(prompt, 0, @max_prompt))
+        |> Map.put("prompt", cut)
         |> Map.put("prompt_truncated", true)
         |> Map.put("prompt_length", String.length(prompt))
         |> Map.put("prompt_sha256", sha256(prompt))
 
-      false ->
+      {prompt, false} ->
         Map.put(entry, "prompt", prompt)
     end
   end
