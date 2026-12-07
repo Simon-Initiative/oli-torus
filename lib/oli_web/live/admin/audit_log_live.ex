@@ -19,7 +19,7 @@ defmodule OliWeb.Admin.AuditLogLive do
     actor_type: nil
   }
 
-  on_mount {OliWeb.AuthorAuth, :ensure_authenticated}
+  on_mount {OliWeb.AuthorAuth, :ensure_system_admin}
   on_mount OliWeb.LiveSessionPlugs.SetCtx
 
   defp set_breadcrumbs() do
