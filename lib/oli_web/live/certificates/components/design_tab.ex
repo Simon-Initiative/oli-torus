@@ -343,7 +343,8 @@ defmodule OliWeb.Certificates.Components.DesignTab do
       nil ->
         {:noreply,
          assign(socket,
-           certificate_changeset: certificate_changeset(nil, attrs) |> Map.put(:action, :insert)
+           certificate_changeset: certificate_changeset(nil, attrs) |> Map.put(:action, :insert),
+           pending_logos: new_logos
          )}
 
       _certificate ->

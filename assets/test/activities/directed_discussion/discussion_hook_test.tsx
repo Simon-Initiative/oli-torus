@@ -79,4 +79,16 @@ describe('useDiscussion deletePost', () => {
     expect(discussion().posts.map((p) => p.id)).toEqual([post.id]);
     expect(discussion().loading).toBe(false);
   });
+
+  it('keeps the post when the deletion request rejects', async () => {
+    (DiscussionService.deletePost as jest.Mock).mockRejectedValue(new Error('network'));
+    const discussion = await renderDiscussion();
+
+    await act(async () => {
+      await discussion().deletePost(post.id);
+    });
+
+    expect(discussion().posts.map((p) => p.id)).toEqual([post.id]);
+    expect(discussion().loading).toBe(false);
+  });
 });

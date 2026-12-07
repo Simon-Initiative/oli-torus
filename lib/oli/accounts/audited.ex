@@ -762,7 +762,7 @@ defmodule Oli.Accounts.Audited do
 
   `cookies` are maps with `:name`, `:value`, and `:expiration`. Only the consent cookies
   (`_cky_opt_in`, `_cky_opt_choices`, `_cky_opt_in_dismiss`) are written; any other name is
-  ignored. When the categories accepted in `_cky_opt_choices` change, `preferences_changed`
+  ignored, and a repeated name keeps only its last entry. When the categories accepted in `_cky_opt_choices` change, `preferences_changed`
   records them before and after as `cookie_consent`, read from the JSON without a fixed list,
   so a new category needs no code change. A renewed expiration or the same choices record
   nothing. `context` must belong to `user` itself. The sign-in sync in `OliWeb.UserAuth`
@@ -773,7 +773,13 @@ defmodule Oli.Accounts.Audited do
   def update_cookie_consent(%Context{} = context, %User{} = user, cookies)
       when is_list(cookies) do
     own(context, user, fn :user ->
-      cookies = Enum.filter(cookies, &(Map.get(&1, :name) in @consent_cookies))
+      # The last entry of a repeated name is the one the upserts keep, so the event records it
+      cookies =
+        cookies
+        |> Enum.filter(&(Map.get(&1, :name) in @consent_cookies))
+        |> Enum.reverse()
+        |> Enum.uniq_by(& &1.name)
+        |> Enum.reverse()
 
       run(:consent, fn multi ->
         multi

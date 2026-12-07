@@ -227,6 +227,23 @@ defmodule Oli.Accounts.AuditedPreferencesTest do
       assert audit_events(:preferences_changed) == []
     end
 
+    test "a repeated cookie name records the value that is stored" do
+      user = insert(:user)
+      context = Context.for_actor(user, source: :ui)
+
+      assert {:ok, 1} =
+               Audited.update_cookie_consent(context, user, [
+                 choices(~s({"necessary":true,"analytics":true})),
+                 choices(~s({"necessary":true,"analytics":false}))
+               ])
+
+      assert [%{value: ~s({"necessary":true,"analytics":false})}] =
+               Oli.Consent.retrieve_cookies(user.id)
+
+      assert [event] = audit_events(:preferences_changed, affected_user_id: user.id)
+      assert event.changes["cookie_consent"]["after"] == ["necessary"]
+    end
+
     test "records only short lowercase category names, at most ten" do
       user = insert(:user)
       context = Context.for_actor(user, source: :ui)
