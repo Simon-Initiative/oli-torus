@@ -207,8 +207,13 @@ export const AccessibleFilterDropdown: Hook<AccessibleFilterDropdownState> = {
   },
 
   updated() {
+    const panel = this.el.querySelector('[data-filter-panel]') as HTMLElement | null;
     const currentTabHref =
       document.querySelector('[data-insights-tab].active')?.getAttribute('href') || null;
+
+    if (panel && window.getComputedStyle(panel).display !== 'none' && activeFilterPanel !== panel) {
+      this.closePanel?.();
+    }
 
     if (this.activeTabHref !== undefined && currentTabHref !== this.activeTabHref) {
       this.closePanel?.();

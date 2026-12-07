@@ -98,7 +98,7 @@ defmodule OliWeb.Delivery.Content.PercentageSelector do
               max="100"
               name={@input_name}
               value={@percentage || 100}
-              class="w-[75px] h-[27px] border border-slate-300 text-xs"
+              class="w-[75px] h-[27px] border border-slate-300 text-xs focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-[#006CD9] dark:focus:outline-[#4CA6FF]"
             />
             <span class="text-xs">&percnt;</span>
           </div>

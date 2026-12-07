@@ -80,5 +80,6 @@ defmodule OliWeb.Delivery.Content.MultiSelectTest do
 
     assert progress =~ ~s(aria-controls="progress-options-container")
     assert progress =~ ~s(id="progress-options-container")
+    assert progress =~ ~s(focus:outline-2)
   end
 end
