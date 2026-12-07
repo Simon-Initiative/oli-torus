@@ -1124,6 +1124,49 @@ defmodule Oli.Delivery.PaywallTest do
     end
   end
 
+  describe "get_enrollment_payment_details/2" do
+    test "uses a generic card method when the provider is unknown" do
+      section = insert(:section)
+      enrollment = insert(:enrollment, section: section)
+
+      payment =
+        insert(:payment,
+          enrollment: enrollment,
+          section: section,
+          provider_id: "legacy-card-reference"
+        )
+
+      assert {:ok, %Payment{provider_type: nil}} =
+               Paywall.update_payment(payment, %{provider_type: nil})
+
+      assert Paywall.get_enrollment_payment_details(enrollment, section) ==
+               {:ok, %{method: :card, reference: "legacy-card-reference"}}
+    end
+
+    test "only returns allowlisted payment details for the enrollment's section" do
+      section = insert(:section)
+      another_section = insert(:section)
+      enrollment = insert(:enrollment, section: section)
+
+      insert(:payment,
+        type: :direct,
+        enrollment: enrollment,
+        section: section,
+        provider_type: :stripe,
+        provider_id: "pi_test_reference",
+        provider_payload: %{"private" => "private-provider-payload"}
+      )
+
+      assert {:ok, %{method: :stripe, reference: "pi_test_reference"} = details} =
+               Paywall.get_enrollment_payment_details(enrollment, section)
+
+      assert map_size(details) == 2
+
+      assert Paywall.get_enrollment_payment_details(enrollment, another_section) ==
+               {:error, :unavailable}
+    end
+  end
+
   describe "browse payments" do
     setup do
       product =
