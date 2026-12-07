@@ -355,6 +355,21 @@ defmodule Oli.Auditing do
     [event] |> preload_associations() |> List.first()
   end
 
+  @doc """
+  Returns the page of events matching `options` for the Audit Log, newest first unless
+  `options.direction` is `:asc`. See `Oli.Auditing.Browse` for the query strategy.
+  """
+  @spec browse_events(BrowseOptions.t(), Paging.t()) :: [LogEvent.t()]
+  defdelegate browse_events(options, paging), to: Oli.Auditing.Browse, as: :events
+
+  @doc """
+  Counts the events matching `options`, stopping at `cap`: `{:exact, n}` up to the cap and
+  `{:at_least, cap}` past it.
+  """
+  @spec count_events(BrowseOptions.t(), pos_integer()) ::
+          {:exact, non_neg_integer()} | {:at_least, pos_integer()}
+  defdelegate count_events(options, cap), to: Oli.Auditing.Browse, as: :count
+
   @chars_to_replace_on_search [" ", "&", ":", ";", "(", ")", "|", "!", "'", "<", ">"]
 
   @doc """

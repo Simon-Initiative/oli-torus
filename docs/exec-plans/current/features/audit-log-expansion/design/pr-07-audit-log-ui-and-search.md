@@ -76,27 +76,54 @@ A new `on_mount` clause, `OliWeb.AuthorAuth.on_mount(:ensure_system_admin, ...)`
 
 Every filter change is a `push_patch` with the full parameter set, so reload, back, and a copied link reproduce the page. "Clear All Filters" patches to `/admin/audit_log`.
 
-### 4.3 Query layer (`Oli.Auditing`)
+### 4.3 Query layer (`Oli.Auditing.Browse`)
+
+Every query of the list and search lives in one module tree, so the strategy and the reasons for it stay together. The LiveView and the table model run no query.
+
+| Module | Responsibility |
+| --- | --- |
+| `Oli.Auditing` | Public API: `browse_events/2` and `count_events/2` delegate to `Browse` |
+| `Oli.Auditing.BrowseOptions` | The validated filter state (section 4.2) |
+| `Oli.Auditing.Browse` | Rows and capped count queries, path selection, custom plans. Its moduledoc explains the paths and links to `evidence/pr-07-audit-log-queries.md` |
+| `Oli.Auditing.Browse.TextQuery` | Input to a safe prefix `tsquery` |
+| `Oli.Auditing.Browse.Identities` | Current identity resolution for text search |
+| `Oli.Auditing.Browse.Display` | Lookups by ID for display (links, "deleted", resource titles through `SectionResourceDepot`) |
 
 ```elixir
+# Oli.Auditing
 @spec browse_events(BrowseOptions.t(), Paging.t()) :: [LogEvent.t()]
-@spec count_events(BrowseOptions.t(), cap :: pos_integer()) :: {:exact, non_neg_integer()} | {:at_least, pos_integer()}
-@spec text_query(String.t()) :: {:ok, String.t()} | :empty
+@spec count_events(BrowseOptions.t(), cap :: pos_integer()) ::
+        {:exact, non_neg_integer()} | {:at_least, pos_integer()}
+# Oli.Auditing.Browse.TextQuery
+@spec parse(String.t()) :: {:ok, String.t()} | :empty
 ```
 
-- **Rows query.** `FROM audit_log_events` only, with every filter as an AND on an indexed column, `ORDER BY inserted_at <dir>, id <dir>`, `LIMIT`, and `OFFSET`. Families and events become `event_type = ANY(...)`, from `EventCatalog.family_events/1`. Dates bound `inserted_at`, which prunes partitions. Actor filters use `user_id` or `author_id`; actor type `system` uses `actor_type = 'system'`; affected filters use `affected_user_id` or `affected_author_id`.
-- **Count query.** `SELECT count(*) FROM (<same filters> LIMIT cap + 1)`, so it stops reading at the cap (decision D1). It runs in its own async task.
-- **Text search.**
-  - `text_query/1` keeps tokens made of letters, digits, and `@ . _ -`, drops tokens without a letter or digit, keeps at most 8, and joins them as `token:*` with `&`. Every remaining token is valid `to_tsquery` input, so malformed input cannot raise.
-  - Prefix matching and emails keep working: `'jane@school.edu':*` parses as one email lexeme.
-- **Current identity matches** (decision D3). Before the rows query, one statement resolves at most 50 IDs each of:
-  - users whose name matches through `users_name_trgm_idx`, or whose email starts with a token containing `@`;
-  - authors by name or email;
-  - projects and sections by slug prefix or by title through their title indexes.
+- **Filters.** Every filter is an AND on an indexed column.
+  - Families and events become `event_type = ANY(list)`, from `EventCatalog.family_events/1`. With a literal list, the planner uses each type's frequency.
+  - Dates bound `inserted_at`, which prunes partitions.
+  - Actor filters use `user_id` or `author_id`; actor type `system` uses `actor_type = 'system'`; affected filters use `affected_user_id` or `affected_author_id`.
+  - Order is `inserted_at <dir>, id <dir>` with `LIMIT` and `OFFSET`.
+- **Without text.** One query over `audit_log_events` only.
+- **Text search** (decision D3; measured in `evidence/pr-07-audit-log-queries.md`).
+  1. `TextQuery.parse/1` keeps tokens made of letters, digits, and `@ . _ -`, drops tokens without a letter or digit, keeps at most 8, and joins them as `token:*` with `&`. Every remaining token is valid `to_tsquery` input, so malformed input cannot raise. Prefix matching and emails keep working: `'jane@school.edu':*` parses as one email lexeme.
+  2. `Identities.resolve/2` returns at most 50 IDs each of:
+     - users whose name matches through `users_name_trgm_idx`, or whose email starts with a token containing `@`;
+     - authors by name or email;
+     - projects and sections by exact slug or by title through their title indexes.
+  3. A probe counts the text matches with the other filters through the GIN index, capped at 10,001.
+  4. The rows query combines branches with `UNION ALL`, removes duplicates, orders, and applies `LIMIT` and `OFFSET` to the keys, then joins them back to load the page. Every branch carries the other filters.
+     - **Text branch, at most 10,000 matches:** the matches are collected through the GIN index in a `MATERIALIZED` CTE and sorted.
+     - **Text branch, more matches:** the branch walks the time index and stops at the page's end.
+     - **One branch per resolved ID** (`user_id`, `affected_user_id`, `author_id`, `affected_author_id`, `project_id`, `section_id`): a `LATERAL` subquery reads the newest rows through that column's `(column, inserted_at)` index.
 
-  The rows query then matches `search_vector @@ q OR user_id = ANY(...) OR author_id = ANY(...) OR project_id = ANY(...) OR section_id = ANY(...)`. Each branch is an index scan that PostgreSQL can combine. This keeps today's matches for name, email, and slug, including legacy rows without snapshots, without the four joins.
-- **Display lookups.** After the rows query, one batched query per kind with IDs on the page (users, authors, projects, sections: at most four, skipped when empty) loads the live records for links and for the "deleted" mark. Names come from the event snapshot first, then the live record, then `User #id`. Resource titles come from the entity snapshot or reference labels. When only a `resource_id` is known and the event has a section, titles come from `SectionResourceDepot.get_resources_by_ids/2` per distinct section on the page. That cache is shared with delivery and avoids a revision query; project-only resources fall back to `Resource #id`.
-- `browse_events_query/3`, `preload_associations/1`, the `total_count` virtual field, and `LogEvent.event_description/1` are replaced. `list_events/1` and `get_event!/2` stay for their callers.
+  A single OR query, or branches without the probe, read the whole history in the measured cases with sparse matches (24 to 25 s at 10M). The adaptive shape stayed under 50 ms of execution at 10M in every case.
+- **Custom plans.** The rows, probe, and count queries run inside a transaction with `SET LOCAL plan_cache_mode = force_custom_plan`. A generic plan does not see the values, which is the blindness that made the slow cases slow.
+- **Count query.** `SELECT count(*) FROM (<same filters> LIMIT cap + 1)`, so it stops reading at the cap (decision D1). It runs in its own async task. With text, it counts the same union.
+- **Display lookups.**
+  - After the rows query, one batched query per kind with IDs on the page (users, authors, projects, sections) loads the live records for links and for the "deleted" mark. There are at most four, skipped when empty.
+  - Names come from the event snapshot first, then the live record, then `User #id`.
+  - Resource titles come from the entity snapshot or reference labels. Only titles the event does not carry are looked up: first in `SectionResourceDepot`, only for sections the node already holds (`get_cached_resources_by_ids/2`), then in one query on `section_resources` by `(section_id, resource_id)` through its unique index. The Audit Log never makes the depot load a section: a first load takes a cluster-wide lock, locks the section row, may migrate its projection, and keeps the whole section in memory with nothing evicting it, while the depot is meant for active sections and the Audit Log reaches sections of past terms. Resources of events without a section fall back to `Resource #id`.
+- **Replaced.** `browse_events_query/3`, `preload_associations/1`, the `total_count` virtual field, and `LogEvent.event_description/1`. `list_events/1` and `get_event!/2` stay for their callers.
 
 ### 4.4 LiveView loading
 
@@ -211,7 +238,7 @@ Main flow: URL → `handle_params/3` → `Params.parse/1` → async rows (`brows
 - **Risks:**
   - **Identity match cost.** A broad term can match many events through one resolved section or account, and users' emails have no general index. Measured early at checkpoint B, with the fallbacks of D3.
   - **Generic plans.** Prepared statements may switch to generic plans that prune partitions at execution instead of planning (PR-01 did not measure them). The benchmark records both.
-  - **Deep offsets** read and discard up to the cap; the cap bounds the cost.
+  - **Deep offsets** read and discard up to the cap; the cap bounds the cost. With text search, every branch reads up to the page's end, so a deep page over many resolved IDs costs more; checkpoint E measures the last page under the cap, and if it exceeds the budget the owner decides how far search results page.
   - **Shared component change.** `RecipientChipList` is outside the Audit Log; its existing test is the guard.
   - **TRIAGE-2569** stays open for the other `/admin` LiveViews.
 - **Budgets (accepted 2026-12-07):** rows query median at most 100 ms at 1M rows and 300 ms at 10M for every benchmark case; capped count at most 500 ms at 10M (it does not block the rows). If the benchmark shows that a case cannot reach its budget without disproportionate work, the owner may relax it, with the measurement and the reason recorded in the evidence.
@@ -228,8 +255,7 @@ Main flow: URL → `handle_params/3` → `Params.parse/1` → async rows (`brows
   - **D2 (decided 2026-12-07). Sorting.** By timestamp only, ascending or descending. Sorting by actor, affected person, or scope needs the joins or a sort over every matching row, which is what made the current page slow; the click-to-filter chips cover grouping by a person, event, or scope.
   - **D3 (decided 2026-12-07). Text search.**
     - The query-time identity match of section 4.3 applies to every event. It keeps today's name, email, and slug results for the migrated assessment-setting rows, finds version 2 events by their section or project title (which their `search_text` does not hold), and finds renamed accounts. No stored row changes.
-    - Checkpoint B measures it early, before the page is built on it, on a disposable database with 1M and 10M events and 200,000 users. Cases: a broad term that matches a section with many events, and an email search.
-    - If the broad term exceeds the budget, the rows query takes the newest rows from each branch separately (text, actor, project, section), each through its own `(column, inserted_at)` index, and merges them. If the email scan exceeds it, the owner chooses between exact email matching and leaving legacy rows to the row filters.
+    - Measured early at checkpoint B (2026-12-07, `evidence/pr-07-audit-log-queries.md`). A single OR query and plain merged branches read the whole history when matches were sparse (24 to 25 s at 10M). The owner approved the adaptive shape of section 4.3, which stayed under 50 ms of execution at 10M in every case, with custom plans and families as a literal list of types.
 
 ## 8. Definition of Done
 
