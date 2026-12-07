@@ -12,6 +12,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
   alias Oli.Delivery.Sections.Enrollment
   alias Oli.Delivery.Paywall
   alias Oli.Delivery.Paywall.Payment
+  alias OliWeb.Components.Delivery.Actions
 
   defp live_view_students_actions_route(
          section_slug,
@@ -741,6 +742,58 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
       %{student: student, enrollment: enrollment}
     end
 
+    test "skips payment queries on component updates for the same enrollment", %{
+      section: section,
+      student: student,
+      enrollment: enrollment
+    } do
+      other_section = insert(:section)
+      {:ok, other_enrollment} = enroll_learner(student, other_section)
+      handler = make_ref()
+
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:oli, :repo, :query],
+          &__MODULE__.record_payment_query/4,
+          {self(), handler}
+        )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      enrollment_info = %{
+        enrollment: enrollment,
+        user_role_id: 4,
+        bypassed_by_user_id: student.id,
+        is_suspended?: false
+      }
+
+      assigns = %{
+        section: section,
+        user: student,
+        is_admin: true,
+        enrollment_info: enrollment_info
+      }
+
+      {:ok, socket} = Actions.update(assigns, %Phoenix.LiveView.Socket{})
+      assert_received {:payment_query, ^handler}
+
+      {:ok, socket} = Actions.update(assigns, socket)
+      refute_received {:payment_query, ^handler}
+
+      {:ok, _socket} =
+        Actions.update(
+          %{
+            assigns
+            | section: other_section,
+              enrollment_info: %{enrollment_info | enrollment: other_enrollment}
+          },
+          socket
+        )
+
+      assert_received {:payment_query, ^handler}
+    end
+
     test "shows a template-issued code only on the matching student and section profile", %{
       conn: conn,
       section: section,
@@ -955,6 +1008,12 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
       assert log =~ "postgresql_code=42703"
     end
   end
+
+  def record_payment_query(_event, _measurements, %{source: "payments"}, {pid, handler})
+      when pid == self(),
+      do: send(pid, {:payment_query, handler})
+
+  def record_payment_query(_event, _measurements, _metadata, _config), do: :ok
 
   defp enroll_learner(student, section) do
     Sections.enroll(student.id, section.id, [ContextRoles.get_role(:context_learner)])

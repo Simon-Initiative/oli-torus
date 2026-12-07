@@ -34,6 +34,8 @@ defmodule OliWeb.Components.Delivery.Actions do
     } =
       enrollment_info
 
+    payment_scope = {is_admin, section.id, user.id, enrollment && enrollment.id, is_suspended?}
+
     {:ok,
      assign(socket,
        enrollment: enrollment,
@@ -46,7 +48,16 @@ defmodule OliWeb.Components.Delivery.Actions do
        is_suspended?: is_suspended?,
        payment_status_uuid: UUID.uuid4()
      )
-     |> load_payment_details()}
+     |> maybe_load_payment_details(payment_scope)}
+  end
+
+  defp maybe_load_payment_details(%{assigns: %{payment_scope: scope}} = socket, scope),
+    do: socket
+
+  defp maybe_load_payment_details(socket, scope) do
+    socket
+    |> assign(:payment_scope, scope)
+    |> load_payment_details()
   end
 
   defp load_payment_details(%{assigns: %{is_admin: true, enrollment: nil}} = socket) do
