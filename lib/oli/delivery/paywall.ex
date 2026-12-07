@@ -784,6 +784,8 @@ defmodule Oli.Delivery.Paywall do
 
   A successful lookup without a payment returns `{:ok, nil}`. A deferred payment can
   belong to its issuing template, so the enrollment identifies the payment's course section.
+  For CASHNet, prefer the transaction number from the success callback (`tx`).
+  Fall back to the Torus checkout reference stored as the provider ID.
   """
   @spec get_enrollment_payment_details(%Enrollment{}, %Section{}) ::
           {:ok, %{method: atom(), reference: String.t() | nil} | nil}
@@ -796,7 +798,22 @@ defmodule Oli.Delivery.Paywall do
     payment =
       enrollment_id
       |> active_payment_query()
-      |> select([p], map(p, [:type, :code, :provider_type, :provider_id]))
+      |> select([p], %{
+        type: p.type,
+        code: p.code,
+        provider_type: p.provider_type,
+        provider_id: p.provider_id,
+        cashnet_transaction_number:
+          fragment(
+            """
+            CASE WHEN ? = 'cashnet' AND jsonb_typeof(? -> 'tx') = 'string'
+            THEN ? ->> 'tx' END
+            """,
+            p.provider_type,
+            p.provider_payload,
+            p.provider_payload
+          )
+      })
       |> Repo.one()
 
     case payment do
@@ -804,9 +821,14 @@ defmodule Oli.Delivery.Paywall do
         reference = if is_integer(code), do: Payment.to_human_readable(code)
         {:ok, %{method: :code, reference: reference}}
 
-      %{type: :direct, provider_type: provider, provider_id: reference} ->
+      %{type: :direct, provider_type: provider, provider_id: provider_id} ->
         method = if provider in [:cashnet, :stripe], do: provider, else: :card
-        {:ok, %{method: method, reference: normalize_payment_reference(reference)}}
+
+        reference =
+          normalize_payment_reference(payment.cashnet_transaction_number) ||
+            normalize_payment_reference(provider_id)
+
+        {:ok, %{method: method, reference: reference}}
 
       %{type: :bypass} ->
         {:ok, %{method: :bypassed, reference: nil}}

@@ -831,7 +831,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
       assert has_element?(other_section_view, "#student-payment-details dd", "Not paid")
     end
 
-    test "shows the CASHNet checkout reference and omits the provider payload", %{
+    test "shows the CASHNet transaction number and omits other provider data", %{
       conn: conn,
       section: section,
       student: student,
@@ -843,13 +843,57 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
         application_date: DateTime.utc_now(),
         provider_type: :cashnet,
         provider_id: "cashnet-checkout-ref",
-        provider_payload: %{"private" => "private-provider-payload"}
+        provider_payload: %{
+          "tx" => "452313",
+          "ref1val1" => "cashnet-checkout-ref",
+          "private" => "private-provider-payload"
+        }
       )
 
       {:ok, view, html} = open_actions(conn, section, student)
       assert has_element?(view, "#student-payment-details dd", "Card (CASHNet)")
-      assert has_element?(view, "#student-payment-details dd", "cashnet-checkout-ref")
+      assert has_element?(view, "#student-payment-details dd", "452313")
+      refute html =~ "cashnet-checkout-ref"
       refute html =~ "private-provider-payload"
+    end
+
+    test "shows the full checkout UUID when the CASHNet transaction number is unavailable", %{
+      conn: conn,
+      section: section,
+      student: student,
+      enrollment: enrollment
+    } do
+      checkout_uuid = UUID.uuid4()
+
+      payment =
+        insert(:payment,
+          section: section,
+          enrollment: enrollment,
+          application_date: DateTime.utc_now(),
+          provider_type: :cashnet,
+          provider_id: checkout_uuid
+        )
+
+      {:ok, view, _html} = open_actions(conn, section, student)
+      assert has_element?(view, "#student-payment-details dd", "Card (CASHNet)")
+      assert has_element?(view, "#student-payment-details dd", checkout_uuid)
+
+      {:ok, _payment} = Paywall.update_payment(payment, %{provider_payload: %{"tx" => "  "}})
+      {:ok, view, _html} = open_actions(conn, section, student)
+      assert has_element?(view, "#student-payment-details dd", checkout_uuid)
+    end
+
+    test "shows unavailable when neither CASHNet reference exists", %{
+      conn: conn,
+      section: section,
+      student: student,
+      enrollment: enrollment
+    } do
+      insert(:payment, section: section, enrollment: enrollment, provider_type: :cashnet)
+
+      {:ok, view, _html} = open_actions(conn, section, student)
+      assert has_element?(view, "#student-payment-details dd", "Card (CASHNet)")
+      assert has_element?(view, "#student-payment-details dd", "Unavailable")
     end
 
     test "preserves the Stripe method when the reference is missing", %{
