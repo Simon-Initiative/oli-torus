@@ -55,7 +55,7 @@ defmodule OliWeb.Delivery.Content.PercentageSelector do
       </div>
       <div
         data-filter-panel
-        class="hidden bg-white dark:bg-gray-800 mt-1 rounded border flex flex-col p-2 px-4 absolute w-auto"
+        class="hidden bg-white dark:bg-gray-800 mt-1 rounded border p-2 px-4 absolute w-auto"
         id={"#{@id}-options-container"}
         phx-click-away={
           JS.hide(to: "##{@id}-options-container")
@@ -63,7 +63,12 @@ defmodule OliWeb.Delivery.Content.PercentageSelector do
           |> JS.show(to: "##{@id}-down-icon")
         }
       >
-        <.form for={%{}} phx-submit={@submit_event} phx-target={@target}>
+        <.form
+          for={%{}}
+          phx-submit={@submit_event}
+          phx-target={@target}
+          class="flex flex-col"
+        >
           <div class="progress-options mt-2">
             {radio_button(:progress, :option, "is_equal_to",
               field: "is_equal_to",

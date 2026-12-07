@@ -4,6 +4,8 @@ type AccessibleFilterDropdownState = {
   onTriggerClick?: () => void;
   onTriggerKeydown?: EventListener;
   onPanelKeydown?: EventListener;
+  onPanelHide?: EventListener;
+  onPanelShow?: EventListener;
   onDocumentKeydown?: EventListener;
   onTabChange?: () => void;
   onPageLoadingStart?: () => void;
@@ -15,6 +17,8 @@ type AccessibleFilterDropdownState = {
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+let activeFilterPanel: HTMLElement | null = null;
 
 export const AccessibleFilterDropdown: Hook<AccessibleFilterDropdownState> = {
   mounted() {
@@ -47,6 +51,13 @@ export const AccessibleFilterDropdown: Hook<AccessibleFilterDropdownState> = {
     const syncExpandedAndFocus = () => {
       syncExpanded();
 
+      if (panelIsOpen() && activeFilterPanel && activeFilterPanel !== panel) {
+        closePanel();
+        return;
+      }
+
+      if (panelIsOpen() && !activeFilterPanel) activeFilterPanel = panel;
+
       if (
         panelIsOpen() &&
         (document.activeElement === trigger || document.activeElement === panel)
@@ -55,8 +66,10 @@ export const AccessibleFilterDropdown: Hook<AccessibleFilterDropdownState> = {
       }
     };
     const closePanel = () => {
-      panel.style.removeProperty('display');
+      panel.style.display = 'none';
       panel.classList.add('hidden');
+
+      if (activeFilterPanel === panel) activeFilterPanel = null;
 
       const panelId = panel.getAttribute('id') || '';
       const triggerId = panelId.replace(/(_form|-options-container)$/, '');
@@ -65,9 +78,27 @@ export const AccessibleFilterDropdown: Hook<AccessibleFilterDropdownState> = {
     };
     const activeTabHref = () =>
       document.querySelector('[data-insights-tab].active')?.getAttribute('href') || null;
+    const closeOtherPanels = () => {
+      document.querySelectorAll<HTMLElement>('[data-filter-panel]').forEach((otherPanel) => {
+        if (otherPanel === panel) return;
+
+        otherPanel.style.display = 'none';
+        otherPanel.classList.add('hidden');
+
+        const otherRoot = otherPanel.closest('[phx-hook="AccessibleFilterDropdown"]');
+        otherRoot?.querySelector('[data-filter-trigger]')?.setAttribute('aria-expanded', 'false');
+
+        const panelId = otherPanel.getAttribute('id') || '';
+        const triggerId = panelId.replace(/(_form|-options-container)$/, '');
+        document.getElementById(`${triggerId}-up-icon`)?.classList.add('hidden');
+        document.getElementById(`${triggerId}-down-icon`)?.classList.remove('hidden');
+      });
+    };
     this.closePanel = closePanel;
 
     this.onTriggerClick = () => {
+      closeOtherPanels();
+      activeFilterPanel = panel;
       requestAnimationFrame(() => {
         syncExpanded();
         if (trigger.getAttribute('aria-expanded') === 'true') {
@@ -79,6 +110,8 @@ export const AccessibleFilterDropdown: Hook<AccessibleFilterDropdownState> = {
       const keyboardEvent = event as KeyboardEvent;
       if (keyboardEvent.key !== 'Enter' && keyboardEvent.key !== ' ') return;
 
+      closeOtherPanels();
+      activeFilterPanel = panel;
       requestAnimationFrame(() => {
         syncExpanded();
         if (trigger.getAttribute('aria-expanded') === 'true') focusFirstControl();
@@ -119,6 +152,18 @@ export const AccessibleFilterDropdown: Hook<AccessibleFilterDropdownState> = {
           break;
       }
     };
+    this.onPanelHide = () => {
+      closePanel();
+    };
+    this.onPanelShow = () => {
+      if (activeFilterPanel && activeFilterPanel !== panel) {
+        closePanel();
+        return;
+      }
+
+      activeFilterPanel = panel;
+      syncExpandedAndFocus();
+    };
     this.onDocumentKeydown = (event: Event) => {
       const keyboardEvent = event as KeyboardEvent;
       const eventTarget = keyboardEvent.target;
@@ -148,6 +193,8 @@ export const AccessibleFilterDropdown: Hook<AccessibleFilterDropdownState> = {
     trigger.addEventListener('click', this.onTriggerClick);
     trigger.addEventListener('keydown', this.onTriggerKeydown);
     panel.addEventListener('keydown', this.onPanelKeydown);
+    panel.addEventListener('phx:hide-end', this.onPanelHide);
+    panel.addEventListener('phx:show-end', this.onPanelShow);
     document.addEventListener('keydown', this.onDocumentKeydown, true);
     document.addEventListener('click', this.onTabClick, true);
     document.addEventListener('phx:close-filter-dropdowns', this.onTabChange);
@@ -177,6 +224,8 @@ export const AccessibleFilterDropdown: Hook<AccessibleFilterDropdownState> = {
     if (trigger && this.onTriggerKeydown)
       trigger.removeEventListener('keydown', this.onTriggerKeydown);
     if (panel && this.onPanelKeydown) panel.removeEventListener('keydown', this.onPanelKeydown);
+    if (panel && this.onPanelHide) panel.removeEventListener('phx:hide-end', this.onPanelHide);
+    if (panel && this.onPanelShow) panel.removeEventListener('phx:show-end', this.onPanelShow);
     if (this.onDocumentKeydown)
       document.removeEventListener('keydown', this.onDocumentKeydown, true);
     if (this.onTabChange)
@@ -187,6 +236,7 @@ export const AccessibleFilterDropdown: Hook<AccessibleFilterDropdownState> = {
       window.removeEventListener('phx:page-loading-start', this.onPageLoadingStart);
     if (this.onTabClick) document.removeEventListener('click', this.onTabClick, true);
     this.closePanel = undefined;
+    if (activeFilterPanel === panel) activeFilterPanel = null;
     this.observer?.disconnect();
   },
 };
