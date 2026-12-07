@@ -2,10 +2,10 @@ import React from 'react';
 import { Provider } from 'react-redux';
 import '@testing-library/jest-dom';
 import { render, screen } from '@testing-library/react';
-import { DeliveryMode } from 'components/activities/DeliveryElement';
 import { DeliveryElementProvider } from 'components/activities/DeliveryElementProvider';
 import { FileUploadComponent } from 'components/activities/file_upload/FileUploadDelivery';
 import { defaultModel } from 'components/activities/file_upload/utils';
+import { DeliveryMode } from 'components/activities/types';
 import { activityDeliverySlice } from 'data/activities/DeliveryState';
 import { defaultActivityState } from 'data/activities/utils';
 import { configureStore } from 'state/store';
@@ -43,7 +43,6 @@ const renderFileUpload = (mode: DeliveryMode) => {
           allowHints: false,
         }}
         mode={mode}
-        preview={mode === 'author_preview'}
       >
         <FileUploadComponent />
       </DeliveryElementProvider>
