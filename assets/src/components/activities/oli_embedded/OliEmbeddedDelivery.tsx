@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom';
 import { Provider, useDispatch } from 'react-redux';
 import { DeliveryElement, DeliveryElementProps } from 'components/activities/DeliveryElement';
+import { PreviewLimitationNotice } from 'components/activities/common/delivery/PreviewLimitationNotice';
 import { GradedPoints } from 'components/activities/common/delivery/graded_points/GradedPoints';
 import { OliEmbeddedModelSchema } from 'components/activities/oli_embedded/schema';
 import {
@@ -251,7 +252,15 @@ const EmbeddedDelivery = (props: DeliveryElementProps<OliEmbeddedModelSchema>) =
 
   return (
     <>
-      {previewError ? (
+      {previewError && mode === 'author_preview' ? (
+        <div className="flex items-center justify-between gap-2 mb-3 rounded-md border border-dashed border-Border-border-default px-4 py-3 text-Text-text-high">
+          <span>{model.title || 'OLI embedded activity'}</span>
+          <PreviewLimitationNotice
+            contentType="Embedded activity"
+            message="Page preview is not available for this embedded activity."
+          />
+        </div>
+      ) : previewError ? (
         <div className="alert alert-warning" role="alert">
           {previewError}
         </div>

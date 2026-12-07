@@ -40,6 +40,7 @@ import { uploadActivityFile } from 'data/persistence/state/intrinsic';
 import { configureStore } from 'state/store';
 import { DeliveryElementProvider, useDeliveryElementContext } from '../DeliveryElementProvider';
 import { RemoveButton } from '../common/authoring/RemoveButton';
+import { PreviewLimitationNotice } from '../common/delivery/PreviewLimitationNotice';
 import { SubmitResetLayout } from '../common/delivery/SubmitReset';
 import { castPartId } from '../common/utils';
 import { fileName, getReadableFileSizeString } from './utils';
@@ -247,7 +248,7 @@ const FileSubmission: React.FC<{
 };
 
 export const FileUploadComponent: React.FC = () => {
-  const { model, state, context, onResetActivity, onSubmitActivity, onSavePart } =
+  const { model, state, context, mode, onResetActivity, onSubmitActivity, onSavePart } =
     useDeliveryElementContext<FileUploadSchema>();
 
   const uiState = useSelector((state: ActivityDeliveryState) => state);
@@ -284,43 +285,56 @@ export const FileUploadComponent: React.FC = () => {
     return null;
   }
 
+  const content = (
+    <div className="activity-content">
+      <StemDeliveryConnected />
+      <GradedPointsConnected />
+
+      <FileSubmission
+        sectionSlug={sectionSlug as any}
+        model={uiState.model as any}
+        state={state}
+        onSavePart={(a, p, s) =>
+          dispatch(savePart(castPartId(state.parts[0].partId), s, onSavePart))
+        }
+      />
+
+      <SubmitResetLayout
+        resetButton={
+          <ResetButtonConnected
+            hideBeforeSubmit={false}
+            onReset={() => dispatch(resetAction(onResetActivity, resetParts))}
+          />
+        }
+        submitButton={
+          <SubmitButton
+            shouldShow={!graded && (surveyId === undefined || surveyId === null)}
+            disabled={isSubmitted(uiState) || getFilesFromState(uiState).length === 0}
+            onClick={() => dispatch(submitFiles(onSubmitActivity, getFilesFromState))}
+          />
+        }
+      />
+
+      <HintsDeliveryConnected
+        partId={castPartId(state.parts[0].partId)}
+        resetPartInputs={resetParts}
+      />
+      <EvaluationConnected />
+    </div>
+  );
+
   return (
     <div className="activity cata-activity">
-      <div className="activity-content">
-        <StemDeliveryConnected />
-        <GradedPointsConnected />
-
-        <FileSubmission
-          sectionSlug={sectionSlug as any}
-          model={uiState.model as any}
-          state={state}
-          onSavePart={(a, p, s) =>
-            dispatch(savePart(castPartId(state.parts[0].partId), s, onSavePart))
-          }
-        />
-
-        <SubmitResetLayout
-          resetButton={
-            <ResetButtonConnected
-              hideBeforeSubmit={false}
-              onReset={() => dispatch(resetAction(onResetActivity, resetParts))}
-            />
-          }
-          submitButton={
-            <SubmitButton
-              shouldShow={!graded && (surveyId === undefined || surveyId === null)}
-              disabled={isSubmitted(uiState) || getFilesFromState(uiState).length === 0}
-              onClick={() => dispatch(submitFiles(onSubmitActivity, getFilesFromState))}
-            />
-          }
-        />
-
-        <HintsDeliveryConnected
-          partId={castPartId(state.parts[0].partId)}
-          resetPartInputs={resetParts}
-        />
-        <EvaluationConnected />
-      </div>
+      {mode === 'author_preview' ? (
+        <PreviewLimitationNotice
+          contentType="File upload"
+          message="File uploads are not available in page preview."
+        >
+          {content}
+        </PreviewLimitationNotice>
+      ) : (
+        content
+      )}
     </div>
   );
 };
