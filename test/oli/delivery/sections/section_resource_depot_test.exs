@@ -330,6 +330,29 @@ defmodule Oli.Delivery.Sections.SectionResourceDepotTest do
     end
   end
 
+  describe "get_cached_resources_by_ids/2" do
+    setup [:create_project]
+
+    test "reads a section this node holds and never loads one", %{
+      section: %{id: section_id},
+      page_1_revision: page_1_revision
+    } do
+      resource_ids = [page_1_revision.resource_id]
+
+      assert SectionResourceDepot.get_cached_resources_by_ids(section_id, resource_ids) ==
+               :not_cached
+
+      refute Depot.table_exists?(@depot_desc, section_id)
+
+      SectionResourceDepot.get_resources_by_ids(section_id, resource_ids)
+
+      assert {:ok, [%SectionResource{resource_id: resource_id}]} =
+               SectionResourceDepot.get_cached_resources_by_ids(section_id, resource_ids)
+
+      assert resource_id == page_1_revision.resource_id
+    end
+  end
+
   describe "get_section_resources_by_type_ids/2" do
     setup [:create_project]
 
