@@ -5,6 +5,8 @@ defmodule OliWeb.Components.Delivery.Actions do
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Accounts
   alias Oli.Delivery.Paywall
+  alias Oli.Delivery.Sections
+  alias Oli.Delivery.Sections.Enrollment
   alias OliWeb.Common.Confirm
   alias OliWeb.Components.DesignTokens.Primitives.Button
   alias OliWeb.Components.Modal
@@ -48,7 +50,18 @@ defmodule OliWeb.Components.Delivery.Actions do
   end
 
   defp load_payment_details(%{assigns: %{is_admin: true, enrollment: nil}} = socket) do
-    assign(socket, payment_details: :missing_enrollment, has_payment: false)
+    %{section: section, user: student} = socket.assigns
+
+    details =
+      case Sections.get_enrollment(section.slug, student.id, filter_by_status: false) do
+        %Enrollment{status: :suspended} = enrollment ->
+          Paywall.get_enrollment_payment_details(enrollment, section)
+
+        _ ->
+          :missing_enrollment
+      end
+
+    assign(socket, payment_details: details, has_payment: false)
   end
 
   defp load_payment_details(%{assigns: %{is_admin: true}} = socket) do
@@ -92,7 +105,7 @@ defmodule OliWeb.Components.Delivery.Actions do
         </Modal.modal>
 
         <Modal.modal
-          :if={@section.requires_payment and @is_admin}
+          :if={@section.requires_payment and @is_admin and !@is_suspended?}
           id="payment_status_modal"
           class="w-5/6"
           on_confirm={

@@ -817,6 +817,61 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
       assert has_element?(view, "#student-payment-details dd", "Unavailable")
     end
 
+    test "shows the payment reference after suspension without offering payment actions", %{
+      conn: conn,
+      section: section,
+      student: student,
+      enrollment: enrollment
+    } do
+      insert(:payment,
+        section: section,
+        enrollment: enrollment,
+        provider_type: :stripe,
+        provider_id: "suspended-payment-reference"
+      )
+
+      assert {:ok, %Enrollment{status: :suspended}} =
+               Sections.unenroll_learner(student.id, section.id)
+
+      {:ok, view, _html} = open_actions(conn, section, student)
+
+      assert has_element?(view, "#student-payment-details dd", "suspended-payment-reference")
+      assert has_element?(view, "button", "Re-enroll")
+      refute has_element?(view, "button", "Apply Bypass Payment")
+      refute has_element?(view, "#payment_status_modal")
+    end
+
+    test "does not show payment details for an enrollment pending confirmation", %{
+      conn: conn,
+      section: section,
+      student: student,
+      enrollment: enrollment
+    } do
+      insert(:payment,
+        section: section,
+        enrollment: enrollment,
+        provider_id: "pending-enrollment-payment-reference"
+      )
+
+      {:ok, _enrollment} =
+        Sections.enroll(
+          student.id,
+          section.id,
+          [ContextRoles.get_role(:context_learner)],
+          :pending_confirmation
+        )
+
+      {:ok, view, html} = open_actions(conn, section, student)
+
+      assert has_element?(
+               view,
+               "#student-payment-details",
+               "No active enrollment for this section."
+             )
+
+      refute html =~ "pending-enrollment-payment-reference"
+    end
+
     test "a pending checkout is not a completed payment", %{
       conn: conn,
       section: section,
@@ -874,23 +929,30 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
     test "displays an error when the payment lookup fails", %{
       conn: conn,
       section: section,
-      student: student
+      student: student,
+      enrollment: enrollment
     } do
       # Shadow the payments table only on this test's sandbox connection.
       Oli.Repo.query!("CREATE TEMP TABLE payments (id bigint) ON COMMIT DROP")
       Oli.Repo.query!("SET LOCAL search_path TO pg_temp, public")
 
-      assert capture_log(fn ->
-               {:ok, view, _html} = open_actions(conn, section, student)
+      log =
+        capture_log([metadata: [:enrollment_id, :section_id, :postgresql_code]], fn ->
+          {:ok, view, _html} = open_actions(conn, section, student)
 
-               assert has_element?(
-                        view,
-                        "#student-payment-details",
-                        "Could not load payment details."
-                      )
+          assert has_element?(
+                   view,
+                   "#student-payment-details",
+                   "Could not load payment details."
+                 )
 
-               refute has_element?(view, "#student-payment-details dd", "Not paid")
-             end) =~ "Could not read enrollment payment details"
+          refute has_element?(view, "#student-payment-details dd", "Not paid")
+        end)
+
+      assert log =~ "Could not read enrollment payment details"
+      assert log =~ "enrollment_id=#{enrollment.id}"
+      assert log =~ "section_id=#{section.id}"
+      assert log =~ "postgresql_code=42703"
     end
   end
 

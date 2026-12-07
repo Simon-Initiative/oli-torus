@@ -805,7 +805,8 @@ defmodule Oli.Delivery.Paywall do
         {:ok, %{method: :code, reference: reference}}
 
       %{type: :direct, provider_type: provider, provider_id: reference} ->
-        {:ok, %{method: provider || :card, reference: normalize_payment_reference(reference)}}
+        method = if provider in [:cashnet, :stripe], do: provider, else: :card
+        {:ok, %{method: method, reference: normalize_payment_reference(reference)}}
 
       %{type: :bypass} ->
         {:ok, %{method: :bypassed, reference: nil}}
@@ -815,11 +816,20 @@ defmodule Oli.Delivery.Paywall do
     end
   rescue
     error in [DBConnection.ConnectionError, Postgrex.Error] ->
-      Logger.error("Could not read enrollment payment details (#{inspect(error.__struct__)})")
+      Logger.error("Could not read enrollment payment details",
+        enrollment_id: enrollment_id,
+        section_id: section_id,
+        error_type: error.__struct__,
+        postgresql_code: payment_lookup_sqlstate(error)
+      )
+
       {:error, :unavailable}
   end
 
   def get_enrollment_payment_details(%Enrollment{}, %Section{}), do: {:error, :unavailable}
+
+  defp payment_lookup_sqlstate(%Postgrex.Error{postgres: %{pg_code: code}}), do: code
+  defp payment_lookup_sqlstate(_error), do: nil
 
   defp active_payment_query(enrollment_id) do
     from(p in Payment,
