@@ -165,7 +165,7 @@ Phase: `6` (MER-6116, PR-06), design `design/pr-06-learner-administration-and-ad
   - Every event carries `post_kind`: `discussion` for a post on the section's root container, `note` for a post on a page (including page posts without an annotation anchor).
   - Tests: new `post_kind` case in `test/oli/resources/collaboration/audited_test.exs`; caller assertions in `discussions_live_test.exs` (`discussion`) and `lesson_live_test.exs` (`note`); exact details in the command and `CollabSpaceView` tests include `post_kind`.
   - Red check: classifying a root container post as `note` failed 2 tests; code restored.
-- [ ] Checkpoint I: final verification (2026-12-04, in progress):
+- [x] Checkpoint I: final verification (2026-12-04 to 2026-12-07):
   - Format and `--warnings-as-errors` compilation in dev, test, and playwright passed. Work-item validation (`prd`, `fdd`, `plan`, `requirements`, and this design) passed. Caller inventory closed: the generic writers' remaining callers are seeders, the hidden instructor (D5), the learner's own payments, learner progress and roll-up, and the restricted `update_enrollment/2` fields.
   - Final review (`harness-review`, one independent reviewer each for security, performance, Elixir, UI, and requirements). Fixed:
     - `Collaboration.update_post/2` casts `anonymous` again: the owner edit form offers it, and the restricted writer had dropped it. New tests in `collaboration_test.exs` and `collaboration_live_test.exs`.
@@ -185,3 +185,11 @@ Phase: `6` (MER-6116, PR-06), design `design/pr-06-learner-administration-and-ad
     - The certificate design keeps the logos consumed by a failed save and saves them with the next one. Test in `design_tab_test.exs`.
     - The directed discussion client removes a post only when the server reports its deletion; a failed deletion leaves it visible. New Jest test `assets/test/activities/directed_discussion/discussion_hook_test.tsx`.
     - Red checks: each new test failed with its fix reverted.
+  - Latency (local, temporary benchmark in the test environment, deleted afterwards; load average about 2 on 8 cores; 20 interleaved runs per path after 3 warm-up runs; baselines repeat the code at the PR's base without the lock, the before-state reads, and the events). p95 before → after:
+    - LTI launch, new enrollment 0.58 → 1.40 ms; repeated launch with the same roles 0.31 → 0.81 ms.
+    - Bulk invitation of 200 emails (150 new, 30 existing, 20 suspended), invitation emails included: 1,104 → 1,096 ms.
+    - Manual scoring of a six-part attempt that finalizes a graded page and queues the LMS grade update: 4.92 → 5.68 ms.
+    - Progress restoration of 300 pages (150 reassigned, 100 with score and attempts moved, 50 kept), preview and commit: 1,406 → 1,391 ms.
+    - Payment code generation of a full batch of 500: 41.0 → 42.0 ms.
+    - Preference toggle: 0.14 → 0.42 ms.
+    - All within `max(10 ms, 20% of baseline p95)`.
