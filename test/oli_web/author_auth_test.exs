@@ -194,6 +194,62 @@ defmodule OliWeb.AuthorAuthTest do
     end
   end
 
+  describe "on_mount: ensure_system_admin" do
+    setup do
+      %{
+        socket: %LiveView.Socket{
+          endpoint: OliWeb.Endpoint,
+          assigns: %{__changed__: %{}, flash: %{}}
+        }
+      }
+    end
+
+    test "continues for a system admin", %{conn: conn, socket: socket} do
+      admin =
+        Oli.Utils.Seeder.AccountsFixtures.author_fixture(%{
+          system_role_id: Accounts.SystemRole.role_id().system_admin
+        })
+
+      session =
+        conn
+        |> put_session(:author_token, Accounts.generate_author_session_token(admin))
+        |> get_session()
+
+      assert {:cont, updated_socket} =
+               AuthorAuth.on_mount(:ensure_system_admin, %{}, session, socket)
+
+      assert updated_socket.assigns.current_author.id == admin.id
+    end
+
+    test "redirects an author who is not a system admin", %{
+      conn: conn,
+      author: author,
+      socket: socket
+    } do
+      session =
+        conn
+        |> put_session(:author_token, Accounts.generate_author_session_token(author))
+        |> get_session()
+
+      assert {:halt, updated_socket} =
+               AuthorAuth.on_mount(:ensure_system_admin, %{}, session, socket)
+
+      assert {:redirect, %{to: "/workspaces/course_author"}} = updated_socket.redirected
+
+      assert updated_socket.assigns.flash["error"] ==
+               "You must be a system admin to access this page."
+    end
+
+    test "redirects to the login page without an author_token", %{conn: conn, socket: socket} do
+      session = get_session(conn)
+
+      assert {:halt, updated_socket} =
+               AuthorAuth.on_mount(:ensure_system_admin, %{}, session, socket)
+
+      assert {:redirect, %{to: "/authors/log_in"}} = updated_socket.redirected
+    end
+  end
+
   describe "on_mount: :redirect_if_author_is_authenticated" do
     test "redirects if there is an authenticated  author ", %{conn: conn, author: author} do
       author_token = Accounts.generate_author_session_token(author)

@@ -259,6 +259,11 @@ defmodule OliWeb.AuthorAuth do
       on author_token.
       Redirects to login page if there's no logged author.
 
+    * `:ensure_system_admin` - Like `:ensure_authenticated`, and also requires the
+      author to be a system admin, as the `require_system_admin` plug does. Use it in
+      LiveViews that admin pages can reach by live navigation, which skips the router
+      pipeline.
+
     * `:redirect_if_author_is_authenticated` - Authenticates the author from the session.
       Redirects to signed_in_path if there's a logged author.
 
@@ -296,6 +301,26 @@ defmodule OliWeb.AuthorAuth do
         |> Phoenix.LiveView.redirect(to: ~p"/authors/log_in")
 
       {:halt, socket}
+    end
+  end
+
+  def on_mount(:ensure_system_admin, params, session, socket) do
+    with {:cont, socket} <- on_mount(:ensure_authenticated, params, session, socket) do
+      case Accounts.is_system_admin?(socket.assigns.current_author) do
+        true ->
+          {:cont, socket}
+
+        false ->
+          socket =
+            socket
+            |> Phoenix.LiveView.put_flash(
+              :error,
+              "You must be a system admin to access this page."
+            )
+            |> Phoenix.LiveView.redirect(to: ~p"/workspaces/course_author")
+
+          {:halt, socket}
+      end
     end
   end
 
