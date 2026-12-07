@@ -83,6 +83,15 @@
                 {raw(@content_html)}
               </div>
 
+              <section
+                :if={@collab_space_enabled}
+                aria-label="Collaborative space"
+                data-preview-collab-space-placeholder
+                class="mt-8 rounded-md border border-dashed border-Border-border-default px-4 py-3 text-sm leading-6 text-Text-text-high"
+              >
+                Collaborative spaces are not available in page preview.
+              </section>
+
               {render(OliWeb.BibliographyView, "_references.html",
                 conn: @conn,
                 context: @context,
