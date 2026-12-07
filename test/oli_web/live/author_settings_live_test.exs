@@ -376,6 +376,27 @@ defmodule OliWeb.AuthorSettingsLiveTest do
     end
   end
 
+  describe "a preference that cannot be saved" do
+    test "shows an error and renders the saved values again", %{conn: conn} do
+      author = author_fixture()
+
+      {:ok, lv, _html} =
+        conn
+        |> log_in_author(author)
+        |> live(~p"/authors/settings")
+
+      assert has_element?(lv, "#author_preferences_0 #show_relative_dates[checked]")
+      reject_audit_inserts()
+
+      html =
+        render_hook(lv, "update_preference", %{"id" => "show_relative_dates", "checked" => false})
+
+      assert html =~ "We couldn&#39;t update your preference."
+      assert has_element?(lv, "#author_preferences_1 #show_relative_dates[checked]")
+      assert Accounts.get_author_preference(author.id, :show_relative_dates)
+    end
+  end
+
   describe "audited name update" do
     test "records the author's own name change", %{conn: conn} do
       author = author_fixture(%{given_name: "John", family_name: "Doe"})

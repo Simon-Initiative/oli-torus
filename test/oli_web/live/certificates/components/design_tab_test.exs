@@ -232,6 +232,40 @@ defmodule OliWeb.Certificates.Components.DesignTabTest do
       assert event.changes == %{"logo1" => Oli.Auditing.Changes.secret_record()}
     end
 
+    test "a logo uploaded for a save that failed is saved by the next one", ctx do
+      %{certificate: certificate, section: section} = ctx
+
+      {:ok, comp, _html} =
+        live_component_isolated(ctx.conn, DesignTab, %{
+          id: "certificate_design_component",
+          certificate: certificate,
+          section: section,
+          read_only: false,
+          actor: insert(:author)
+        })
+
+      form = "form#certificate-settings-design-form"
+
+      comp
+      |> file_input(form, :logo, [%{name: "logo.png", content: "PNG", type: "image/png"}])
+      |> render_upload("logo.png")
+
+      comp
+      |> element(form)
+      |> render_change(%{"certificate" => %{"title" => String.duplicate("a", 500)}})
+
+      comp |> element(form) |> render_submit()
+
+      assert Oli.Repo.reload!(certificate).logo1 == nil
+
+      comp |> element(form) |> render_change(%{"certificate" => %{"title" => "Fixed title"}})
+      comp |> element(form) |> render_submit()
+
+      stored = Oli.Repo.reload!(certificate)
+      assert stored.title == "Fixed title"
+      assert stored.logo1 == "data:image/png;base64, #{Base.encode64("PNG")}"
+    end
+
     test "remove_logo with a field that is not a logo writes nothing", ctx do
       section = insert(:section)
 

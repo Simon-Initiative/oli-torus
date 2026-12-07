@@ -117,7 +117,13 @@ defmodule OliWeb.Admin.ClickHouseAnalyticsView do
         put_flash(socket, :error, gettext("A ClickHouse admin operation is already running."))
 
       {:error, %error{}} when error in [Ecto.Changeset, Oli.Auditing.Error] ->
-        put_flash(socket, :error, gettext("Could not record the ClickHouse operation request."))
+        put_flash(
+          socket,
+          :error,
+          gettext(
+            "The operation was not started because it could not be recorded. Please try again."
+          )
+        )
 
       {:error, reason} ->
         put_flash(socket, :error, format_error(reason))

@@ -467,7 +467,7 @@ defmodule OliWeb.Projects.ProjectsLive do
 
   defp maybe_flash_unsaved_preference(socket, results) do
     case Enum.member?(results, :error) do
-      true -> put_flash(socket, :error, "We couldn't save this filter as your preference.")
+      true -> put_flash(socket, :error, "Could not save this filter as your preference.")
       false -> socket
     end
   end

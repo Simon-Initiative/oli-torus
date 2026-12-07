@@ -3,14 +3,20 @@ defmodule Oli.Analytics.Backfill.Audited.Events do
   # Event helpers shared by the commands of `Oli.Analytics.Backfill.Audited`: the entity and
   # details of a run, the context stored with it, and the terminal outcome.
 
+  alias Oli.Accounts.Author
   alias Oli.Auditing
   alias Oli.Auditing.{Context, EntityId}
   alias Oli.Analytics.Backfill.{BackfillRun, InventoryRun}
+  alias Oli.Repo
 
   @context_key "audit_context"
 
-  def put_context(metadata, %Context{} = context),
-    do: Map.put(metadata || %{}, @context_key, Context.to_job_args(context))
+  # The run keeps the actor's ID and the operation, not the actor's name or email: its metadata
+  # is shown on the backfill dashboard and outlives the audit log's redaction.
+  def put_context(metadata, %Context{} = context) do
+    args = context |> Context.to_job_args() |> Map.delete("actor_snapshot")
+    Map.put(metadata || %{}, @context_key, args)
+  end
 
   def record(%Context{} = context, event_type, run, extra_details \\ %{}) do
     with {:ok, changeset} <-
@@ -49,12 +55,26 @@ defmodule Oli.Analytics.Backfill.Audited.Events do
 
   defp job_context(run) do
     with %{} = args <- Map.get(run.metadata || %{}, @context_key),
-         {:ok, context} <- Context.from_job_args(args) do
+         {:ok, context} <- args |> put_actor_snapshot() |> Context.from_job_args() do
       context
     else
       _ -> Context.for_system(:scheduled_maintenance, source: :job)
     end
   end
+
+  # The snapshot of the scheduling author, taken when the outcome is recorded; only the ID when
+  # the account no longer exists.
+  defp put_actor_snapshot(%{"actor_type" => "author", "actor_id" => id} = args)
+       when is_integer(id) do
+    Map.put_new_lazy(args, "actor_snapshot", fn ->
+      case Repo.get(Author, id) do
+        %Author{} = author -> Context.for_actor(author, source: :job).actor_snapshot
+        nil -> %{"id" => id}
+      end
+    end)
+  end
+
+  defp put_actor_snapshot(args), do: args
 
   defp entity(run),
     do: {:clickhouse_backfill_run, EntityId.compose([{entity_kind(run), run.id}]), %{}}

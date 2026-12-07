@@ -25,7 +25,7 @@ defmodule OliWeb.Admin.ClickhouseBackfillLive do
   on_mount OliWeb.LiveSessionPlugs.SetCtx
 
   @runs_limit 25
-  @audit_failure_message "Could not record the backfill operation."
+  @audit_failure_message "The change was not applied because it could not be recorded. Please try again."
   @inventory_runs_limit 25
 
   @impl true

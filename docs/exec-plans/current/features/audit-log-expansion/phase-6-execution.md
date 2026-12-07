@@ -178,3 +178,10 @@ Phase: `6` (MER-6116, PR-06), design `design/pr-06-learner-administration-and-ad
     - A backfill or inventory schedule whose job cannot be enqueued no longer calls `Repo.delete` on the rolled-back run, which raised. New test in `test/oli/analytics/backfill/audited_test.exs`.
   - Red checks: each new test failed with its fix reverted (the `post_kind` rule in both directions); the no-event assertions guard an absence and have no single code path to break.
   - Not changed after checking: the role and payment selectors in the student actions reset on error, because the parent's flash re-renders the component from its saved state.
+  - Second round of review fixes:
+    - Backfill and inventory runs store the scheduling context without the actor snapshot, so the admin's name and email no longer sit in the run metadata the dashboard shows; the outcome rebuilds the snapshot from the author (only the ID when the account is gone). Tests in `test/oli/analytics/backfill/audited_test.exs`.
+    - Error wording: staff screens say "Could not …."; the ClickHouse and backfill pages say that nothing was started or applied because it could not be recorded.
+    - After a failed save, the author preferences and the certificate toggle render again from the saved values (a new container or form id replaces the controls). Tests in `author_settings_live_test.exs` and the new `certificate_toggle_failure_test.exs` (not async: it rejects audit inserts).
+    - The certificate design keeps the logos consumed by a failed save and saves them with the next one. Test in `design_tab_test.exs`.
+    - The directed discussion client removes a post only when the server reports its deletion; a failed deletion leaves it visible. New Jest test `assets/test/activities/directed_discussion/discussion_hook_test.tsx`.
+    - Red checks: each new test failed with its fix reverted.

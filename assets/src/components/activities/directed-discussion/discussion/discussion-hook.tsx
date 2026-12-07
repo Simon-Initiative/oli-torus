@@ -45,14 +45,27 @@ export const useDiscussion = (sectionSlug: string | undefined, resourceId?: numb
       });
   };
 
-  /* Make an API call to delete a post and remove it from our internal state. */
+  /* Make an API call to delete a post and, only when the server deleted it, remove it from our
+     internal state. A post whose deletion failed stays visible. */
   const deletePost = (postId: number) => {
     if (!sectionSlug) return;
     setLoading(true);
-    return DiscussionService.deletePost(sectionSlug, String(resourceId), postId).then(() => {
-      setLoading(false);
-      removePost(postId);
-    });
+    return DiscussionService.deletePost(sectionSlug, String(resourceId), postId)
+      .then((response) => {
+        setLoading(false);
+        switch (response.result) {
+          case 'success':
+            removePost(postId);
+            break;
+          default:
+            console.error('Error deleting post');
+            break;
+        }
+      })
+      .catch(() => {
+        setLoading(false);
+        console.error('Error deleting post');
+      });
   };
 
   /* Make an API call to create a new post and add it to our internal state. */

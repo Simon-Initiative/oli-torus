@@ -295,7 +295,7 @@ defmodule OliWeb.Delivery.InstructorDashboard.DiscussionsTabTest do
 
       view |> element("button[id=accept_post_modal-confirm]") |> render_click()
 
-      assert render(view) =~ "Couldn&#39;t approve the post"
+      assert render(view) =~ "Could not approve the post."
       assert Oli.Resources.Collaboration.get_post_by(%{id: other_post.id}).status == :submitted
       assert audit_events(:post_moderated, entity_id: "#{other_post.id}") == []
     end

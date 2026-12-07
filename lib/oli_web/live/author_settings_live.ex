@@ -135,7 +135,8 @@ defmodule OliWeb.AuthorSettingsLive do
         </div>
       </Group.render>
       <Group.render label="Preferences" description="Adjust your authoring preferences">
-        <div>
+        <%!-- A new id after a failed save replaces the controls, so they show the saved values --%>
+        <div id={"author_preferences_#{@preferences_version}"}>
           <div class="mt-2">
             <input
               type="checkbox"
@@ -208,6 +209,7 @@ defmodule OliWeb.AuthorSettingsLive do
       |> assign(:password_form, to_form(password_changeset))
       |> assign(:editor, editor)
       |> assign(:show_relative_dates, show_relative_dates)
+      |> assign(:preferences_version, 0)
       |> assign(:trigger_submit, false)
       |> assign(:login_providers, login_providers_and_statuses(author))
       |> assign(:has_password, AuthorAssentAuth.has_password?(author))
@@ -373,7 +375,7 @@ defmodule OliWeb.AuthorSettingsLive do
         {:noreply, assign(socket, current_author: updated_author, show_relative_dates: checked)}
 
       {:error, _reason} ->
-        {:noreply, put_flash(socket, :error, "We couldn't update your preference.")}
+        {:noreply, preference_not_saved(socket)}
     end
   end
 
@@ -385,8 +387,14 @@ defmodule OliWeb.AuthorSettingsLive do
         {:noreply, assign(socket, current_author: updated_author, editor: value)}
 
       {:error, _reason} ->
-        {:noreply, put_flash(socket, :error, "We couldn't update your preference.")}
+        {:noreply, preference_not_saved(socket)}
     end
+  end
+
+  defp preference_not_saved(socket) do
+    socket
+    |> update(:preferences_version, &(&1 + 1))
+    |> put_flash(:error, "We couldn't update your preference.")
   end
 
   defp update_preference(author, attrs),

@@ -542,7 +542,7 @@ defmodule OliWeb.Progress.StudentResourceView do
         {:noreply, assign(socket, changeset: changeset)}
 
       {:error, _reason} ->
-        {:noreply, put_flash(socket, :error, "Unable to change the grade.")}
+        {:noreply, put_flash(socket, :error, "Could not change the grade.")}
     end
   end
 

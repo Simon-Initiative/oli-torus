@@ -39,6 +39,7 @@ defmodule OliWeb.Certificates.CertificatesSettingsLive do
          |> assign(actor: actor)
          |> assign(section: section)
          |> assign(section_changeset: Section.changeset(section))
+         |> assign(toggle_version: 0)
          |> assign(certificate: certificate)}
     end
   end
@@ -160,8 +161,10 @@ defmodule OliWeb.Certificates.CertificatesSettingsLive do
         <div role="title" class="self-stretch text-2xl font-normal">
           Certificate Settings
         </div>
+        <%!-- A new id after a failed save replaces the form, so it shows the saved value --%>
         <.form
           :if={!@read_only}
+          id={"certificate_toggle_form_#{@toggle_version}"}
           for={@section_changeset}
           phx-change="toggle_certificate"
           class="self-stretch justify-start items-center gap-3 inline-flex"
@@ -311,7 +314,10 @@ defmodule OliWeb.Certificates.CertificatesSettingsLive do
         {:noreply, assign(socket, section_changeset: changeset)}
 
       {:error, _reason} ->
-        {:noreply, put_flash(socket, :error, "Could not update the certificate settings.")}
+        {:noreply,
+         socket
+         |> update(:toggle_version, &(&1 + 1))
+         |> put_flash(:error, "Could not update the certificate settings.")}
     end
   end
 

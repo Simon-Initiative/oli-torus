@@ -273,6 +273,7 @@ defmodule OliWeb.Certificates.Components.DesignTab do
       |> assign(assigns)
       |> assign_new(:show_preview, fn -> false end)
       |> assign_new(:preview_page, fn -> 0 end)
+      |> assign_new(:pending_logos, fn -> [] end)
       |> assign(logo_upload_errors: [])
       |> assign_new(:certificate_changeset, fn ->
         assigns[:certificate_changeset] || certificate_changeset(assigns.certificate)
@@ -321,7 +322,8 @@ defmodule OliWeb.Certificates.Components.DesignTab do
   end
 
   def handle_event("save", _params, socket) do
-    new_logos = consume_uploaded_logos(socket)
+    # Logos consumed by a save that failed are kept for the next one, since their uploads are gone
+    new_logos = socket.assigns.pending_logos ++ consume_uploaded_logos(socket)
     existing_logos = saved_logos(socket.assigns.certificate_changeset)
 
     {updated_logos, _} =
@@ -358,17 +360,18 @@ defmodule OliWeb.Certificates.Components.DesignTab do
             {:noreply,
              assign(socket,
                certificate: certificate,
+               pending_logos: [],
                certificate_changeset: certificate_changeset(certificate),
                show_preview: true,
                certificate_html: generate_previews(certificate)
              )}
 
           {:error, %Ecto.Changeset{} = changeset} ->
-            {:noreply, assign(socket, certificate_changeset: changeset)}
+            {:noreply, assign(socket, certificate_changeset: changeset, pending_logos: new_logos)}
 
           {:error, _reason} ->
             send(self(), {:put_flash, [:error, "Failed to save certificate settings"]})
-            {:noreply, socket}
+            {:noreply, assign(socket, pending_logos: new_logos)}
         end
     end
   end

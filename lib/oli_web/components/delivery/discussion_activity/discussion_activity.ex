@@ -177,7 +177,7 @@ defmodule OliWeb.Components.Delivery.DiscussionActivity do
        |> assign(post_id: nil)}
     else
       {:error, _reason} ->
-        send(self(), {:put_flash, :error, "Couldn't approve the post"})
+        send(self(), {:put_flash, :error, "Could not approve the post."})
         {:noreply, assign(socket, post_id: nil)}
     end
   end
@@ -202,7 +202,7 @@ defmodule OliWeb.Components.Delivery.DiscussionActivity do
        |> assign(post_id: nil)}
     else
       {:error, _reason} ->
-        send(self(), {:put_flash, :error, "Couldn't reject the post"})
+        send(self(), {:put_flash, :error, "Could not reject the post."})
         {:noreply, assign(socket, post_id: nil)}
     end
   end

@@ -25,7 +25,11 @@ defmodule Oli.Analytics.Backfill.AuditedTest do
                Audited.schedule_backfill(context, admin, backfill_attrs())
 
       assert_enqueued(worker: Oli.Analytics.Backfill.Worker, args: %{"run_id" => run.id})
-      assert run.metadata["audit_context"] == Context.to_job_args(context)
+
+      assert run.metadata["audit_context"] ==
+               Map.delete(Context.to_job_args(context), "actor_snapshot")
+
+      refute inspect(run.metadata) =~ admin.email
 
       event =
         assert_audited(:clickhouse_backfill_scheduled,
@@ -217,6 +221,7 @@ defmodule Oli.Analytics.Backfill.AuditedTest do
         )
 
       assert event.parent_operation_id == context.operation_id
+      assert event.actor_snapshot == context.actor_snapshot
     end
 
     test "a failure that will be retried records nothing; the last one records a bounded code",

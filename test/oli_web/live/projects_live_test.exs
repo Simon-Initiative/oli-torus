@@ -85,7 +85,7 @@ defmodule OliWeb.Projects.ProjectsLiveTest do
       |> element("#allCheck")
       |> render_click()
 
-      assert render(view) =~ "We couldn&#39;t save this filter as your preference."
+      assert render(view) =~ "Could not save this filter as your preference."
       assert has_element?(view, "##{admin_project.id}")
       refute has_element?(view, "##{project.id}")
     end
