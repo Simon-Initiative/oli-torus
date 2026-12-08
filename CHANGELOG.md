@@ -7,6 +7,36 @@ For a complete list of changes and release notes, please refer to the [GitHub re
 If a PR is opened that adds a new environment config or requires infrastructure changes, please
 update this file accordingly.
 
+## 0.36.0
+
+### Environment Configs
+
+| Name                           | Required | Description                                                                                   |
+| ------------------------------ | -------- | --------------------------------------------------------------------------------------------- |
+| PAYMENT_CODE_TEMPLATE_MAPPINGS | No       | Approved owners for payment codes the payment code batches migration cannot assign by itself |
+
+- `PAYMENT_CODE_TEMPLATE_MAPPINGS` is read when the migration
+  `20261201193540_add_payment_code_batches` runs: set it in the environment of the process that
+  runs `bin/migrate`. It is needed only when the database has
+  payment codes whose payment section is not a template (for example, a course section after an
+  enrollment transfer), because the migration cannot assign those codes by itself. The "Orphan
+  codes query" in the "Payment code batches" section of `docs/OPERATIONS.md` lists them; if it
+  returns no rows, leave the variable unset.
+  Its value is a JSON array of objects with exactly `payment_id`, `section_id`, `generation_date`
+  and `template_id`, such as
+  `[{"payment_id": 101, "section_id": 20, "generation_date": "2025-01-24 15:29:18", "template_id": 7}]`.
+  Each mapping's `template_id` must be approved by the people responsible for that data; the
+  query's `suggested_mapping` is evidence, not an approval. A malformed value, or a code left
+  without an owner, makes the migration roll back without changing anything.
+
+### Infrastructure Changes
+
+- [ ] Stop every running Torus application instance of the older release before applying the
+  migration `20261201193540_add_payment_code_batches`, then start the new release. Steps, queries,
+  timeouts and rollback: the "Payment code batches" section of `docs/OPERATIONS.md`.
+
+---
+
 ## 0.35.0
 
 ### Environment Configs
