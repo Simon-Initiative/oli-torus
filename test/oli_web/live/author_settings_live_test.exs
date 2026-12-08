@@ -1,8 +1,13 @@
 defmodule OliWeb.AuthorSettingsLiveTest do
   use OliWeb.ConnCase
 
-  alias Oli.Accounts
+  import Ecto.Query, only: [from: 2]
+  import ExUnit.CaptureLog, only: [with_log: 1]
   import Phoenix.LiveViewTest
+
+  alias Oli.Accounts
+  alias Oli.Accounts.{PreviewUsers, User}
+  alias Oli.Repo
 
   describe "Settings page" do
     test "renders settings page", %{conn: conn} do
@@ -329,6 +334,98 @@ defmodule OliWeb.AuthorSettingsLiveTest do
         |> render_submit()
 
       assert result =~ "Account details successfully updated."
+    end
+  end
+
+  describe "reset preview user" do
+    setup %{conn: conn} do
+      author = author_fixture()
+      %{conn: log_in_author(conn, author), author: author}
+    end
+
+    test "renders the reset action and its confirmation dialog", %{conn: conn} do
+      {:ok, lv, _html} = live(conn, ~p"/authors/settings")
+
+      assert has_element?(
+               lv,
+               "button#reset_preview_user_button[type=button][aria-describedby=reset_preview_user_description]",
+               "Reset Preview User"
+             )
+
+      assert has_element?(lv, "#reset_preview_user_description")
+
+      assert has_element?(
+               lv,
+               "#reset_preview_user_modal [role=dialog][aria-labelledby=reset_preview_user_modal-title]"
+             )
+
+      assert has_element?(lv, "h2#reset_preview_user_modal-title", "Reset Preview User")
+      assert has_element?(lv, "#reset_preview_user_modal-confirm", "Reset Preview User")
+    end
+
+    test "replaces the author's preview user and shows a success message", %{
+      conn: conn,
+      author: author
+    } do
+      {:ok, old_user} = PreviewUsers.resolve_preview_user(author)
+      {:ok, lv, _html} = live(conn, ~p"/authors/settings")
+
+      html = lv |> element("#reset_preview_user_modal-confirm") |> render_click()
+
+      assert html =~ "Preview user reset. Your next preview will use a new preview user."
+
+      {:ok, new_user} = PreviewUsers.resolve_preview_user(author)
+      refute new_user.id == old_user.id
+      refute is_nil(Repo.get!(User, old_user.id).preview_superseded_at)
+    end
+
+    test "ignores ids sent by the client and resets only the signed-in author's preview user", %{
+      conn: conn,
+      author: author
+    } do
+      other_author = author_fixture()
+      {:ok, other_user} = PreviewUsers.resolve_preview_user(other_author)
+      {:ok, lv, _html} = live(conn, ~p"/authors/settings")
+
+      render_click(lv, "reset_preview_user", %{"author_id" => other_author.id})
+
+      assert {:ok, ^other_user} = PreviewUsers.resolve_preview_user(other_author)
+
+      assert Repo.exists?(
+               from u in User,
+                 where:
+                   u.preview_owner_author_id == ^author.id and is_nil(u.preview_superseded_at)
+             )
+    end
+
+    test "shows an error message when the reset fails", %{conn: conn, author: author} do
+      {:ok, lv, _html} = live(conn, ~p"/authors/settings")
+      Repo.delete!(author)
+
+      {html, log} =
+        with_log(fn -> lv |> element("#reset_preview_user_modal-confirm") |> render_click() end)
+
+      assert html =~ "Couldn&#39;t reset your preview user. Please try again."
+      assert log =~ "Preview user reset failed for author #{author.id}: :author_not_found"
+
+      refute Repo.exists?(
+               from u in User, where: u.is_preview and u.preview_owner_author_id == ^author.id
+             )
+    end
+
+    test "replaces an earlier error message with the success message", %{
+      conn: conn,
+      author: author
+    } do
+      {:ok, lv, _html} = live(conn, ~p"/authors/settings")
+      Repo.delete!(author)
+      with_log(fn -> lv |> element("#reset_preview_user_modal-confirm") |> render_click() end)
+      Repo.insert!(author |> Ecto.put_meta(state: :built))
+
+      html = lv |> element("#reset_preview_user_modal-confirm") |> render_click()
+
+      assert html =~ "Preview user reset. Your next preview will use a new preview user."
+      refute html =~ "Couldn&#39;t reset your preview user."
     end
   end
 end

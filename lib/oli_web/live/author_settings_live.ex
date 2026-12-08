@@ -3,10 +3,15 @@ defmodule OliWeb.AuthorSettingsLive do
 
   import Oli.Utils
 
+  require Logger
+
   alias Oli.Accounts
   alias Oli.Accounts.Author
+  alias Oli.Accounts.PreviewUsers
   alias Oli.AssentAuth.AuthorAssentAuth
   alias OliWeb.Common.Properties.{Groups, Group}
+  alias OliWeb.Components.Modal
+  alias Phoenix.LiveView.JS
 
   def render(assigns) do
     ~H"""
@@ -168,7 +173,50 @@ defmodule OliWeb.AuthorSettingsLive do
           </div>
         </div>
       </Group.render>
+      <Group.render
+        label="Preview User"
+        description="Manage the user you preview courses as"
+      >
+        <div class="flex flex-col items-start gap-4 my-4">
+          <p id="reset_preview_user_description">
+            Resetting creates a new preview user, so your next course preview starts with no progress.
+            Progress from earlier previews is kept but won't appear in new previews.
+          </p>
+          <.button
+            id="reset_preview_user_button"
+            type="button"
+            variant={:outline}
+            aria-describedby="reset_preview_user_description"
+            phx-click={
+              JS.push("lv:clear-flash")
+              |> JS.push_focus()
+              |> Modal.show_modal("reset_preview_user_modal")
+            }
+          >
+            Reset Preview User
+          </.button>
+        </div>
+      </Group.render>
     </Groups.render>
+
+    <Modal.modal
+      id="reset_preview_user_modal"
+      class="max-w-xl"
+      header_level={2}
+      body_class=""
+      confirm_class="px-4 py-2 rounded text-white hover:text-white bg-primary-500 hover:bg-primary-600 active:bg-primary-700 focus:ring-2 focus:ring-primary-400 dark:bg-primary-600 dark:hover:bg-primary dark:active:bg-primary-400 focus:outline-none dark:focus:ring-primary-700 hover:no-underline"
+      on_confirm={
+        JS.push("reset_preview_user")
+        |> Modal.hide_modal("reset_preview_user_modal")
+      }
+    >
+      <:title>Reset Preview User</:title>
+      <:subtitle>
+        Your next preview will start with a new preview user and no progress.
+      </:subtitle>
+      <:cancel>Cancel</:cancel>
+      <:confirm>Reset Preview User</:confirm>
+    </Modal.modal>
     """
   end
 
@@ -353,6 +401,27 @@ defmodule OliWeb.AuthorSettingsLive do
     {:ok, updated_author} = Accounts.set_author_preference(current_author.id, :editor, value)
 
     {:noreply, assign(socket, current_author: updated_author, editor: value)}
+  end
+
+  def handle_event("reset_preview_user", _params, socket) do
+    author = socket.assigns.current_author
+    socket = clear_flash(socket)
+
+    case PreviewUsers.reset_preview_user(author) do
+      {:ok, _preview_user} ->
+        {:noreply,
+         put_flash(
+           socket,
+           :info,
+           "Preview user reset. Your next preview will use a new preview user."
+         )}
+
+      {:error, reason} ->
+        Logger.warning("Preview user reset failed for author #{author.id}: #{inspect(reason)}")
+
+        {:noreply,
+         put_flash(socket, :error, "Couldn't reset your preview user. Please try again.")}
+    end
   end
 
   defp login_providers_and_statuses(%Author{} = author) do
