@@ -1,10 +1,61 @@
 defmodule OliWeb.Delivery.Instructor.PreviewViewSwitchTest do
-  use ExUnit.Case, async: true
+  use Oli.DataCase, async: true
 
+  import Oli.Factory
+
+  alias Lti_1p3.Roles.ContextRoles
+  alias Oli.Accounts.SystemRole
+  alias Oli.Delivery.Sections
   alias OliWeb.Delivery.Instructor.{PreviewReturn, PreviewViewSwitch}
 
   @section "math"
   @return %{path: "/sections/math/remix", label: "Return to Customize Content"}
+
+  describe "preview_view/1" do
+    setup do
+      section = insert(:section)
+      instructor = insert(:user)
+      learner = insert(:user)
+      admin = insert(:author, system_role_id: SystemRole.role_id().content_admin)
+
+      Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      Sections.enroll(learner.id, section.id, [ContextRoles.get_role(:context_learner)])
+
+      %{section: section, instructor: instructor, learner: learner, admin: admin}
+    end
+
+    test "Instructor View routes are always the instructor perspective", %{section: section} do
+      assert PreviewViewSwitch.preview_view(%{instructor_view: true, section: section}) ==
+               :instructor
+    end
+
+    test "ordinary routes are Student Preview for section instructors and admins", %{
+      section: section,
+      instructor: instructor,
+      admin: admin
+    } do
+      assert PreviewViewSwitch.preview_view(%{section: section, current_user: instructor}) ==
+               :student
+
+      assert PreviewViewSwitch.preview_view(%{section: section, current_author: admin}) ==
+               :student
+    end
+
+    test "learners get no preview perspective", %{section: section, learner: learner} do
+      assert PreviewViewSwitch.preview_view(%{section: section, current_user: learner}) == nil
+    end
+
+    test "a template preview gets no preview perspective, even for an admin", %{
+      section: section,
+      admin: admin
+    } do
+      assert PreviewViewSwitch.preview_view(%{
+               template_preview_mode: true,
+               section: section,
+               current_author: admin
+             }) == nil
+    end
+  end
 
   describe "path/4 from Instructor View" do
     test "keeps the resource and maps to the ordinary delivery route" do
@@ -86,9 +137,32 @@ defmodule OliWeb.Delivery.Instructor.PreviewViewSwitchTest do
                PreviewReturn.resolve(@section, "/sections/math/manage")
     end
 
+    test "falls back to the Instructor Dashboard when there is no known origin" do
+      dashboard = %{
+        label: "Exit to Instructor Dashboard",
+        path: "/sections/math/instructor_dashboard/insights/dashboard"
+      }
+
+      assert PreviewReturn.resolve(@section, nil) == dashboard
+      assert PreviewReturn.resolve(@section, "https://evil.com") == dashboard
+      assert PreviewReturn.resolve(@section, "/sections/other/manage") == dashboard
+      assert PreviewReturn.fallback_context(@section) == dashboard
+    end
+
     test "return_to_params/1 only carries a resolved destination" do
       assert PreviewReturn.return_to_params(@return) == %{"return_to" => "/sections/math/remix"}
       assert PreviewReturn.return_to_params(nil) == %{}
+    end
+
+    test "put_return_to/2 adds the resolved destination to maps and keyword lists" do
+      assert PreviewReturn.put_return_to(%{selected_view: "gallery"}, @return) ==
+               %{selected_view: "gallery", return_to: "/sections/math/remix"}
+
+      assert PreviewReturn.put_return_to([request_path: "/back"], @return) ==
+               [request_path: "/back", return_to: "/sections/math/remix"]
+
+      assert PreviewReturn.put_return_to([request_path: "/back"], nil) == [request_path: "/back"]
+      assert PreviewReturn.put_return_to(%{}, %{path: nil}) == %{}
     end
   end
 end

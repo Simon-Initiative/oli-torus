@@ -1789,7 +1789,10 @@ defmodule OliWeb.Delivery.Student.LessonLive do
              Utils.lesson_live_path(
                section.slug,
                revision_slug,
-               preview_return_params(socket, request_path: request_path)
+               PreviewReturn.put_return_to(
+                 [request_path: request_path],
+                 socket.assigns[:instructor_preview_return]
+               )
              )
          )}
 
@@ -1825,6 +1828,13 @@ defmodule OliWeb.Delivery.Student.LessonLive do
          } = socket,
          effective_settings
        ) do
+    # Student Preview keeps the original Return destination across the post-submission redirect.
+    navigation_params =
+      PreviewReturn.put_return_to(
+        [request_path: request_path],
+        socket.assigns[:instructor_preview_return]
+      )
+
     redirect_to =
       case effective_settings.review_submission do
         :allow ->
@@ -1832,26 +1842,18 @@ defmodule OliWeb.Delivery.Student.LessonLive do
             section.slug,
             revision_slug,
             attempt_guid,
-            preview_return_params(socket, request_path: request_path)
+            navigation_params
           )
 
         _ ->
           Utils.lesson_live_path(
             section.slug,
             revision_slug,
-            preview_return_params(socket, request_path: request_path)
+            navigation_params
           )
       end
 
     {:noreply, redirect(socket, to: redirect_to)}
-  end
-
-  # Student Preview keeps the original Return destination across the post-submission redirect.
-  defp preview_return_params(socket, params) do
-    case PreviewReturn.return_to_params(socket.assigns[:instructor_preview_return]) do
-      %{"return_to" => return_to} -> params ++ [return_to: return_to]
-      _ -> params
-    end
   end
 
   defp auto_finalize_single_embedded?(%{

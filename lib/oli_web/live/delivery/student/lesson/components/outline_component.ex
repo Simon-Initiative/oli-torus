@@ -3,6 +3,7 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OutlineComponent do
 
   alias Oli.Resources.ResourceType
   alias OliWeb.Icons
+  alias OliWeb.Delivery.Instructor.PreviewReturn
   alias OliWeb.Delivery.Student.Utils
   alias Oli.Delivery.{Hierarchy, Metrics}
   alias OliWeb.Components.Common
@@ -283,7 +284,7 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OutlineComponent do
   defp page_path(
          %{section_slug: section_slug, item: item, selected_view: selected_view} = assigns
        ) do
-    return_params = return_params(assigns[:return_to])
+    return_params = PreviewReturn.put_return_to([], %{path: assigns[:return_to]})
 
     Utils.lesson_live_path(
       section_slug,
@@ -299,11 +300,6 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OutlineComponent do
       ] ++ return_params
     )
   end
-
-  defp return_params(return_to) when is_binary(return_to) and return_to != "",
-    do: [return_to: return_to]
-
-  defp return_params(_return_to), do: []
 
   attr :is_active, :boolean, required: true
   slot :inner_block, required: true

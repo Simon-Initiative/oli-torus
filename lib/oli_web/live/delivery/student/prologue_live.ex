@@ -13,6 +13,7 @@ defmodule OliWeb.Delivery.Student.PrologueLive do
   alias OliWeb.Common.FormatDateTime
   alias OliWeb.Components.DesignTokens.Primitives.Button
   alias OliWeb.Components.Modal
+  alias OliWeb.Delivery.Instructor.PreviewReturn
   alias OliWeb.Delivery.Student.Utils, as: StudentUtils
   alias OliWeb.Icons
 
@@ -137,7 +138,7 @@ defmodule OliWeb.Delivery.Student.PrologueLive do
           allow_attempt?={@allow_attempt?}
           section_slug={@section.slug}
           request_path={@request_path}
-          return_params={preview_return_params(assigns[:instructor_preview_return])}
+          return_params={PreviewReturn.put_return_to([], assigns[:instructor_preview_return])}
         />
       </div>
     </div>
@@ -639,24 +640,12 @@ defmodule OliWeb.Delivery.Student.PrologueLive do
   defp maybe_add_preview_params(params, %{assigns: %{instructor_view: true} = assigns}) do
     params
     |> Keyword.put(:instructor_view, true)
-    |> maybe_add_instructor_return(assigns)
+    |> PreviewReturn.put_return_to(assigns[:instructor_preview_return])
   end
 
   # Student Preview has no instructor_view flag but keeps the original Return destination.
   defp maybe_add_preview_params(params, %{assigns: assigns}),
-    do: maybe_add_instructor_return(params, assigns)
-
-  defp maybe_add_instructor_return(params, %{instructor_preview_return: %{path: return_to}})
-       when is_binary(return_to) and return_to != "" do
-    Keyword.put(params, :return_to, return_to)
-  end
-
-  defp maybe_add_instructor_return(params, _assigns), do: params
-
-  defp preview_return_params(%{path: return_to}) when is_binary(return_to) and return_to != "",
-    do: [return_to: return_to]
-
-  defp preview_return_params(_instructor_preview_return), do: []
+    do: PreviewReturn.put_return_to(params, assigns[:instructor_preview_return])
 
   defp assign_objectives(socket) do
     %{page_context: %{page: page}, current_user: current_user, section: section} =

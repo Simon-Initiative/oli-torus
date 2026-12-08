@@ -382,7 +382,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
 
       assert html =~ ~s(data-preview-view="student")
       refute html =~ "Return to Manage"
-      assert html =~ "Return to Customize Content"
+      assert html =~ "Exit to Instructor Dashboard"
     end
 
     test "the Return survives opening an adaptive lesson from the lesson route", %{conn: conn} do

@@ -15,7 +15,7 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
   alias Oli.Repo
   alias Oli.Analytics.Summary
   alias Oli.Analytics.Common.Pipeline
-  alias OliWeb.Delivery.Instructor.PreviewRoutes
+  alias OliWeb.Delivery.Instructor.{PreviewReturn, PreviewRoutes}
   alias OliWeb.Delivery.Student.Utils
   alias Oli.Analytics.XAPI.Events.Context
   alias Floki
@@ -1907,7 +1907,7 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
       )
       |> render_click()
 
-      sanitized_return_to = "/sections/#{section.slug}/remix"
+      sanitized_return_to = PreviewReturn.fallback_path(section.slug)
 
       request_path =
         PreviewRoutes.learn_path(section.slug, %{

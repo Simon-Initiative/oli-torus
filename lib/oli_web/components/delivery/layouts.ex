@@ -405,7 +405,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
 
   @doc """
   Returns the Return link (`%{path: path, label: label}`) for the preview header: the resolved
-  `instructor_preview_return` when present, or the section's Customize Content fallback.
+  `instructor_preview_return` when present, or the section's Instructor Dashboard fallback.
   """
   def preview_return_context(assigns) do
     case Map.get(assigns, :instructor_preview_return) do
@@ -1761,7 +1761,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
        when is_binary(section_slug) and section_slug != "",
        do: PreviewReturn.fallback_context(section_slug)
 
-  defp preview_fallback_context(_), do: %{path: "#", label: "Return to Customize Content"}
+  defp preview_fallback_context(_), do: %{path: "#", label: "Exit to Instructor Dashboard"}
 
   defp section_has_assignments?(section_id) do
     section_id |> SectionResourceDepot.graded_pages(hidden: false) |> Enum.any?()

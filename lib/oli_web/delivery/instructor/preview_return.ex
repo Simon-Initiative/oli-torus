@@ -8,7 +8,8 @@ defmodule OliWeb.Delivery.Instructor.PreviewReturn do
 
   - validating that `return_to` stays within the current section
   - mapping safe paths to one of the supported instructor entry points
-  - falling back to Customize Content when the path is missing or unsupported
+  - falling back to the Instructor Dashboard when there is no known origin (the path is missing or
+    unsafe, as when an instructor opens a lesson directly from an LMS link)
 
   Supported origins are Customize Content, Assessment Settings, Course Content, Overview, and
   Manage.
@@ -19,13 +20,14 @@ defmodule OliWeb.Delivery.Instructor.PreviewReturn do
     %{key: :assessment_settings, label: "Return to Assessment Settings"},
     %{key: :course_content, label: "Return to Course Content"},
     %{key: :overview, label: "Return to Overview"},
-    %{key: :manage, label: "Return to Manage"}
+    %{key: :manage, label: "Return to Manage"},
+    %{key: :instructor_dashboard, label: "Exit to Instructor Dashboard"}
   ]
 
   @doc """
   Resolves a `return_to` path into the preview return context (`%{label: label, path: path}`).
-  Unsafe or missing paths resolve to Customize Content, and the label names the instructor page the
-  path points to.
+  Missing or unsafe paths resolve to the Instructor Dashboard, and the label names the instructor
+  page the path points to.
   """
   def resolve(section_slug, return_to) do
     safe_path = sanitize_return_to(return_to, section_slug)
@@ -47,8 +49,23 @@ defmodule OliWeb.Delivery.Instructor.PreviewReturn do
   def return_to_params(_preview_return), do: %{}
 
   @doc """
+  Adds `return_to` to atom-keyed navigation params (a map or a keyword list) when the resolved return
+  context has a destination, and returns `params` unchanged otherwise. Every preview link uses it so
+  navigation keeps the original Return destination.
+  """
+  def put_return_to(params, %{path: path})
+      when is_list(params) and is_binary(path) and path != "",
+      do: params ++ [return_to: path]
+
+  def put_return_to(params, %{path: path})
+      when is_map(params) and is_binary(path) and path != "",
+      do: Map.put(params, :return_to, path)
+
+  def put_return_to(params, _preview_return), do: params
+
+  @doc """
   Returns `path` unchanged when it is a local path inside this section (or its product remix), and
-  the Customize Content path otherwise.
+  the Instructor Dashboard fallback path otherwise.
   """
   def sanitize_return_to(path, section_slug)
 
@@ -67,11 +84,12 @@ defmodule OliWeb.Delivery.Instructor.PreviewReturn do
 
   def sanitize_return_to(_path, section_slug), do: fallback_path(section_slug)
 
-  @doc "Returns the return context used when there is no explicit destination: Customize Content."
+  @doc "Returns the return context used when there is no known origin: the Instructor Dashboard."
   def fallback_context(section_slug), do: resolve(section_slug, fallback_path(section_slug))
 
-  @doc "Returns the Customize Content path of the section, the default Return destination."
-  def fallback_path(section_slug), do: ~p"/sections/#{section_slug}/remix"
+  @doc "Returns the section's Insights Dashboard path, the destination when there is no known origin."
+  def fallback_path(section_slug),
+    do: ~p"/sections/#{section_slug}/instructor_dashboard/insights/dashboard"
 
   defp safe_path_prefix?(path, prefix) do
     path == prefix or String.starts_with?(path, prefix <> "/") or
@@ -106,6 +124,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewReturn do
       course_content_return_path?(path, section_slug) -> :course_content
       overview_return_path?(path, section_slug) -> :overview
       manage_return_path?(path, section_slug) -> :manage
+      instructor_dashboard_return_path?(path, section_slug) -> :instructor_dashboard
       true -> :customize_content
     end
   end
@@ -148,6 +167,9 @@ defmodule OliWeb.Delivery.Instructor.PreviewReturn do
   end
 
   defp manage_return_path?(path, section_slug), do: path == "/sections/#{section_slug}/manage"
+
+  defp instructor_dashboard_return_path?(path, section_slug),
+    do: path == fallback_path(section_slug)
 
   defp overview_return_path?(path, section_slug) do
     base_path = "/sections/#{section_slug}"

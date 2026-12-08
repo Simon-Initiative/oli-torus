@@ -9,6 +9,7 @@ defmodule OliWeb.Delivery.Student.AssignmentsLive do
   alias OliWeb.Common.SessionContext
   alias OliWeb.Components.Delivery.Utils, as: DeliveryUtils
   alias OliWeb.Delivery.ScheduleDisplay
+  alias OliWeb.Delivery.Instructor.PreviewReturn
   alias OliWeb.Delivery.Student.Utils
   alias OliWeb.Icons
   alias OliWeb.Components.Utils, as: ComponentsUtils
@@ -436,7 +437,7 @@ defmodule OliWeb.Delivery.Student.AssignmentsLive do
         ),
       instructor_view: instructor_view
     }
-    |> maybe_put_return_to(instructor_view, instructor_preview_return)
+    |> PreviewReturn.put_return_to(instructor_preview_return)
   end
 
   # Instructor View and Student Preview keep the Return; learners never have a preview return.
@@ -455,13 +456,6 @@ defmodule OliWeb.Delivery.Student.AssignmentsLive do
       sidebar_expanded: sidebar_expanded
     ]
   end
-
-  defp maybe_put_return_to(params, _instructor_view, %{path: return_to})
-       when is_binary(return_to) and return_to != "" do
-    Map.put(params, :return_to, return_to)
-  end
-
-  defp maybe_put_return_to(params, _instructor_view, _instructor_preview_return), do: params
 
   attr :completed, :boolean, required: true
   attr :purpose, :atom, required: true

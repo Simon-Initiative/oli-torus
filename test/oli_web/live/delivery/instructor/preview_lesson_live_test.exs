@@ -339,8 +339,8 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
           })
         )
 
-      assert html =~ ~s|href="/sections/#{section.slug}/remix"|
-      assert html =~ "Return to Customize Content"
+      assert html =~ ~s|href="/sections/#{section.slug}/instructor_dashboard/insights/dashboard"|
+      assert html =~ "Exit to Instructor Dashboard"
     end
 
     test "back link returns to template Customize Content when previewing through product remix",
@@ -1447,7 +1447,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
         assert html =~ ~s|id="instructor-preview-header"|
         refute html =~ "evil.com"
         refute html =~ "other-section"
-        assert html =~ "Return to Customize Content"
+        assert html =~ "Exit to Instructor Dashboard"
       end
     end
 

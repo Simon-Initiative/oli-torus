@@ -8,6 +8,7 @@ defmodule OliWeb.Delivery.Student.ReviewLive do
   alias Oli.Delivery.Metrics
   alias Oli.Delivery.Sections
   alias Oli.Publishing.DeliveryResolver, as: Resolver
+  alias OliWeb.Delivery.Instructor.PreviewReturn
   alias OliWeb.Delivery.Student.Utils
 
   require Logger
@@ -222,8 +223,10 @@ defmodule OliWeb.Delivery.Student.ReviewLive do
               Utils.lesson_live_path(
                 @section.slug,
                 @page_revision.slug,
-                [request_path: @request_path] ++
-                  preview_return_params(assigns[:instructor_preview_return])
+                PreviewReturn.put_return_to(
+                  [request_path: @request_path],
+                  assigns[:instructor_preview_return]
+                )
               )
             }
             data-role="back-to-summary-link"
@@ -269,12 +272,6 @@ defmodule OliWeb.Delivery.Student.ReviewLive do
       )
     end)
   end
-
-  # Student Preview keeps the original Return destination when leaving the review.
-  defp preview_return_params(%{path: return_to}) when is_binary(return_to) and return_to != "",
-    do: [return_to: return_to]
-
-  defp preview_return_params(_instructor_preview_return), do: []
 
   # The Student Preview header belongs to an instructor reviewing their own attempt. Reviewing a
   # student's attempt (for example from the Progress view) is not a preview.
