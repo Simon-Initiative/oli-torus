@@ -20,11 +20,7 @@ defmodule OliWeb.Delivery.Content.PercentageSelector do
     ~H"""
     <div id={"#{@id}-filter-dropdown"} phx-hook="AccessibleFilterDropdown" class="relative !z-50">
       <div
-        phx-click={
-          JS.toggle(to: "##{@id}-options-container", display: "flex")
-          |> JS.toggle(to: "##{@id}-down-icon")
-          |> JS.toggle(to: "##{@id}-up-icon")
-        }
+        phx-click={JS.toggle(to: "##{@id}-options-container", display: "flex")}
         class="w-full h-9"
       >
         <button
@@ -57,11 +53,7 @@ defmodule OliWeb.Delivery.Content.PercentageSelector do
         data-filter-panel
         class="hidden bg-white dark:bg-gray-800 mt-1 rounded border p-2 px-4 absolute w-auto"
         id={"#{@id}-options-container"}
-        phx-click-away={
-          JS.hide(to: "##{@id}-options-container")
-          |> JS.hide(to: "##{@id}-up-icon")
-          |> JS.show(to: "##{@id}-down-icon")
-        }
+        phx-click-away={JS.hide(to: "##{@id}-options-container")}
       >
         <.form
           for={%{}}
@@ -109,8 +101,6 @@ defmodule OliWeb.Delivery.Content.PercentageSelector do
                 type="button"
                 phx-click={
                   JS.hide(to: "##{@id}-options-container")
-                  |> JS.hide(to: "##{@id}-up-icon")
-                  |> JS.show(to: "##{@id}-down-icon")
                   |> JS.focus(to: "##{@id}-filter-trigger")
                 }
                 class="text-center text-[#006CD9] text-xs font-semibold leading-none dark:text-white"
@@ -120,8 +110,6 @@ defmodule OliWeb.Delivery.Content.PercentageSelector do
               <button
                 phx-click={
                   JS.hide(to: "##{@id}-options-container")
-                  |> JS.hide(to: "##{@id}-up-icon")
-                  |> JS.show(to: "##{@id}-down-icon")
                   |> JS.focus(to: "##{@id}-filter-trigger")
                 }
                 class="px-4 py-2 bg-[#0080FF] rounded justify-center items-center gap-2 inline-flex opacity-90 text-right text-white text-xs font-semibold leading-none"

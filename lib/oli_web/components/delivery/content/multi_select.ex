@@ -31,10 +31,7 @@ defmodule OliWeb.Delivery.Content.MultiSelect do
         aria-controls={"#{@id}-options-container"}
         phx-click={
           if(!@disabled,
-            do:
-              JS.toggle(to: "##{@id}-options-container")
-              |> JS.toggle(to: "##{@id}-down-icon")
-              |> JS.toggle(to: "##{@id}-up-icon")
+            do: JS.toggle(to: "##{@id}-options-container")
           )
         }
         class={[
@@ -64,9 +61,7 @@ defmodule OliWeb.Delivery.Content.MultiSelect do
           data-filter-panel
           class="py-4 px-4 hidden z-50 absolute dark:bg-gray-800 bg-white w-48 border overflow-y-scroll top-1 rounded"
           id={"#{@id}-options-container"}
-          phx-click-away={
-            JS.hide() |> JS.hide(to: "##{@id}-up-icon") |> JS.show(to: "##{@id}-down-icon")
-          }
+          phx-click-away={JS.hide()}
         >
           <div>
             <.form
@@ -94,8 +89,6 @@ defmodule OliWeb.Delivery.Content.MultiSelect do
               class="text-center text-[#006CD9] text-xs font-semibold leading-none dark:text-white"
               phx-click={
                 JS.hide(to: "##{@id}-options-container")
-                |> JS.hide(to: "##{@id}-up-icon")
-                |> JS.show(to: "##{@id}-down-icon")
                 |> JS.focus(to: "##{@id}-selected-options-container")
               }
             >
@@ -106,8 +99,6 @@ defmodule OliWeb.Delivery.Content.MultiSelect do
               phx-click={
                 JS.push(@submit_event)
                 |> JS.hide(to: "##{@id}-options-container")
-                |> JS.hide(to: "##{@id}-up-icon")
-                |> JS.show(to: "##{@id}-down-icon")
                 |> JS.focus(to: "##{@id}-selected-options-container")
               }
               phx-target={@target}
