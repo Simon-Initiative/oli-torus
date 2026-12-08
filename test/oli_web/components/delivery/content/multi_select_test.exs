@@ -81,5 +81,17 @@ defmodule OliWeb.Delivery.Content.MultiSelectTest do
     assert progress =~ ~s(aria-controls="progress-options-container")
     assert progress =~ ~s(id="progress-options-container")
     assert progress =~ ~s(focus:outline-2)
+
+    enrolled =
+      render_component(&SelectDropdown.render/1,
+        id: "enrolled",
+        name: "enrolled",
+        label: "Enrolled",
+        selected_value: "suspended",
+        phx_change: "change_enrollment",
+        options: [%{label: "Suspended", value: "suspended"}]
+      )
+
+    assert enrolled =~ ~s(aria-label="Enrolled: Suspended")
   end
 end

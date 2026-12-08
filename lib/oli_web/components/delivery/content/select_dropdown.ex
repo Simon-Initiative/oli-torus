@@ -57,7 +57,7 @@ defmodule OliWeb.Delivery.Content.SelectDropdown do
         type="button"
         data-filter-trigger
         disabled={@disabled}
-        aria-label={@label || selected_option_label(@effective_value, @options)}
+        aria-label={accessible_label(@label, @effective_value, @options)}
         aria-expanded="false"
         aria-controls={"#{@id}-options-container"}
         phx-click={
@@ -152,5 +152,11 @@ defmodule OliWeb.Delivery.Content.SelectDropdown do
       %{label: label} -> label
       _ -> selected_str
     end
+  end
+
+  defp accessible_label(nil, selected, options), do: selected_option_label(selected, options)
+
+  defp accessible_label(label, selected, options) do
+    "#{label}: #{selected_option_label(selected, options)}"
   end
 end

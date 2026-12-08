@@ -11,6 +11,7 @@ type AccessibleFilterDropdownState = {
   onPageLoadingStart?: () => void;
   onTabClick?: (event: MouseEvent) => void;
   closePanel?: () => void;
+  syncExpanded?: () => void;
   activeTabHref?: string | null;
   observer?: MutationObserver;
 };
@@ -29,8 +30,16 @@ export const AccessibleFilterDropdown: Hook<AccessibleFilterDropdownState> = {
     panel.tabIndex = -1;
 
     const panelIsOpen = () => window.getComputedStyle(panel).display !== 'none';
+    const syncChevron = (expanded: boolean) => {
+      const panelId = panel.getAttribute('id') || '';
+      const triggerId = panelId.replace(/(_form|-options-container)$/, '');
+      document.getElementById(`${triggerId}-up-icon`)?.classList.toggle('hidden', !expanded);
+      document.getElementById(`${triggerId}-down-icon`)?.classList.toggle('hidden', expanded);
+    };
     const syncExpanded = () => {
-      trigger.setAttribute('aria-expanded', panelIsOpen() ? 'true' : 'false');
+      const expanded = panelIsOpen();
+      trigger.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      syncChevron(expanded);
     };
     const focusableElements = () =>
       Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((element) => {
@@ -70,11 +79,7 @@ export const AccessibleFilterDropdown: Hook<AccessibleFilterDropdownState> = {
       panel.classList.add('hidden');
 
       if (activeFilterPanel === panel) activeFilterPanel = null;
-
-      const panelId = panel.getAttribute('id') || '';
-      const triggerId = panelId.replace(/(_form|-options-container)$/, '');
-      document.getElementById(`${triggerId}-up-icon`)?.classList.add('hidden');
-      document.getElementById(`${triggerId}-down-icon`)?.classList.remove('hidden');
+      syncExpanded();
     };
     const activeTabHref = () =>
       document.querySelector('[data-insights-tab].active')?.getAttribute('href') || null;
@@ -95,6 +100,7 @@ export const AccessibleFilterDropdown: Hook<AccessibleFilterDropdownState> = {
       });
     };
     this.closePanel = closePanel;
+    this.syncExpanded = syncExpanded;
 
     this.onTriggerClick = () => {
       closeOtherPanels();
@@ -207,6 +213,7 @@ export const AccessibleFilterDropdown: Hook<AccessibleFilterDropdownState> = {
   },
 
   updated() {
+    this.syncExpanded?.();
     const panel = this.el.querySelector('[data-filter-panel]') as HTMLElement | null;
     const currentTabHref =
       document.querySelector('[data-insights-tab].active')?.getAttribute('href') || null;
@@ -241,6 +248,7 @@ export const AccessibleFilterDropdown: Hook<AccessibleFilterDropdownState> = {
       window.removeEventListener('phx:page-loading-start', this.onPageLoadingStart);
     if (this.onTabClick) document.removeEventListener('click', this.onTabClick, true);
     this.closePanel = undefined;
+    this.syncExpanded = undefined;
     if (activeFilterPanel === panel) activeFilterPanel = null;
     this.observer?.disconnect();
   },
