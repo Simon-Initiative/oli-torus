@@ -58,7 +58,7 @@ export function makeRequest<SuccessType>(
     })
       .then((response: Response) => {
         if (!response.ok) {
-          response.text().then((text) => {
+          return response.text().then((text) => {
             // Error responses from the server should always return
             // objects of type { message: string }
             let message;

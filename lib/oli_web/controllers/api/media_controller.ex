@@ -8,14 +8,15 @@ defmodule OliWeb.Api.MediaController do
 
   alias OpenApiSpex.Schema
 
-  alias Oli.Authoring.MediaLibrary.{MediaItem, ItemOptions}
+  alias Oli.Authoring.MediaLibrary.{Curriculum, MediaItem, ItemOptions}
   alias Oli.Authoring.MediaLibrary
   import OliWeb.ProjectPlugs
 
   use OliWeb, :controller
   use OpenApiSpex.Controller
 
-  plug(:fetch_project when action not in [:index, :create, :delete])
+  plug(:fetch_project_api when action in [:curriculum, :curriculum_items])
+  plug(:authorize_project_api when action in [:curriculum, :curriculum_items])
 
   defmodule MediaItemUpload do
     require OpenApiSpex
@@ -135,6 +136,68 @@ defmodule OliWeb.Api.MediaController do
     })
   end
 
+  defmodule CurriculumSchema do
+    require OpenApiSpex
+
+    OpenApiSpex.schema(%{
+      title: "Media Curriculum",
+      type: :object,
+      required: [:containers],
+      properties: %{
+        containers: %Schema{
+          type: :array,
+          items: %Schema{
+            type: :object,
+            required: [:id, :label, :level],
+            properties: %{
+              id: %Schema{type: :integer, format: :int64},
+              label: %Schema{type: :string},
+              level: %Schema{type: :integer, enum: [1, 2]}
+            }
+          }
+        }
+      }
+    })
+  end
+
+  defmodule CurriculumItemsSchema do
+    require OpenApiSpex
+
+    OpenApiSpex.schema(%{
+      title: "Curriculum Media Items",
+      type: :object,
+      required: [:items],
+      properties: %{
+        items: %Schema{
+          type: :array,
+          items: %Schema{
+            type: :object,
+            required: [
+              :rev,
+              :dateCreated,
+              :dateUpdated,
+              :guid,
+              :url,
+              :fileName,
+              :mimeType,
+              :fileSize
+            ],
+            properties: %{
+              rev: %Schema{type: :integer},
+              dateCreated: %Schema{type: :string, format: :"date-time"},
+              dateUpdated: %Schema{type: :string, format: :"date-time"},
+              guid: %Schema{type: :string},
+              url: %Schema{type: :string},
+              fileName: %Schema{type: :string},
+              mimeType: %Schema{type: :string},
+              fileSize: %Schema{type: :integer}
+            }
+          }
+        }
+      }
+    })
+  end
+
   @doc """
   List a page of media items from the media library.
   """
@@ -191,6 +254,51 @@ defmodule OliWeb.Api.MediaController do
 
     case MediaLibrary.items(project_slug, options) do
       {:ok, {items, count}} -> json(conn, to_paginated_response(options, items, count))
+    end
+  end
+
+  @doc """
+  Lists the current draft Units and Modules available in the media picker.
+  """
+  @doc parameters: [
+         project: [in: :path, schema: %Schema{type: :string}, required: true]
+       ],
+       responses: %{
+         200 => {"Draft curriculum", "application/json", CurriculumSchema},
+         403 => "Project access denied",
+         404 => "Project not found"
+       }
+  def curriculum(conn, _params) do
+    json(conn, %{containers: Curriculum.options(conn.assigns.project)})
+  end
+
+  @doc """
+  Lists all project library items referenced in a selectable container's saved draft pages.
+  """
+  @doc parameters: [
+         project: [in: :path, schema: %Schema{type: :string}, required: true],
+         container_id: [
+           in: :path,
+           schema: %Schema{type: :integer, format: :int64},
+           required: true
+         ]
+       ],
+       responses: %{
+         200 => {"Matched media", "application/json", CurriculumItemsSchema},
+         403 => "Project access denied",
+         404 => "Project or container not found",
+         503 => "Media lookup unavailable"
+       }
+  def curriculum_items(conn, %{"container_id" => container_id}) do
+    with {id, ""} when id > 0 and id <= 9_223_372_036_854_775_807 <- Integer.parse(container_id),
+         {:ok, items} <- Curriculum.items(conn.assigns.project, id) do
+      json(conn, %{items: Enum.map(items, &to_client_media_item/1)})
+    else
+      {:error, :unavailable} ->
+        conn |> put_status(:service_unavailable) |> json(%{message: "Could not load media"})
+
+      _ ->
+        conn |> put_status(:not_found) |> json(%{message: "Curriculum container not found"})
     end
   end
 

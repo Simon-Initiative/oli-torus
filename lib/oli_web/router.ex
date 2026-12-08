@@ -805,6 +805,8 @@ defmodule OliWeb.Router do
 
     post("/", Api.MediaController, :create)
     post("/delete", Api.MediaController, :delete)
+    get("/curriculum", Api.MediaController, :curriculum)
+    get("/curriculum/:container_id", Api.MediaController, :curriculum_items)
     get("/", Api.MediaController, :index)
   end
 

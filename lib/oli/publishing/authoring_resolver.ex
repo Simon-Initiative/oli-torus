@@ -306,20 +306,58 @@ defmodule Oli.Publishing.AuthoringResolver do
   def full_hierarchy(project_slug) do
     revisions_by_resource_id =
       all_revisions_in_hierarchy(project_slug)
-      |> Enum.reduce(%{}, fn r, m -> Map.put(m, r.resource_id, r) end)
+      |> Map.new(&{&1.resource_id, &1})
 
     project = Course.get_project_by_slug(project_slug)
-    root_revision = root_container(project_slug)
-    numbering_tracker = Numbering.init_numbering_tracker()
-    level = 0
 
+    build_hierarchy(root_container(project_slug), project, revisions_by_resource_id)
+  end
+
+  @doc """
+  Returns the numbered authoring hierarchy using just the draft outline fields.
+  Returns nil when the working publication has no root container.
+  """
+  def curriculum_outline(%Project{id: project_id} = project) do
+    outline =
+      Repo.all(
+        from p in Publication,
+          join: m in PublishedResource,
+          on: m.publication_id == p.id,
+          join: r in Revision,
+          on: r.id == m.revision_id,
+          where:
+            p.project_id == ^project_id and is_nil(p.published) and
+              r.resource_type_id in [@container_id, @page_id] and r.resource_scope == :project,
+          select:
+            {p.root_resource_id,
+             struct(r, [:resource_id, :resource_type_id, :children, :title, :deleted])}
+      )
+
+    case outline do
+      [{root_id, _} | _] ->
+        revisions = Map.new(outline, fn {_root, revision} -> {revision.resource_id, revision} end)
+
+        case Map.get(revisions, root_id) do
+          %Revision{resource_type_id: @container_id, deleted: false} = root ->
+            build_hierarchy(root, project, revisions)
+
+          _ ->
+            nil
+        end
+
+      [] ->
+        nil
+    end
+  end
+
+  defp build_hierarchy(root_revision, project, revisions_by_resource_id) do
     {root_node, _numbering_tracker} =
       hierarchy_node_with_children(
         root_revision,
         project,
         revisions_by_resource_id,
-        numbering_tracker,
-        level
+        Numbering.init_numbering_tracker(),
+        0
       )
 
     root_node

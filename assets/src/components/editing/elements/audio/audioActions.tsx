@@ -3,9 +3,9 @@ import { Provider } from 'react-redux';
 import { Editor, Transforms } from 'slate';
 import { Maybe } from 'tsmonad';
 import { createButtonCommandDesc } from 'components/editing/elements/commands/commandFactories';
+import { CurriculumMediaModal } from 'components/media/MediaPickerFooter';
 import { MIMETYPE_FILTERS, SELECTION_TYPES } from 'components/media/manager/MediaManager';
 import { MediaManager } from 'components/media/manager/MediaManager.controller';
-import { Modal } from 'components/modal/Modal';
 import { modalActions } from 'actions/modal';
 import { Model } from 'data/content/model/elements/factories';
 import * as ContentModel from 'data/content/model/elements/types';
@@ -26,7 +26,8 @@ export function selectAudio(
 
       return (
         <Provider store={store}>
-          <Modal
+          <CurriculumMediaModal
+            clearMediaSelection={() => setSelection(Maybe.nothing<ContentModel.Audio>())}
             title="Embed audio"
             onOk={() => {
               dismiss();
@@ -44,7 +45,7 @@ export function selectAudio(
                 setSelection(Maybe.just(Model.audio(audios[0].url)))
               }
             />
-          </Modal>
+          </CurriculumMediaModal>
         </Provider>
       );
     };

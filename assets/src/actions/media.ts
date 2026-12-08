@@ -170,7 +170,7 @@ export const fetchCourseMediaNextPage =
 
 export const fetchMediaItemByPath =
   (courseId: ProjectSlug, url: string) =>
-  (_dispatch: Dispatch, _getState: () => State): Promise<Maybe<MediaItem>> => {
+  (dispatch: Dispatch, _getState: () => State): Promise<Maybe<MediaItem>> => {
     const limit = 1;
     const offset = 0;
 
@@ -178,6 +178,7 @@ export const fetchMediaItemByPath =
       if (response.type === 'success') {
         const data = Map<string, MediaItem>(response.results.map((item) => [item.guid, item]));
         if (data.size > 0) {
+          dispatch(sideloadData(courseId, data));
           return Maybe.just<MediaItem>(data.first() as any);
         }
       }
