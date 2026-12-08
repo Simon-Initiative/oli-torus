@@ -89,12 +89,15 @@ defmodule Oli.Accounts.PreviewUsers do
   role from `preview_enrollment_role/1`, using the author's role as currently stored.
 
   If the preview user is already enrolled in the section, the existing enrollment and its
-  roles are kept (an inactive enrollment is reactivated). Returns `{:ok, %User{}}` with the preview user, or `{:error, reason}`.
-  The caller is responsible for authorizing the author's access to the section.
+  roles are kept (an inactive enrollment is reactivated). Returns `{:ok, %User{}}` with the
+  preview user, or `{:error, reason}` (for example, `{:error, :section_not_found}` when the
+  section no longer exists). The caller is responsible for authorizing the author's access
+  to the section.
   """
   def enroll_preview_user(%Author{id: author_id}, %Section{id: section_id}) do
     Repo.transaction(fn ->
       with {:ok, author} <- lock_author(author_id),
+           :ok <- lock_section(section_id),
            {:ok, user} <- current_or_new_preview_user(author_id),
            {:ok, _enrollment} <- ensure_enrollment(user, section_id, author) do
         user
@@ -123,6 +126,17 @@ defmodule Oli.Accounts.PreviewUsers do
     case Repo.one(from a in Author, where: a.id == ^author_id, lock: "FOR NO KEY UPDATE") do
       nil -> {:error, :author_not_found}
       author -> {:ok, author}
+    end
+  end
+
+  # Keeps the section from being deleted until the enrollment is committed. `FOR KEY SHARE`
+  # only conflicts with deletes and key updates, so regular section edits are not blocked.
+  defp lock_section(section_id) do
+    case Repo.one(
+           from s in Section, where: s.id == ^section_id, select: s.id, lock: "FOR KEY SHARE"
+         ) do
+      nil -> {:error, :section_not_found}
+      _id -> :ok
     end
   end
 

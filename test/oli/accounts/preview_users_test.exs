@@ -284,6 +284,15 @@ defmodule Oli.Accounts.PreviewUsersTest do
 
       assert {:error, :author_not_found} = PreviewUsers.enroll_preview_user(author, section)
     end
+
+    test "returns an error and creates no preview user when the section does not exist" do
+      author = insert(:author)
+      section = insert(:section)
+      Repo.delete!(section)
+
+      assert {:error, :section_not_found} = PreviewUsers.enroll_preview_user(author, section)
+      refute Repo.exists?(where(User, preview_owner_author_id: ^author.id))
+    end
   end
 
   describe "promotion to admin" do
