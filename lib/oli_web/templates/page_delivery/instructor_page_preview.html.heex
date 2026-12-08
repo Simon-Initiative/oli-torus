@@ -1,6 +1,7 @@
 <div class="pt-5 mx-auto max-w-[900px]">
   <Components.Delivery.Layouts.instructor_preview_header
     :if={Map.get(assigns, :instructor_view)}
+    static
     return_context={
       Map.get(assigns, :instructor_preview_return) ||
         OliWeb.Delivery.Instructor.PreviewReturn.fallback_context(@section_slug)

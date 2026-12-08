@@ -628,6 +628,65 @@ defmodule OliWeb.Delivery.Student.ReviewLiveTest do
       )
     end
 
+    test "Student Preview keeps the Return when going back to the summary screen", %{
+      conn: conn,
+      user: user,
+      section: section,
+      page_1: page_1
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      attempt = create_attempt(user, section, page_1)
+      request_path = Utils.learn_live_path(section.slug, target_resource_id: page_1.resource_id)
+      return_to = "/sections/#{section.slug}/manage"
+
+      {:ok, view, _html} =
+        live(
+          conn,
+          Utils.review_live_path(section.slug, page_1.slug, attempt.attempt_guid,
+            request_path: request_path,
+            return_to: return_to
+          )
+        )
+
+      ensure_content_is_visible(view)
+
+      # Reviewing one's own attempt is Student Preview, so the header stays.
+      assert has_element?(view, "#instructor-preview-header[data-preview-view='student']")
+
+      view
+      |> element(~s{a[data-role="back-to-summary-link"]})
+      |> render_click
+
+      assert_redirected(
+        view,
+        Utils.lesson_live_path(section.slug, page_1.slug,
+          request_path: request_path,
+          return_to: return_to
+        )
+      )
+    end
+
+    test "an instructor reviewing a student's attempt does not get the Student Preview header", %{
+      conn: conn,
+      user: user,
+      section: section,
+      page_1: page_1
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      student = insert(:user)
+      Sections.enroll(student.id, section.id, [ContextRoles.get_role(:context_learner)])
+      attempt = create_attempt(student, section, page_1)
+
+      {:ok, view, html} =
+        live(conn, Utils.review_live_path(section.slug, page_1.slug, attempt.attempt_guid))
+
+      refute html =~ ~s(id="instructor-preview-header")
+
+      ensure_content_is_visible(view)
+
+      refute has_element?(view, "#instructor-preview-header")
+    end
+
     test "can navigate between pages and updates references in the request path", %{
       conn: conn,
       user: user,

@@ -40,12 +40,16 @@ defmodule OliWeb.Components.Delivery.DeliberatePractice do
     """
   end
 
-  defp practice_link(section_slug, practice, true, %{path: return_to})
+  # Instructor View and Student Preview keep the Return; learners never have a preview return.
+  defp practice_link(section_slug, practice, instructor_view, %{path: return_to})
        when is_binary(return_to) and return_to != "" do
     Utils.lesson_live_path(section_slug, practice.slug,
       request_path:
-        Utils.practice_live_path(section_slug, instructor_view: true, return_to: return_to),
-      instructor_view: true,
+        Utils.practice_live_path(section_slug,
+          instructor_view: instructor_view,
+          return_to: return_to
+        ),
+      instructor_view: instructor_view,
       return_to: return_to
     )
   end

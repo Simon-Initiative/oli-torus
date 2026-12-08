@@ -89,7 +89,11 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLive do
       </span>
       <.scripts scripts={@scripts} user_token={assigns[:user_token]} />
 
-      <Layouts.instructor_preview_header return_context={@instructor_preview_return} />
+      <Layouts.instructor_preview_header
+        view={:instructor}
+        switch_path={assigns[:preview_switch_path]}
+        return_context={@instructor_preview_return}
+      />
       <Layouts.header
         ctx={@ctx}
         is_admin={@is_admin}
@@ -176,7 +180,11 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLive do
       </span>
       <.scripts scripts={@scripts} user_token={assigns[:user_token]} />
 
-      <Layouts.instructor_preview_header return_context={@instructor_preview_return} />
+      <Layouts.instructor_preview_header
+        view={:instructor}
+        switch_path={assigns[:preview_switch_path]}
+        return_context={@instructor_preview_return}
+      />
       <Layouts.header
         ctx={@ctx}
         is_admin={@is_admin}

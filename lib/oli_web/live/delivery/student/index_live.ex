@@ -14,6 +14,7 @@ defmodule OliWeb.Delivery.Student.IndexLive do
   alias OliWeb.Components.Delivery.Student
   alias OliWeb.Components.Modal
   alias OliWeb.Delivery.ScheduleDisplay
+  alias OliWeb.Delivery.Instructor.PreviewReturn
   alias OliWeb.Delivery.Student.Utils
   alias OliWeb.Delivery.Student.Home.Components.ScheduleComponent
   alias OliWeb.Icons
@@ -267,7 +268,7 @@ defmodule OliWeb.Delivery.Student.IndexLive do
       aria-label="Course home sections"
       class={[
         "md:hidden fixed left-0 right-0 z-40 h-12 bg-Surface-surface-primary shadow-[0px_2px_10px_0px_rgba(0,50,99,0.10)] hidden",
-        if(assigns[:instructor_view] == true,
+        if(assigns[:preview_view] in [:instructor, :student],
           do: "top-[136px]",
           else: "top-14"
         )
@@ -1539,7 +1540,7 @@ defmodule OliWeb.Delivery.Student.IndexLive do
   defp home_path(section_slug, instructor_view, preview_return, sidebar_expanded) do
     params =
       %{sidebar_expanded: sidebar_expanded}
-      |> maybe_put_return_to(instructor_view, preview_return)
+      |> PreviewReturn.put_return_to(preview_return)
 
     if instructor_view do
       ~p"/sections/#{section_slug}/instructor?#{params}"
@@ -1554,7 +1555,7 @@ defmodule OliWeb.Delivery.Student.IndexLive do
       |> Enum.into(%{})
       |> Map.put_new(:instructor_view, instructor_view)
       |> Map.put_new(:sidebar_expanded, sidebar_expanded)
-      |> maybe_put_return_to(instructor_view, preview_return)
+      |> PreviewReturn.put_return_to(preview_return)
 
     Utils.learn_live_path(section_slug, Enum.into(params, []))
   end
@@ -1565,7 +1566,7 @@ defmodule OliWeb.Delivery.Student.IndexLive do
       |> Enum.into(%{})
       |> Map.put_new(:instructor_view, instructor_view)
       |> Map.put_new(:sidebar_expanded, sidebar_expanded)
-      |> maybe_put_return_to(instructor_view, preview_return)
+      |> PreviewReturn.put_return_to(preview_return)
 
     Utils.assignments_live_path(section_slug, Enum.into(params, []))
   end
@@ -1576,7 +1577,7 @@ defmodule OliWeb.Delivery.Student.IndexLive do
       |> Enum.into(%{})
       |> Map.put_new(:instructor_view, instructor_view)
       |> Map.put_new(:sidebar_expanded, sidebar_expanded)
-      |> maybe_put_return_to(instructor_view, preview_return)
+      |> PreviewReturn.put_return_to(preview_return)
 
     Utils.schedule_live_path(section_slug, Enum.into(params, []))
   end
@@ -1595,17 +1596,10 @@ defmodule OliWeb.Delivery.Student.IndexLive do
         instructor_view: instructor_view,
         sidebar_expanded: sidebar_expanded
       }
-      |> maybe_put_return_to(instructor_view, preview_return)
+      |> PreviewReturn.put_return_to(preview_return)
 
     Utils.lesson_live_path(section_slug, lesson_slug, Enum.into(params, []))
   end
-
-  defp maybe_put_return_to(params, true, %{path: return_to})
-       when is_binary(return_to) and return_to != "" do
-    Map.put(params, :return_to, return_to)
-  end
-
-  defp maybe_put_return_to(params, _instructor_view, _preview_return), do: params
 
   defp max_attempts(0), do: "∞"
   defp max_attempts(max_attempts), do: max_attempts

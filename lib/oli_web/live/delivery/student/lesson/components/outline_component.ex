@@ -3,6 +3,7 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OutlineComponent do
 
   alias Oli.Resources.ResourceType
   alias OliWeb.Icons
+  alias OliWeb.Delivery.Instructor.PreviewReturn
   alias OliWeb.Delivery.Student.Utils
   alias Oli.Delivery.{Hierarchy, Metrics}
   alias OliWeb.Components.Common
@@ -47,6 +48,7 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OutlineComponent do
      |> assign(:section_slug, assigns.section_slug)
      |> assign(:selected_view, assigns.selected_view)
      |> assign(:route_builder, Map.get(assigns, :route_builder))
+     |> assign(:return_to, Map.get(assigns, :return_to))
      |> assign(:show_progress, Map.get(assigns, :show_progress, true))
      |> assign(
        :display_curriculum_item_numbering,
@@ -74,6 +76,7 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OutlineComponent do
   attr :display_curriculum_item_numbering, :boolean, required: true
   attr :route_builder, :any, default: nil
   attr :show_progress, :boolean, default: true
+  attr :return_to, :string, default: nil, doc: "Student Preview Return destination kept by links."
 
   def render(assigns) do
     ~H"""
@@ -118,6 +121,7 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OutlineComponent do
               section_slug={@section_slug}
               selected_view={@selected_view}
               route_builder={@route_builder}
+              return_to={@return_to}
               display_curriculum_item_numbering={@display_curriculum_item_numbering}
               progress={
                 if @item_with_progress.resource_id == node["resource_id"],
@@ -149,6 +153,7 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OutlineComponent do
   attr :progress, :float, default: nil
   attr :display_curriculum_item_numbering, :boolean, required: true
   attr :route_builder, :any, default: nil
+  attr :return_to, :string, default: nil
 
   def outline_item(%{item: %{"numbering" => %{"level" => level}}}) when level > 3, do: nil
 
@@ -265,6 +270,7 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OutlineComponent do
           section_slug={@section_slug}
           selected_view={@selected_view}
           route_builder={@route_builder}
+          return_to={@return_to}
           display_curriculum_item_numbering={@display_curriculum_item_numbering}
         />
       </div>
@@ -275,14 +281,23 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OutlineComponent do
   defp page_path(%{route_builder: route_builder, item: item}) when is_function(route_builder, 1),
     do: route_builder.(item["slug"])
 
-  defp page_path(%{section_slug: section_slug, item: item, selected_view: selected_view}) do
-    Utils.lesson_live_path(section_slug, item["slug"],
-      request_path:
-        Utils.learn_live_path(section_slug,
-          target_resource_id: item["resource_id"],
-          selected_view: selected_view
-        ),
-      selected_view: selected_view
+  defp page_path(
+         %{section_slug: section_slug, item: item, selected_view: selected_view} = assigns
+       ) do
+    return_params = PreviewReturn.put_return_to([], %{path: assigns[:return_to]})
+
+    Utils.lesson_live_path(
+      section_slug,
+      item["slug"],
+      [
+        request_path:
+          Utils.learn_live_path(
+            section_slug,
+            [target_resource_id: item["resource_id"], selected_view: selected_view] ++
+              return_params
+          ),
+        selected_view: selected_view
+      ] ++ return_params
     )
   end
 
