@@ -455,7 +455,9 @@ defmodule OliWeb.Delivery.ActivityHelpers do
 
   attr :activity, :map, required: true
   attr :activity_types_map, :map, required: true
+  attr :preserve_preview, :boolean, default: false
 
+  @doc "Renders the activity analytics, optionally preserving the standard preview DOM across patches."
   def rendered_activity(assigns) do
     case Map.get(assigns.activity_types_map, assigns.activity.revision.activity_type_id) do
       %{slug: "oli_adaptive"} ->
@@ -726,6 +728,7 @@ defmodule OliWeb.Delivery.ActivityHelpers do
     <RenderedActivity.render
       id={"activity_#{@activity.id}"}
       rendered_activity={@activity.preview_rendered}
+      preserve_dom={@preserve_preview}
     />
     """
   end

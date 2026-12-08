@@ -178,11 +178,11 @@ defmodule OliWeb.Delivery.Pages.ActivitiesTableModelTest do
     assert html =~ "50%"
   end
 
-  test "render_assessment_details preserves the expanded activity content and analytics" do
+  test "render_assessment_details protects the preview DOM and remounts it when the payload changes" do
     assessment = %{
       title: "Question with analytics",
       resource_id: 10,
-      content: %{"partsLayout" => []}
+      content: %{}
     }
 
     current_activity = %{
@@ -200,20 +200,24 @@ defmodule OliWeb.Delivery.Pages.ActivitiesTableModelTest do
       """
     }
 
-    model = %{
-      data: %{
-        activity_summary_cache: %{10 => current_activity},
-        expanded_activity_ids: MapSet.new([10]),
-        scripts: [],
-        target: nil
+    render_details = fn activity ->
+      model = %{
+        data: %{
+          activity_summary_cache: %{10 => activity},
+          expanded_activity_ids: MapSet.new([10]),
+          scripts: [],
+          target: nil
+        }
       }
-    }
 
-    html =
       render_component(fn assigns ->
         assigns = Map.merge(assigns, %{model: model, activity_types_map: %{}})
         ActivitiesTableModel.render_assessment_details(assigns, assessment)
       end)
+    end
+
+    html = render_details.(current_activity)
+    [preview_id] = protected_preview_ids(html)
 
     assert html =~ "Answer Key"
     assert html =~ "Hints"
@@ -224,6 +228,25 @@ defmodule OliWeb.Delivery.Pages.ActivitiesTableModelTest do
     assert html =~ "Eventually Correct"
     assert html =~ "50%"
     assert html =~ "75%"
+
+    updated_percentages = render_details.(%{current_activity | all_attempt_pct: 1.0})
+    assert protected_preview_ids(updated_percentages) == [preview_id]
+
+    assert metric_groups(updated_percentages) == [
+             "First Try Correct 50%",
+             "Eventually Correct 100%"
+           ]
+
+    updated_preview =
+      render_details.(%{
+        current_activity
+        | preview_rendered:
+            String.replace(current_activity.preview_rendered, "Correct 1 of 2", "Correct 2 of 3")
+      })
+
+    assert [updated_id] = protected_preview_ids(updated_preview)
+    refute updated_id == preview_id
+    assert updated_preview =~ "Correct 2 of 3"
   end
 
   test "render_assessment_details defaults missing aggregate percentages to zero" do
@@ -422,5 +445,11 @@ defmodule OliWeb.Delivery.Pages.ActivitiesTableModelTest do
     |> Floki.parse_fragment!()
     |> Floki.find("div[class*=\"justify-start\"]")
     |> Enum.map(fn group -> group |> Floki.text(sep: " ") |> String.split() |> Enum.join(" ") end)
+  end
+
+  defp protected_preview_ids(html) do
+    html
+    |> Floki.parse_fragment!()
+    |> Floki.attribute(~s(.rendered-activity[phx-update="ignore"]), "id")
   end
 end
