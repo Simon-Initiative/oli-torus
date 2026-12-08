@@ -98,7 +98,7 @@ Tests are in `preview_users_test.exs` (PU) and `preview_users_concurrency_test.e
 Design (no Figma; built from existing Torus components and confirmed with the team before implementation):
 
 - A "Preview User" `Group` at the end of Author Account Settings (`lib/oli_web/live/author_settings_live.ex`), after Preferences, because it is an infrequent action. It explains that a reset starts the next preview with no progress and keeps earlier progress.
-- The "Reset Preview User" outline button opens a confirmation `Modal.modal` (same pattern as Regenerate Bearer Token). Confirming pushes `reset_preview_user` and closes the modal.
+- The "Reset Preview User" primary button (same style as Save and Change Password) opens a confirmation `Modal.modal` (same pattern as Regenerate Bearer Token). Confirming pushes `reset_preview_user` and closes the modal.
 - The event takes no parameters and always resets `current_author`, so client-sent IDs are ignored.
 - Feedback uses the workspace flash (`role="alert"`): success "Preview user reset. Your next preview will use a new preview user."; failure "Couldn't reset your preview user. Please try again." Opening the modal clears the flash so a repeated result is announced again, and failures are logged with the reason.
 - Accessibility: native buttons with visible text and focus rings; the button references the explanation with `aria-describedby`; the modal is a labelled and described `role="dialog"` with focus trapped inside, Escape to close, and focus returned to the button (`JS.push_focus/0` before `show_modal`).

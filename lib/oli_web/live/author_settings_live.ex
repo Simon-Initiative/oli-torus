@@ -185,7 +185,7 @@ defmodule OliWeb.AuthorSettingsLive do
           <.button
             id="reset_preview_user_button"
             type="button"
-            variant={:outline}
+            variant={:primary}
             aria-describedby="reset_preview_user_description"
             phx-click={
               JS.push("lv:clear-flash")
