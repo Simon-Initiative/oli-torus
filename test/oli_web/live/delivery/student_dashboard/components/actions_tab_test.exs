@@ -807,6 +807,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
         type: :deferred,
         code: code,
         section: template,
+        payment_code_batch: insert(:payment_code_batch, section: template),
         enrollment: enrollment,
         application_date: DateTime.utc_now()
       )
