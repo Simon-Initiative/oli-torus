@@ -44,6 +44,7 @@ import styles from './ActivityBank.modules.scss';
 import { CreateActivity } from './CreateActivity';
 import { EditButton } from './EditButton';
 import { LogicFilter } from './LogicFilter';
+import { PreviewLink, focusPreviewLinkOnExit } from './PreviewLink';
 
 const PAGE_SIZE = 5;
 
@@ -239,6 +240,11 @@ export class ActivityBank extends React.Component<ActivityBankProps, ActivityBan
   componentDidMount() {
     // Fetch the initial page of activities
     this.fetchActivities(this.state.logic, this.state.paging);
+    window.addEventListener('message', focusPreviewLinkOnExit);
+  }
+
+  componentWillUnmount() {
+    window.removeEventListener('message', focusPreviewLinkOnExit);
   }
 
   publishErrorMessage(failure: any) {
@@ -550,7 +556,16 @@ export class ActivityBank extends React.Component<ActivityBankProps, ActivityBan
 
       const CustomToolbar = (_props: any) => (
         <React.Fragment>
-          <EditButton editMode={editMode} onChangeEditMode={onChangeEditMode} />
+          <EditButton
+            title={context.title}
+            editMode={editMode}
+            onChangeEditMode={onChangeEditMode}
+          />
+          <PreviewLink
+            projectSlug={this.props.projectSlug}
+            activityId={context.activityId}
+            title={context.title}
+          />
         </React.Fragment>
       );
 

@@ -1,8 +1,10 @@
 import React from 'react';
 import { TextEditor } from 'components/TextEditor';
 import { ActivityModelSchema, Undoable } from 'components/activities/types';
+import { Button, buttonClasses } from 'components/design_tokens/primitives/Button';
 import { selectImage } from 'components/editing/elements/image/imageActions';
 import { DeleteButton } from 'components/misc/DeleteButton';
+import { ClockIcon, CopyIcon, TrashIcon } from 'components/misc/icons/Icons';
 import { Tags } from 'components/resource/Tags';
 import { ActivityLOs } from 'components/resource/objectives/ActivityLOs';
 import { ActivityEditContext, ObjectiveMap } from 'data/content/activity';
@@ -13,6 +15,9 @@ import { ResourceId } from 'data/types';
 import { classNames } from 'utils/classNames';
 import { valueOr } from 'utils/common';
 import styles from './InlineActivityEditor.modules.scss';
+
+const BANKED_ICON_BUTTON_CLASSES =
+  'inline-flex size-6 items-center justify-center rounded-md text-Icon-icon-active transition hover:text-Icon-icon-hover disabled:cursor-not-allowed disabled:text-Text-text-low disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-Fill-Buttons-fill-primary';
 
 export interface ActivityEditorProps extends ActivityEditContext {
   editMode: boolean;
@@ -205,6 +210,66 @@ export class InlineActivityEditor extends React.Component<
     });
   }
 
+  // Activity bank question header (Figma 534:14459): title with Edit title, then the
+  // revision history link and the question controls.
+  renderBankedHeader(onTitleEdit: (title: string) => void) {
+    const { title, editMode, canRemove, onDuplicate, onRemove } = this.props;
+
+    return (
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2">
+        <div className="flex min-w-[12rem] flex-1 items-baseline gap-1.5 [overflow-wrap:anywhere]">
+          <TextEditor
+            onEdit={onTitleEdit}
+            model={title}
+            showAffordances={true}
+            size="large"
+            allowEmptyContents={false}
+            editMode={editMode}
+            label="Edit title"
+            affordanceClassName={classNames(buttonClasses('text'), 'shrink-0 whitespace-nowrap')}
+            affordanceAriaLabel={`Edit title of ${title}`}
+            titleFontWeight={500}
+          />
+        </div>
+
+        <div className="ml-auto flex shrink-0 items-center gap-4">
+          {this.props.revisionHistoryLink && (
+            <Button
+              variant="text"
+              href={`/workspaces/course_author/${this.props.projectSlug}/curriculum/${this.props.activitySlug}/history`}
+              iconLeft={<ClockIcon />}
+              aria-label={`View revision history of ${title}`}
+            >
+              View revision history
+            </Button>
+          )}
+          {this.props.customToolbarItems && <this.props.customToolbarItems />}
+          {onDuplicate && (
+            <button
+              type="button"
+              className={BANKED_ICON_BUTTON_CLASSES}
+              onClick={onDuplicate}
+              aria-label={`Copy ${title}`}
+              title="Copy"
+            >
+              <CopyIcon />
+            </button>
+          )}
+          <button
+            type="button"
+            className={BANKED_ICON_BUTTON_CLASSES}
+            disabled={!(editMode && canRemove)}
+            onClick={onRemove}
+            aria-label={`Delete ${title}`}
+            title="Delete"
+          >
+            <TrashIcon />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   render() {
     const { authoringElement, contentBreaksExist, variables } = this.props;
 
@@ -258,42 +323,48 @@ export class InlineActivityEditor extends React.Component<
       </button>
     );
 
+    const header = this.props.banked ? (
+      this.renderBankedHeader(onTitleEdit)
+    ) : (
+      <div className="d-flex align-items-baseline flex-grow-1 mr-2">
+        <TextEditor
+          onEdit={onTitleEdit}
+          model={this.props.title}
+          showAffordances={true}
+          size="large"
+          allowEmptyContents={false}
+          editMode={this.props.editMode}
+        />
+
+        <div className="ml-auto mr-2">
+          {this.props.revisionHistoryLink && (
+            <a
+              className="dropdown-item ml-auto"
+              href={`/workspaces/course_author/${this.props.projectSlug}/curriculum/${this.props.activitySlug}/history`}
+            >
+              <i className="fas fa-history mr-1"></i> View revision history
+            </a>
+          )}
+        </div>
+
+        <div className={styles.toolbar}>
+          {this.props.customToolbarItems && <this.props.customToolbarItems />}
+          {this.props.onDuplicate && DuplicateButton}
+          <DeleteButton
+            className="ml-2"
+            editMode={this.props.editMode && this.props.canRemove}
+            onClick={this.props.onRemove}
+          />
+        </div>
+      </div>
+    );
+
     return (
       <div
         className={classNames(styles.inlineActivityEditor, 'activity-editor')}
         data-qa="activity"
       >
-        <div className="d-flex align-items-baseline flex-grow-1 mr-2">
-          <TextEditor
-            onEdit={onTitleEdit}
-            model={this.props.title}
-            showAffordances={true}
-            size="large"
-            allowEmptyContents={false}
-            editMode={this.props.editMode}
-          />
-
-          <div className="ml-auto mr-2">
-            {this.props.revisionHistoryLink && (
-              <a
-                className="dropdown-item ml-auto"
-                href={`/workspaces/course_author/${this.props.projectSlug}/curriculum/${this.props.activitySlug}/history`}
-              >
-                <i className="fas fa-history mr-1"></i> View revision history
-              </a>
-            )}
-          </div>
-
-          <div className={styles.toolbar}>
-            {this.props.customToolbarItems && <this.props.customToolbarItems />}
-            {this.props.onDuplicate && DuplicateButton}
-            <DeleteButton
-              className="ml-2"
-              editMode={this.props.editMode && this.props.canRemove}
-              onClick={this.props.onRemove}
-            />
-          </div>
-        </div>
+        {header}
         <ActivityLOs
           partIds={partIds}
           editMode={this.props.editMode}
