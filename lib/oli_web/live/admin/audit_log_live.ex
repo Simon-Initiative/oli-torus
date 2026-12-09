@@ -13,13 +13,18 @@ defmodule OliWeb.Admin.AuditLogLive do
   apply, a remix) can say so without delaying the rows. A newer task with the same name
   replaces an older one, so quick filter changes never show stale results. All queries live in
   `Oli.Auditing.Browse`.
+
+  A text search first resolves the accounts, projects, and sections it names, in a task of its
+  own, and then starts the rows and the count with them. The result is kept for that search, so
+  paging, sorting, and the other filters start the rows and the count at once, and every page
+  of the same search uses the same names.
   """
 
   use OliWeb, :live_view
 
   alias Oli.Auditing
   alias Oli.Auditing.{BrowseOptions, EventCatalog}
-  alias Oli.Auditing.Browse.Display
+  alias Oli.Auditing.Browse.{Display, TextQuery}
   alias Oli.Repo.Paging
   alias OliWeb.Admin.AuditLog.{DetailModal, FilterChips, Params, TableModel}
   alias OliWeb.Common.{Breadcrumb, SearchInput, StripedPagedTable}
@@ -62,6 +67,7 @@ defmodule OliWeb.Admin.AuditLogLive do
        paging: %Paging{offset: 0, limit: 20},
        chips: [],
        filter_records: nil,
+       search: nil,
        count: nil,
        details_id: nil,
        page: AsyncResult.loading()
@@ -85,9 +91,49 @@ defmodule OliWeb.Admin.AuditLogLive do
      )
      |> drop_failed_page()
      |> update(:page, &AsyncResult.loading/1)
-     |> start_async(:page, fn -> load_page(options, paging) end)
-     |> start_async(:count, fn -> Auditing.count_events(options, @count_cap) end)}
+     |> load(search_tokens(options))}
   end
+
+  defp search_tokens(%BrowseOptions{text_search: nil}), do: []
+  defp search_tokens(%BrowseOptions{text_search: text}), do: TextQuery.tokens(text)
+
+  # The names a search matches are resolved once per search (`search`), then reused. Rows and
+  # counts still loading for earlier parameters finish and are dropped (`current?/2`); killing
+  # them mid-query would also drop their database connections.
+  defp load(socket, []), do: start_loads(socket, nil)
+
+  defp load(socket, tokens) do
+    case socket.assigns.search do
+      %{tokens: ^tokens, identities: :pending} ->
+        socket
+
+      %{tokens: ^tokens, identities: identities} ->
+        start_loads(socket, identities)
+
+      _ ->
+        text = socket.assigns.options.text_search
+
+        socket
+        |> assign(search: %{tokens: tokens, identities: :pending})
+        |> start_async(:search, fn -> {tokens, Auditing.search_identities(text)} end)
+    end
+  end
+
+  # Each result carries the parameters it was loaded for, so a result that arrives after the
+  # parameters changed is dropped.
+  defp start_loads(socket, identities) do
+    %{options: options, paging: paging} = socket.assigns
+    loaded_for = {options, paging}
+
+    socket
+    |> start_async(:page, fn -> load_page(options, paging, identities, loaded_for) end)
+    |> start_async(:count, fn ->
+      {loaded_for, Auditing.count_events(options, @count_cap, identities)}
+    end)
+  end
+
+  defp current?(socket, loaded_for),
+    do: loaded_for == {socket.assigns.options, socket.assigns.paging}
 
   # A failed result keeps the rows from before the failure; a new load must not show them.
   defp drop_failed_page(%{assigns: %{page: %AsyncResult{failed: nil}}} = socket), do: socket
@@ -108,26 +154,48 @@ defmodule OliWeb.Admin.AuditLogLive do
   # The task returns only the rows and their records. The table model is built in this
   # process, in `handle_async/3`: a task's result is copied into the LiveView, and a model
   # built there would bring a second copy of the same rows.
-  defp load_page(options, paging) do
-    events = Auditing.browse_events(options, paging)
-    %{events: events, display: Display.load(events)}
+  defp load_page(options, paging, identities, loaded_for) do
+    events = Auditing.browse_events(options, paging, identities)
+    %{events: events, display: Display.load(events), loaded_for: loaded_for}
   end
 
   @impl true
+  def handle_async(:search, {:ok, {tokens, identities}}, socket) do
+    socket = assign(socket, search: %{tokens: tokens, identities: identities})
+
+    case search_tokens(socket.assigns.options) do
+      ^tokens -> {:noreply, start_loads(socket, identities)}
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_async(:search, {:exit, reason}, socket) do
+    case socket.assigns.search do
+      %{tokens: tokens, identities: :pending} ->
+        socket = assign(socket, search: nil)
+
+        case search_tokens(socket.assigns.options) do
+          ^tokens ->
+            {:noreply,
+             socket
+             |> update(:page, &AsyncResult.failed(&1, {:exit, reason}))
+             |> assign(count: :unavailable)}
+
+          _ ->
+            {:noreply, socket}
+        end
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
   # The operations of the page are counted only once its rows are on screen.
-  def handle_async(:page, {:ok, page}, socket) do
-    options = socket.assigns.options
-
-    {:ok, table_model} =
-      TableModel.new(page.events, page.display, options.direction, options.text_search)
-
-    page = Map.put(page, :table_model, table_model)
-    operation_ids = for %{operation_id: id} when is_binary(id) <- page.events, do: id
-
-    {:noreply,
-     socket
-     |> update(:page, &AsyncResult.ok(&1, page))
-     |> start_async(:operations, fn -> Auditing.operation_sizes(operation_ids) end)}
+  def handle_async(:page, {:ok, %{loaded_for: loaded_for} = page}, socket) do
+    case current?(socket, loaded_for) do
+      true -> {:noreply, show_page(socket, page)}
+      false -> {:noreply, socket}
+    end
   end
 
   def handle_async(:page, {:exit, reason}, socket),
@@ -148,10 +216,29 @@ defmodule OliWeb.Admin.AuditLogLive do
 
   def handle_async(:operations, {:exit, _reason}, socket), do: {:noreply, socket}
 
-  def handle_async(:count, {:ok, count}, socket), do: {:noreply, assign(socket, count: count)}
+  def handle_async(:count, {:ok, {loaded_for, count}}, socket) do
+    case current?(socket, loaded_for) do
+      true -> {:noreply, assign(socket, count: count)}
+      false -> {:noreply, socket}
+    end
+  end
 
   def handle_async(:count, {:exit, _reason}, socket),
     do: {:noreply, assign(socket, count: :unavailable)}
+
+  defp show_page(socket, page) do
+    options = socket.assigns.options
+
+    {:ok, table_model} =
+      TableModel.new(page.events, page.display, options.direction, options.text_search)
+
+    page = page |> Map.delete(:loaded_for) |> Map.put(:table_model, table_model)
+    operation_ids = for %{operation_id: id} when is_binary(id) <- page.events, do: id
+
+    socket
+    |> update(:page, &AsyncResult.ok(&1, page))
+    |> start_async(:operations, fn -> Auditing.operation_sizes(operation_ids) end)
+  end
 
   @impl true
   def render(assigns) do

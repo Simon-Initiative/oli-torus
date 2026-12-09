@@ -18,13 +18,14 @@ defmodule Oli.Auditing.Browse do
     * the operation uses the `(operation_id, event_key)` index.
 
   Rows are ordered by `inserted_at` and `id` in the chosen direction, with `LIMIT` and
-  `OFFSET`.
+  `OFFSET`. They load every field the page shows, which leaves out `search_text`.
 
   ## Text search
 
   Text matches the stored search text (`search_vector`), and also the events of the accounts,
   projects, and sections whose current name, email, title, or slug matches
-  (`Oli.Auditing.Browse.Identities`). A single query with `OR` reads the whole history when
+  (`Oli.Auditing.Browse.Identities`; `search_identities/1` resolves them once for a caller
+  that reuses them). A single query with `OR` reads the whole history when
   matches are sparse, so the rows query combines one branch per predicate with `UNION ALL`:
 
     * **the text branch** - a probe first counts the text matches through the GIN index,
@@ -74,18 +75,40 @@ defmodule Oli.Auditing.Browse do
   ]
 
   @doc """
+  Returns the accounts, projects, and sections that `text_search` names
+  (`Oli.Auditing.Browse.Identities`), or `nil` when it has nothing to search.
+
+  `events/3` and `count/3` take the result, so a caller that resolves a search once can
+  reuse it for the rows, the count, and every page of the same search.
+  """
+  @spec search_identities(String.t() | nil) :: Identities.t() | nil
+  def search_identities(text_search) do
+    case TextQuery.terms(text_search) do
+      :empty -> nil
+      {:ok, tsquery, tokens} -> with_custom_plans(fn -> Identities.resolve(tokens, tsquery) end)
+    end
+  end
+
+  @doc """
   Returns the page of events matching `options`, ordered by `inserted_at` and `id` in
   `options.direction`.
+
+  A text search uses `identities` from `search_identities/1`; with `nil` it resolves them.
   """
-  @spec events(BrowseOptions.t(), Paging.t()) :: [LogEvent.t()]
-  def events(%BrowseOptions{} = options, %Paging{offset: offset, limit: limit}) do
+  @spec events(BrowseOptions.t(), Paging.t(), Identities.t() | nil) :: [LogEvent.t()]
+  def events(%BrowseOptions{} = options, %Paging{offset: offset, limit: limit}, identities \\ nil) do
     with_custom_plans(fn ->
       case TextQuery.terms(options.text_search) do
         :empty ->
-          options |> filtered() |> ordered(options.direction) |> page(offset, limit) |> Repo.all()
+          options
+          |> filtered()
+          |> ordered(options.direction)
+          |> page(offset, limit)
+          |> shown_fields()
+          |> Repo.all()
 
         {:ok, tsquery, tokens} ->
-          ids = Identities.resolve(tokens, tsquery)
+          ids = identities || Identities.resolve(tokens, tsquery)
           search_page(options, tsquery, ids, offset, limit)
       end
     end)
@@ -94,18 +117,19 @@ defmodule Oli.Auditing.Browse do
   @doc """
   Counts the events matching `options`, stopping at `cap`.
 
-  Returns `{:exact, n}` up to the cap and `{:at_least, cap}` past it.
+  Returns `{:exact, n}` up to the cap and `{:at_least, cap}` past it. A text search uses
+  `identities` as `events/3` does.
   """
-  @spec count(BrowseOptions.t(), pos_integer()) ::
+  @spec count(BrowseOptions.t(), pos_integer(), Identities.t() | nil) ::
           {:exact, non_neg_integer()} | {:at_least, pos_integer()}
-  def count(%BrowseOptions{} = options, cap \\ @count_cap) do
+  def count(%BrowseOptions{} = options, cap \\ @count_cap, identities \\ nil) do
     query =
       case TextQuery.terms(options.text_search) do
         :empty ->
           filtered(options)
 
         {:ok, tsquery, tokens} ->
-          ids = Identities.resolve(tokens, tsquery)
+          ids = identities || Identities.resolve(tokens, tsquery)
           options |> filtered() |> where(^text_or_ids(tsquery, ids))
       end
 
@@ -259,6 +283,7 @@ defmodule Oli.Auditing.Browse do
     )
     |> ordered(options.direction)
     |> with_text_cte(text_cte)
+    |> shown_fields()
     |> Repo.all()
   end
 
@@ -303,6 +328,16 @@ defmodule Oli.Auditing.Browse do
     from(e in subquery(query |> limit(^(cap + 1)) |> select([e], %{id: e.id})), select: count())
     |> Repo.one()
   end
+
+  # The page never shows `search_text`, the searchable copy of each event's text, so it is not
+  # loaded: it would only sit in the LiveView's memory. The struct keeps its default, "".
+  defp shown_fields(query),
+    do:
+      select(
+        query,
+        [event: e],
+        struct(e, ^(LogEvent.__schema__(:query_fields) -- [:search_text]))
+      )
 
   defp keys(query), do: select(query, [event: e], %{id: e.id, inserted_at: e.inserted_at})
 

@@ -365,6 +365,30 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
       assert has_element?(view, "#applied-filters", "Actor: Renamed Author")
     end
 
+    test "a search resolves the names it matches once; sorting reuses them", %{
+      conn: conn,
+      project: project
+    } do
+      project |> Ecto.Changeset.change(title: "Zanzibar Primer") |> Repo.update!()
+
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log?q=zanzibar")
+      assert render_loaded(view) =~ "Showing 1–1 of 1 events"
+
+      project |> Ecto.Changeset.change(title: "Other Title") |> Repo.update!()
+
+      render_click(view, "paged_table_sort", %{"sort_by" => "inserted_at"})
+      assert_patch_loaded(view, audit_path(%{q: "zanzibar", sort: "asc"}))
+      assert rows_include?(view, "Project published")
+
+      render_click(view, "paged_table_sort", %{"sort_by" => "inserted_at"})
+      assert_patch_loaded(view, audit_path(%{q: "zanzibar"}))
+      assert rows_include?(view, "Project published")
+
+      render_change(view, "search", %{"q" => "zanzib"})
+      assert_patch_loaded(view, audit_path(%{q: "zanzib"}))
+      refute rows_include?(view, "Project published")
+    end
+
     test "sorting toggles the direction and paging keeps the filters", %{conn: conn} do
       for _ <- 1..21, do: user_deleted_event(insert(:user), insert(:user))
 
@@ -708,9 +732,11 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
   defp audit_path(params),
     do: ~p"/admin/audit_log?#{Map.new(params, fn {key, value} -> {to_string(key), value} end)}"
 
-  # The rows load first and, once they arrive, start the count of their operations, so this
-  # waits twice: no query outlives the test, and rows show their operations.
+  # A search first resolves the names it matches, then loads the rows, which, once they arrive,
+  # start the count of their operations; so this waits three times: no query outlives the
+  # test, and rows show their operations.
   defp render_loaded(view) do
+    render_async(view, @async_timeout)
     render_async(view, @async_timeout)
     render_async(view, @async_timeout)
   end

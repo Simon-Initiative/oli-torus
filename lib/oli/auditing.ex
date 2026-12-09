@@ -15,6 +15,8 @@ defmodule Oli.Auditing do
   alias Ecto.{Changeset, Multi}
   alias Oli.Repo
 
+  alias Oli.Auditing.Browse.Identities
+
   alias Oli.Auditing.{
     BrowseOptions,
     Context,
@@ -356,19 +358,31 @@ defmodule Oli.Auditing do
   end
 
   @doc """
-  Returns the page of events matching `options` for the Audit Log, newest first unless
-  `options.direction` is `:asc`. See `Oli.Auditing.Browse` for the query strategy.
+  Returns the accounts, projects, and sections an Audit Log search names, or `nil` when the
+  text has nothing to search. `browse_events/3` and `count_events/3` take the result, so one
+  search resolves them once.
   """
-  @spec browse_events(BrowseOptions.t(), Paging.t()) :: [LogEvent.t()]
-  defdelegate browse_events(options, paging), to: Oli.Auditing.Browse, as: :events
+  @spec search_identities(String.t() | nil) :: Identities.t() | nil
+  defdelegate search_identities(text_search), to: Oli.Auditing.Browse
+
+  @doc """
+  Returns the page of events matching `options` for the Audit Log, newest first unless
+  `options.direction` is `:asc`. A text search uses `identities` from `search_identities/1`,
+  or resolves them when `nil`. See `Oli.Auditing.Browse` for the query strategy.
+  """
+  @spec browse_events(BrowseOptions.t(), Paging.t(), Identities.t() | nil) ::
+          [LogEvent.t()]
+  defdelegate browse_events(options, paging, identities \\ nil),
+    to: Oli.Auditing.Browse,
+    as: :events
 
   @doc """
   Counts the events matching `options`, stopping at `cap`: `{:exact, n}` up to the cap and
-  `{:at_least, cap}` past it.
+  `{:at_least, cap}` past it. A text search uses `identities` as `browse_events/3` does.
   """
-  @spec count_events(BrowseOptions.t(), pos_integer()) ::
+  @spec count_events(BrowseOptions.t(), pos_integer(), Identities.t() | nil) ::
           {:exact, non_neg_integer()} | {:at_least, pos_integer()}
-  defdelegate count_events(options, cap), to: Oli.Auditing.Browse, as: :count
+  defdelegate count_events(options, cap, identities \\ nil), to: Oli.Auditing.Browse, as: :count
 
   @doc """
   Returns how many events each of `operation_ids` recorded, only for those that recorded more

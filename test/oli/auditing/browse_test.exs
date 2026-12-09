@@ -39,6 +39,11 @@ defmodule Oli.Auditing.BrowseTest do
       assert TextQuery.parse(nil) == :empty
     end
 
+    test "splits words on the punctuation PostgreSQL splits on" do
+      assert TextQuery.tokens("O'Brien jane+test@school.edu Bio/Chem") ==
+               ["o", "brien", "jane", "test@school.edu", "bio", "chem"]
+    end
+
     test "keeps at most 8 tokens of the first 200 characters" do
       assert TextQuery.tokens(Enum.map_join(1..20, " ", &"t#{&1}")) ==
                Enum.map(1..8, &"t#{&1}")
@@ -151,8 +156,18 @@ defmodule Oli.Auditing.BrowseTest do
       insert_row(search_text: "Other words")
 
       assert ids(options(text_search: "zebra"), @page) == [match.id]
+      assert [%{search_text: ""}] = Auditing.browse_events(options(text_search: "zebra"), @page)
       assert ids(options(text_search: "QUIZZ zebrafish"), @page) == [match.id]
       assert ids(options(text_search: "zebra nomatch"), @page) == []
+    end
+
+    test "finds a name with an apostrophe" do
+      match = insert_row(search_text: "Siobhan O'Brien")
+      user = insert(:user, name: "Declan O'Rourke")
+      by_user = insert_row(user_id: user.id)
+
+      assert ids(options(text_search: "o'brien"), @page) == [match.id]
+      assert ids(options(text_search: "O'Rourke"), @page) == [by_user.id]
     end
 
     test "finds a deleted account by the snapshot stored with its event" do
