@@ -130,7 +130,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
       section: section,
       page_revision: page_revision
     } do
-      request_path = "/sections/#{section.slug}/preview/assignments"
+      request_path = "/sections/#{section.slug}/instructor/assignments"
 
       {:ok, view, _html} =
         live(
@@ -298,7 +298,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
       section: section,
       page_revision: page_revision
     } do
-      request_path = "/sections/#{section.slug}/preview/student_schedule"
+      request_path = "/sections/#{section.slug}/instructor/student_schedule"
 
       {:ok, view, _html} =
         live(
@@ -339,8 +339,8 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
           })
         )
 
-      assert html =~ ~s|href="/sections/#{section.slug}/remix"|
-      assert html =~ "Return to Customize Content"
+      assert html =~ ~s|href="/sections/#{section.slug}/instructor_dashboard/insights/dashboard"|
+      assert html =~ "Exit to Instructor Dashboard"
     end
 
     test "back link returns to template Customize Content when previewing through product remix",
@@ -1140,6 +1140,360 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
                InstructorCustomizations.get_page_exclusions(section.id, page_resource_id),
                &(&1.kind == :embedded_activity and &1.excluded_resource_id == activity_resource_id)
              )
+    end
+  end
+
+  describe "instructor route scopes and legacy preview links" do
+    setup [:setup_preview_section]
+
+    test "serves Instructor View from both instructor route scopes", %{
+      conn: conn,
+      section: section,
+      page_revision: page_revision
+    } do
+      lesson_path = "/sections/#{section.slug}/instructor/lesson/#{page_revision.slug}"
+      learn_path = "/sections/#{section.slug}/instructor/learn"
+
+      assert PreviewRoutes.lesson_path(section.slug, page_revision.slug) == lesson_path
+      assert PreviewRoutes.learn_path(section.slug) == learn_path
+
+      {:ok, _view, html} = live(conn, lesson_path)
+      assert html =~ ~s|id="instructor-preview-header"|
+
+      {:ok, _view, html} = live(conn, learn_path)
+      assert html =~ ~s|id="instructor-preview-header"|
+    end
+
+    test "redirects legacy links to the matching instructor routes preserving query context", %{
+      conn: conn,
+      section: section,
+      page_revision: page_revision,
+      adaptive_page_revision: adaptive_page_revision
+    } do
+      query =
+        Plug.Conn.Query.encode(%{
+          "return_to" => "/sections/#{section.slug}/remix?from=curriculum",
+          "request_path" => "/sections/#{section.slug}/instructor/learn"
+        })
+
+      for legacy_suffix <- [
+            "",
+            "/learn",
+            "/student_schedule",
+            "/assignments",
+            "/lesson/#{page_revision.slug}",
+            "/lesson/#{page_revision.slug}/selection/selection-1",
+            "/container/#{page_revision.slug}",
+            "/page/#{adaptive_page_revision.slug}",
+            "/page/#{adaptive_page_revision.slug}/adaptive_screen/screen-1"
+          ] do
+        conn = get(conn, "/sections/#{section.slug}/preview#{legacy_suffix}?#{query}")
+
+        assert redirected_to(conn) ==
+                 "/sections/#{section.slug}/instructor#{legacy_suffix}?#{query}"
+      end
+    end
+
+    test "legacy links keep the product remix return destination", %{
+      conn: conn,
+      section: section,
+      page_revision: page_revision
+    } do
+      return_to = "/workspaces/course_author/history_of_football/products/#{section.slug}/remix"
+      query = Plug.Conn.Query.encode(%{"return_to" => return_to})
+
+      conn = get(conn, "/sections/#{section.slug}/preview/lesson/#{page_revision.slug}?#{query}")
+      redirect_path = redirected_to(conn)
+
+      assert redirect_path ==
+               PreviewRoutes.lesson_path(section.slug, page_revision.slug, %{
+                 "return_to" => return_to
+               })
+
+      {:ok, _view, html} = live(recycle(conn), redirect_path)
+
+      assert html =~ ~s|href="#{return_to}"|
+      assert html =~ "Return to Customize Content"
+    end
+
+    test "enrolled students are sent to ordinary delivery from both route families", %{
+      section: section,
+      page_revision: page_revision
+    } do
+      student = user_fixture(%{independent_learner: false})
+      enroll_user_to_section(student, section, :context_learner)
+      Sections.mark_section_visited_for_student(section, student)
+      student_conn = log_in_user(build_conn(), student)
+
+      for {path, ordinary_path} <- [
+            {PreviewRoutes.lesson_path(section.slug, page_revision.slug),
+             "/sections/#{section.slug}/lesson/#{page_revision.slug}"},
+            {"/sections/#{section.slug}/preview/lesson/#{page_revision.slug}",
+             "/sections/#{section.slug}/lesson/#{page_revision.slug}"},
+            {"/sections/#{section.slug}/instructor/lesson/instructor_notes",
+             "/sections/#{section.slug}/lesson/instructor_notes"},
+            {"/sections/#{section.slug}/instructor/learn?sidebar_expanded=true",
+             "/sections/#{section.slug}/learn?sidebar_expanded=true"},
+            {"/sections/#{section.slug}/preview/learn?sidebar_expanded=true",
+             "/sections/#{section.slug}/learn?sidebar_expanded=true"},
+            {"/sections/#{section.slug}/instructor", "/sections/#{section.slug}"}
+          ] do
+        assert redirected_to(get(student_conn, path)) == ordinary_path
+      end
+    end
+
+    test "instructors from other sections are not authorized on either route family", %{
+      section: section,
+      page_revision: page_revision
+    } do
+      other_instructor = user_fixture(%{independent_learner: false})
+      enroll_user_to_section(other_instructor, insert(:section), :context_instructor)
+      other_conn = log_in_user(build_conn(), other_instructor)
+
+      for path <- [
+            PreviewRoutes.lesson_path(section.slug, page_revision.slug),
+            "/sections/#{section.slug}/preview/lesson/#{page_revision.slug}"
+          ] do
+        assert html_response(get(other_conn, path), 403)
+      end
+
+      visited_conn =
+        Plug.Test.init_test_session(other_conn, %{"visited_sections" => %{section.slug => true}})
+
+      for path <- [
+            "/sections/#{section.slug}/instructor",
+            "/sections/#{section.slug}/instructor/learn"
+          ] do
+        assert redirected_to(get(other_conn, path)) == "/sections/#{section.slug}/welcome"
+        assert html_response(get(visited_conn, path), 403)
+      end
+    end
+
+    test "forged instructor_view values do not grant Instructor View", %{
+      section: section,
+      page_revision: page_revision
+    } do
+      forged_session = %{"instructor_view" => true, "preview_mode" => true}
+      ordinary_lesson_path = "/sections/#{section.slug}/lesson/#{page_revision.slug}"
+
+      student = user_fixture(%{independent_learner: false})
+      enroll_user_to_section(student, section, :context_learner)
+      Sections.mark_section_visited_for_student(section, student)
+
+      student_conn =
+        build_conn() |> log_in_user(student) |> Plug.Test.init_test_session(forged_session)
+
+      assert redirected_to(
+               get(student_conn, PreviewRoutes.lesson_path(section.slug, page_revision.slug))
+             ) ==
+               ordinary_lesson_path
+
+      ordinary_learn_path = "/sections/#{section.slug}/learn"
+
+      assert {:error, {:redirect, %{to: ^ordinary_learn_path}}} =
+               live(student_conn, PreviewRoutes.learn_path(section.slug))
+
+      {:ok, _view, html} = live(student_conn, "/sections/#{section.slug}/learn")
+      refute html =~ ~s|id="instructor-preview-header"|
+
+      other_instructor = user_fixture(%{independent_learner: false})
+      enroll_user_to_section(other_instructor, insert(:section), :context_instructor)
+
+      other_conn =
+        build_conn()
+        |> log_in_user(other_instructor)
+        |> Plug.Test.init_test_session(forged_session)
+
+      assert html_response(
+               get(other_conn, PreviewRoutes.lesson_path(section.slug, page_revision.slug)),
+               403
+             )
+    end
+
+    test "live navigation into another section's Instructor View is not authorized", %{
+      conn: conn,
+      user: user,
+      section: section,
+      page_revision: page_revision
+    } do
+      other_section = insert(:section)
+      other_section_path = "/sections/#{other_section.slug}"
+      enroll_user_to_section(user, other_section, :context_learner)
+
+      {:ok, lesson_view, _html} =
+        live(conn, PreviewRoutes.lesson_path(section.slug, page_revision.slug))
+
+      assert {:error, {:redirect, %{to: ^other_section_path}}} =
+               live_redirect(lesson_view,
+                 to: PreviewRoutes.lesson_path(other_section.slug, page_revision.slug)
+               )
+
+      {:ok, learn_view, _html} = live(conn, PreviewRoutes.learn_path(section.slug))
+
+      assert {:error, {:redirect, %{to: ^other_section_path}}} =
+               live_redirect(learn_view, to: PreviewRoutes.learn_path(other_section.slug))
+    end
+
+    test "legacy links with unsafe characters in the query still redirect", %{
+      conn: conn,
+      section: section,
+      page_revision: page_revision
+    } do
+      conn =
+        get(
+          conn,
+          "/sections/#{section.slug}/preview/lesson/#{page_revision.slug}?return_to=/%09evil.com"
+        )
+
+      assert redirected_to(conn) ==
+               PreviewRoutes.lesson_path(section.slug, page_revision.slug, %{
+                 "return_to" => "/\tevil.com"
+               })
+    end
+
+    test "unauthenticated legacy links go to log in with the legacy path as request_path", %{
+      section: section,
+      page_revision: page_revision
+    } do
+      legacy_path = "/sections/#{section.slug}/preview/lesson/#{page_revision.slug}"
+
+      assert redirected_to(get(build_conn(), legacy_path)) ==
+               "/users/log_in?request_path=#{URI.encode_www_form(legacy_path)}"
+    end
+  end
+
+  describe "preview view selector" do
+    setup [:setup_preview_section]
+
+    test "Instructor View offers Student Preview for the same lesson and keeps the Return", %{
+      conn: conn,
+      section: section,
+      page_revision: page_revision
+    } do
+      return_to = "/sections/#{section.slug}/remix?from=curriculum"
+
+      {:ok, view, _html} =
+        live(
+          conn,
+          PreviewRoutes.lesson_path(section.slug, page_revision.slug, %{
+            "return_to" => return_to,
+            "request_path" => PreviewRoutes.learn_path(section.slug)
+          })
+        )
+
+      assert has_element?(view, "#instructor-preview-header[data-preview-view='instructor']")
+
+      assert has_element?(
+               view,
+               "#preview-view-selector-trigger[aria-haspopup='listbox'][aria-expanded='false'][aria-label='View: Instructor view']"
+             )
+
+      assert has_element?(view, "#preview-view-option-instructor[aria-selected='true']")
+
+      assert has_element?(
+               view,
+               ~s|#preview-view-option-student[aria-selected="false"][data-href="#{"/sections/#{section.slug}/lesson/#{page_revision.slug}?" <> URI.encode_query(%{"return_to" => return_to})}"]|
+             )
+
+      assert has_element?(view, "#instructor-preview-return[href='#{return_to}']")
+    end
+
+    test "Student Preview shows the selector to instructors on ordinary routes", %{
+      conn: conn,
+      section: section
+    } do
+      return_to = "/sections/#{section.slug}/manage"
+      query = URI.encode_query(%{"return_to" => return_to})
+
+      {:ok, view, _html} = live(conn, "/sections/#{section.slug}/learn?#{query}")
+
+      assert has_element?(view, "#instructor-preview-header[data-preview-view='student']")
+
+      assert has_element?(
+               view,
+               "#preview-view-selector-trigger[aria-label='View: Student preview']"
+             )
+
+      assert has_element?(view, "#preview-view-option-student[aria-selected='true']")
+
+      assert has_element?(
+               view,
+               ~s|#preview-view-option-instructor[data-href="/sections/#{section.slug}/instructor/learn?#{query}"]|
+             )
+
+      assert has_element?(
+               view,
+               "#instructor-preview-return[href='#{return_to}']",
+               "Return to Manage"
+             )
+
+      assert has_element?(view, ~s|#desktop_learn_nav_link[href*="#{query}"]|)
+
+      # The mobile menu starts below the preview header instead of under it.
+      assert has_element?(view, "#mobile-nav-menu.top-20")
+    end
+
+    test "Student Preview rejects unsafe or cross-section Return destinations", %{
+      conn: conn,
+      section: section
+    } do
+      for return_to <- ["//evil.com", "https://evil.com", "/sections/other-section/manage"] do
+        {:ok, _view, html} =
+          live(
+            conn,
+            "/sections/#{section.slug}/learn?" <> URI.encode_query(%{"return_to" => return_to})
+          )
+
+        assert html =~ ~s|id="instructor-preview-header"|
+        refute html =~ "evil.com"
+        refute html =~ "other-section"
+        assert html =~ "Exit to Instructor Dashboard"
+      end
+    end
+
+    test "Student Preview shows the selector to admins without a section role", %{
+      section: section
+    } do
+      admin = author_fixture(%{system_role_id: Oli.Accounts.SystemRole.role_id().system_admin})
+      unenrolled_user = user_fixture(%{independent_learner: false})
+
+      admin_conn =
+        build_conn()
+        |> log_in_user(unenrolled_user)
+        |> log_in_author(admin)
+
+      {:ok, view, _html} = live(admin_conn, "/sections/#{section.slug}/learn")
+
+      assert has_element?(view, "#instructor-preview-header[data-preview-view='student']")
+
+      assert has_element?(
+               view,
+               ~s|#preview-view-option-instructor[data-href="/sections/#{section.slug}/instructor/learn"]|
+             )
+    end
+
+    test "disables the other view when the page has no equivalent", %{
+      conn: conn,
+      section: section
+    } do
+      {:ok, view, _html} = live(conn, "/sections/#{section.slug}/certificate/missing-guid")
+
+      assert has_element?(view, "#instructor-preview-header[data-preview-view='student']")
+      assert has_element?(view, "#preview-view-option-instructor[aria-disabled='true']")
+      refute has_element?(view, "#preview-view-option-instructor[data-href]")
+    end
+
+    test "learners never get the preview header or selector", %{section: section} do
+      student = user_fixture(%{independent_learner: false})
+      enroll_user_to_section(student, section, :context_learner)
+      Sections.mark_section_visited_for_student(section, student)
+      student_conn = log_in_user(build_conn(), student)
+      query = URI.encode_query(%{"return_to" => "/sections/#{section.slug}/manage"})
+
+      {:ok, _view, html} = live(student_conn, "/sections/#{section.slug}/learn?#{query}")
+
+      refute html =~ ~s|id="instructor-preview-header"|
+      refute html =~ ~s|id="preview-view-selector"|
     end
   end
 

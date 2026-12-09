@@ -115,6 +115,30 @@ defmodule OliWeb.Delivery.InstructorDashboard.Overview.Content do
       assert has_element?(view, "a", "Open as instructor")
     end
 
+    test "Open as student carries the Course Content return destination", %{
+      conn: conn,
+      section: section
+    } do
+      {:ok, view, _html} = live(conn, instructor_course_content_path(section.slug))
+
+      for _ <- 1..2 do
+        view
+        |> element("button[phx-click='next_node']")
+        |> render_click()
+      end
+
+      return_to =
+        URI.encode_www_form(
+          "/sections/#{section.slug}/instructor_dashboard/overview/course_content"
+        )
+
+      assert has_element?(
+               view,
+               ~s{a[href^="/sections/#{section.slug}/learn?"][href*="return_to=#{return_to}"]},
+               "Open as student"
+             )
+    end
+
     test "shows updated section title for a page in course content", %{
       conn: conn,
       section: section

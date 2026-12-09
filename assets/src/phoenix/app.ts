@@ -25,6 +25,7 @@ import { selectCookieConsent } from 'components/cookies/CookieConsent';
 import { selectCookiePreferences } from 'components/cookies/CookiePreferences';
 import { retrieveCookies } from 'components/cookies/utils';
 import { CreateAccountPopup } from 'components/messages/CreateAccountPopup';
+import { initializeStaticPreviewViewSelectors } from 'hooks/preview_view_selector';
 import { initializeStaticScoreAsYouGoSavedWorkNotice } from 'hooks/score_as_you_go_saved_work_notice';
 import { commandButtonClicked } from '../components/editing/elements/command_button/commandButtonClicked';
 import { initActivityBridge, initPreviewActivityBridge } from './activity_bridge';
@@ -257,6 +258,7 @@ window.liveSocket = liveSocket;
 
 document.addEventListener('DOMContentLoaded', () => {
   initializeStaticScoreAsYouGoSavedWorkNotice();
+  initializeStaticPreviewViewSelectors();
 
   // initialize popover elements
   [].slice

@@ -5,7 +5,7 @@
   <%= cond do %>
     <% @previous_page != nil -> %>
       {OliWeb.PageDeliveryView.prev_link(%{
-        to: previous_url(@conn, @previous_page, @preview_mode, @section_slug),
+        to: previous_url(@conn, @previous_page, @instructor_view, @section_slug),
         title: previous_title(@previous_page)
       })}
     <% true -> %>
@@ -20,7 +20,7 @@
           page_number={@page_number}
           next_page={@next_page}
           previous_page={@previous_page}
-          preview_mode={@preview_mode}
+          instructor_view={@instructor_view}
           section_slug={@section_slug}
           numbered_revisions={assigns[:numbered_revisions]}
           show_navigation_arrows={false}
@@ -32,7 +32,7 @@
   <%= cond do %>
     <% @next_page != nil -> %>
       {OliWeb.PageDeliveryView.next_link(%{
-        to: next_url(@conn, @next_page, @preview_mode, @section_slug),
+        to: next_url(@conn, @next_page, @instructor_view, @section_slug),
         title: next_title(@next_page)
       })}
     <% true -> %>

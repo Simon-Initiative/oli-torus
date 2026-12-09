@@ -8,13 +8,14 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
 
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Delivery.Sections
+  alias Oli.Delivery.Sections.SectionResource
   alias Oli.Resources.ResourceType
   alias Oli.Delivery.Attempts.Core
   alias Oli.Delivery.Attempts.Core.ResourceAccess
   alias Oli.Repo
   alias Oli.Analytics.Summary
   alias Oli.Analytics.Common.Pipeline
-  alias OliWeb.Delivery.Instructor.PreviewRoutes
+  alias OliWeb.Delivery.Instructor.{PreviewReturn, PreviewRoutes}
   alias OliWeb.Delivery.Student.Utils
   alias Oli.Analytics.XAPI.Events.Context
   alias Floki
@@ -1850,13 +1851,16 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
 
     test "navigates to instructor preview page and preserves preview learn return state", %{
       conn: conn,
+      user: user,
       section: section,
       page_1: page_1
     } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
       {:ok, view, _html} =
         live(
           conn,
-          "/sections/#{section.slug}/preview/learn?selected_view=outline&sidebar_expanded=false&return_to=/sections/#{section.slug}/instructor_dashboard/overview/course_content"
+          "/sections/#{section.slug}/instructor/learn?selected_view=outline&sidebar_expanded=false&return_to=/sections/#{section.slug}/instructor_dashboard/overview/course_content"
         )
 
       view
@@ -1876,7 +1880,7 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
       assert_redirect(
         view,
         Utils.lesson_live_path(section.slug, page_1.slug, %{
-          "preview_mode" => true,
+          "instructor_view" => true,
           "request_path" => return_to,
           "return_to" => "/sections/#{section.slug}/instructor_dashboard/overview/course_content"
         })
@@ -1885,13 +1889,16 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
 
     test "sanitizes preview learn return state before preserving it in page links", %{
       conn: conn,
+      user: user,
       section: section,
       page_1: page_1
     } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
       {:ok, view, _html} =
         live(
           conn,
-          "/sections/#{section.slug}/preview/learn?selected_view=outline&return_to=https://example.com/phish"
+          "/sections/#{section.slug}/instructor/learn?selected_view=outline&return_to=https://example.com/phish"
         )
 
       view
@@ -1900,7 +1907,7 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
       )
       |> render_click()
 
-      sanitized_return_to = "/sections/#{section.slug}/remix"
+      sanitized_return_to = PreviewReturn.fallback_path(section.slug)
 
       request_path =
         PreviewRoutes.learn_path(section.slug, %{
@@ -1913,7 +1920,7 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
       assert_redirect(
         view,
         Utils.lesson_live_path(section.slug, page_1.slug, %{
-          "preview_mode" => true,
+          "instructor_view" => true,
           "request_path" => request_path,
           "return_to" => sanitized_return_to
         })
@@ -3480,10 +3487,12 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
       assert has_element?(view, ~s{button[id=slider_right_button_#{unit_1.resource_id}]})
     end
 
-    test "can switch views in preview mode", %{conn: conn, section: section} do
+    test "can switch views in preview mode", %{conn: conn, user: user, section: section} do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
       # Start in gallery view in preview mode
       {:ok, view, _html} =
-        live(conn, "/sections/#{section.slug}/preview/learn?selected_view=gallery")
+        live(conn, "/sections/#{section.slug}/instructor/learn?selected_view=gallery")
 
       assert has_element?(view, "#instructor-preview-header")
 
@@ -3761,16 +3770,26 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
 
     test "redirects and ensures navigation to the preview Notes page", %{
       conn: conn,
+      user: user,
       author: author,
       section: section,
       page_1: page_1,
       page_2: page_2,
       page_3: page_3
     } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
       enable_all_sidebar_links(section, author, page_1, page_2, page_3)
 
+      # Instructor View links to Notes only when Course Discussion is enabled
+      {:ok, _} =
+        SectionResource
+        |> Repo.get!(section.root_section_resource_id)
+        |> Sections.update_section_resource(%{
+          collab_space_config: %Oli.Resources.Collaboration.CollabSpaceConfig{status: :enabled}
+        })
+
       stub_current_time(~U[2023-11-04 20:00:00Z])
-      {:ok, view, _html} = live(conn, "/sections/#{section.slug}/preview")
+      {:ok, view, _html} = live(conn, "/sections/#{section.slug}/instructor")
 
       assert has_element?(view, "#instructor-preview-header")
 
@@ -3779,7 +3798,7 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
       |> render_click()
 
       redirect_path =
-        ~p"/sections/#{section.slug}/preview/discussions?#{%{sidebar_expanded: true}}"
+        ~p"/sections/#{section.slug}/instructor/discussions?#{%{sidebar_expanded: true}}"
 
       assert_redirect(view, redirect_path)
 
@@ -3791,15 +3810,17 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
 
     test "redirects and ensures navigation to the preview Practice page", %{
       conn: conn,
+      user: user,
       section: section,
       author: author,
       page_1: page_1,
       page_2: page_2,
       page_3: page_3
     } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
       enable_all_sidebar_links(section, author, page_1, page_2, page_3)
       stub_current_time(~U[2023-11-04 20:00:00Z])
-      {:ok, view, _html} = live(conn, "/sections/#{section.slug}/preview")
+      {:ok, view, _html} = live(conn, "/sections/#{section.slug}/instructor")
 
       assert has_element?(view, "#instructor-preview-header")
 
@@ -3809,7 +3830,7 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
 
       redirect_path =
         Utils.practice_live_path(section.slug,
-          preview_mode: true,
+          instructor_view: true,
           sidebar_expanded: true
         )
 
@@ -4103,11 +4124,13 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
 
     test "search works in preview mode without causing routing errors", %{
       conn: conn,
+      user: user,
       section: section
     } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
       # Start in outline view in preview mode
       {:ok, view, _html} =
-        live(conn, "/sections/#{section.slug}/preview/learn?selected_view=outline")
+        live(conn, "/sections/#{section.slug}/instructor/learn?selected_view=outline")
 
       # Perform a search - this should not cause a routing error
       view

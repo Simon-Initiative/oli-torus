@@ -11,16 +11,19 @@
       template_preview_mode={assigns[:template_preview_mode]}
       template_preview_exit_path={assigns[:template_preview_exit_path]}
     />
-    <div class="sticky top-0 z-50">
+    <div class="sticky top-0 z-[70]">
       <Components.Delivery.Layouts.instructor_preview_header
-        :if={assigns[:preview_mode] == true}
+        :if={assigns[:preview_view] in [:instructor, :student]}
+        view={@preview_view}
+        switch_path={assigns[:preview_switch_path]}
         return_context={preview_return_context(assigns)}
       />
       <Components.Delivery.Layouts.header
         ctx={@ctx}
         is_admin={@is_admin}
         section={@section}
-        preview_mode={@preview_mode}
+        instructor_view={@instructor_view}
+        preview_header={assigns[:preview_view] in [:instructor, :student]}
         sidebar_expanded={@sidebar_expanded}
         instructor_preview_return={assigns[:instructor_preview_return]}
         sidebar_enabled={!@disable_sidebar?}
@@ -33,7 +36,8 @@
           is_admin={@is_admin}
           section={@section}
           active_tab={assigns[:active_tab]}
-          preview_mode={@preview_mode}
+          instructor_view={@instructor_view}
+          preview_header={assigns[:preview_view] in [:instructor, :student]}
           notification_badges={assigns[:notification_badges] || %{}}
           sidebar_expanded={@sidebar_expanded}
           instructor_preview_return={assigns[:instructor_preview_return]}
@@ -45,7 +49,7 @@
     </div>
     <div class={[
       "relative flex-1 flex flex-col bg-Background-bg-primary",
-      if(assigns[:preview_mode] == true,
+      if(assigns[:preview_view] in [:instructor, :student],
         do: "min-h-[calc(100vh-136px)]",
         else: "min-h-[calc(100vh-56px)]"
       ),
@@ -58,7 +62,7 @@
         id="flash_container"
         class={[
           "container mx-auto sticky z-40",
-          if(assigns[:preview_mode] == true,
+          if(assigns[:preview_view] in [:instructor, :student],
             do: "top-[136px]",
             else: "top-[60px]"
           )

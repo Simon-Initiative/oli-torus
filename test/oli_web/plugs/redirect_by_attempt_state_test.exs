@@ -265,15 +265,15 @@ defmodule OliWeb.Plugs.RedirectByAttemptStateTest do
 
       conn =
         prepare_conn(conn, section, page_2_revision, %{
-          request_path: "/sections/#{section.slug}/preview/page/#{page_2_revision.slug}",
-          query_string: "request_path=%2Fsections%2F#{section.slug}%2Fpreview%2Flearn"
+          request_path: "/sections/#{section.slug}/instructor/page/#{page_2_revision.slug}",
+          query_string: "request_path=%2Fsections%2F#{section.slug}%2Finstructor%2Flearn"
         })
 
       result_conn = RedirectByAttemptState.call(conn, [])
 
       assert_redirected_to_path(
         result_conn,
-        "/sections/#{section.slug}/preview/lesson/#{page_2_revision.slug}?request_path=%2Fsections%2F#{section.slug}%2Fpreview%2Flearn"
+        "/sections/#{section.slug}/instructor/lesson/#{page_2_revision.slug}?request_path=%2Fsections%2F#{section.slug}%2Finstructor%2Flearn"
       )
     end
 
@@ -307,15 +307,15 @@ defmodule OliWeb.Plugs.RedirectByAttemptStateTest do
 
       conn =
         prepare_conn(conn, section, page_2_revision, %{
-          request_path: "/sections/#{section.slug}/preview/page/#{page_2_revision.slug}",
-          query_string: "request_path=%2Fsections%2F#{section.slug}%2Fpreview%2Flearn"
+          request_path: "/sections/#{section.slug}/instructor/page/#{page_2_revision.slug}",
+          query_string: "request_path=%2Fsections%2F#{section.slug}%2Finstructor%2Flearn"
         })
 
       result_conn = RedirectByAttemptState.call(conn, [])
 
       assert_redirected_to_path(
         result_conn,
-        "/sections/#{section.slug}/preview/lesson/#{page_2_revision.slug}?request_path=%2Fsections%2F#{section.slug}%2Fpreview%2Flearn"
+        "/sections/#{section.slug}/instructor/lesson/#{page_2_revision.slug}?request_path=%2Fsections%2F#{section.slug}%2Finstructor%2Flearn"
       )
     end
 
@@ -349,7 +349,7 @@ defmodule OliWeb.Plugs.RedirectByAttemptStateTest do
 
       conn =
         prepare_conn(conn, section, page_2_revision, %{
-          request_path: "/sections/#{section.slug}/preview/page/#{page_2_revision.slug}",
+          request_path: "/sections/#{section.slug}/instructor/page/#{page_2_revision.slug}",
           query_string:
             "return_to=%2Fsections%2F#{section.slug}%2Finstructor_dashboard%2Foverview%2Fcourse_content"
         })
@@ -358,7 +358,7 @@ defmodule OliWeb.Plugs.RedirectByAttemptStateTest do
 
       assert_redirected_to_path(
         result_conn,
-        "/sections/#{section.slug}/preview/lesson/#{page_2_revision.slug}?return_to=%2Fsections%2F#{section.slug}%2Finstructor_dashboard%2Foverview%2Fcourse_content"
+        "/sections/#{section.slug}/instructor/lesson/#{page_2_revision.slug}?return_to=%2Fsections%2F#{section.slug}%2Finstructor_dashboard%2Foverview%2Fcourse_content"
       )
     end
 
@@ -692,6 +692,76 @@ defmodule OliWeb.Plugs.RedirectByAttemptStateTest do
         result_conn,
         ~p"/sections/#{section.slug}/adaptive_lesson/#{page_revision.slug}"
       )
+    end
+
+    test "hands the preview Return off through the session when redirecting to an adaptive lesson",
+         %{conn: conn, section: section, page_revision: page_revision} do
+      page_revision
+      |> Changeset.change(%{
+        graded: false,
+        content: %{"advancedDelivery" => true, "displayApplicationChrome" => false}
+      })
+      |> Repo.update!()
+
+      return_to = "/sections/#{section.slug}/manage"
+
+      result_conn =
+        conn
+        |> prepare_conn(section, page_revision, %{extra_params: %{"return_to" => return_to}})
+        |> RedirectByAttemptState.call([])
+
+      assert_redirected_to_path(
+        result_conn,
+        ~p"/sections/#{section.slug}/adaptive_lesson/#{page_revision.slug}"
+      )
+
+      assert get_session(result_conn, :preview_return_to) == %{
+               "revision" => page_revision.slug,
+               "path" => return_to
+             }
+    end
+
+    test "does not hand off an unsafe preview Return and clears the previous one",
+         %{conn: conn, section: section, page_revision: page_revision} do
+      page_revision
+      |> Changeset.change(%{
+        graded: false,
+        content: %{"advancedDelivery" => true, "displayApplicationChrome" => false}
+      })
+      |> Repo.update!()
+
+      result_conn =
+        conn
+        |> Plug.Test.init_test_session(%{
+          preview_return_to: %{
+            "revision" => page_revision.slug,
+            "path" => "/sections/#{section.slug}/manage"
+          }
+        })
+        |> prepare_conn(section, page_revision, %{
+          extra_params: %{"return_to" => "https://evil.example.com"}
+        })
+        |> RedirectByAttemptState.call([])
+
+      assert_redirected_to_path(
+        result_conn,
+        ~p"/sections/#{section.slug}/adaptive_lesson/#{page_revision.slug}"
+      )
+
+      assert get_session(result_conn, :preview_return_to) == nil
+
+      # A section path long enough to bloat the cookie session is dropped as well.
+      oversized_return_to = "/sections/#{section.slug}/manage?" <> String.duplicate("a", 600)
+
+      oversized_conn =
+        build_conn()
+        |> Plug.Test.init_test_session(%{})
+        |> prepare_conn(section, page_revision, %{
+          extra_params: %{"return_to" => oversized_return_to}
+        })
+        |> RedirectByAttemptState.call([])
+
+      assert get_session(oversized_conn, :preview_return_to) == nil
     end
 
     test "redirects submitted practice adaptive chromeless attempt to adaptive review when not review path",

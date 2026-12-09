@@ -1464,12 +1464,14 @@ defmodule OliWeb.Delivery.Student.IndexLiveTest do
 
     test "preview home keeps links in preview mode", %{
       conn: conn,
+      user: user,
       section: section,
       page_1: page_1,
       page_2: page_2
     } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
       stub_current_time(~U[2024-05-01 20:00:00Z])
-      {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}/preview")
+      {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}/instructor")
 
       assert has_element?(view, "a", "Start course")
       assert has_element?(view, "a", "Discover content")
@@ -1480,8 +1482,8 @@ defmodule OliWeb.Delivery.Student.IndexLiveTest do
                view,
                "a",
                "href=\"#{StudentUtils.lesson_live_path(section.slug, page_1.slug,
-               request_path: ~p"/sections/#{section.slug}/preview?sidebar_expanded=true",
-               preview_mode: true,
+               request_path: ~p"/sections/#{section.slug}/instructor?sidebar_expanded=true",
+               instructor_view: true,
                sidebar_expanded: true)}\""
              )
 
@@ -1490,8 +1492,8 @@ defmodule OliWeb.Delivery.Student.IndexLiveTest do
                "a",
                "href=\"#{StudentUtils.learn_live_path(section.slug,
                target_resource_id: page_2.resource_id,
-               request_path: ~p"/sections/#{section.slug}/preview?sidebar_expanded=true",
-               preview_mode: true,
+               request_path: ~p"/sections/#{section.slug}/instructor?sidebar_expanded=true",
+               instructor_view: true,
                sidebar_expanded: true)}\""
              )
 
@@ -1503,13 +1505,13 @@ defmodule OliWeb.Delivery.Student.IndexLiveTest do
       assert_same_url(
         assignments_path,
         StudentUtils.assignments_live_path(section.slug,
-          request_path: ~p"/sections/#{section.slug}/preview?#{[sidebar_expanded: true]}",
-          preview_mode: true,
+          request_path: ~p"/sections/#{section.slug}/instructor?#{[sidebar_expanded: true]}",
+          instructor_view: true,
           sidebar_expanded: true
         )
       )
 
-      {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}/preview")
+      {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}/instructor")
 
       {:error, {:redirect, %{to: schedule_path}}} =
         view
@@ -1519,8 +1521,8 @@ defmodule OliWeb.Delivery.Student.IndexLiveTest do
       assert_same_url(
         schedule_path,
         StudentUtils.schedule_live_path(section.slug,
-          request_path: ~p"/sections/#{section.slug}/preview?#{[sidebar_expanded: true]}",
-          preview_mode: true,
+          request_path: ~p"/sections/#{section.slug}/instructor?#{[sidebar_expanded: true]}",
+          instructor_view: true,
           sidebar_expanded: true
         )
       )

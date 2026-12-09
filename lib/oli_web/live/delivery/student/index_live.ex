@@ -14,6 +14,7 @@ defmodule OliWeb.Delivery.Student.IndexLive do
   alias OliWeb.Components.Delivery.Student
   alias OliWeb.Components.Modal
   alias OliWeb.Delivery.ScheduleDisplay
+  alias OliWeb.Delivery.Instructor.PreviewReturn
   alias OliWeb.Delivery.Student.Utils
   alias OliWeb.Delivery.Student.Home.Components.ScheduleComponent
   alias OliWeb.Icons
@@ -186,14 +187,14 @@ defmodule OliWeb.Delivery.Student.IndexLive do
       suggested_page={@last_open_and_unfinished_page || @nearest_upcoming_lesson}
       unfinished_lesson={!is_nil(@last_open_and_unfinished_page)}
       has_scheduled_resources?={@has_scheduled_resources?}
-      preview_mode={@preview_mode}
+      instructor_view={@instructor_view}
       instructor_preview_return={assigns[:instructor_preview_return]}
       sidebar_expanded={@sidebar_expanded}
     />
     <.home_mobile_tabs
       show_course_progress={@completed_pages.total_pages > 0}
       show_agenda={@section.agenda && not is_nil(@grouped_agenda_resources)}
-      preview_mode={@preview_mode}
+      instructor_view={@instructor_view}
     />
     <div id="home-view" phx-hook="Countdown">
       <div class="flex flex-col md:flex-row p-3 md:p-8 justify-start items-start gap-6">
@@ -211,7 +212,7 @@ defmodule OliWeb.Delivery.Student.IndexLive do
             containers_per_page={@containers_per_page}
             ctx={@ctx}
             display_curriculum_item_numbering={@section.display_curriculum_item_numbering}
-            preview_mode={@preview_mode}
+            instructor_view={@instructor_view}
             instructor_preview_return={assigns[:instructor_preview_return]}
             sidebar_expanded={@sidebar_expanded}
           />
@@ -221,7 +222,7 @@ defmodule OliWeb.Delivery.Student.IndexLive do
             page_completed_target_path={
               learn_path(
                 @section_slug,
-                @preview_mode,
+                @instructor_view,
                 assigns[:instructor_preview_return],
                 %{sidebar_expanded: @sidebar_expanded},
                 @sidebar_expanded
@@ -245,7 +246,7 @@ defmodule OliWeb.Delivery.Student.IndexLive do
             display_curriculum_item_numbering={@section.display_curriculum_item_numbering}
             section_start_date={@section_start_date}
             ctx={@ctx}
-            preview_mode={@preview_mode}
+            instructor_view={@instructor_view}
             instructor_preview_return={assigns[:instructor_preview_return]}
             sidebar_expanded={@sidebar_expanded}
           />
@@ -257,7 +258,7 @@ defmodule OliWeb.Delivery.Student.IndexLive do
 
   attr(:show_course_progress, :boolean, required: true)
   attr(:show_agenda, :boolean, required: true)
-  attr(:preview_mode, :boolean, default: false)
+  attr(:instructor_view, :boolean, default: false)
 
   defp home_mobile_tabs(assigns) do
     ~H"""
@@ -267,7 +268,7 @@ defmodule OliWeb.Delivery.Student.IndexLive do
       aria-label="Course home sections"
       class={[
         "md:hidden fixed left-0 right-0 z-40 h-12 bg-Surface-surface-primary shadow-[0px_2px_10px_0px_rgba(0,50,99,0.10)] hidden",
-        if(assigns[:preview_mode] == true,
+        if(assigns[:preview_view] in [:instructor, :student],
           do: "top-[136px]",
           else: "top-14"
         )
@@ -422,7 +423,7 @@ defmodule OliWeb.Delivery.Student.IndexLive do
   attr(:suggested_page, :map)
   attr(:unfinished_lesson, :boolean, required: true)
   attr(:has_scheduled_resources?, :boolean, required: true)
-  attr(:preview_mode, :boolean, default: false)
+  attr(:instructor_view, :boolean, default: false)
   attr(:instructor_preview_return, :map, default: nil)
   attr(:sidebar_expanded, :boolean, default: true)
 
@@ -522,10 +523,10 @@ defmodule OliWeb.Delivery.Student.IndexLive do
                 lesson_path(
                   @section_slug,
                   @suggested_page.slug,
-                  @preview_mode,
+                  @instructor_view,
                   home_path(
                     @section_slug,
-                    @preview_mode,
+                    @instructor_view,
                     assigns[:instructor_preview_return],
                     @sidebar_expanded
                   ),
@@ -545,14 +546,14 @@ defmodule OliWeb.Delivery.Student.IndexLive do
               href={
                 learn_path(
                   @section_slug,
-                  @preview_mode,
+                  @instructor_view,
                   assigns[:instructor_preview_return],
                   %{
                     target_resource_id: @suggested_page.resource_id,
                     request_path:
                       home_path(
                         @section_slug,
-                        @preview_mode,
+                        @instructor_view,
                         assigns[:instructor_preview_return],
                         @sidebar_expanded
                       )
@@ -632,10 +633,10 @@ defmodule OliWeb.Delivery.Student.IndexLive do
               lesson_path(
                 @section_slug,
                 DeliveryResolver.get_first_page_slug(@section_slug),
-                @preview_mode,
+                @instructor_view,
                 home_path(
                   @section_slug,
-                  @preview_mode,
+                  @instructor_view,
                   assigns[:instructor_preview_return],
                   @sidebar_expanded
                 ),
@@ -655,7 +656,7 @@ defmodule OliWeb.Delivery.Student.IndexLive do
             href={
               learn_path(
                 @section_slug,
-                @preview_mode,
+                @instructor_view,
                 assigns[:instructor_preview_return],
                 %{},
                 @sidebar_expanded
@@ -1044,7 +1045,7 @@ defmodule OliWeb.Delivery.Student.IndexLive do
   attr(:containers_per_page, :map, required: true)
   attr(:ctx, :map, required: true)
   attr(:display_curriculum_item_numbering, :boolean, required: true)
-  attr(:preview_mode, :boolean, default: false)
+  attr(:instructor_view, :boolean, default: false)
   attr(:instructor_preview_return, :map, default: nil)
   attr(:sidebar_expanded, :boolean, default: true)
 
@@ -1108,7 +1109,7 @@ defmodule OliWeb.Delivery.Student.IndexLive do
               section_slug={@section_slug}
               ctx={@ctx}
               display_curriculum_item_numbering={@display_curriculum_item_numbering}
-              preview_mode={@preview_mode}
+              instructor_view={@instructor_view}
               instructor_preview_return={assigns[:instructor_preview_return]}
               sidebar_expanded={@sidebar_expanded}
             />
@@ -1118,13 +1119,13 @@ defmodule OliWeb.Delivery.Student.IndexLive do
           navigate={
             assignments_path(
               @section_slug,
-              @preview_mode,
+              @instructor_view,
               assigns[:instructor_preview_return],
               %{
                 request_path:
                   home_path(
                     @section_slug,
-                    @preview_mode,
+                    @instructor_view,
                     assigns[:instructor_preview_return],
                     @sidebar_expanded
                   )
@@ -1156,7 +1157,7 @@ defmodule OliWeb.Delivery.Student.IndexLive do
   attr(:containers, :list, required: true)
   attr(:ctx, :map, required: true)
   attr(:display_curriculum_item_numbering, :boolean, required: true)
-  attr(:preview_mode, :boolean, default: false)
+  attr(:instructor_view, :boolean, default: false)
   attr(:instructor_preview_return, :map, default: nil)
   attr(:sidebar_expanded, :boolean, default: true)
 
@@ -1177,10 +1178,10 @@ defmodule OliWeb.Delivery.Student.IndexLive do
         lesson_path(
           @section_slug,
           @lesson.slug,
-          @preview_mode,
+          @instructor_view,
           home_path(
             @section_slug,
-            @preview_mode,
+            @instructor_view,
             assigns[:instructor_preview_return],
             @sidebar_expanded
           ),
@@ -1445,7 +1446,7 @@ defmodule OliWeb.Delivery.Student.IndexLive do
   attr(:has_scheduled_resources?, :boolean, required: true)
   attr(:display_curriculum_item_numbering, :boolean, required: true)
   attr(:ctx, :map, required: true)
-  attr(:preview_mode, :boolean, default: false)
+  attr(:instructor_view, :boolean, default: false)
   attr(:instructor_preview_return, :map, default: nil)
   attr(:sidebar_expanded, :boolean, default: true)
 
@@ -1467,13 +1468,13 @@ defmodule OliWeb.Delivery.Student.IndexLive do
             href={
               schedule_path(
                 @section_slug,
-                @preview_mode,
+                @instructor_view,
                 assigns[:instructor_preview_return],
                 %{
                   request_path:
                     home_path(
                       @section_slug,
-                      @preview_mode,
+                      @instructor_view,
                       assigns[:instructor_preview_return],
                       @sidebar_expanded
                     )
@@ -1495,7 +1496,7 @@ defmodule OliWeb.Delivery.Student.IndexLive do
           grouped_agenda_resources={@grouped_agenda_resources}
           section_start_date={@section_start_date}
           section_slug={@section_slug}
-          preview_mode={@preview_mode}
+          instructor_view={@instructor_view}
           has_scheduled_resources?={@has_scheduled_resources?}
           display_curriculum_item_numbering={@display_curriculum_item_numbering}
           instructor_preview_return={assigns[:instructor_preview_return]}
@@ -1536,47 +1537,47 @@ defmodule OliWeb.Delivery.Student.IndexLive do
     |> trunc()
   end
 
-  defp home_path(section_slug, preview_mode, preview_return, sidebar_expanded) do
+  defp home_path(section_slug, instructor_view, preview_return, sidebar_expanded) do
     params =
       %{sidebar_expanded: sidebar_expanded}
-      |> maybe_put_return_to(preview_mode, preview_return)
+      |> PreviewReturn.put_return_to(preview_return)
 
-    if preview_mode do
-      ~p"/sections/#{section_slug}/preview?#{params}"
+    if instructor_view do
+      ~p"/sections/#{section_slug}/instructor?#{params}"
     else
       ~p"/sections/#{section_slug}?#{params}"
     end
   end
 
-  defp learn_path(section_slug, preview_mode, preview_return, params, sidebar_expanded) do
+  defp learn_path(section_slug, instructor_view, preview_return, params, sidebar_expanded) do
     params =
       params
       |> Enum.into(%{})
-      |> Map.put_new(:preview_mode, preview_mode)
+      |> Map.put_new(:instructor_view, instructor_view)
       |> Map.put_new(:sidebar_expanded, sidebar_expanded)
-      |> maybe_put_return_to(preview_mode, preview_return)
+      |> PreviewReturn.put_return_to(preview_return)
 
     Utils.learn_live_path(section_slug, Enum.into(params, []))
   end
 
-  defp assignments_path(section_slug, preview_mode, preview_return, params, sidebar_expanded) do
+  defp assignments_path(section_slug, instructor_view, preview_return, params, sidebar_expanded) do
     params =
       params
       |> Enum.into(%{})
-      |> Map.put_new(:preview_mode, preview_mode)
+      |> Map.put_new(:instructor_view, instructor_view)
       |> Map.put_new(:sidebar_expanded, sidebar_expanded)
-      |> maybe_put_return_to(preview_mode, preview_return)
+      |> PreviewReturn.put_return_to(preview_return)
 
     Utils.assignments_live_path(section_slug, Enum.into(params, []))
   end
 
-  defp schedule_path(section_slug, preview_mode, preview_return, params, sidebar_expanded) do
+  defp schedule_path(section_slug, instructor_view, preview_return, params, sidebar_expanded) do
     params =
       params
       |> Enum.into(%{})
-      |> Map.put_new(:preview_mode, preview_mode)
+      |> Map.put_new(:instructor_view, instructor_view)
       |> Map.put_new(:sidebar_expanded, sidebar_expanded)
-      |> maybe_put_return_to(preview_mode, preview_return)
+      |> PreviewReturn.put_return_to(preview_return)
 
     Utils.schedule_live_path(section_slug, Enum.into(params, []))
   end
@@ -1584,7 +1585,7 @@ defmodule OliWeb.Delivery.Student.IndexLive do
   defp lesson_path(
          section_slug,
          lesson_slug,
-         preview_mode,
+         instructor_view,
          request_path,
          preview_return,
          sidebar_expanded
@@ -1592,20 +1593,13 @@ defmodule OliWeb.Delivery.Student.IndexLive do
     params =
       %{
         request_path: request_path,
-        preview_mode: preview_mode,
+        instructor_view: instructor_view,
         sidebar_expanded: sidebar_expanded
       }
-      |> maybe_put_return_to(preview_mode, preview_return)
+      |> PreviewReturn.put_return_to(preview_return)
 
     Utils.lesson_live_path(section_slug, lesson_slug, Enum.into(params, []))
   end
-
-  defp maybe_put_return_to(params, true, %{path: return_to})
-       when is_binary(return_to) and return_to != "" do
-    Map.put(params, :return_to, return_to)
-  end
-
-  defp maybe_put_return_to(params, _preview_mode, _preview_return), do: params
 
   defp max_attempts(0), do: "∞"
   defp max_attempts(max_attempts), do: max_attempts
