@@ -16,8 +16,12 @@ defmodule Oli.Auditing.Browse.Identities do
     * projects and sections by title: `projects_title_trgm_idx` and `sections_title_trgm_idx`;
     * projects and sections by exact slug: their unique slug indexes.
 
-  Users by email run only for tokens that contain `@`, and scan `users` (there is no general
+  Users by email run only for a one-word search that contains `@`, and scan `users` (there is no general
   email index); authors are a small table and match name or email by word prefix.
+
+  An email or a slug alone is a whole search: these two shortcuts run only for a one-word
+  search. With more words, every word must match, as everywhere else, so
+  `admin@t thermodynamics` does not list all of an account's events.
 
   Emails also match by plain prefix (`LIKE 'token%'`), for users and authors. Word prefix is
   not enough while an email is being typed: PostgreSQL reads `admin@t` as the words `admin`
@@ -64,22 +68,22 @@ defmodule Oli.Auditing.Browse.Identities do
     |> Repo.all()
   end
 
-  defp by_email(schema, tokens) do
-    case Enum.filter(tokens, &String.contains?(&1, "@")) do
-      [] ->
+  defp by_email(schema, [token]) do
+    case String.contains?(token, "@") do
+      false ->
         []
 
-      emails ->
-        prefixes = Enum.map(emails, &(escape_like(&1) <> "%"))
-
-        from(u in schema,
-          where: fragment("lower(?) LIKE ANY(?)", u.email, ^prefixes),
+      true ->
+        from(r in schema,
+          where: fragment("lower(?) LIKE ?", r.email, ^(escape_like(token) <> "%")),
           limit: @limit,
-          select: u.id
+          select: r.id
         )
         |> Repo.all()
     end
   end
+
+  defp by_email(_schema, _tokens), do: []
 
   defp authors(tsquery) do
     from(a in Author,
@@ -105,9 +109,13 @@ defmodule Oli.Auditing.Browse.Identities do
         select: r.id
       )
 
-    by_slug = from(r in schema, where: r.slug in ^tokens, select: r.id)
+    query =
+      case tokens do
+        [token] -> union(by_title, ^from(r in schema, where: r.slug == ^token, select: r.id))
+        _tokens -> by_title
+      end
 
-    from(r in subquery(union(by_title, ^by_slug)), limit: @limit, select: r.id)
+    from(r in subquery(query), limit: @limit, select: r.id)
     |> Repo.all()
   end
 

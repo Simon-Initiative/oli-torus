@@ -7,11 +7,19 @@ defmodule OliWeb.Admin.AuditLog.EventText do
 
   ## Names
 
-  Names come from the event first, because they are what the record was called when the
-  event happened: the actor snapshot, the entity snapshot of an account or scope event, or a
-  reference label. Then from the live record, then from the event's details (migrated rows
-  keep some names there), and last the kind and ID, such as `User #9`. A record that no
-  longer exists is marked deleted and gets no link.
+  Accounts are named by the event first, because that is what they were called when the
+  event happened: the actor snapshot, the entity snapshot of an account event, or a reference
+  label, then the event's details (migrated rows keep some names there). Then by the live
+  record, and last by the kind and ID, such as `User #9`.
+
+  Projects and sections that still exist show their current title, which is what search, the
+  filter chip, and the "Open" link find. Once deleted, or marked deleted (`status: :deleted`),
+  they show "deleted", get no link, and keep their filter; a removed row falls back to the
+  title the event carries.
+
+  Resources show the name the event carries
+  (`Oli.Auditing.Browse.Display.event_resource_label/1`), then the title found for the page,
+  then `Resource #id`.
 
   ## Secret fields
 
@@ -33,6 +41,7 @@ defmodule OliWeb.Admin.AuditLog.EventText do
   use OliWeb, :verified_routes
 
   alias Oli.Auditing.{Context, EventCatalog, LogEvent}
+  alias Oli.Auditing.Browse.Display
   alias OliWeb.Admin.AuditLog.ValueLabels
 
   @system_labels Map.new(Context.system_keys(), &{Atom.to_string(&1), Context.system_label(&1)})
@@ -130,6 +139,9 @@ defmodule OliWeb.Admin.AuditLog.EventText do
   @spec scope(LogEvent.t(), map()) :: place() | nil
   def scope(%LogEvent{section_id: id} = event, display) when is_integer(id) do
     case Map.get(display.sections, id) do
+      %{status: :deleted} = section ->
+        deleted_scope(:section, section.title || scope_label(event, :section, id), id)
+
       nil ->
         %{
           kind: :section,
@@ -152,6 +164,9 @@ defmodule OliWeb.Admin.AuditLog.EventText do
 
   def scope(%LogEvent{project_id: id} = event, display) when is_integer(id) do
     case Map.get(display.projects, id) do
+      %{status: :deleted} = project ->
+        deleted_scope(:project, project.title || scope_label(event, :project, id), id)
+
       nil ->
         %{
           kind: :project,
@@ -174,16 +189,20 @@ defmodule OliWeb.Admin.AuditLog.EventText do
 
   def scope(%LogEvent{}, _display), do: nil
 
+  defp deleted_scope(kind, name, id) do
+    %{kind: kind, name: name, link: nil, deleted?: true, filter: {to_string(kind), to_string(id)}}
+  end
+
   @doc """
   Returns the title of the event's resource, or nil when it has none. The event's own text
-  comes first, then the title `Display.load/1` found, then `Resource #id`.
+  comes first (`Display.event_resource_label/1`), then the title `Display.load/1` found, then
+  `Resource #id`.
   """
   @spec resource(LogEvent.t(), map()) :: String.t() | nil
   def resource(%LogEvent{resource_id: nil}, _display), do: nil
 
   def resource(%LogEvent{resource_id: id} = event, display) do
-    entity_title(event, ~w(resource container objective page), id) ||
-      ref_label(event, ~w(resource container objective page), id) ||
+    Display.event_resource_label(event) ||
       Map.get(display.resource_titles, {event.section_id, id}) ||
       "Resource ##{id}"
   end
@@ -309,23 +328,22 @@ defmodule OliWeb.Admin.AuditLog.EventText do
     end
   end
 
-  @doc "Formats a stored value for display, cutting long text."
-  @spec value(term()) :: String.t()
-  def value(nil), do: "none"
-  def value(true), do: "Yes"
-  def value(false), do: "No"
-  def value(value) when is_binary(value), do: value
-  def value(value) when is_number(value), do: to_string(value)
+  # A missing value reads "—", so it is not mistaken for a stored `none`.
+  defp value(nil), do: "—"
+  defp value(true), do: "Yes"
+  defp value(false), do: "No"
+  defp value(value) when is_binary(value), do: value
+  defp value(value) when is_number(value), do: to_string(value)
 
-  def value(list) when is_list(list) do
+  defp value(list) when is_list(list) do
     case Enum.all?(list, &(is_binary(&1) or is_number(&1))) do
       true -> Enum.map_join(list, ", ", &to_string/1)
       false -> Jason.encode!(list)
     end
   end
 
-  def value(value) when is_map(value), do: Jason.encode!(value)
-  def value(value), do: inspect(value)
+  defp value(value) when is_map(value), do: Jason.encode!(value)
+  defp value(value), do: inspect(value)
 
   defp account(kind, id, live, sources) do
     name = Enum.find_value(sources, &name_in/1) || live_name(live) || "#{humanize(kind)} ##{id}"

@@ -207,6 +207,16 @@ defmodule Oli.Auditing.BrowseTest do
       assert ids(options(text_search: "rutherford@s"), @page) == [by_author.id]
     end
 
+    test "with more words, an email or a slug must match them all" do
+      user = insert(:user, email: "theodosia@school.edu")
+      section = insert(:section, title: "Herpetology Spring", slug: "herp-spring")
+      insert_row(user_id: user.id)
+      insert_row(section_id: section.id)
+
+      assert ids(options(text_search: "theodosia@s thermodynamics"), @page) == []
+      assert ids(options(text_search: "herp-spring thermodynamics"), @page) == []
+    end
+
     test "a row matched by several branches appears once, and other filters still apply" do
       user = insert(:user, name: "Quillon Abernathy")
 
@@ -352,6 +362,57 @@ defmodule Oli.Auditing.BrowseTest do
 
       assert Display.load([warm_event]).resource_titles == %{
                {section.id, warm.resource_id} => "Warm"
+             }
+    end
+
+    test "looks up no title an event carries as a page reference, and does for an empty title" do
+      section = insert(:section)
+      page = ResourceType.id_for_page()
+
+      [named, unnamed] =
+        for _ <- 1..2,
+            do:
+              insert(:section_resource, section: section, title: "Stored", resource_type_id: page)
+
+      by_page_ref =
+        insert_row(
+          section_id: section.id,
+          resource_id: named.resource_id,
+          refs: [%{"type" => "page", "id" => named.resource_id, "label" => "Carried page"}]
+        )
+
+      empty_title =
+        insert_row(
+          section_id: section.id,
+          resource_id: unnamed.resource_id,
+          entity_type: :resource,
+          entity_id: to_string(unnamed.resource_id),
+          entity_snapshot: %{"title" => ""}
+        )
+
+      assert Display.event_resource_label(by_page_ref) == "Carried page"
+
+      assert Display.load([by_page_ref, empty_title]).resource_titles ==
+               %{{section.id, unnamed.resource_id} => "Stored"}
+    end
+
+    test "keeps only the shown fields of each record" do
+      user = insert(:user, name: "Shown Name", email: "shown@example.edu")
+      section = insert(:section, title: "Shown Section", status: :deleted)
+
+      display = Display.load([insert_row(user_id: user.id, section_id: section.id)])
+
+      assert display.users[user.id] == %{
+               id: user.id,
+               name: "Shown Name",
+               email: "shown@example.edu"
+             }
+
+      assert display.sections[section.id] == %{
+               id: section.id,
+               title: "Shown Section",
+               slug: section.slug,
+               status: :deleted
              }
     end
 
