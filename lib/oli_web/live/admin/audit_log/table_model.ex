@@ -23,6 +23,12 @@ defmodule OliWeb.Admin.AuditLog.TableModel do
 
   import OliWeb.Components.Common, only: [badge: 1]
 
+  # The tooltip's own classes with a wider bubble: an event's help lists its fields, which the
+  # default width of 210 to 260 px stretches into a tall column. It never exceeds the viewport.
+  @help_tooltip_class "px-3 py-2 w-[30rem] max-w-[calc(100vw-2rem)] text-Text-text-high " <>
+                        "text-sm font-normal leading-5 bg-Surface-surface-background " <>
+                        "border-[0.5px] border-Border-border-default rounded-sm shadow text-left"
+
   @type help :: %{
           label: String.t(),
           family: String.t() | nil,
@@ -221,13 +227,22 @@ defmodule OliWeb.Admin.AuditLog.TableModel do
   end
 
   defp render_event(assigns, %LogEvent{} = event, _spec) do
-    assigns = put(assigns, event: event, help: event_help(event.event_type))
+    assigns =
+      put(assigns,
+        event: event,
+        help: event_help(event.event_type),
+        help_tooltip_class: @help_tooltip_class
+      )
 
     ~H"""
     <div class="flex flex-col gap-0.5">
       <div class="flex items-center gap-1">
         <span class="text-sm font-semibold text-Text-text-high">{@help.label}</span>
-        <Tooltip.render id={"event-help-#{@event.id}"} label={"About #{@help.label}"}>
+        <Tooltip.render
+          id={"event-help-#{@event.id}"}
+          label={"About #{@help.label}"}
+          class={@help_tooltip_class}
+        >
           <:trigger><Icons.info class="h-4 w-4" /></:trigger>
           <:content><.event_help_body help={@help} /></:content>
         </Tooltip.render>

@@ -40,7 +40,7 @@ defmodule OliWeb.Admin.AuditLog.FilterChipsTest do
              {"section", "", "Section: Section #5"},
              {"actor", "", "Actor: Jane Doe"},
              {"affected", "", "Affected: author@example.edu"},
-             {"operation", "", "Operation: b51ca07c…"}
+             {"operation", "", "Operation: b51ca07c-558c-4b5d-b71a-903b57c828e9"}
            ]
   end
 

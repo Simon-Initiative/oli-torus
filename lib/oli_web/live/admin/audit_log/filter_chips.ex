@@ -3,6 +3,8 @@ defmodule OliWeb.Admin.AuditLog.FilterChips do
   The chips of the Audit Log's applied filters: one per filter value, each removable on its
   own.
 
+  Labels carry the whole value; the chip cuts a long one on screen and shows it whole on hover.
+
   Each chip carries the URL parameter it removes (`filter`) and, for families, which one
   (`value`). Records named by ID are labeled with their current name or title, from
   `Oli.Auditing.Browse.Display.filter_records/1`; a deleted record shows its kind and ID.
@@ -36,7 +38,7 @@ defmodule OliWeb.Admin.AuditLog.FilterChips do
       options.actor && chip("actor", "Actor", account(records, options.actor)),
       options.affected && chip("affected", "Affected", account(records, options.affected)),
       options.operation_id &&
-        chip("operation", "Operation", String.slice(options.operation_id, 0, 8) <> "…")
+        chip("operation", "Operation", options.operation_id)
     ]
     |> List.flatten()
     |> Enum.reject(&(&1 in [nil, false]))
