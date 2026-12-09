@@ -10,8 +10,6 @@ defmodule Oli.Repo.Migrations.AddPaymentCodeBatchesTest do
 
   @version 20_261_201_193_540
 
-  @mappings_env "PAYMENT_CODE_TEMPLATE_MAPPINGS"
-
   @original_payment_columns ~w(id code type generation_date application_date amount section_id
     enrollment_id inserted_at updated_at provider_type provider_id provider_payload pending_user_id
     pending_section_id bypassed_by_user_id invalidated_by_user_id)
@@ -25,9 +23,6 @@ defmodule Oli.Repo.Migrations.AddPaymentCodeBatchesTest do
       Oli.Repo.config()
       |> Keyword.put(:pool, DBConnection.ConnectionPool)
       |> Keyword.put(:pool_size, 2)
-
-    System.delete_env(@mappings_env)
-    on_exit(fn -> System.delete_env(@mappings_env) end)
 
     start_supervised!({MigrationRepo, config})
     schema = "payment_code_batches_migration_#{System.unique_integer([:positive])}"
@@ -77,6 +72,20 @@ defmodule Oli.Repo.Migrations.AddPaymentCodeBatchesTest do
 
     MigrationRepo.query!("CREATE UNIQUE INDEX index_payments_code ON #{schema}.payments (code)")
 
+    MigrationRepo.query!("""
+    CREATE TABLE #{schema}.audit_log_events (
+      id bigserial PRIMARY KEY,
+      user_id integer,
+      author_id integer,
+      event_type varchar NOT NULL,
+      section_id integer,
+      project_id integer,
+      resource_id integer,
+      details jsonb DEFAULT '{}'::jsonb,
+      inserted_at timestamp(0) NOT NULL
+    )
+    """)
+
     %{schema: schema}
   end
 
@@ -112,7 +121,7 @@ defmodule Oli.Repo.Migrations.AddPaymentCodeBatchesTest do
 
       before = payments_snapshot(schema)
 
-      assert :ok = migrate(schema, :up)
+      assert {:ok, ""} = migrate_with_output(schema, :up)
 
       assert [
                [^active, "Legacy Codes", "legacy", nil, nil, nil],
@@ -140,266 +149,222 @@ defmodule Oli.Repo.Migrations.AddPaymentCodeBatchesTest do
                  "SELECT count(*), count(*) FILTER (WHERE code_enabled) FROM :s.payments"
                )
 
+      assert audit_records(schema) == []
       assert payments_snapshot(schema) == before
     end
 
-    test "a course-section code mapped in the environment joins its mapped template's batch, never its course's blueprint",
+    test "a code on a template keeps that template whatever its same second or blueprint point to, and payments without a code get no batch",
          %{schema: schema} do
-      decoy = insert_section(schema, type: "blueprint")
-      template_a = insert_section(schema, type: "blueprint")
-      course_a = insert_section(schema, blueprint_id: decoy)
-      template_b = insert_section(schema, type: "blueprint")
-      course_b = insert_section(schema, blueprint_id: template_b)
-      template_c = insert_section(schema, type: "blueprint")
-      busy_decoy = insert_section(schema, type: "blueprint")
-      course_c = insert_section(schema, blueprint_id: busy_decoy)
-      course_d = insert_section(schema, blueprint_id: busy_decoy)
-
-      own_a = insert_payment(schema, section_id: template_a, code: 200_000_001)
-      own_c = insert_payment(schema, section_id: template_c, code: 200_000_002)
-      own_busy = insert_payment(schema, section_id: busy_decoy, code: 200_000_003)
-
-      mappings = [
-        {801, course_a, ~N[2023-11-29 21:44:10], template_a},
-        {802, course_b, ~N[2026-09-02 21:10:14], template_b},
-        {803, course_c, ~N[2025-01-24 15:29:18], template_c},
-        {804, course_c, ~N[2025-01-24 15:29:18], template_c},
-        {805, course_d, ~N[2025-01-24 15:29:39], template_c},
-        {806, course_c, ~N[2025-01-24 15:29:39], template_c}
-      ]
-
-      for {id, section_id, generation_date, _template} <- mappings do
-        insert_payment(schema,
-          id: id,
-          section_id: section_id,
-          generation_date: generation_date,
-          code: 300_000_000 + id,
-          application_date: ~N[2026-09-25 22:37:55],
-          enrollment_id: id
-        )
-      end
-
-      put_mappings(mappings)
-      before = payments_snapshot(schema)
-
-      assert :ok = migrate(schema, :up)
-
-      owners = batch_owner_by_payment(schema)
-
-      for {id, _section_id, _generation_date, template} <- mappings do
-        assert {id, owners[id]} == {id, template}
-      end
-
-      assert %{^own_a => ^template_a, ^own_c => ^template_c, ^own_busy => ^busy_decoy} = owners
-      refute decoy in batch_owners(schema)
-
-      assert Enum.sort([template_a, template_b, template_c, busy_decoy]) == batch_owners(schema)
-      assert payments_snapshot(schema) == before
-    end
-
-    test "a code on a template keeps its template when a mapping names its id, and rows for payments without a code are ignored",
-         %{schema: schema} do
-      template = insert_section(schema, type: "blueprint")
       other_template = insert_section(schema, type: "blueprint")
-      course = insert_section(schema, blueprint_id: template)
+      template = insert_section(schema, type: "blueprint", blueprint_id: other_template)
+      course = insert_section(schema, blueprint_id: other_template)
+      second = ~N[2023-11-29 21:44:10]
 
       on_template =
-        insert_payment(schema,
-          id: 801,
-          section_id: template,
-          code: 400_000_001,
-          generation_date: ~N[2023-11-29 21:44:10]
-        )
+        insert_payment(schema, section_id: template, code: 400_000_001, generation_date: second)
+
+      insert_payment(schema,
+        section_id: other_template,
+        code: 400_000_002,
+        generation_date: second
+      )
+
+      insert_payment(schema,
+        section_id: other_template,
+        code: 400_000_003,
+        generation_date: second
+      )
 
       without_code =
-        insert_payment(schema,
-          id: 802,
-          section_id: course,
-          type: "direct",
-          generation_date: ~N[2026-09-02 21:10:14]
-        )
+        insert_payment(schema, section_id: course, type: "direct", generation_date: second)
 
-      put_mappings([
-        {801, template, ~N[2023-11-29 21:44:10], other_template},
-        {802, course, ~N[2026-09-02 21:10:14], other_template}
-      ])
+      assert {:ok, ""} = migrate_with_output(schema, :up)
 
-      assert :ok = migrate(schema, :up)
+      assert %{^on_template => {_, ^template}, ^without_code => {nil, nil}} =
+               batch_by_payment(schema)
 
-      assert %{^on_template => ^template, ^without_code => nil} = batch_owner_by_payment(schema)
-      assert [template] == batch_owners(schema)
-    end
-
-    test "rows written for another database, naming sections and templates absent here, are ignored and the migration applies",
-         %{schema: schema} do
-      template = insert_section(schema, type: "blueprint")
-      course = insert_section(schema, blueprint_id: template)
-
-      on_template =
-        insert_payment(schema,
-          id: 801,
-          section_id: template,
-          code: 400_000_002,
-          generation_date: ~N[2023-11-29 21:44:10]
-        )
-
-      without_code =
-        insert_payment(schema,
-          id: 802,
-          section_id: course,
-          type: "direct",
-          generation_date: ~N[2026-09-02 21:10:14]
-        )
-
-      put_mappings([
-        {801, 990_001, ~N[2023-11-29 21:44:10], 990_002},
-        {802, 990_003, ~N[2026-09-02 21:10:14], 990_004},
-        {803, 990_005, ~N[2025-01-24 15:29:18], 990_006}
-      ])
-
-      assert :ok = migrate(schema, :up)
-
-      assert %{^on_template => ^template, ^without_code => nil} = batch_owner_by_payment(schema)
-      assert [template] == batch_owners(schema)
+      assert audit_records(schema) == []
     end
   end
 
-  describe "fail closed" do
-    test "a course-section code with no mapping aborts the migration naming it, even when a template has codes from the same second",
+  describe "owner inference" do
+    test "a code on a course section goes to the single template holding codes from its same second, ahead of its course's blueprint",
          %{schema: schema} do
-      template = insert_section(schema, type: "blueprint")
-      course = insert_section(schema, blueprint_id: template)
-      second = ~N[2025-01-24 15:29:18]
+      blueprint = insert_section(schema, type: "blueprint")
+      peer_template = insert_section(schema, type: "blueprint")
+      archived_peer = insert_section(schema, type: "blueprint", status: "archived")
+      course = insert_section(schema, blueprint_id: blueprint)
+      first_second = ~N[2025-01-24 15:29:18]
+      second_second = ~N[2025-01-24 15:29:39]
 
       insert_payment(schema,
-        section_id: template,
-        code: 500_000_001,
-        generation_date: second
+        section_id: blueprint,
+        code: 600_000_001,
+        generation_date: ~N[2026-09-02 21:10:14]
       )
 
       insert_payment(schema,
-        id: 501,
-        section_id: course,
-        code: 500_000_002,
-        generation_date: second
+        section_id: peer_template,
+        code: 600_000_002,
+        generation_date: first_second
       )
-
-      for value <- [nil, "", "  ", "[]"] do
-        case value do
-          nil -> System.delete_env(@mappings_env)
-          value -> System.put_env(@mappings_env, value)
-        end
-
-        assert_aborts_naming(schema, [501])
-      end
-    end
-
-    test "a mapping whose payment id differs from the code's does not resolve it",
-         %{schema: schema} do
-      template = insert_section(schema, type: "blueprint")
-      course = insert_section(schema)
 
       insert_payment(schema,
-        id: 801,
-        section_id: course,
-        code: 700_000_004,
-        generation_date: ~N[2023-11-29 21:44:10]
+        section_id: peer_template,
+        code: 600_000_003,
+        generation_date: first_second
       )
-
-      put_mappings([{802, course, ~N[2023-11-29 21:44:10], template}])
-
-      assert_aborts_naming(schema, [801])
-    end
-
-    test "a mapping whose generation date differs from its payment's does not resolve it",
-         %{schema: schema} do
-      template = insert_section(schema, type: "blueprint")
-      course = insert_section(schema)
 
       insert_payment(schema,
-        id: 801,
-        section_id: course,
-        code: 700_000_001,
-        generation_date: ~N[2023-11-29 21:44:11]
+        section_id: archived_peer,
+        code: 600_000_004,
+        generation_date: second_second
       )
 
-      put_mappings([{801, course, ~N[2023-11-29 21:44:10], template}])
+      on_course =
+        insert_payment(schema,
+          section_id: course,
+          code: 600_000_005,
+          generation_date: first_second,
+          application_date: ~N[2026-09-25 22:37:55],
+          enrollment_id: 31
+        )
 
-      assert_aborts_naming(schema, [801])
-    end
+      without_section =
+        insert_payment(schema, section_id: nil, code: 600_000_006, generation_date: second_second)
 
-    test "a mapping whose section differs from its payment's does not resolve it",
-         %{schema: schema} do
-      template = insert_section(schema, type: "blueprint")
-      course = insert_section(schema)
-      other_course = insert_section(schema)
-
-      insert_payment(schema,
-        id: 801,
-        section_id: course,
-        code: 700_000_002,
-        generation_date: ~N[2023-11-29 21:44:10]
-      )
-
-      put_mappings([{801, other_course, ~N[2023-11-29 21:44:10], template}])
-
-      assert_aborts_naming(schema, [801])
-    end
-
-    test "a mapping whose target is not a template does not resolve its payment",
-         %{schema: schema} do
-      not_a_template = insert_section(schema)
-      course = insert_section(schema)
-
-      insert_payment(schema,
-        id: 801,
-        section_id: course,
-        code: 700_000_003,
-        generation_date: ~N[2023-11-29 21:44:10]
-      )
-
-      put_mappings([{801, course, ~N[2023-11-29 21:44:10], not_a_template}])
-
-      assert_aborts_naming(schema, [801])
-    end
-
-    test "a malformed mapping variable aborts the migration before any change, naming the problem",
-         %{schema: schema} do
-      template = insert_section(schema, type: "blueprint")
-      insert_payment(schema, section_id: template, code: 800_000_001)
       before = payments_snapshot(schema)
 
-      row = %{
-        "payment_id" => 801,
-        "section_id" => 5,
-        "generation_date" => "2025-01-24 15:29:18",
-        "template_id" => 6
-      }
+      assert {:ok, output} = migrate_with_output(schema, :up)
 
-      for {value, reason} <- [
-            {"not json", "is not valid JSON"},
-            {Jason.encode!(row), "must be a JSON array"},
-            {Jason.encode!([Map.delete(row, "template_id")]), "row 1"},
-            {Jason.encode!([Map.put(row, "note", "x")]), "row 1"},
-            {~s([{"payment_id":801,"section_id":5,"generation_date":"2025-01-24 15:29:18","template_id":6,"template_id":7}]),
-             "row 1"},
-            {Jason.encode!([%{row | "payment_id" => "801"}]), "row 1"},
-            {Jason.encode!([%{row | "section_id" => 0}]), "row 1"},
-            {Jason.encode!([%{row | "generation_date" => "2025-13-24 15:29:18"}]), "row 1"},
-            {Jason.encode!([%{row | "generation_date" => "2025-01-24T15:29:18Z"}]), "row 1"},
-            {Jason.encode!([row, %{row | "payment_id" => 802, "template_id" => nil}]), "row 2"},
-            {Jason.encode!([row, %{row | "template_id" => 7}]), "maps payment 801 more than once"}
-          ] do
-        System.put_env(@mappings_env, value)
+      expected =
+        Enum.sort([
+          inferred(on_course, course, first_second, peer_template, "same_second"),
+          inferred(without_section, nil, second_second, archived_peer, "same_second")
+        ])
 
-        error = assert_raise ArgumentError, fn -> migrate(schema, :up) end
-        message = Exception.message(error)
+      assert %{^on_course => {_, ^peer_template}, ^without_section => {_, ^archived_peer}} =
+               batch_by_payment(schema)
 
-        assert {value, message =~ @mappings_env, message =~ reason} == {value, true, true}
-        assert [[nil]] = query!(schema, "SELECT to_regclass(':s.payment_code_batches')")
-        assert [] = query!(schema, "SELECT version FROM :s.schema_migrations")
-        assert payments_snapshot(schema) == before
+      assert Enum.sort([blueprint, peer_template, archived_peer]) == batch_owners(schema)
+      assert audit_records(schema) == expected
+      assert output_lines(output) == expected_lines(expected)
+      assert payments_snapshot(schema) == before
+    end
+
+    test "without a single same-second template, a course-section code goes to its course's blueprint",
+         %{schema: schema} do
+      blueprint = insert_section(schema, type: "blueprint")
+      template_a = insert_section(schema, type: "blueprint")
+      template_b = insert_section(schema, type: "blueprint")
+      course = insert_section(schema, blueprint_id: blueprint)
+      tie = ~N[2025-01-24 15:29:18]
+      alone = ~N[2026-09-02 21:10:14]
+      uncoded_peer_second = ~N[2023-11-29 21:44:10]
+
+      insert_payment(schema, section_id: template_a, code: 700_000_001, generation_date: tie)
+      insert_payment(schema, section_id: template_b, code: 700_000_002, generation_date: tie)
+      insert_payment(schema, section_id: template_a, code: 700_000_003, generation_date: nil)
+
+      insert_payment(schema,
+        section_id: template_b,
+        type: "direct",
+        generation_date: uncoded_peer_second
+      )
+
+      tied = insert_payment(schema, section_id: course, code: 700_000_004, generation_date: tie)
+
+      no_peer =
+        insert_payment(schema, section_id: course, code: 700_000_005, generation_date: alone)
+
+      no_date =
+        insert_payment(schema, section_id: course, code: 700_000_006, generation_date: nil)
+
+      uncoded_peer =
+        insert_payment(schema,
+          section_id: course,
+          code: 700_000_007,
+          generation_date: uncoded_peer_second
+        )
+
+      assert {:ok, output} = migrate_with_output(schema, :up)
+
+      expected =
+        Enum.sort([
+          inferred(tied, course, tie, blueprint, "course_blueprint"),
+          inferred(no_peer, course, alone, blueprint, "course_blueprint"),
+          inferred(no_date, course, nil, blueprint, "course_blueprint"),
+          inferred(uncoded_peer, course, uncoded_peer_second, blueprint, "course_blueprint")
+        ])
+
+      owners = batch_by_payment(schema)
+
+      for id <- [tied, no_peer, no_date, uncoded_peer] do
+        assert {id, elem(owners[id], 1)} == {id, blueprint}
       end
+
+      assert Enum.sort([blueprint, template_a, template_b]) == batch_owners(schema)
+      assert audit_records(schema) == expected
+      assert output_lines(output) == expected_lines(expected)
+    end
+
+    test "a code with neither goes to one shared Legacy Codes batch with no template",
+         %{schema: schema} do
+      template_a = insert_section(schema, type: "blueprint")
+      template_b = insert_section(schema, type: "blueprint")
+      not_a_template = insert_section(schema)
+      plain_course = insert_section(schema)
+      course_of_a_course = insert_section(schema, blueprint_id: not_a_template)
+      tie = ~N[2025-01-24 15:29:18]
+      alone = ~N[2026-09-02 21:10:14]
+      other = ~N[2023-11-29 21:44:10]
+
+      insert_payment(schema, section_id: template_a, code: 800_000_001, generation_date: tie)
+      insert_payment(schema, section_id: template_b, code: 800_000_002, generation_date: tie)
+
+      no_blueprint =
+        insert_payment(schema,
+          section_id: plain_course,
+          code: 800_000_003,
+          generation_date: alone
+        )
+
+      blueprint_not_a_template =
+        insert_payment(schema,
+          section_id: course_of_a_course,
+          code: 800_000_004,
+          generation_date: other
+        )
+
+      tied_without_blueprint =
+        insert_payment(schema, section_id: plain_course, code: 800_000_005, generation_date: tie)
+
+      nothing = insert_payment(schema, section_id: nil, code: 800_000_006, generation_date: nil)
+
+      assert {:ok, output} = migrate_with_output(schema, :up)
+
+      assert [[fallback, "Legacy Codes", "legacy", nil, nil, nil]] =
+               query!(
+                 schema,
+                 "SELECT id, name, source, created_by_author_id, created_at, request_id FROM :s.payment_code_batches WHERE section_id IS NULL"
+               )
+
+      owners = batch_by_payment(schema)
+
+      for id <- [no_blueprint, blueprint_not_a_template, tied_without_blueprint, nothing] do
+        assert {id, owners[id]} == {id, {fallback, nil}}
+      end
+
+      expected =
+        Enum.sort([
+          inferred(no_blueprint, plain_course, alone, nil, "no_candidate"),
+          inferred(blueprint_not_a_template, course_of_a_course, other, nil, "no_candidate"),
+          inferred(tied_without_blueprint, plain_course, tie, nil, "no_candidate"),
+          inferred(nothing, nil, nil, nil, "no_candidate")
+        ])
+
+      assert audit_records(schema) == expected
+      assert output_lines(output) == expected_lines(expected)
     end
   end
 
@@ -546,46 +511,142 @@ defmodule Oli.Repo.Migrations.AddPaymentCodeBatchesTest do
 
       assert payments_snapshot(schema) == before
     end
-  end
 
-  defp assert_aborts_naming(schema, ids) do
-    before = payments_snapshot(schema)
+    test "down removes the batch schema and this migration's audit records, keeping payments and other audit records, and up applies again",
+         %{schema: schema} do
+      template = insert_section(schema, type: "blueprint")
+      archived = insert_section(schema, type: "blueprint", status: "archived")
+      course = insert_section(schema, blueprint_id: template)
+      first = insert_payment(schema, section_id: template, code: 900_000_001)
+      second = insert_payment(schema, section_id: archived, code: 900_000_002)
+      plain = insert_payment(schema, section_id: course, type: "direct", enrollment_id: 3)
 
-    error = assert_raise Postgrex.Error, fn -> migrate(schema, :up) end
-    message = Exception.message(error)
-    assert message =~ "without a resolvable template"
+      transferred =
+        insert_payment(schema,
+          section_id: course,
+          code: 900_000_003,
+          generation_date: ~N[2026-09-02 21:10:14]
+        )
 
-    for id <- ids do
-      assert message =~ ~r/\b#{id}\b/
-    end
-
-    assert [[nil]] = query!(schema, "SELECT to_regclass(':s.payment_code_batches')")
-
-    assert [] =
-             query!(
-               schema,
-               "SELECT column_name FROM information_schema.columns WHERE table_schema = $1 AND table_name = 'payments' AND column_name IN ('payment_code_batch_id', 'code_enabled')",
-               [schema]
-             )
-
-    assert [] = query!(schema, "SELECT version FROM :s.schema_migrations")
-    assert payments_snapshot(schema) == before
-  end
-
-  defp put_mappings(mappings) do
-    value =
-      Jason.encode!(
-        for {payment_id, section_id, generation_date, template_id} <- mappings do
-          %{
-            "payment_id" => payment_id,
-            "section_id" => section_id,
-            "generation_date" => NaiveDateTime.to_string(generation_date),
-            "template_id" => template_id
-          }
-        end
+      query!(
+        schema,
+        "INSERT INTO :s.audit_log_events (user_id, event_type, details, inserted_at) VALUES (7, 'user_deleted', '{}', now()), (NULL, 'payment_code_owner_inferred', '{\"migration\": \"20990101000000\"}', now()), (8, 'user_deleted', '{\"migration\": \"20261201193540\"}', now())"
       )
 
-    System.put_env(@mappings_env, value)
+      others = [
+        ["user_deleted", nil],
+        ["payment_code_owner_inferred", "20990101000000"],
+        ["user_deleted", "20261201193540"]
+      ]
+
+      before = payments_snapshot(schema)
+
+      recorded = [
+        inferred(transferred, course, ~N[2026-09-02 21:10:14], template, "course_blueprint")
+      ]
+
+      assert :ok = migrate(schema, :up)
+      assert audit_records(schema) == recorded
+      assert :ok = migrate(schema, :down)
+
+      assert payments_snapshot(schema) == before
+      assert audit_records(schema) == []
+
+      assert others ==
+               query!(
+                 schema,
+                 "SELECT event_type, details->>'migration' FROM :s.audit_log_events ORDER BY id"
+               )
+
+      assert [[nil]] = query!(schema, "SELECT to_regclass(':s.payment_code_batches')")
+
+      assert [] =
+               query!(
+                 schema,
+                 "SELECT column_name FROM information_schema.columns WHERE table_schema = $1 AND table_name = 'payments' AND column_name IN ('payment_code_batch_id', 'code_enabled')",
+                 [schema]
+               )
+
+      assert [] =
+               query!(
+                 schema,
+                 "SELECT conname FROM pg_constraint WHERE conname = 'payments_code_requires_batch' AND connamespace = (SELECT oid FROM pg_namespace WHERE nspname = $1)",
+                 [schema]
+               )
+
+      assert :ok = migrate(schema, :up)
+
+      assert %{
+               ^first => {_, ^template},
+               ^second => {_, ^archived},
+               ^plain => {nil, nil},
+               ^transferred => {_, ^template}
+             } = batch_by_payment(schema)
+
+      assert audit_records(schema) == recorded
+      assert payments_snapshot(schema) == before
+    end
+
+    test "a failure at commit leaves no batch schema, assignment, audit record or applied version, and the migration applies afterwards",
+         %{schema: schema} do
+      template = insert_section(schema, type: "blueprint")
+      course = insert_section(schema, blueprint_id: template)
+      insert_payment(schema, section_id: template, code: 950_000_001)
+
+      transferred =
+        insert_payment(schema,
+          section_id: course,
+          code: 950_000_002,
+          generation_date: ~N[2026-09-02 21:10:14]
+        )
+
+      query!(
+        schema,
+        "INSERT INTO :s.audit_log_events (user_id, event_type, details, inserted_at) VALUES (7, 'user_deleted', '{}', now())"
+      )
+
+      query!(
+        schema,
+        "CREATE FUNCTION :s.fail_at_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'failure injected at commit'; END $$"
+      )
+
+      query!(
+        schema,
+        "CREATE CONSTRAINT TRIGGER fail_at_commit AFTER INSERT ON :s.audit_log_events DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION :s.fail_at_commit()"
+      )
+
+      before = payments_snapshot(schema)
+
+      error = assert_raise Postgrex.Error, fn -> migrate(schema, :up) end
+      assert Exception.message(error) =~ "failure injected at commit"
+
+      assert [[nil]] = query!(schema, "SELECT to_regclass(':s.payment_code_batches')")
+
+      assert [] =
+               query!(
+                 schema,
+                 "SELECT column_name FROM information_schema.columns WHERE table_schema = $1 AND table_name = 'payments' AND column_name IN ('payment_code_batch_id', 'code_enabled')",
+                 [schema]
+               )
+
+      assert [] = query!(schema, "SELECT version FROM :s.schema_migrations")
+      assert payments_snapshot(schema) == before
+      assert [["user_deleted"]] = query!(schema, "SELECT event_type FROM :s.audit_log_events")
+
+      query!(schema, "DROP TRIGGER fail_at_commit ON :s.audit_log_events")
+
+      assert :ok = migrate(schema, :up)
+
+      assert audit_records(schema) == [
+               inferred(
+                 transferred,
+                 course,
+                 ~N[2026-09-02 21:10:14],
+                 template,
+                 "course_blueprint"
+               )
+             ]
+    end
   end
 
   defp insert_section(schema, attrs \\ []) do
@@ -647,6 +708,50 @@ defmodule Oli.Repo.Migrations.AddPaymentCodeBatchesTest do
     |> Map.new(fn [id, owner] -> {id, owner} end)
   end
 
+  defp batch_by_payment(schema) do
+    query!(
+      schema,
+      "SELECT p.id, b.id, b.section_id FROM :s.payments p LEFT JOIN :s.payment_code_batches b ON b.id = p.payment_code_batch_id"
+    )
+    |> Map.new(fn [id, batch, owner] -> {id, {batch, owner}} end)
+  end
+
+  defp audit_records(schema) do
+    schema
+    |> query!(
+      "SELECT user_id, author_id, inserted_at IS NOT NULL, details FROM :s.audit_log_events WHERE event_type = 'payment_code_owner_inferred' AND details->>'migration' = '20261201193540' ORDER BY (details->>'payment_id')::bigint, id"
+    )
+    |> Enum.map(fn [user_id, author_id, stamped, details] ->
+      {details["payment_id"], {user_id, author_id, stamped, details}}
+    end)
+  end
+
+  defp inferred(payment_id, section_id, generation_date, template_id, rule) do
+    {payment_id,
+     {nil, nil, true,
+      %{
+        "migration" => "20261201193540",
+        "payment_id" => payment_id,
+        "section_id" => section_id,
+        "generation_date" => generation_date && NaiveDateTime.to_iso8601(generation_date),
+        "template_id" => template_id,
+        "rule" => rule
+      }}}
+  end
+
+  defp expected_lines(expected) do
+    expected
+    |> Enum.sort()
+    |> Enum.map(fn {_payment_id, {_user_id, _author_id, _stamped, details}} ->
+      "payment_code_owner_inferred " <>
+        Enum.map_join(~w(payment_id section_id generation_date template_id rule), " ", fn key ->
+          "#{key}=#{details[key] || "none"}"
+        end)
+    end)
+  end
+
+  defp output_lines(output), do: String.split(output, "\n", trim: true)
+
   defp batch_owners(schema) do
     schema
     |> query!("SELECT section_id FROM :s.payment_code_batches ORDER BY section_id")
@@ -671,11 +776,18 @@ defmodule Oli.Repo.Migrations.AddPaymentCodeBatchesTest do
   end
 
   defp migrate(schema, direction) do
-    apply(Ecto.Migrator, direction, [
-      MigrationRepo,
-      @version,
-      Migration,
-      [prefix: schema, log: false, log_migrations_sql: false]
-    ])
+    {result, _output} = migrate_with_output(schema, direction)
+    result
+  end
+
+  defp migrate_with_output(schema, direction) do
+    ExUnit.CaptureIO.with_io(fn ->
+      apply(Ecto.Migrator, direction, [
+        MigrationRepo,
+        @version,
+        Migration,
+        [prefix: schema, log: false, log_migrations_sql: false]
+      ])
+    end)
   end
 end

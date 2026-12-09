@@ -204,25 +204,29 @@ adds `payments.payment_code_batch_id` and `payments.code_enabled`, and puts ever
 payment code into one "Legacy Codes" batch for the template (blueprint section) that owns
 it. A code whose payment section is a template belongs to that template. A code whose
 payment section is not a template (for example, a course section after an enrollment
-transfer) belongs to the template that an approved mapping in the
-`PAYMENT_CODE_TEMPLATE_MAPPINGS` environment variable names for it; a mapping applies only
-while its payment still has the section and generation date written in it, so mappings
-written for another database are ignored. The migration then checks that no code is left
-without a batch, that every payment row and its existing columns are unchanged, and that
-each template has exactly one non-empty legacy batch, and adds the constraint
-`payments_code_requires_batch` (a payment with a code must belong to a batch).
+transfer) gets an inferred owner, in this order:
 
-`PAYMENT_CODE_TEMPLATE_MAPPINGS` is read by the process that applies the migration. Unset,
-empty or `[]` means no mappings. Otherwise it is a JSON array of objects with exactly
-`payment_id`, `section_id`, `generation_date` (`"YYYY-MM-DD HH:MM:SS"`, or with a `T` between
-the date and the time) and `template_id`,
-such as `[{"payment_id": 101, "section_id": 20, "generation_date": "2025-01-24 15:29:18",
-"template_id": 7}]`. A value that is not such an array, or that maps a payment twice,
-aborts the migration before it changes anything.
+1. `same_second`: the template that holds the other codes generated in the same second
+   (`generation_date`), when exactly one template does. A creation makes up to 500 codes in
+   one second, so this is the template that holds the rest of that creation.
+2. `course_blueprint`: otherwise, the template its course section was created from
+   (`blueprint_id`), when that section is a template.
+3. `no_candidate`: otherwise, no template. These codes share one "Legacy Codes" batch with no
+   template.
+
+Each inferred owner is a prediction for people to review after the migration, not an
+approval: the migration records each one as a `payment_code_owner_inferred` event in the
+audit log (`audit_log_events`, the admin Audit Log page, actor "System"), with the payment, its
+section and generation date, the template chosen (none for `no_candidate`) and the rule, and
+prints one line per code with the same fields. The lines are printed before the transaction
+commits: if the migration then fails, they describe nothing that was applied. The migration
+checks that no code is left without a batch, that every payment row and its existing columns are unchanged, and that each
+owner (each template, and "no template") has exactly one non-empty legacy batch, and adds the
+constraint `payments_code_requires_batch` (a payment with a code must belong to a batch).
 
 Everything runs in one transaction. A failed check, an error or a timeout rolls the whole
-migration back: no table, column or batch remains, and the migration is not recorded as
-applied.
+migration back: no table, column, batch or audit event remains, and the migration is not
+recorded as applied.
 
 ### Deployment
 
@@ -236,23 +240,14 @@ older instances before it migrates, or disable it for that merge (the `AUTO_DEPL
 Actions variable), deploy the test server by the steps below, and enable it again.
 
 1. Keep a recoverable database backup and the previous release.
-2. Run the orphan codes query below. If it returns no rows, no code needs a mapping: leave
-   `PAYMENT_CODE_TEMPLATE_MAPPINGS` unset. Otherwise each row is a code the migration cannot
-   assign by itself, and it needs an owner approved by the people responsible for that data
-   before deploying. `same_second_templates` lists the templates that have codes generated in
-   the same second; `suggested_mapping` is filled only when exactly one template does, and it
-   is evidence, not an approval. Build the variable's value as a JSON array of the approved
-   mappings, run the preflight query below with that value, and confirm it returns no rows.
-   A row whose `section_id` or `generation_date` is empty cannot get a mapping: a mapping
-   needs both values, and the query suggests none for it. Such a payment comes only from a
-   manual change or old data; its row has to be repaired by the people responsible for that
-   data before the migration can apply, and until then the migration stops and names it.
-3. Stop every instance of the older release.
-4. Run the preflight again with the same value (an enrollment transfer made before step 3 can
-   add a code); it must still return no rows. Apply the migration (the release's
-   `bin/migrate`, with `PAYMENT_CODE_TEMPLATE_MAPPINGS` set to that value when there are
-   mappings), then run the invariant query below. It must return no rows.
-5. Start the new release.
+2. Stop every instance of the older release.
+3. Apply the migration (the release's `bin/migrate`), then run the invariant query below. It
+   must return no rows.
+4. Start the new release.
+5. Review the inferred owners: the `payment_code_owner_inferred` events on the Audit Log page,
+   or the inferred owners query below. The people responsible for that data decide whether
+   each code belongs to the template the migration chose; moving a code to another template's
+   batch is a data change outside this migration.
 
 The migration starts with `SET LOCAL lock_timeout = '5s'` and
 `SET LOCAL statement_timeout = '60s'`. Both apply to the migration's own statements, and
@@ -265,68 +260,6 @@ either one rolls the whole migration back, so nothing has changed when it fires:
 - A statement timeout (`query_canceled`) means one statement ran for more than 60 seconds.
   Do not end other sessions to work around it; find out why the statement is slow before
   applying the migration again.
-
-Orphan codes query, before stopping the older release (read-only):
-
-```sql
-WITH template_codes AS (
-  SELECT sibling.generation_date, sibling.section_id AS template_id, count(*) AS codes
-    FROM payments sibling
-    JOIN sections t ON t.id = sibling.section_id AND t.type = 'blueprint'
-   WHERE sibling.code IS NOT NULL
-   GROUP BY sibling.generation_date, sibling.section_id
-), same_second AS (
-  SELECT generation_date,
-         count(*) AS template_count,
-         min(template_id) AS only_template_id,
-         json_agg(json_build_object('template_id', template_id, 'codes', codes)
-                  ORDER BY template_id) AS templates
-    FROM template_codes
-   GROUP BY generation_date
-)
-SELECT p.id AS payment_id,
-       p.section_id,
-       p.generation_date,
-       course.blueprint_id AS course_blueprint_id,
-       coalesce(c.templates, '[]') AS same_second_templates,
-       CASE WHEN c.template_count = 1 AND p.section_id IS NOT NULL THEN
-         json_build_object('payment_id', p.id,
-                           'section_id', p.section_id,
-                           'generation_date', p.generation_date,
-                           'template_id', c.only_template_id)
-       END AS suggested_mapping
-  FROM payments p
-  LEFT JOIN sections course ON course.id = p.section_id
-  LEFT JOIN same_second c ON c.generation_date = p.generation_date
- WHERE p.code IS NOT NULL
-   AND NOT EXISTS (SELECT 1 FROM sections s WHERE s.id = p.section_id AND s.type = 'blueprint')
- ORDER BY p.id;
-```
-
-Preflight, before stopping the older release and again before applying the migration
-(read-only). Replace `[]` with the variable's value when there are mappings; with `[]` it
-lists every code that needs one. No rows means every code has an owner; it does not check the
-value's format, which the migration validates (an extra key, a repeated key or a payment
-mapped twice passes the preflight and aborts the migration):
-
-```sql
-WITH m AS (
-  SELECT *
-    FROM jsonb_to_recordset(CAST('[]' AS jsonb))
-         AS m(payment_id bigint, section_id bigint, generation_date timestamp, template_id bigint)
-)
-SELECT p.id, p.section_id, p.generation_date
-  FROM payments p
- WHERE p.code IS NOT NULL
-   AND NOT EXISTS (SELECT 1 FROM sections s WHERE s.id = p.section_id AND s.type = 'blueprint')
-   AND NOT EXISTS (SELECT 1
-                     FROM m
-                     JOIN sections t ON t.id = m.template_id AND t.type = 'blueprint'
-                    WHERE m.payment_id = p.id
-                      AND m.section_id = p.section_id
-                      AND m.generation_date = p.generation_date)
- ORDER BY p.id;
-```
 
 Invariant, after the migration:
 
@@ -347,17 +280,30 @@ SELECT 'legacy batch without payments', b.id
  WHERE b.source = 'legacy'
    AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.payment_code_batch_id = b.id)
 UNION ALL
-SELECT 'template with more than one legacy batch', b.section_id
+SELECT 'owner with more than one legacy batch', b.section_id
   FROM payment_code_batches b
  WHERE b.source = 'legacy'
  GROUP BY b.section_id
 HAVING count(*) > 1
 UNION ALL
-SELECT 'legacy batch not owned by a template', b.id
+SELECT 'legacy batch owned by a section that is not a template', b.id
   FROM payment_code_batches b
-  LEFT JOIN sections s ON s.id = b.section_id
+  JOIN sections s ON s.id = b.section_id
  WHERE b.source = 'legacy'
-   AND s.type IS DISTINCT FROM 'blueprint';
+   AND s.type <> 'blueprint';
+```
+
+Inferred owners, after the migration (read-only; `template_id` is empty for `no_candidate`):
+
+```sql
+SELECT (e.details->>'payment_id')::bigint AS payment_id,
+       (e.details->>'section_id')::bigint AS section_id,
+       e.details->>'generation_date' AS generation_date,
+       (e.details->>'template_id')::bigint AS template_id,
+       e.details->>'rule' AS rule
+  FROM audit_log_events e
+ WHERE e.event_type = 'payment_code_owner_inferred'
+ ORDER BY 1;
 ```
 
 ### Rollback
@@ -371,7 +317,8 @@ writes payment codes as it did before batches existed, so on this schema:
 - A template code transfer would move the codes without their batches, leaving a batch on one
   template and its codes on another, and the older release does not refuse a transfer request
   (the project's transfer setting only hides the action). Start the older release only with a
-  patch that refuses template code transfers and keeps the payment admin checks (last item).
+  patch that refuses template code transfers, keeps the payment admin checks and knows the
+  audit event (the last two items).
 - Enrollment transfers and code redemption work as before. The older release ignores
   `code_enabled`; nothing in this release sets it to false.
 - The older release lets any signed-in author, admin or not, open a template's payments page
@@ -379,15 +326,17 @@ writes payment codes as it did before batches existed, so on this schema:
   (`OliWeb.Products.PaymentsView` mounts with `:ensure_admin`, and the two code download routes
   pipe through `:require_authenticated_admin`). The patch must keep those checks, or the payment
   routes must be blocked while the older release runs.
+- The older release does not know the `payment_code_owner_inferred` event type, so the Audit
+  Log page fails on any page of results that includes one. The patch must add it to
+  `Oli.Auditing.LogEvent` (its event types and its system events).
 
 Rolling the migration back is a destructive rollback for rehearsals and development, not for
 routine recovery. Stop the new release and roll the migration back before starting the older
-one: `bin/oli eval 'Oli.Release.rollback(Oli.Repo, 20261201193540)'`. Its `down/0` drops the
-constraint, the two payment columns and the batch table, and leaves the existing payment
-columns as they are. What only the dropped schema records is lost: each code's batch; each
-batch's name, source, creator and creation time; the template that owns a code whose payment
-an enrollment transfer moved to a course section; and `code_enabled`, so a disabled code is
-redeemable again under the older release. Applying the migration again later aborts on every
-code whose payment section is not a template and is not covered by
-`PAYMENT_CODE_TEMPLATE_MAPPINGS` (the preflight lists them); repeat step 2 before applying it
-again.
+one: `bin/oli eval 'Oli.Release.rollback(Oli.Repo, 20261201193540)'`. Its `down/0` deletes the
+migration's `payment_code_owner_inferred` events, drops the constraint, the two payment
+columns and the batch table, and leaves the existing payment columns as they are. What only
+the dropped schema records is lost: each code's batch; each batch's name, source, creator and
+creation time; the template that owns a code whose payment an enrollment transfer moved to a
+course section, including any owner corrected after the review; and `code_enabled`, so a
+disabled code is redeemable again under the older release. Applying the migration again later
+infers those owners again from the data at that time and records new events.

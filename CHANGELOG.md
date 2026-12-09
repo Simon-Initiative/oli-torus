@@ -11,29 +11,17 @@ update this file accordingly.
 
 ### Environment Configs
 
-| Name                           | Required | Description                                                                                   |
-| ------------------------------ | -------- | --------------------------------------------------------------------------------------------- |
-| PAYMENT_CODE_TEMPLATE_MAPPINGS | No       | Approved owners for payment codes the payment code batches migration cannot assign by itself |
-
-- `PAYMENT_CODE_TEMPLATE_MAPPINGS` is read when the migration
-  `20261201193540_add_payment_code_batches` runs: set it in the environment of the process that
-  runs `bin/migrate`. It is needed only when the database has
-  payment codes whose payment section is not a template (for example, a course section after an
-  enrollment transfer), because the migration cannot assign those codes by itself. The "Orphan
-  codes query" in the "Payment code batches" section of `docs/OPERATIONS.md` lists them; if it
-  returns no rows, leave the variable unset.
-  Its value is a JSON array of objects with exactly `payment_id`, `section_id`, `generation_date`
-  and `template_id`, such as
-  `[{"payment_id": 101, "section_id": 20, "generation_date": "2025-01-24 15:29:18", "template_id": 7}]`.
-  Each mapping's `template_id` must be approved by the people responsible for that data; the
-  query's `suggested_mapping` is evidence, not an approval. A malformed value, or a code left
-  without an owner, makes the migration roll back without changing anything.
+None
 
 ### Infrastructure Changes
 
 - [ ] Stop every running Torus application instance of the older release before applying the
   migration `20261201193540_add_payment_code_batches`, then start the new release. Steps, queries,
   timeouts and rollback: the "Payment code batches" section of `docs/OPERATIONS.md`.
+- [ ] After the migration, have the people responsible for payment data review the owners it
+  inferred for payment codes whose payment section is not a template (for example, a course
+  section after an enrollment transfer): the `payment_code_owner_inferred` events on the admin
+  Audit Log page, or the "Inferred owners" query in the same section of `docs/OPERATIONS.md`.
 
 ---
 
