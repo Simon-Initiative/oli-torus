@@ -1,7 +1,9 @@
 defmodule OliWeb.ActivityBankView do
   use OliWeb, :view
 
+  alias OliWeb.Components.DesignTokens.Primitives.Button
   alias OliWeb.Delivery.Instructor.PreviewRoutes
+  alias OliWeb.Icons
 
   def render_activity(activity, activity_type, section_slug) do
     tag = activity_type.authoring_element

@@ -680,6 +680,12 @@ defmodule OliWeb.Router do
     # Activity Bank
     get("/:project_id/bank", ActivityBankController, :index)
 
+    get(
+      "/:project_id/bank/preview/:activity_id",
+      ActivityBankController,
+      :question_preview
+    )
+
     # Bibliography
     get("/:project_id/bibliography", BibliographyController, :index)
 

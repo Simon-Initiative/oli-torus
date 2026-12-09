@@ -1,0 +1,49 @@
+<div class="flex min-h-screen flex-col bg-Background-bg-primary">
+  <header
+    id="bank-question-preview-banner"
+    class="sticky top-0 z-50 bg-Fill-Accent-fill-accent-blue px-4 py-5 shadow-[0_2px_10px_rgba(0,50,99,0.10)] sm:px-12"
+    aria-labelledby="bank-question-preview-heading"
+    data-activity-id={@activity_id}
+  >
+    <div class="flex flex-col items-center gap-3 sm:grid sm:grid-cols-[1fr_auto_1fr] sm:gap-4">
+      <div class="hidden sm:block" />
+      <h1
+        id="bank-question-preview-heading"
+        class="m-0 text-center font-['Open_Sans'] text-lg font-bold leading-6 text-Text-text-high focus:outline-none"
+        tabindex="-1"
+        data-preview-heading
+      >
+        Student Preview<span :if={@activity_title not in [nil, ""]} class="sr-only">: {@activity_title}</span>
+      </h1>
+      <div class="sm:justify-self-end">
+        <Button.button
+          id="bank-question-preview-exit"
+          variant={:primary}
+          size={:sm}
+          href={@bank_path}
+          class="!bg-Fill-Buttons-fill-primary hover:!bg-Fill-Buttons-fill-primary-hover hover:no-underline dark:border dark:border-white/50 dark:!bg-transparent dark:!text-Text-text-white dark:hover:border-white dark:hover:!bg-white/10 dark:focus-visible:!outline-white"
+          data-preview-exit
+        >
+          Exit preview
+          <:icon_right>
+            <span aria-hidden="true" class="inline-flex">
+              <Icons.exit class="h-4 w-4 -scale-x-100 stroke-current" />
+            </span>
+          </:icon_right>
+        </Button.button>
+      </div>
+    </div>
+  </header>
+  <main id="main-content" class="mx-auto w-full max-w-[752px] px-4 pb-10 pt-12 sm:pt-[86px]">
+    <div id="eventIntercept" class="content" phx-update="ignore" data-role="page-content">
+      {raw(@content_html)}
+    </div>
+    {render(OliWeb.BibliographyView, "_references.html", bib_app_params: @bib_app_params)}
+  </main>
+  <script>
+    OLI.initPreviewActivityBridge('eventIntercept');
+    OLI.initBankQuestionPreview('bank-question-preview-banner');
+  </script>
+  <script :for={script <- @scripts} type="text/javascript" src={"/js/#{script}"}>
+  </script>
+</div>
