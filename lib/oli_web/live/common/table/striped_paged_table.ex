@@ -18,6 +18,11 @@ defmodule OliWeb.Common.StripedPagedTable do
   attr :additional_table_class, :string, default: ""
   attr :additional_row_class, :string, default: ""
   attr :render_top_info, :boolean, default: true
+
+  attr :show_paging_label, :boolean,
+    default: true,
+    doc: "Passed to Paging as show_label: false hides the pager's own total."
+
   attr :scrollable, :boolean, default: true
   attr :show_limit_change, :boolean, default: true
   attr :no_records_message, :string, default: "None exist"
@@ -85,6 +90,7 @@ defmodule OliWeb.Common.StripedPagedTable do
           click={@page_change}
           limit_change={@limit_change}
           has_shorter_label={false}
+          show_label={@show_paging_label}
           show_limit_change={@show_limit_change}
           should_add_empty_flex={false}
           is_page_size_right={true}

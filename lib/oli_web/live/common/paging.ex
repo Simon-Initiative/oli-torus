@@ -13,6 +13,12 @@ defmodule OliWeb.Common.Paging do
   attr :page_sizes, :list, default: @page_sizes
   attr :show_limit_change, :boolean, default: false
   attr :has_shorter_label, :boolean, default: false
+
+  attr :show_label, :boolean,
+    default: true,
+    doc:
+      "Shows the \"Showing result 1 - 20 of N total\" text. A page whose total_count is only a bound for the page links (an estimate, or a capped count) turns it off and shows its own count."
+
   attr :should_add_empty_flex, :boolean, default: true
   attr :is_page_size_right, :boolean, default: false
   attr :container_class, :string, default: "mx-4"
@@ -38,7 +44,7 @@ defmodule OliWeb.Common.Paging do
       class={"flex justify-between items-center py-2 #{@container_class} " <> if Map.get(@params, :rendered_pages_count) == 1, do: "justify-end", else: ""}
     >
       <div :if={@show_pagination} class={if @container_class in [nil, ""], do: nil, else: "ml-4"}>
-        {@params.label}
+        {@show_label && @params.label}
       </div>
       <div :if={@should_add_empty_flex} class="flex-1"></div>
       <.form
