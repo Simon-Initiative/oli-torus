@@ -239,7 +239,9 @@ defmodule Oli.Authoring.Audited.Settings do
   """
   def view(%Project{} = project) do
     attributes = project.attributes || %ProjectAttributes{}
-    license = attributes.license
+    # A project without a license reads as the default license, as its settings page shows
+    # it; the first save of that page creates the license with these values, which is no change.
+    license = attributes.license || %ProjectAttributes.License{}
 
     project
     |> Map.from_struct()
@@ -248,8 +250,8 @@ defmodule Oli.Authoring.Audited.Settings do
       calculate_embeddings_on_publish: attributes.calculate_embeddings_on_publish,
       coverage_formative_threshold: attributes.coverage_formative_threshold,
       coverage_summative_threshold: attributes.coverage_summative_threshold,
-      license_type: license && license.license_type,
-      custom_license_details: license && license.custom_license_details
+      license_type: license.license_type,
+      custom_license_details: license.custom_license_details
     })
   end
 
