@@ -196,6 +196,21 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
       render_loaded(view)
     end
 
+    test "the date pickers keep From before To, and a reversed range says so", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log?from=2026-12-01&to=2026-12-09")
+      render_loaded(view)
+
+      assert has_element?(view, ~s(#date_from[max="2026-12-09"]))
+      assert has_element?(view, ~s(#date_to[min="2026-12-01"]))
+      refute has_element?(view, "#date-range-notice")
+
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log?from=2026-12-09&to=2026-12-01")
+      render_loaded(view)
+
+      assert has_element?(view, ~s(#date-range-notice[role="status"]), "From is after To")
+      assert has_element?(view, ~s(#date_from[aria-describedby="date-range-notice"]))
+    end
+
     test "families and the events of each family are listed alphabetically", %{conn: conn} do
       {:ok, view, html} = live(conn, ~p"/admin/audit_log")
       render_loaded(view)
@@ -277,12 +292,14 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
     end
 
     test "a chip removes only its own filter", %{conn: conn} do
-      {:ok, view, _html} = live(conn, ~p"/admin/audit_log?family=account,project&q=test")
+      {:ok, view, _html} =
+        live(conn, ~p"/admin/audit_log?family=account,project&event=user_deleted&q=test")
 
       view
       |> element(~s(button[aria-label="Remove filter Family: Account"]))
       |> render_click()
 
+      # The selected event is an Account event, so it goes with its family.
       assert_patch_loaded(view, audit_path(%{family: "project", q: "test"}))
 
       view
@@ -585,36 +602,43 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
     test "renders converted assessment settings history, with passwords redacted", %{
       conn: conn
     } do
-      Repo.insert_all(LogEvent, [
-        %{
-          inserted_at: DateTime.utc_now(),
-          schema_version: 1,
-          event_type: :assessment_setting_changed,
-          actor_type: :author,
-          author_id: 1,
-          entity_type: :resource,
-          entity_id: "4512",
-          section_id: 301,
-          resource_id: 4512,
-          legacy_source: :settings_changes,
-          legacy_id: 3,
-          changes: %{
-            "password" => %{"operation" => "set", "redacted" => true, "changed" => true}
-          }
-        },
-        %{
-          inserted_at: DateTime.utc_now(),
-          schema_version: 1,
-          event_type: :assessment_setting_changed,
-          actor_type: :unknown,
-          section_id: 301,
-          resource_id: 4512,
-          legacy_source: :settings_changes,
-          legacy_id: 4,
-          changes: %{"max_attempts" => %{"operation" => "set", "before" => "1", "after" => "3"}},
-          details: %{"legacy_user_id" => 55, "legacy_user_type" => nil}
-        }
-      ])
+      {2, [_, %{id: max_attempts_id}]} =
+        Repo.insert_all(
+          LogEvent,
+          [
+            %{
+              inserted_at: DateTime.utc_now(),
+              schema_version: 1,
+              event_type: :assessment_setting_changed,
+              actor_type: :author,
+              author_id: 1,
+              entity_type: :resource,
+              entity_id: "4512",
+              section_id: 301,
+              resource_id: 4512,
+              legacy_source: :settings_changes,
+              legacy_id: 3,
+              changes: %{
+                "password" => %{"operation" => "set", "redacted" => true, "changed" => true}
+              }
+            },
+            %{
+              inserted_at: DateTime.utc_now(),
+              schema_version: 1,
+              event_type: :assessment_setting_changed,
+              actor_type: :unknown,
+              section_id: 301,
+              resource_id: 4512,
+              legacy_source: :settings_changes,
+              legacy_id: 4,
+              changes: %{
+                "max_attempts" => %{"operation" => "set", "before" => "1", "after" => "3"}
+              },
+              details: %{"legacy_user_id" => 55, "legacy_user_type" => nil}
+            }
+          ],
+          returning: [:id]
+        )
 
       {:ok, view, _html} = live(conn, ~p"/admin/audit_log?event=assessment_setting_changed")
       html = render_loaded(view)
@@ -625,6 +649,9 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
       assert rows_include?(view, "Section #301")
       assert rows_include?(view, "Resource #4512")
       refute html =~ "schema_version"
+
+      render_click(view, "show_details", %{"id" => to_string(max_attempts_id)})
+      assert has_element?(view, ~s(table[aria-labelledby="audit-event-changes"] th[scope="col"]))
     end
 
     test "renders a migrated role change without an affected author as plain text", %{

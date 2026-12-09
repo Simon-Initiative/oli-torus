@@ -96,13 +96,13 @@ defmodule OliWeb.Admin.AuditLog.DetailModal do
       </dl>
 
       <section :if={@changes != []}>
-        <h3 class="mb-2 text-base font-semibold">Changes</h3>
-        <table class="w-full text-left">
+        <h3 id="audit-event-changes" class="mb-2 text-base font-semibold">Changes</h3>
+        <table aria-labelledby="audit-event-changes" class="w-full text-left">
           <thead>
             <tr class="border-b border-Border-border-default">
-              <th class="py-1 pr-4">Field</th>
-              <th class="py-1 pr-4">Before</th>
-              <th class="py-1">After</th>
+              <th scope="col" class="py-1 pr-4">Field</th>
+              <th scope="col" class="py-1 pr-4">Before</th>
+              <th scope="col" class="py-1">After</th>
             </tr>
           </thead>
           <tbody>

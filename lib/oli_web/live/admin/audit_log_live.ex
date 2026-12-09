@@ -319,6 +319,8 @@ defmodule OliWeb.Admin.AuditLogLive do
               type="date"
               name="from"
               value={@options.date_from && Date.to_iso8601(@options.date_from)}
+              max={@options.date_to && Date.to_iso8601(@options.date_to)}
+              aria-describedby={reversed_dates?(@options) && "date-range-notice"}
               class="h-9 min-w-0 flex-1 rounded border border-Border-border-default px-3 text-sm text-Text-text-high sm:flex-none dark:bg-transparent"
             />
             <label for="date_to" class="text-sm text-Text-text-low-alpha">To</label>
@@ -327,10 +329,21 @@ defmodule OliWeb.Admin.AuditLogLive do
               type="date"
               name="to"
               value={@options.date_to && Date.to_iso8601(@options.date_to)}
+              min={@options.date_from && Date.to_iso8601(@options.date_from)}
+              aria-describedby={reversed_dates?(@options) && "date-range-notice"}
               class="h-9 min-w-0 flex-1 rounded border border-Border-border-default px-3 text-sm text-Text-text-high sm:flex-none dark:bg-transparent"
             />
           </.form>
         </div>
+
+        <p
+          :if={reversed_dates?(@options)}
+          id="date-range-notice"
+          role="status"
+          class="text-sm text-Text-text-high"
+        >
+          From is after To, so no event can match.
+        </p>
 
         <div
           :if={@chips != []}
@@ -543,17 +556,10 @@ defmodule OliWeb.Admin.AuditLogLive do
 
   # Unchecking every box sends no `families` key.
   def handle_event("apply_families", params, socket) do
-    options = socket.assigns.options
     selected = List.wrap(params["families"])
     families = Enum.filter(EventCatalog.families(), &(Atom.to_string(&1) in selected))
 
-    event_type =
-      case families == [] or event_in_families?(options.event_type, families) do
-        true -> options.event_type
-        false -> nil
-      end
-
-    patch(socket, %{options | families: families, event_type: event_type})
+    patch(socket, with_families(socket.assigns.options, families))
   end
 
   def handle_event("select_event", %{"event" => event}, socket) do
@@ -572,11 +578,9 @@ defmodule OliWeb.Admin.AuditLogLive do
   # (empty) would overwrite a `value` key.
   def handle_event("remove_filter", %{"filter" => "family", "item" => family}, socket) do
     options = socket.assigns.options
+    families = Enum.reject(options.families, &(Atom.to_string(&1) == family))
 
-    patch(socket, %{
-      options
-      | families: Enum.reject(options.families, &(Atom.to_string(&1) == family))
-    })
+    patch(socket, with_families(options, families))
   end
 
   def handle_event("remove_filter", %{"filter" => filter}, socket) do
@@ -641,6 +645,23 @@ defmodule OliWeb.Admin.AuditLogLive do
     do: model.data.operation_sizes
 
   defp details_operation_sizes(_page), do: %{}
+
+  # Set by a typed date or a pasted link; the date pickers' `min` and `max` prevent it otherwise.
+  defp reversed_dates?(%BrowseOptions{date_from: %Date{} = from, date_to: %Date{} = to}),
+    do: Date.after?(from, to)
+
+  defp reversed_dates?(_options), do: false
+
+  # An event outside the remaining families would hide from the event list and match nothing.
+  defp with_families(options, families) do
+    event_type =
+      case families == [] or event_in_families?(options.event_type, families) do
+        true -> options.event_type
+        false -> nil
+      end
+
+    %{options | families: families, event_type: event_type}
+  end
 
   defp event_in_families?(nil, _families), do: true
 
