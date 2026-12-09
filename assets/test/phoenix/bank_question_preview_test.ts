@@ -1,10 +1,14 @@
 import {
+  BANK_QUESTION_PREVIEW_CHANNEL,
   BANK_QUESTION_PREVIEW_EXIT,
+  BANK_QUESTION_PREVIEW_EXIT_ACK,
   initBankQuestionPreview,
   previewNavigation,
 } from '../../src/phoenix/bank_question_preview';
+import { FakeBroadcastChannel } from '../utils/fake_broadcast_channel';
 
 const BANK_PATH = '/workspaces/course_author/project/activity_bank';
+const BANK_URL = `${window.location.origin}${BANK_PATH}`;
 
 const renderBanner = () => {
   document.body.innerHTML = `
@@ -15,32 +19,44 @@ const renderBanner = () => {
   `;
 };
 
-// A same-origin opener that is still showing the activity bank.
-const bankOpener = (postMessage: jest.Mock, closed = false) => ({
-  closed,
-  location: window.location,
-  document: { querySelector: () => ({}) },
-  postMessage,
-});
-
 const clickExit = (init: MouseEventInit = {}) => {
   const event = new MouseEvent('click', { bubbles: true, cancelable: true, ...init });
   document.querySelector('[data-preview-exit]')?.dispatchEvent(event);
   return event;
 };
 
+// A bank tab listening on the preview channel; it acknowledges Exit for listed questions.
+const bankTab = (listedIds: number[] = [42]) => {
+  const channel = new FakeBroadcastChannel(BANK_QUESTION_PREVIEW_CHANNEL);
+  const received: unknown[] = [];
+
+  channel.onmessage = ({ data }) => {
+    received.push(data);
+    const { activityId } = data as { activityId: number };
+    if (listedIds.includes(activityId)) {
+      channel.postMessage({ type: BANK_QUESTION_PREVIEW_EXIT_ACK, activityId });
+    }
+  };
+
+  return received;
+};
+
 describe('initBankQuestionPreview', () => {
-  const originalOpener = window.opener;
+  let close: jest.SpyInstance;
+  let assign: jest.SpyInstance;
 
   beforeEach(() => {
     jest.useFakeTimers();
+    FakeBroadcastChannel.install();
     renderBanner();
+    close = jest.spyOn(window, 'close').mockImplementation(() => undefined);
+    assign = jest.spyOn(previewNavigation, 'assign').mockImplementation(() => undefined);
   });
 
   afterEach(() => {
     jest.useRealTimers();
     jest.restoreAllMocks();
-    window.opener = originalOpener;
+    FakeBroadcastChannel.uninstall();
     document.documentElement.style.scrollPaddingTop = '';
   });
 
@@ -58,33 +74,65 @@ describe('initBankQuestionPreview', () => {
     expect(document.documentElement.style.scrollPaddingTop).toBe('73px');
   });
 
-  it('notifies a same-origin opener and closes the preview tab', () => {
-    const postMessage = jest.fn();
-    window.opener = bankOpener(postMessage);
-    const close = jest.spyOn(window, 'close').mockImplementation(() => undefined);
+  it('notifies the bank and closes the preview tab when the bank acknowledges', () => {
+    const received = bankTab();
 
     initBankQuestionPreview('banner');
     const event = clickExit();
 
     expect(event.defaultPrevented).toBe(true);
-    expect(postMessage).toHaveBeenCalledWith(
-      { type: BANK_QUESTION_PREVIEW_EXIT, activityId: 42 },
-      window.location.origin,
-    );
+    expect(received).toEqual([{ type: BANK_QUESTION_PREVIEW_EXIT, activityId: 42 }]);
     expect(close).toHaveBeenCalled();
+    expect(assign).not.toHaveBeenCalled();
   });
 
-  it('hides the opener from the page and embedded frames', () => {
-    window.opener = bankOpener(jest.fn());
+  it('navigates to the bank when the tab stays open after close()', () => {
+    bankTab();
 
     initBankQuestionPreview('banner');
+    clickExit();
 
-    expect(window.opener).toBeNull();
+    jest.advanceTimersByTime(299);
+    expect(assign).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(1);
+    expect(assign).toHaveBeenCalledWith(BANK_URL);
   });
 
-  it('lets the Exit link navigate to the bank when there is no opener', () => {
-    window.opener = null;
-    const close = jest.spyOn(window, 'close').mockImplementation(() => undefined);
+  it('navigates to the bank when no bank tab answers', () => {
+    initBankQuestionPreview('banner');
+    const event = clickExit();
+
+    expect(event.defaultPrevented).toBe(true);
+    jest.advanceTimersByTime(200);
+    expect(close).not.toHaveBeenCalled();
+    expect(assign).toHaveBeenCalledWith(BANK_URL);
+    expect(FakeBroadcastChannel.channels).toHaveLength(0);
+  });
+
+  it('navigates to the bank when the bank no longer lists the question', () => {
+    bankTab([7]);
+
+    initBankQuestionPreview('banner');
+    clickExit();
+    jest.advanceTimersByTime(200);
+
+    expect(close).not.toHaveBeenCalled();
+    expect(assign).toHaveBeenCalledWith(BANK_URL);
+  });
+
+  it('ignores acknowledgements for other questions', () => {
+    const other = new FakeBroadcastChannel(BANK_QUESTION_PREVIEW_CHANNEL);
+    other.onmessage = () =>
+      other.postMessage({ type: BANK_QUESTION_PREVIEW_EXIT_ACK, activityId: 7 });
+
+    initBankQuestionPreview('banner');
+    clickExit();
+
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it('lets the Exit link navigate when BroadcastChannel is unavailable', () => {
+    FakeBroadcastChannel.uninstall();
 
     initBankQuestionPreview('banner');
     const event = clickExit();
@@ -93,66 +141,13 @@ describe('initBankQuestionPreview', () => {
     expect(close).not.toHaveBeenCalled();
   });
 
-  it('ignores a cross-origin opener', () => {
-    const postMessage = jest.fn();
-    window.opener = {
-      closed: false,
-      get location(): Location {
-        throw new DOMException('Blocked a frame with origin', 'SecurityError');
-      },
-      postMessage,
-    };
-
-    initBankQuestionPreview('banner');
-    const event = clickExit();
-
-    expect(event.defaultPrevented).toBe(false);
-    expect(postMessage).not.toHaveBeenCalled();
-  });
-
-  it('ignores a closed opener', () => {
-    const postMessage = jest.fn();
-    window.opener = bankOpener(postMessage, true);
-
-    initBankQuestionPreview('banner');
-    const event = clickExit();
-
-    expect(event.defaultPrevented).toBe(false);
-    expect(postMessage).not.toHaveBeenCalled();
-  });
-
-  it('navigates to the bank when the tab stays open after close()', () => {
-    window.opener = bankOpener(jest.fn());
-    jest.spyOn(window, 'close').mockImplementation(() => undefined);
-    const assign = jest.spyOn(previewNavigation, 'assign').mockImplementation(() => undefined);
-
-    initBankQuestionPreview('banner');
-    clickExit();
-
-    expect(assign).not.toHaveBeenCalled();
-    jest.advanceTimersByTime(300);
-    expect(assign).toHaveBeenCalledWith(`${window.location.origin}${BANK_PATH}`);
-  });
-
-  it('ignores an opener that no longer shows the activity bank', () => {
-    const postMessage = jest.fn();
-    window.opener = { ...bankOpener(postMessage), document: { querySelector: () => null } };
-
-    initBankQuestionPreview('banner');
-    const event = clickExit();
-
-    expect(event.defaultPrevented).toBe(false);
-    expect(postMessage).not.toHaveBeenCalled();
-  });
-
   it('leaves modifier clicks to the browser', () => {
-    const postMessage = jest.fn();
-    window.opener = bankOpener(postMessage);
+    const received = bankTab();
 
     initBankQuestionPreview('banner');
     const event = clickExit({ metaKey: true });
 
     expect(event.defaultPrevented).toBe(false);
-    expect(postMessage).not.toHaveBeenCalled();
+    expect(received).toEqual([]);
   });
 });

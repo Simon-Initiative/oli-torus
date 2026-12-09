@@ -40,10 +40,6 @@
     </div>
     {render(OliWeb.BibliographyView, "_references.html", bib_app_params: @bib_app_params)}
   </main>
-  <script>
-    OLI.initBankQuestionPreview('bank-question-preview-banner');
-    OLI.initPreviewActivityBridge('eventIntercept');
-  </script>
   <script :for={script <- @scripts} type="text/javascript" src={"/js/#{script}"}>
   </script>
 </div>

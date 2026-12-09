@@ -29,7 +29,7 @@ import { initializeStaticPreviewViewSelectors } from 'hooks/preview_view_selecto
 import { initializeStaticScoreAsYouGoSavedWorkNotice } from 'hooks/score_as_you_go_saved_work_notice';
 import { commandButtonClicked } from '../components/editing/elements/command_button/commandButtonClicked';
 import { initActivityBridge, initPreviewActivityBridge } from './activity_bridge';
-import { initBankQuestionPreview } from './bank_question_preview';
+import { BANK_QUESTION_PREVIEW_BANNER_ID, initBankQuestionPreview } from './bank_question_preview';
 import { finalize } from './finalize';
 import { showModal } from './modal';
 import { enableSubmitWhenTitleMatches } from './package_delete';
@@ -217,7 +217,6 @@ const handleCookiePreferences = (privacyPoliciesUrl: string) => {
 window.OLI = {
   initActivityBridge,
   initPreviewActivityBridge,
-  initBankQuestionPreview,
   showModal,
   confirmAction,
   enableSubmitWhenTitleMatches,
@@ -261,6 +260,12 @@ window.liveSocket = liveSocket;
 document.addEventListener('DOMContentLoaded', () => {
   initializeStaticScoreAsYouGoSavedWorkNotice();
   initializeStaticPreviewViewSelectors();
+
+  // Activity bank question preview page
+  if (document.getElementById(BANK_QUESTION_PREVIEW_BANNER_ID)) {
+    initBankQuestionPreview();
+    initPreviewActivityBridge('eventIntercept');
+  }
 
   // initialize popover elements
   [].slice
@@ -355,7 +360,6 @@ declare global {
     OLI: {
       initActivityBridge: typeof initActivityBridge;
       initPreviewActivityBridge: typeof initPreviewActivityBridge;
-      initBankQuestionPreview: typeof initBankQuestionPreview;
       showModal: typeof showModal;
       confirmAction: typeof confirmAction;
       enableSubmitWhenTitleMatches: typeof enableSubmitWhenTitleMatches;

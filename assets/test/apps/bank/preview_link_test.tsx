@@ -4,14 +4,17 @@ import {
   PreviewLink,
   bankQuestionPreviewPath,
   focusPreviewLinkOnExit,
+  listenForPreviewExit,
 } from 'apps/bank/PreviewLink';
-import { BANK_QUESTION_PREVIEW_EXIT } from '../../../src/phoenix/bank_question_preview';
-
-const exitMessage = (data: unknown, origin = window.location.origin) =>
-  new MessageEvent('message', { data, origin });
+import {
+  BANK_QUESTION_PREVIEW_CHANNEL,
+  BANK_QUESTION_PREVIEW_EXIT,
+  BANK_QUESTION_PREVIEW_EXIT_ACK,
+} from '../../../src/phoenix/bank_question_preview';
+import { FakeBroadcastChannel } from '../../utils/fake_broadcast_channel';
 
 describe('PreviewLink', () => {
-  it('opens the question preview in a new tab that keeps its opener', () => {
+  it('opens the question preview in a new tab without an opener', () => {
     render(<PreviewLink projectSlug="my_project" activityId={42} title="Photosynthesis" />);
 
     const link = screen.getByRole('link', { name: 'Preview Photosynthesis (opens in a new tab)' });
@@ -19,7 +22,7 @@ describe('PreviewLink', () => {
     expect(link).toHaveTextContent('Preview');
     expect(link).toHaveAttribute('href', '/authoring/project/my_project/bank/preview/42');
     expect(link).toHaveAttribute('target', '_blank');
-    expect(link).toHaveAttribute('rel', 'opener');
+    expect(link).toHaveAttribute('rel', 'noopener');
     expect(link).toHaveAttribute('data-bank-preview-id', '42');
   });
 
@@ -28,7 +31,7 @@ describe('PreviewLink', () => {
   });
 });
 
-describe('focusPreviewLinkOnExit', () => {
+describe('preview exit handling', () => {
   beforeEach(() => {
     render(
       <>
@@ -40,37 +43,72 @@ describe('focusPreviewLinkOnExit', () => {
 
   const second = () => screen.getByRole('link', { name: 'Preview Second (opens in a new tab)' });
 
-  it('focuses the Preview link of the exited question', () => {
-    focusPreviewLinkOnExit(exitMessage({ type: BANK_QUESTION_PREVIEW_EXIT, activityId: 2 }));
+  describe('focusPreviewLinkOnExit', () => {
+    it('focuses the Preview link of the exited question', () => {
+      expect(focusPreviewLinkOnExit({ type: BANK_QUESTION_PREVIEW_EXIT, activityId: 2 })).toBe(
+        true,
+      );
+      expect(second()).toHaveFocus();
+    });
 
-    expect(second()).toHaveFocus();
+    it('ignores other message types', () => {
+      expect(focusPreviewLinkOnExit({ type: 'something-else', activityId: 2 })).toBe(false);
+      expect(second()).not.toHaveFocus();
+    });
+
+    it('ignores malformed activity ids', () => {
+      expect(
+        focusPreviewLinkOnExit({ type: BANK_QUESTION_PREVIEW_EXIT, activityId: '2"] , a[href' }),
+      ).toBe(false);
+      expect(document.body).toHaveFocus();
+    });
+
+    it('does nothing when the question is no longer listed', () => {
+      expect(focusPreviewLinkOnExit({ type: BANK_QUESTION_PREVIEW_EXIT, activityId: 99 })).toBe(
+        false,
+      );
+      expect(document.body).toHaveFocus();
+    });
   });
 
-  it('ignores messages from another origin', () => {
-    focusPreviewLinkOnExit(
-      exitMessage({ type: BANK_QUESTION_PREVIEW_EXIT, activityId: 2 }, 'https://evil.example'),
-    );
+  describe('listenForPreviewExit', () => {
+    beforeEach(() => FakeBroadcastChannel.install());
+    afterEach(() => FakeBroadcastChannel.uninstall());
 
-    expect(second()).not.toHaveFocus();
-  });
+    const previewTab = () => new FakeBroadcastChannel(BANK_QUESTION_PREVIEW_CHANNEL);
 
-  it('ignores other message types', () => {
-    focusPreviewLinkOnExit(exitMessage({ type: 'something-else', activityId: 2 }));
+    it('focuses the exited question and acknowledges the preview tab', () => {
+      const stop = listenForPreviewExit();
+      const preview = previewTab();
+      const acks: unknown[] = [];
+      preview.onmessage = ({ data }) => acks.push(data);
 
-    expect(second()).not.toHaveFocus();
-  });
+      preview.postMessage({ type: BANK_QUESTION_PREVIEW_EXIT, activityId: 2 });
 
-  it('ignores malformed activity ids', () => {
-    focusPreviewLinkOnExit(
-      exitMessage({ type: BANK_QUESTION_PREVIEW_EXIT, activityId: '2"] , a[href' }),
-    );
+      expect(second()).toHaveFocus();
+      expect(acks).toEqual([{ type: BANK_QUESTION_PREVIEW_EXIT_ACK, activityId: 2 }]);
+      stop();
+    });
 
-    expect(document.body).toHaveFocus();
-  });
+    it('does not acknowledge questions it does not list', () => {
+      const stop = listenForPreviewExit();
+      const preview = previewTab();
+      const acks: unknown[] = [];
+      preview.onmessage = ({ data }) => acks.push(data);
 
-  it('does nothing when the question is no longer listed', () => {
-    focusPreviewLinkOnExit(exitMessage({ type: BANK_QUESTION_PREVIEW_EXIT, activityId: 99 }));
+      preview.postMessage({ type: BANK_QUESTION_PREVIEW_EXIT, activityId: 99 });
 
-    expect(document.body).toHaveFocus();
+      expect(acks).toEqual([]);
+      stop();
+    });
+
+    it('stops listening when cleaned up', () => {
+      const stop = listenForPreviewExit();
+      stop();
+
+      previewTab().postMessage({ type: BANK_QUESTION_PREVIEW_EXIT, activityId: 2 });
+
+      expect(second()).not.toHaveFocus();
+    });
   });
 });

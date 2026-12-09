@@ -44,7 +44,7 @@ import styles from './ActivityBank.modules.scss';
 import { CreateActivity } from './CreateActivity';
 import { EditButton } from './EditButton';
 import { LogicFilter } from './LogicFilter';
-import { PreviewLink, focusPreviewLinkOnExit } from './PreviewLink';
+import { PreviewLink, listenForPreviewExit } from './PreviewLink';
 
 const PAGE_SIZE = 5;
 
@@ -190,6 +190,7 @@ function isEmptyFilterLogic(expressions: BankTypes.Expression[]): boolean {
 export class ActivityBank extends React.Component<ActivityBankProps, ActivityBankState> {
   persistence: Maybe<PersistenceStrategy>;
   editorById: { [id: number]: EditorDesc };
+  stopListeningForPreviewExit: () => void = () => undefined;
   constructor(props: ActivityBankProps) {
     super(props);
 
@@ -240,11 +241,11 @@ export class ActivityBank extends React.Component<ActivityBankProps, ActivityBan
   componentDidMount() {
     // Fetch the initial page of activities
     this.fetchActivities(this.state.logic, this.state.paging);
-    window.addEventListener('message', focusPreviewLinkOnExit);
+    this.stopListeningForPreviewExit = listenForPreviewExit();
   }
 
   componentWillUnmount() {
-    window.removeEventListener('message', focusPreviewLinkOnExit);
+    this.stopListeningForPreviewExit();
   }
 
   publishErrorMessage(failure: any) {

@@ -1,23 +1,14 @@
-export const BANK_QUESTION_PREVIEW_EXIT = 'oli:bank-question-preview-exit';
+export const BANK_QUESTION_PREVIEW_BANNER_ID = 'bank-question-preview-banner';
 
+/** Same-origin channel the preview tab and the activity bank use to coordinate Exit. */
+export const BANK_QUESTION_PREVIEW_CHANNEL = 'oli:bank-question-preview';
+export const BANK_QUESTION_PREVIEW_EXIT = 'exit';
+export const BANK_QUESTION_PREVIEW_EXIT_ACK = 'exit-ack';
+
+// Time to wait for an activity bank tab to acknowledge Exit before navigating to the bank.
+const ACK_TIMEOUT_MS = 200;
 // Time to wait for window.close() before falling back to navigating to the bank.
 const CLOSE_FALLBACK_DELAY_MS = 300;
-
-// The opener counts only while it is still a same-origin activity bank, which lists its
-// questions' Preview links. Otherwise Exit falls back to navigating to the bank.
-const bankOpener = (opener: Window | null): Window | null => {
-  try {
-    return opener &&
-      !opener.closed &&
-      opener.location.origin === window.location.origin &&
-      opener.document.querySelector('[data-bank-preview-id]')
-      ? opener
-      : null;
-  } catch {
-    // Accessing a cross-origin opener's location throws.
-    return null;
-  }
-};
 
 const isPlainClick = (event: MouseEvent) =>
   event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
@@ -40,35 +31,54 @@ const reserveBannerSpace = (banner: HTMLElement) => {
 };
 
 /**
+ * Asks the activity bank, over a same-origin BroadcastChannel, to restore focus to this
+ * question's Preview link. Closes the preview tab when a bank tab acknowledges, and
+ * otherwise navigates to the bank.
+ */
+const exitToBank = (activityId: number, bankHref: string) => {
+  const channel = new BroadcastChannel(BANK_QUESTION_PREVIEW_CHANNEL);
+
+  const noAck = window.setTimeout(() => {
+    channel.close();
+    previewNavigation.assign(bankHref);
+  }, ACK_TIMEOUT_MS);
+
+  channel.onmessage = ({ data }: MessageEvent<unknown>) => {
+    const message = data as { type?: unknown; activityId?: unknown } | null;
+    if (message?.type !== BANK_QUESTION_PREVIEW_EXIT_ACK || message.activityId !== activityId) {
+      return;
+    }
+
+    window.clearTimeout(noAck);
+    channel.close();
+    window.close();
+    window.setTimeout(() => previewNavigation.assign(bankHref), CLOSE_FALLBACK_DELAY_MS);
+  };
+
+  channel.postMessage({ type: BANK_QUESTION_PREVIEW_EXIT, activityId });
+};
+
+/**
  * Wires the activity bank question preview banner: moves focus to the preview heading,
  * keeps focused content clear of the sticky banner, and makes Exit preview return to the
- * bank tab that opened the preview. The Exit link navigates to the bank when there is no
- * same-origin opener or the tab cannot be closed.
+ * bank tab the preview was opened from. The Exit link navigates to the bank when no bank
+ * tab answers or BroadcastChannel is unavailable.
  */
-export const initBankQuestionPreview = (bannerId: string) => {
+export const initBankQuestionPreview = (bannerId: string = BANK_QUESTION_PREVIEW_BANNER_ID) => {
   const banner = document.getElementById(bannerId);
   if (!banner) return;
 
   reserveBannerSpace(banner);
   banner.querySelector<HTMLElement>('[data-preview-heading]')?.focus();
 
-  // Keep the opener privately and clear window.opener, so third-party frames embedded in
-  // the question cannot reach (and redirect) the bank tab.
-  const savedOpener = window.opener as Window | null;
-  window.opener = null;
-
   const exitLink = banner.querySelector<HTMLAnchorElement>('[data-preview-exit]');
   const activityId = Number(banner.dataset.activityId);
 
   exitLink?.addEventListener('click', (event) => {
     if (!isPlainClick(event)) return;
-
-    const opener = bankOpener(savedOpener);
-    if (!opener) return;
+    if (!Number.isInteger(activityId) || typeof BroadcastChannel === 'undefined') return;
 
     event.preventDefault();
-    opener.postMessage({ type: BANK_QUESTION_PREVIEW_EXIT, activityId }, window.location.origin);
-    window.close();
-    window.setTimeout(() => previewNavigation.assign(exitLink.href), CLOSE_FALLBACK_DELAY_MS);
+    exitToBank(activityId, exitLink.href);
   });
 };
