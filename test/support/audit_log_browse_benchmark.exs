@@ -13,10 +13,30 @@
 # 200,000 users, 2,000 authors, 3,000 projects, and 10,000 sections, with the indexes the
 # search uses. Run it with the machine otherwise idle; results are recorded in
 # `docs/exec-plans/current/features/audit-log-expansion/evidence/pr-07-audit-log-queries.md`.
+#
+# A second phase then measures the page as the Audit Log LiveView loads it, on the same
+# database. It adds varied events first: a tenth of the volume copied from the catalog's
+# examples (`Oli.Auditing.EventExamples`, one per event, with snapshots, changes, and
+# references) over the last 90 days, pointing at the generated accounts, projects, sections,
+# and section resources, plus one operation of 50,000 events in the last hour. Each case then
+# runs what the LiveView runs, in its order: a new search resolves its names, the rows load
+# with their display records and render to HTML while the capped count runs alongside, and the
+# operation sizes of the rows are counted last. It reports, from the start, when the rows,
+# the total, and the operations would show. The browser and the socket are not measured.
 defmodule AuditLogBrowseBenchmark do
+  require Phoenix.LiveViewTest
+
   alias Oli.Auditing
-  alias Oli.Auditing.BrowseOptions
+  alias Oli.Auditing.{BrowseOptions, EventExamples, LogEvent}
+  alias Oli.Auditing.Browse.Display
   alias Oli.Repo.Paging
+  alias OliWeb.Admin.AuditLog.TableModel
+  alias OliWeb.Common.StripedPagedTable
+
+  # Function components render through the endpoint started at the end of this file.
+  @endpoint OliWeb.Endpoint
+  @big_operation "5a0c3c1e-7d2b-4f3a-9c41-0b6e2d8f1a77"
+  @big_operation_events 50_000
 
   @database "oli_audit_log_browse_benchmark"
   @version 20_261_030_155_349
@@ -52,8 +72,210 @@ defmodule AuditLogBrowseBenchmark do
             "| #{label} | #{rows_ms.median} ms (#{rows_ms.min}-#{rows_ms.max}) | #{count_ms} ms | #{inspect(count)}#{flag} |"
           )
         end
+
+        live_phase(rows)
       end)
     end
+  end
+
+  # -- LiveView phase ------------------------------------------------------------------------
+
+  defp live_phase(rows) do
+    {seconds, :ok} = :timer.tc(fn -> add_varied_events(rows) end, :second)
+
+    IO.puts(
+      "\n### LiveView page, #{format(rows)} rows plus varied events (added in #{seconds} s)\n"
+    )
+
+    IO.puts("| Case | Rows shown | Total shown | Operations shown | Page HTML |")
+    IO.puts("| --- | --- | --- | --- | --- |")
+
+    for {label, options, paging, reuse?} <- live_cases() do
+      identities =
+        case reuse? do
+          true -> Auditing.search_identities(options.text_search)
+          false -> :resolve
+        end
+
+      load_page(options, paging, identities)
+
+      samples = for _ <- 1..@runs, do: load_page(options, paging, identities)
+
+      median = fn key ->
+        samples |> Enum.map(&Map.fetch!(&1, key)) |> Enum.sort() |> Enum.at(div(@runs, 2))
+      end
+
+      IO.puts(
+        "| #{label} | #{median.(:rows)} ms | #{median.(:total)} ms | #{median.(:operations)} ms | #{median.(:kib)} KiB |"
+      )
+    end
+  end
+
+  defp live_cases do
+    page = %Paging{offset: 0, limit: 20}
+    second_page = %Paging{offset: 20, limit: 20}
+    last_page = %Paging{offset: 9_980, limit: 20}
+
+    [
+      {"All history, first page (the 50,000-event operation)", %BrowseOptions{}, page, false},
+      {"The 50,000-event operation", %BrowseOptions{operation_id: @big_operation}, page, false},
+      {"Family: student exceptions", %BrowseOptions{families: [:student_exceptions]}, page,
+       false},
+      {"The largest section", %BrowseOptions{section_id: 1}, page, false},
+      {"One affected learner", %BrowseOptions{affected: {:user, 4242}}, page, false},
+      {"New search: jane", %BrowseOptions{text_search: "jane"}, page, false},
+      {"Same search, next page (names reused)", %BrowseOptions{text_search: "jane"}, second_page,
+       true},
+      {"New search: chemistry", %BrowseOptions{text_search: "chemistry"}, page, false},
+      {"New search: email (user4242@school42.edu)",
+       %BrowseOptions{text_search: "user4242@school42.edu"}, page, false},
+      {"New search: no match", %BrowseOptions{text_search: "zzqxw"}, page, false},
+      {"Search jane, last page under the cap (names reused)", %BrowseOptions{text_search: "jane"},
+       last_page, true}
+    ]
+  end
+
+  # What `OliWeb.Admin.AuditLogLive` runs for one URL, in its order, timed from the start.
+  defp load_page(options, paging, identities) do
+    started = System.monotonic_time()
+
+    since = fn ->
+      System.convert_time_unit(System.monotonic_time() - started, :native, :microsecond) / 1000
+    end
+
+    identities =
+      case identities do
+        :resolve -> Auditing.search_identities(options.text_search)
+        resolved -> resolved
+      end
+
+    count_task =
+      Task.async(fn ->
+        Auditing.count_events(options, 10_000, identities)
+        since.()
+      end)
+
+    events = Auditing.browse_events(options, paging, identities)
+    display = Display.load(events)
+    {:ok, model} = TableModel.new(events, display, options.direction, options.text_search)
+    html = render_table(model, paging)
+    rows_ms = since.()
+
+    operation_ids = for %{operation_id: id} when is_binary(id) <- events, do: id
+    sizes = Auditing.operation_sizes(operation_ids)
+    render_table(TableModel.with_operation_sizes(model, sizes), paging)
+    operations_ms = since.()
+
+    %{
+      rows: Float.round(rows_ms, 1),
+      total: Float.round(Task.await(count_task, :infinity), 1),
+      operations: Float.round(operations_ms, 1),
+      kib: div(byte_size(html), 1024)
+    }
+  end
+
+  # The examples hold enums as stored strings; `insert_all/3` takes the schema's atoms.
+  defp enum_atom(field, value) when is_binary(value) do
+    case LogEvent.__schema__(:type, field) do
+      {:parameterized, {Ecto.Enum, _params}} -> String.to_existing_atom(value)
+      _type -> value
+    end
+  end
+
+  defp enum_atom(_field, value), do: value
+
+  defp render_table(model, paging) do
+    Phoenix.LiveViewTest.render_component(&StripedPagedTable.render/1,
+      total_count: 10_000,
+      limit: paging.limit,
+      offset: paging.offset,
+      table_model: model,
+      show_paging_label: false,
+      sort_button: true
+    )
+  end
+
+  @copied_columns ~w(occurred_at schema_version event_type outcome actor_type actor_key
+    actor_snapshot entity_type entity_id entity_snapshot refs changes details source
+    parent_operation_id event_key legacy_source legacy_id search_text)
+
+  # Copies the catalog's examples over the last 90 days, with their IDs pointing at the
+  # generated records, and adds one large operation in the last hour.
+  defp add_varied_events(rows) do
+    for table <- ["projects", "sections"],
+        do: sql("ALTER TABLE #{table} ADD COLUMN status varchar(255) NOT NULL DEFAULT 'active'")
+
+    # One section resource per generated section, plus every resource of the largest one.
+    sql("""
+    CREATE TABLE section_resources AS
+    SELECT s AS section_id, (s - 1) % 5000 + 1 AS resource_id, 'Page ' || ((s - 1) % 5000 + 1) AS title
+    FROM generate_series(2, 10000) s
+    UNION ALL
+    SELECT 1, r, 'Page ' || r FROM generate_series(1, 5000) r
+    """)
+
+    sql("ALTER TABLE section_resources ADD COLUMN id bigserial PRIMARY KEY")
+    sql("CREATE INDEX ON section_resources (section_id, resource_id)")
+
+    now = DateTime.utc_now()
+
+    templates =
+      Enum.map(EventExamples.names(), fn name ->
+        name
+        |> EventExamples.example()
+        |> Map.new(fn {field, value} -> {field, enum_atom(field, value)} end)
+        |> Map.merge(%{inserted_at: now, occurred_at: now})
+      end)
+
+    {_n, inserted} = Oli.Repo.insert_all(LogEvent, templates, returning: [:id])
+
+    sql(
+      "CREATE TABLE audit_templates AS SELECT row_number() OVER (ORDER BY id) - 1 AS idx, * FROM audit_log_events WHERE id = ANY($1)",
+      [Enum.map(inserted, & &1.id)]
+    )
+
+    copied = Enum.join(@copied_columns, ", ")
+    from_template = Enum.map_join(@copied_columns, ", ", &"t.#{&1}")
+
+    sql(
+      """
+      INSERT INTO audit_log_events
+        (inserted_at, user_id, author_id, affected_user_id, affected_author_id, project_id,
+         section_id, resource_id, institution_id, operation_id, #{copied})
+      SELECT now() - interval '90 days' * (g::double precision / $1::bigint),
+             CASE WHEN t.user_id IS NULL THEN NULL ELSE g % #{@users} + 1 END,
+             CASE WHEN t.author_id IS NULL THEN NULL ELSE g % 2000 + 1 END,
+             CASE WHEN t.affected_user_id IS NULL THEN NULL ELSE (g * 7) % #{@users} + 1 END,
+             CASE WHEN t.affected_author_id IS NULL THEN NULL ELSE (g * 3) % 2000 + 1 END,
+             CASE WHEN t.project_id IS NULL THEN NULL ELSE g % 3000 + 1 END,
+             CASE WHEN t.section_id IS NULL THEN NULL ELSE v.section END,
+             CASE WHEN t.resource_id IS NULL THEN NULL ELSE (v.section - 1) % 5000 + 1 END,
+             t.institution_id, gen_random_uuid(), #{from_template}
+      FROM generate_series(1::bigint, $1::bigint) g
+      CROSS JOIN LATERAL (
+        SELECT CASE WHEN g % 5 = 0 THEN 1 ELSE g % 10000 + 1 END AS section
+      ) v
+      JOIN audit_templates t ON t.idx = g % $2
+      """,
+      [div(rows, 10), length(templates)]
+    )
+
+    sql(
+      """
+      INSERT INTO audit_log_events
+        (inserted_at, user_id, author_id, affected_user_id, affected_author_id, project_id,
+         section_id, resource_id, institution_id, operation_id, #{copied})
+      SELECT now() - interval '1 hour' * (g::double precision / $1::bigint),
+             t.user_id, t.author_id, (g * 7) % #{@users} + 1, t.affected_author_id, 1, 1,
+             (g % 5000) + 1, t.institution_id, $2::uuid, #{from_template}
+      FROM generate_series(1::bigint, $1::bigint) g
+      JOIN audit_templates t ON t.event_type = 'student_exception_updated'
+      """,
+      [@big_operation_events, Ecto.UUID.dump!(@big_operation)]
+    )
+
+    sql("VACUUM (ANALYZE)")
+    :ok
   end
 
   defp cases do
@@ -263,6 +485,10 @@ end
 
 {:ok, _} = Application.ensure_all_started(:ecto_sql)
 {:ok, _} = Application.ensure_all_started(:postgrex)
+
+# The rendered links build their paths through the endpoint, which runs without a server.
+{:ok, _} = Application.ensure_all_started(:phoenix)
+{:ok, _} = OliWeb.Endpoint.start_link()
 
 Code.require_file(
   "priv/repo/migrations/20261030155349_migrate_audit_log_events_to_partitioned.exs"
