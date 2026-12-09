@@ -517,6 +517,28 @@ defmodule Oli.Authoring.Editing.ActivityBankTest do
       assert id == bib_entry.resource_id
     end
 
+    test "renders a question whose bibliography references are not a list", %{
+      author: author,
+      project: project,
+      publication: publication
+    } do
+      for bibrefs <- [nil, "not-a-list"] do
+        %{revision: banked} =
+          create_preview_activity(
+            %{
+              scope: :banked,
+              content: Map.put(activity_content(), "bibrefs", bibrefs)
+            },
+            publication,
+            project,
+            author
+          )
+
+        assert {:ok, %{bib_revisions: []}} =
+                 ActivityBank.preview_activity(project.slug, author, banked.resource_id)
+      end
+    end
+
     test "accepts an integer activity id", %{
       author: author,
       project: project,

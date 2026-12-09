@@ -326,7 +326,8 @@ defmodule Oli.Authoring.Editing.ActivityBank do
 
     bib_revisions =
       revision.content
-      |> Map.get("bibrefs", [])
+      |> Map.get("bibrefs")
+      |> List.wrap()
       |> Enum.filter(&(is_integer(&1) and &1 > 0 and &1 <= @max_resource_id))
       |> Enum.uniq()
       |> preview_bib_entries(project_slug)
