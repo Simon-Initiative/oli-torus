@@ -9,6 +9,7 @@ import { FakeBroadcastChannel } from '../utils/fake_broadcast_channel';
 
 const BANK_PATH = '/workspaces/course_author/project/activity_bank';
 const BANK_URL = `${window.location.origin}${BANK_PATH}`;
+const BANK_TAB = 'tab-1';
 
 const renderBanner = () => {
   document.body.innerHTML = `
@@ -25,15 +26,16 @@ const clickExit = (init: MouseEventInit = {}) => {
   return event;
 };
 
-// A bank tab listening on the preview channel; it acknowledges Exit for listed questions.
-const bankTab = (listedIds: number[] = [42]) => {
+// A bank tab listening on the preview channel; it acknowledges Exit for listed questions
+// of the previews it opened.
+const bankTab = (listedIds: number[] = [42], tabId = BANK_TAB) => {
   const channel = new FakeBroadcastChannel(BANK_QUESTION_PREVIEW_CHANNEL);
   const received: unknown[] = [];
 
   channel.onmessage = ({ data }) => {
     received.push(data);
-    const { activityId } = data as { activityId: number };
-    if (listedIds.includes(activityId)) {
+    const { activityId, bankTabId } = data as { activityId: number; bankTabId: string };
+    if (bankTabId === tabId && listedIds.includes(activityId)) {
       channel.postMessage({ type: BANK_QUESTION_PREVIEW_EXIT_ACK, activityId });
     }
   };
@@ -48,6 +50,7 @@ describe('initBankQuestionPreview', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     FakeBroadcastChannel.install();
+    window.history.replaceState({}, '', `/?bank_tab=${BANK_TAB}`);
     renderBanner();
     close = jest.spyOn(window, 'close').mockImplementation(() => undefined);
     assign = jest.spyOn(previewNavigation, 'assign').mockImplementation(() => undefined);
@@ -57,6 +60,7 @@ describe('initBankQuestionPreview', () => {
     jest.useRealTimers();
     jest.restoreAllMocks();
     FakeBroadcastChannel.uninstall();
+    window.history.replaceState({}, '', '/');
     document.documentElement.style.scrollPaddingTop = '';
   });
 
@@ -81,7 +85,9 @@ describe('initBankQuestionPreview', () => {
     const event = clickExit();
 
     expect(event.defaultPrevented).toBe(true);
-    expect(received).toEqual([{ type: BANK_QUESTION_PREVIEW_EXIT, activityId: 42 }]);
+    expect(received).toEqual([
+      { type: BANK_QUESTION_PREVIEW_EXIT, activityId: 42, bankTabId: BANK_TAB },
+    ]);
     expect(close).toHaveBeenCalled();
     expect(assign).not.toHaveBeenCalled();
   });
@@ -118,6 +124,28 @@ describe('initBankQuestionPreview', () => {
 
     expect(close).not.toHaveBeenCalled();
     expect(assign).toHaveBeenCalledWith(BANK_URL);
+  });
+
+  it('navigates to the bank when only another bank tab lists the question', () => {
+    bankTab([42], 'tab-2');
+
+    initBankQuestionPreview('banner');
+    clickExit();
+    jest.advanceTimersByTime(200);
+
+    expect(close).not.toHaveBeenCalled();
+    expect(assign).toHaveBeenCalledWith(BANK_URL);
+  });
+
+  it('lets the Exit link navigate when the preview was not opened from a bank tab', () => {
+    window.history.replaceState({}, '', '/');
+    const received = bankTab();
+
+    initBankQuestionPreview('banner');
+    const event = clickExit();
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(received).toEqual([]);
   });
 
   it('ignores acknowledgements for other questions', () => {

@@ -31,11 +31,11 @@ const reserveBannerSpace = (banner: HTMLElement) => {
 };
 
 /**
- * Asks the activity bank, over a same-origin BroadcastChannel, to restore focus to this
- * question's Preview link. Closes the preview tab when a bank tab acknowledges, and
- * otherwise navigates to the bank.
+ * Asks the bank tab that opened this preview, over a same-origin BroadcastChannel, to
+ * restore focus to this question's Preview link. Closes the preview tab when that bank tab
+ * acknowledges, and otherwise navigates to the bank.
  */
-const exitToBank = (activityId: number, bankHref: string) => {
+const exitToBank = (activityId: number, bankTabId: string, bankHref: string) => {
   const channel = new BroadcastChannel(BANK_QUESTION_PREVIEW_CHANNEL);
 
   const noAck = window.setTimeout(() => {
@@ -55,14 +55,15 @@ const exitToBank = (activityId: number, bankHref: string) => {
     window.setTimeout(() => previewNavigation.assign(bankHref), CLOSE_FALLBACK_DELAY_MS);
   };
 
-  channel.postMessage({ type: BANK_QUESTION_PREVIEW_EXIT, activityId });
+  channel.postMessage({ type: BANK_QUESTION_PREVIEW_EXIT, activityId, bankTabId });
 };
 
 /**
  * Wires the activity bank question preview banner: moves focus to the preview heading,
  * keeps focused content clear of the sticky banner, and makes Exit preview return to the
- * bank tab the preview was opened from. The Exit link navigates to the bank when no bank
- * tab answers or BroadcastChannel is unavailable.
+ * bank tab the preview was opened from (identified by the `bank_tab` query parameter). The
+ * Exit link navigates to the bank when that tab does not answer, the parameter is missing,
+ * or BroadcastChannel is unavailable.
  */
 export const initBankQuestionPreview = (bannerId: string = BANK_QUESTION_PREVIEW_BANNER_ID) => {
   const banner = document.getElementById(bannerId);
@@ -73,12 +74,13 @@ export const initBankQuestionPreview = (bannerId: string = BANK_QUESTION_PREVIEW
 
   const exitLink = banner.querySelector<HTMLAnchorElement>('[data-preview-exit]');
   const activityId = Number(banner.dataset.activityId);
+  const bankTabId = new URLSearchParams(window.location.search).get('bank_tab');
 
   exitLink?.addEventListener('click', (event) => {
-    if (!isPlainClick(event)) return;
+    if (!isPlainClick(event) || !bankTabId) return;
     if (!Number.isInteger(activityId) || typeof BroadcastChannel === 'undefined') return;
 
     event.preventDefault();
-    exitToBank(activityId, exitLink.href);
+    exitToBank(activityId, bankTabId, exitLink.href);
   });
 };
