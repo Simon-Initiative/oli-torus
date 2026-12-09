@@ -75,7 +75,7 @@ The toolbar controls (Edit title, View revision history, Edit, Copy, Delete) are
 4. In the preview tab, `initBankQuestionPreview` (started from the bundle) focuses the banner heading after load (AC-010). `initPreviewActivityBridge` handles submit (`/project/test/evaluate`), hints, and reset client-side (AC-008).
 5. When the author activates Exit:
    - On a plain click (no modifier keys), the script sends `{type: 'exit', activityId, bankTabId}` on the `BroadcastChannel`, with the `bank_tab` value from its URL. When the originating bank tab acknowledges, it calls `window.close()`; if the tab is still open shortly after, it navigates to `bank_path`.
-   - If the originating bank tab does not acknowledge within 200 ms, the URL has no `bank_tab`, or `BroadcastChannel` is unavailable, Exit navigates to `bank_path` (AC-012).
+   - If the originating bank tab does not acknowledge within 1 s, the URL has no `bank_tab`, or `BroadcastChannel` is unavailable, Exit navigates to `bank_path` (AC-012).
 6. The bank tab receives the message and focuses the Preview link for that question. Its search, filters, paging, and scroll position were never unmounted (AC-011).
 
 ### 4.3 Lifecycle & Ownership

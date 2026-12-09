@@ -6,7 +6,7 @@ export const BANK_QUESTION_PREVIEW_EXIT = 'exit';
 export const BANK_QUESTION_PREVIEW_EXIT_ACK = 'exit-ack';
 
 // Time to wait for an activity bank tab to acknowledge Exit before navigating to the bank.
-const ACK_TIMEOUT_MS = 200;
+const ACK_TIMEOUT_MS = 1000;
 // Time to wait for window.close() before falling back to navigating to the bank.
 const CLOSE_FALLBACK_DELAY_MS = 300;
 

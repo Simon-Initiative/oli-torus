@@ -109,7 +109,7 @@ describe('initBankQuestionPreview', () => {
     const event = clickExit();
 
     expect(event.defaultPrevented).toBe(true);
-    jest.advanceTimersByTime(200);
+    jest.advanceTimersByTime(1000);
     expect(close).not.toHaveBeenCalled();
     expect(assign).toHaveBeenCalledWith(BANK_URL);
     expect(FakeBroadcastChannel.channels).toHaveLength(0);
@@ -120,7 +120,7 @@ describe('initBankQuestionPreview', () => {
 
     initBankQuestionPreview('banner');
     clickExit();
-    jest.advanceTimersByTime(200);
+    jest.advanceTimersByTime(1000);
 
     expect(close).not.toHaveBeenCalled();
     expect(assign).toHaveBeenCalledWith(BANK_URL);
@@ -131,7 +131,7 @@ describe('initBankQuestionPreview', () => {
 
     initBankQuestionPreview('banner');
     clickExit();
-    jest.advanceTimersByTime(200);
+    jest.advanceTimersByTime(1000);
 
     expect(close).not.toHaveBeenCalled();
     expect(assign).toHaveBeenCalledWith(BANK_URL);
