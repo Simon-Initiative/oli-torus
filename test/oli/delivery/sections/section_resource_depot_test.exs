@@ -352,6 +352,22 @@ defmodule Oli.Delivery.Sections.SectionResourceDepotTest do
       assert resource_id == page_1_revision.resource_id
     end
 
+    test "reads each requested resource of a held section, skipping unknown IDs", %{
+      section: %{id: section_id},
+      page_1_revision: page_1,
+      page_2_revision: page_2,
+      module_1_revision: module_1
+    } do
+      SectionResourceDepot.get_resources_by_ids(section_id, [page_1.resource_id])
+      wanted = [page_1.resource_id, page_2.resource_id, module_1.resource_id, page_1.resource_id]
+
+      assert {:ok, found} =
+               SectionResourceDepot.get_cached_resources_by_ids(section_id, wanted ++ [-1])
+
+      assert found |> Enum.map(& &1.resource_id) |> Enum.sort() ==
+               Enum.sort([page_1.resource_id, page_2.resource_id, module_1.resource_id])
+    end
+
     test "checking a section that is not cached creates no atom" do
       section_id = System.unique_integer([:positive]) + 900_000_000
       name = "#{@depot_desc.table_name_prefix}_#{section_id}"

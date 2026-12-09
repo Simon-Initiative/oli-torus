@@ -7,6 +7,12 @@ defmodule Oli.Delivery.Depot.DepotDesc do
             key_field: nil,
             table_id_field: nil
 
+  @doc """
+  Returns the name of the depot table for `value` (the table ID, such as a section ID),
+  creating its atom when needed. Use `existing_table_name/2` for IDs that may never have had a
+  table, since atoms are never freed.
+  """
+  @spec table_name(%__MODULE__{}, term()) :: atom()
   def table_name(depot_desc, value) do
     depot_desc |> table_name_string(value) |> String.to_atom()
   end

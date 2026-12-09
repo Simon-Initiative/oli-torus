@@ -49,7 +49,7 @@ defmodule OliWeb.Admin.AuditLog.ValueLabels do
   @type entry :: %{
           scope: scope(),
           field: String.t(),
-          names: %{optional(String.t() | integer()) => String.t()}
+          names: %{optional(String.t() | integer() | boolean()) => String.t()}
         }
 
   @license_names Map.new(CreativeCommons.cc_options(), fn {value, %{text: text}} ->
@@ -313,7 +313,7 @@ defmodule OliWeb.Admin.AuditLog.ValueLabels do
   Returns the title the screen of `event_type` gives `field`, or `nil` when the field name
   reads the same.
   """
-  @spec field_title(atom() | String.t() | nil, String.t() | atom()) :: String.t() | nil
+  @spec field_title(atom() | nil, String.t() | atom()) :: String.t() | nil
   def field_title(event_type, field) do
     @field_titles |> Map.get(family(event_type), %{}) |> Map.get(to_string(field))
   end
@@ -323,7 +323,7 @@ defmodule OliWeb.Admin.AuditLog.ValueLabels do
   when the stored value reads well enough on its own. An entry limited to the event's family
   wins over one for any family.
   """
-  @spec label(atom() | String.t() | nil, String.t() | atom(), term()) :: String.t() | nil
+  @spec label(atom() | nil, String.t() | atom(), term()) :: String.t() | nil
   def label(event_type, field, value) do
     field = to_string(field)
     family = family(event_type)

@@ -96,6 +96,20 @@ defmodule OliWeb.Admin.AuditLog.EventTextTest do
       assert EventText.scope(%LogEvent{}, @empty) == nil
     end
 
+    test "a section or project marked deleted shows deleted, without a link, and keeps its filter" do
+      display = %{
+        @empty
+        | sections: %{5 => %{title: "Biology", slug: "bio", status: :deleted}},
+          projects: %{8 => %{title: "Chemistry", slug: "chem", status: :deleted}}
+      }
+
+      assert %{name: "Biology", link: nil, deleted?: true, filter: {"section", "5"}} =
+               EventText.scope(%LogEvent{section_id: 5}, display)
+
+      assert %{name: "Chemistry", link: nil, deleted?: true, filter: {"project", "8"}} =
+               EventText.scope(%LogEvent{project_id: 8}, display)
+    end
+
     test "resource titles come from the event, then the display, then the ID" do
       carried = %LogEvent{
         section_id: 5,
@@ -169,6 +183,15 @@ defmodule OliWeb.Admin.AuditLog.EventTextTest do
       assert Enum.map(rows, & &1.note) == ["reset; now inherits 3", nil, nil, nil]
       assert Enum.at(rows, 1).after == "x, y"
       assert Enum.at(rows, 3).after == "20 USD"
+    end
+
+    test "a missing value reads as a dash, not as a stored none" do
+      [row] =
+        EventText.change_rows(%LogEvent{
+          changes: %{"description" => %{"operation" => "set", "before" => nil, "after" => "New"}}
+        })
+
+      assert {row.before, row.after} == {"—", "New"}
     end
 
     test "without changes, shows the role transition, the first listed detail, or the label" do
@@ -349,7 +372,7 @@ defmodule OliWeb.Admin.AuditLog.EventTextTest do
       assert TableModel.event_help(:assessment_setting_changed).historical?
 
       assert %{label: "Retired thing", description: "No description available", family: nil} =
-               TableModel.event_help("retired_thing")
+               TableModel.event_help(:retired_thing)
     end
   end
 end

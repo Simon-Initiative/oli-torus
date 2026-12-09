@@ -333,6 +333,38 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
       assert position(html, "Nov 24, 2026") < position(html, "Dec 7, 2026")
     end
 
+    test "the timestamp header is a sort button and the pager shows no second total", %{
+      conn: conn
+    } do
+      for _ <- 1..21, do: user_deleted_event(insert(:user), insert(:user))
+
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log?event=user_deleted")
+      html = render_loaded(view)
+
+      assert html =~ "Showing 1–20 of 23 events"
+      refute html =~ "Showing result"
+      assert has_element?(view, ~s(th[aria-sort="descending"] button), "Timestamp")
+    end
+
+    test "paging keeps the chip names; changing a named filter looks them up again", %{
+      conn: conn,
+      author1: author1,
+      project: project
+    } do
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log?actor=author:#{author1.id}")
+      render_loaded(view)
+
+      author1 |> Ecto.Changeset.change(name: "Renamed Author") |> Repo.update!()
+
+      render_click(view, "paged_table_page_change", %{"limit" => "20", "offset" => "20"})
+      assert_patch_loaded(view, audit_path(%{actor: "author:#{author1.id}", offset: "20"}))
+      assert has_element?(view, "#applied-filters", "Actor: Test Author 1")
+
+      render_click(view, "add_filter", %{"filter" => "project", "item" => to_string(project.id)})
+      render_loaded(view)
+      assert has_element?(view, "#applied-filters", "Actor: Renamed Author")
+    end
+
     test "sorting toggles the direction and paging keeps the filters", %{conn: conn} do
       for _ <- 1..21, do: user_deleted_event(insert(:user), insert(:user))
 

@@ -80,12 +80,11 @@ defmodule Oli.Auditing.Browse do
   @spec events(BrowseOptions.t(), Paging.t()) :: [LogEvent.t()]
   def events(%BrowseOptions{} = options, %Paging{offset: offset, limit: limit}) do
     with_custom_plans(fn ->
-      case TextQuery.parse(options.text_search) do
+      case TextQuery.terms(options.text_search) do
         :empty ->
           options |> filtered() |> ordered(options.direction) |> page(offset, limit) |> Repo.all()
 
-        {:ok, tsquery} ->
-          tokens = TextQuery.tokens(options.text_search)
+        {:ok, tsquery, tokens} ->
           ids = Identities.resolve(tokens, tsquery)
           search_page(options, tsquery, ids, offset, limit)
       end
@@ -101,22 +100,16 @@ defmodule Oli.Auditing.Browse do
           {:exact, non_neg_integer()} | {:at_least, pos_integer()}
   def count(%BrowseOptions{} = options, cap \\ @count_cap) do
     query =
-      case TextQuery.parse(options.text_search) do
+      case TextQuery.terms(options.text_search) do
         :empty ->
           filtered(options)
 
-        {:ok, tsquery} ->
-          ids = Identities.resolve(TextQuery.tokens(options.text_search), tsquery)
+        {:ok, tsquery, tokens} ->
+          ids = Identities.resolve(tokens, tsquery)
           options |> filtered() |> where(^text_or_ids(tsquery, ids))
       end
 
-    n =
-      with_custom_plans(fn ->
-        from(e in subquery(query |> limit(^(cap + 1)) |> select([e], %{id: e.id})),
-          select: count()
-        )
-        |> Repo.one()
-      end)
+    n = with_custom_plans(fn -> capped_count(query, cap) end)
 
     case n > cap do
       true -> {:at_least, cap}
@@ -270,13 +263,7 @@ defmodule Oli.Auditing.Browse do
   end
 
   defp probe(text_query) do
-    n =
-      from(e in subquery(text_query |> limit(^(@probe_cap + 1)) |> select([e], %{id: e.id})),
-        select: count()
-      )
-      |> Repo.one()
-
-    case n > @probe_cap do
+    case capped_count(text_query, @probe_cap) > @probe_cap do
       true -> :many
       false -> :few
     end
@@ -309,6 +296,12 @@ defmodule Oli.Auditing.Browse do
       on: true,
       select: %{id: b.id, inserted_at: b.inserted_at}
     )
+  end
+
+  # Reads at most `cap + 1` matching IDs and counts them, so it stops reading past the cap.
+  defp capped_count(query, cap) do
+    from(e in subquery(query |> limit(^(cap + 1)) |> select([e], %{id: e.id})), select: count())
+    |> Repo.one()
   end
 
   defp keys(query), do: select(query, [event: e], %{id: e.id, inserted_at: e.inserted_at})

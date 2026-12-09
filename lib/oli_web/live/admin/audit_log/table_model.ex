@@ -14,6 +14,7 @@ defmodule OliWeb.Admin.AuditLog.TableModel do
   use Phoenix.Component
 
   alias Oli.Auditing.{EventCatalog, LogEvent}
+  alias Oli.Auditing.Browse.Display
   alias OliWeb.Admin.AuditLog.{EventText, SearchMarks}
   alias OliWeb.Common.Table.{ColumnSpec, SortableTableModel}
   alias OliWeb.Components.Tooltip
@@ -41,53 +42,55 @@ defmodule OliWeb.Admin.AuditLog.TableModel do
 
   The events keep the order the database returned, with `id` breaking ties; the model only
   marks the sorted column. `SortableTableModel` sorts its rows in memory and compares
-  timestamps as structs, which misorders them (November 24 after December 7).
+  timestamps as structs, which misorders them (November 24 after December 7), so it gets no
+  rows to sort and the events are set afterwards.
   """
-  def new(events, display, ctx, direction, text_search \\ nil) do
+  @spec new([LogEvent.t()], Display.t(), :asc | :desc, String.t() | nil) ::
+          {:ok, %SortableTableModel{}}
+  def new(events, display, direction, text_search) do
     {:ok, model} =
       SortableTableModel.new(
-        rows: events,
+        rows: [],
         column_specs: [
           %ColumnSpec{
             name: :inserted_at,
             label: "Timestamp",
-            render_fn: &__MODULE__.render_timestamp/3
+            render_fn: &render_timestamp/3
           },
           %ColumnSpec{
             name: :event_type,
             label: "Event",
             sortable: false,
-            render_fn: &__MODULE__.render_event/3
+            render_fn: &render_event/3
           },
           %ColumnSpec{
             name: :actor,
             label: "Actor",
             sortable: false,
-            render_fn: &__MODULE__.render_actor/3
+            render_fn: &render_actor/3
           },
           %ColumnSpec{
             name: :affected,
             label: "Affected",
             sortable: false,
-            render_fn: &__MODULE__.render_affected/3
+            render_fn: &render_affected/3
           },
           %ColumnSpec{
             name: :scope,
             label: "Scope",
             sortable: false,
-            render_fn: &__MODULE__.render_scope/3
+            render_fn: &render_scope/3
           },
           %ColumnSpec{
             name: :summary,
             label: "Summary",
             sortable: false,
-            render_fn: &__MODULE__.render_summary/3
+            render_fn: &render_summary/3
           }
         ],
         event_suffix: "",
         id_field: [:id],
         data: %{
-          ctx: ctx,
           display: display,
           operation_sizes: %{},
           search_regex: SearchMarks.regex(text_search)
@@ -101,6 +104,8 @@ defmodule OliWeb.Admin.AuditLog.TableModel do
   Adds how many events each operation of the page recorded, as `Oli.Auditing.operation_sizes/1`
   returns them. They arrive after the rows; until then, no row shows its operation.
   """
+  @spec with_operation_sizes(%SortableTableModel{}, %{optional(Ecto.UUID.t()) => pos_integer()}) ::
+          %SortableTableModel{}
   def with_operation_sizes(model, sizes),
     do: %{model | data: Map.put(model.data, :operation_sizes, sizes)}
 
@@ -110,7 +115,7 @@ defmodule OliWeb.Admin.AuditLog.TableModel do
   records, and whether it is historical only. Unknown names get their humanized name and
   "No description available".
   """
-  @spec event_help(atom() | String.t()) :: help()
+  @spec event_help(atom()) :: help()
   def event_help(name) do
     case EventCatalog.fetch(name) do
       {:ok, contract} ->
@@ -198,8 +203,7 @@ defmodule OliWeb.Admin.AuditLog.TableModel do
   defp join_and([one]), do: one
   defp join_and(list), do: Enum.join(Enum.drop(list, -1), ", ") <> " and " <> List.last(list)
 
-  @doc false
-  def render_timestamp(assigns, %LogEvent{inserted_at: inserted_at}, _spec) do
+  defp render_timestamp(assigns, %LogEvent{inserted_at: inserted_at}, _spec) do
     assigns = put(assigns, inserted_at: inserted_at)
 
     # Date and time on separate lines keep the column narrow.
@@ -216,8 +220,7 @@ defmodule OliWeb.Admin.AuditLog.TableModel do
     """
   end
 
-  @doc false
-  def render_event(assigns, %LogEvent{} = event, _spec) do
+  defp render_event(assigns, %LogEvent{} = event, _spec) do
     assigns = put(assigns, event: event, help: event_help(event.event_type))
 
     ~H"""
@@ -265,8 +268,7 @@ defmodule OliWeb.Admin.AuditLog.TableModel do
     """
   end
 
-  @doc false
-  def render_actor(assigns, %LogEvent{} = event, _spec) do
+  defp render_actor(assigns, %LogEvent{} = event, _spec) do
     assigns = put(assigns, party: EventText.actor(event, assigns.display), role: "actor")
 
     ~H"""
@@ -274,8 +276,7 @@ defmodule OliWeb.Admin.AuditLog.TableModel do
     """
   end
 
-  @doc false
-  def render_affected(assigns, %LogEvent{} = event, _spec) do
+  defp render_affected(assigns, %LogEvent{} = event, _spec) do
     assigns = put(assigns, party: EventText.affected(event, assigns.display), role: "affected")
 
     ~H"""
@@ -288,8 +289,8 @@ defmodule OliWeb.Admin.AuditLog.TableModel do
   attr :role, :string, required: true
   attr :search_regex, :any, default: nil, doc: "marks the search words, see `SearchMarks`"
 
-  @doc "Renders a person or system actor: name (a filter button for accounts), email, and state."
-  def party(assigns) do
+  # A person or system actor: name (a filter button for accounts), email, and state.
+  defp party(assigns) do
     ~H"""
     <%!-- The minimum width keeps a usual first and last name on one line. --%>
     <div class="flex min-w-[9rem] flex-col gap-0.5 text-sm">
@@ -348,8 +349,7 @@ defmodule OliWeb.Admin.AuditLog.TableModel do
   defp kind_label(:system), do: "System"
   defp kind_label(:unknown), do: "Unknown"
 
-  @doc false
-  def render_scope(assigns, %LogEvent{} = event, _spec) do
+  defp render_scope(assigns, %LogEvent{} = event, _spec) do
     assigns =
       put(assigns,
         place: EventText.scope(event, assigns.display),
@@ -395,8 +395,7 @@ defmodule OliWeb.Admin.AuditLog.TableModel do
   defp kind_label_place(:section), do: "Section"
   defp kind_label_place(:project), do: "Project"
 
-  @doc false
-  def render_summary(assigns, %LogEvent{} = event, _spec) do
+  defp render_summary(assigns, %LogEvent{} = event, _spec) do
     assigns =
       put(assigns,
         event: event,

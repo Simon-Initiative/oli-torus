@@ -132,10 +132,11 @@ Every query of the list and search lives in one module tree, so the strategy and
 - `handle_params/3` parses the URL, then:
   - starts the rows load with `start_async(:page, ...)`, keeping the previous rows in the `AsyncResult` and visible while loading;
   - starts the count with `start_async(:count, ...)`;
+  - the task returns only the rows and their display records; `handle_async(:page, ...)` builds the table model in the LiveView process, since a task's result is copied into the LiveView and a model built in the task would bring a second copy of the rows;
   - when the rows arrive, `handle_async(:page, ...)` starts `start_async(:operations, ...)`, which counts the events of the page's operations (`Oli.Auditing.operation_sizes/1`), so rows of a bulk operation can say so without delaying the rows;
-  - resolves chip labels for `project`, `section`, `actor`, and `affected` with primary-key lookups (`Display.filter_records/1`); a deleted record shows its kind and ID, such as `User #9`.
+  - resolves chip labels for `project`, `section`, `actor`, and `affected` with primary-key lookups (`Display.filter_records/1`), only when one of those four filters changed: paging, sorting, and searching reuse the previous names, which a change replaces; a deleted record shows its kind and ID, such as `User #9`.
 - A newer `start_async` with the same name makes LiveView ignore the earlier result, so a fast sequence of filter changes cannot show stale rows. The earlier task is not killed: it finishes its short query and its result is dropped. Killing it mid-query would also drop its database connection.
-- The table shows a loading state on first load and the error text "Could not load audit events." if a task fails. The count shows "1–25 of 10,000+" when it reaches the cap.
+- The table shows a loading state on first load and the error text "Could not load audit events." if a task fails. The count shows "1–25 of 10,000+" when it reaches the cap. It is the only total on the page: the pager's own "of N total" is turned off (`show_paging_label`), because the number the pager gets is only a bound for its page links while the count loads or past the cap.
 
 ### 4.5 Components (reuse first)
 

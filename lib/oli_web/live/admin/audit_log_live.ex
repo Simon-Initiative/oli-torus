@@ -46,6 +46,7 @@ defmodule OliWeb.Admin.AuditLogLive do
     previous ++ [Breadcrumb.new(%{full_title: "Audit Log", link: ~p"/admin/audit_log"})]
   end
 
+  @impl true
   def mount(_params, _session, socket) do
     {:ok,
      assign(socket,
@@ -60,15 +61,17 @@ defmodule OliWeb.Admin.AuditLogLive do
        options: %BrowseOptions{},
        paging: %Paging{offset: 0, limit: 20},
        chips: [],
+       filter_records: nil,
        count: nil,
        details_id: nil,
        page: AsyncResult.loading()
      )}
   end
 
+  @impl true
   def handle_params(params, _uri, socket) do
     {options, paging} = Params.parse(params)
-    ctx = socket.assigns.ctx
+    filter_records = filter_records(socket.assigns.filter_records, options)
 
     {:noreply,
      socket
@@ -76,12 +79,13 @@ defmodule OliWeb.Admin.AuditLogLive do
        options: options,
        paging: paging,
        details_id: nil,
-       chips: FilterChips.chips(options, Display.filter_records(options)),
+       filter_records: filter_records,
+       chips: FilterChips.chips(options, filter_records.records),
        count: nil
      )
      |> drop_failed_page()
      |> update(:page, &AsyncResult.loading/1)
-     |> start_async(:page, fn -> load_page(options, paging, ctx) end)
+     |> start_async(:page, fn -> load_page(options, paging) end)
      |> start_async(:count, fn -> Auditing.count_events(options, @count_cap) end)}
   end
 
@@ -89,18 +93,35 @@ defmodule OliWeb.Admin.AuditLogLive do
   defp drop_failed_page(%{assigns: %{page: %AsyncResult{failed: nil}}} = socket), do: socket
   defp drop_failed_page(socket), do: assign(socket, page: AsyncResult.loading())
 
-  defp load_page(options, paging, ctx) do
-    events = Auditing.browse_events(options, paging)
-    display = Display.load(events)
+  # The chip labels name the records of these four filters. Paging, sorting, and searching
+  # keep them, so their names are looked up again only when one of these filters changes; the
+  # previous names are replaced, not kept.
+  defp filter_records(previous, options) do
+    key = {options.actor, options.affected, options.project_id, options.section_id}
 
-    {:ok, table_model} =
-      TableModel.new(events, display, ctx, options.direction, options.text_search)
-
-    %{events: events, display: display, table_model: table_model}
+    case previous do
+      %{key: ^key} -> previous
+      _ -> %{key: key, records: Display.filter_records(options)}
+    end
   end
 
+  # The task returns only the rows and their records. The table model is built in this
+  # process, in `handle_async/3`: a task's result is copied into the LiveView, and a model
+  # built there would bring a second copy of the same rows.
+  defp load_page(options, paging) do
+    events = Auditing.browse_events(options, paging)
+    %{events: events, display: Display.load(events)}
+  end
+
+  @impl true
   # The operations of the page are counted only once its rows are on screen.
   def handle_async(:page, {:ok, page}, socket) do
+    options = socket.assigns.options
+
+    {:ok, table_model} =
+      TableModel.new(page.events, page.display, options.direction, options.text_search)
+
+    page = Map.put(page, :table_model, table_model)
     operation_ids = for %{operation_id: id} when is_binary(id) <- page.events, do: id
 
     {:noreply,
@@ -132,6 +153,7 @@ defmodule OliWeb.Admin.AuditLogLive do
   def handle_async(:count, {:exit, _reason}, socket),
     do: {:noreply, assign(socket, count: :unavailable)}
 
+  @impl true
   def render(assigns) do
     ~H"""
     <div>
@@ -261,6 +283,8 @@ defmodule OliWeb.Admin.AuditLogLive do
             >
               <StripedPagedTable.render
                 table_model={page.table_model}
+                sort_button={true}
+                show_paging_label={false}
                 total_count={total_count(@count, @paging, page)}
                 offset={@paging.offset}
                 limit={@paging.limit}
@@ -425,6 +449,7 @@ defmodule OliWeb.Admin.AuditLogLive do
 
   defp format(n), do: n |> Integer.to_string() |> String.replace(~r/\B(?=(\d{3})+$)/, ",")
 
+  @impl true
   def handle_event("search", %{"q" => text}, socket) do
     patch_params(socket, %{"q" => text}, replace: true)
   end

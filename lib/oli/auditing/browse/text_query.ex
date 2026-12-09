@@ -26,14 +26,28 @@ defmodule Oli.Auditing.Browse.TextQuery do
       :empty
   """
   @spec parse(String.t() | nil) :: {:ok, String.t()} | :empty
-  def parse(input) when is_binary(input) do
-    case tokens(input) do
-      [] -> :empty
-      tokens -> {:ok, Enum.map_join(tokens, " & ", &(&1 <> ":*"))}
+  def parse(input) do
+    case terms(input) do
+      {:ok, tsquery, _tokens} -> {:ok, tsquery}
+      :empty -> :empty
     end
   end
 
-  def parse(_input), do: :empty
+  @doc """
+  Parses search input once into its `tsquery` and its tokens, for callers that need both.
+
+      iex> Oli.Auditing.Browse.TextQuery.terms("Jane  jane@School.edu")
+      {:ok, "jane:* & jane@school.edu:*", ["jane", "jane@school.edu"]}
+  """
+  @spec terms(String.t() | nil) :: {:ok, String.t(), [String.t()]} | :empty
+  def terms(input) when is_binary(input) do
+    case tokens(input) do
+      [] -> :empty
+      tokens -> {:ok, Enum.map_join(tokens, " & ", &(&1 <> ":*")), tokens}
+    end
+  end
+
+  def terms(_input), do: :empty
 
   @doc """
   Returns the searchable tokens of the input, lowercased, in order, without duplicates.
