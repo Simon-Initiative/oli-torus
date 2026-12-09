@@ -1,7 +1,7 @@
 defmodule OliWeb.Components.Delivery.InstructorDashboard.IntelligentDashboard.RecipientChipList do
   use Phoenix.Component
 
-  alias OliWeb.Icons
+  import OliWeb.Components.RemovableChip
 
   attr :id, :string, required: true
   attr :recipients, :list, required: true
@@ -30,29 +30,15 @@ defmodule OliWeb.Components.Delivery.InstructorDashboard.IntelligentDashboard.Re
           phx-hook="OverflowChipList"
           class="flex items-center gap-1 overflow-hidden whitespace-nowrap"
         >
-          <%= for student <- @recipients do %>
-            <div
-              data-overflow-chip
-              class="inline-flex shrink-0 items-center gap-1 rounded-[12px] border border-Border-border-default bg-Specially-Tokens-Fill-fill-detail-pill px-2 py-1"
-            >
-              <button
-                type="button"
-                phx-click={@remove_event}
-                phx-target={@target}
-                phx-value-student_id={student.id}
-                class="inline-flex h-4 w-4 items-center justify-center text-Text-text-high"
-                aria-label={"Recipient: #{student.email}, remove"}
-              >
-                <Icons.close_sm class="h-4 w-4 stroke-current" />
-              </button>
-              <span
-                class="max-w-[220px] truncate text-sm font-semibold leading-4 text-Text-text-high"
-                title={student.email}
-              >
-                {student.email}
-              </span>
-            </div>
-          <% end %>
+          <.removable_chip
+            :for={student <- @recipients}
+            data-overflow-chip
+            label={student.email}
+            remove_label={"Recipient: #{student.email}, remove"}
+            on_remove={@remove_event}
+            target={@target}
+            values={%{student_id: student.id}}
+          />
           <button
             type="button"
             data-overflow-toggle
