@@ -10,6 +10,7 @@ defmodule Oli.Auditing.BrowseOptions do
     * `date_from`, `date_to` - UTC days, both inclusive.
     * `project_id`, `section_id` - the event's scope columns.
     * `actor`, `affected` - `{:user | :author, id}`: who acted, and who the action was done to.
+    * `operation_id` - the UUID shared by the events one operation records.
     * `direction` - `:desc` (newest first, the default) or `:asc`.
   """
 
@@ -23,6 +24,7 @@ defmodule Oli.Auditing.BrowseOptions do
             section_id: nil,
             actor: nil,
             affected: nil,
+            operation_id: nil,
             direction: :desc
 
   @type account :: {:user | :author, pos_integer()}
@@ -38,6 +40,7 @@ defmodule Oli.Auditing.BrowseOptions do
           section_id: pos_integer() | nil,
           actor: account() | nil,
           affected: account() | nil,
+          operation_id: Ecto.UUID.t() | nil,
           direction: :asc | :desc
         }
 end

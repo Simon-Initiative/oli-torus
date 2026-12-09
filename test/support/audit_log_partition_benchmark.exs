@@ -1,7 +1,7 @@
 # Benchmarks the partitioned audit_log_events layout on newly created disposable databases:
 # six-month (the migration's layout) versus annual partitions, at growth-scenario volumes over
 # five years. Measures insert latency, first-page queries with EXPLAIN (ANALYZE, BUFFERS) and the
-# partitions each one scans, the admin list query, removal of the oldest partition with
+# partitions each one scans, removal of the oldest partition with
 # DETACH ... CONCURRENTLY, and partition provisioning with CREATE ... PARTITION OF versus the
 # create-then-ATTACH sequence of `Oli.Auditing.Partitions`. One database exists at a time; each
 # is dropped (forcing out leftover connections) before the next is created, and the run stops
@@ -20,8 +20,7 @@ defmodule AuditLogPartitionBenchmarkRepo do
 end
 
 defmodule AuditLogPartitionBenchmark do
-  alias Oli.Auditing.{BrowseOptions, Partitions}
-  alias Oli.Repo.{Paging, Sorting}
+  alias Oli.Auditing.Partitions
 
   @repo AuditLogPartitionBenchmarkRepo
   @version 20_261_030_155_349
@@ -127,7 +126,6 @@ defmodule AuditLogPartitionBenchmark do
       :annual -> repartition_annually(start)
     end
 
-    create_lookup_tables()
     load(rows, start)
     # Settles the visibility map and statistics so autovacuum does not run during measurements.
     sql("VACUUM (ANALYZE)")
@@ -149,29 +147,6 @@ defmodule AuditLogPartitionBenchmark do
       CREATE TABLE audit_log_events_y#{year} PARTITION OF audit_log_events
         FOR VALUES FROM ('#{year}-01-01 00:00:00+00') TO ('#{year + 1}-01-01 00:00:00+00')
       """)
-    end
-  end
-
-  # The admin list joins these for names and slugs.
-  defp create_lookup_tables do
-    sql(
-      "CREATE TABLE users AS SELECT g AS id, 'Student ' || g AS name, 'student' || g || '@example.edu' AS email FROM generate_series(1, 20000) g"
-    )
-
-    sql(
-      "CREATE TABLE authors AS SELECT g AS id, 'Author ' || g AS name, 'author' || g || '@example.edu' AS email FROM generate_series(1, 2000) g"
-    )
-
-    sql(
-      "CREATE TABLE projects AS SELECT g AS id, 'project-' || g AS slug, 'Project ' || g AS title FROM generate_series(1, 3000) g"
-    )
-
-    sql(
-      "CREATE TABLE sections AS SELECT g AS id, 'section-' || g AS slug, 'Section ' || g AS title FROM generate_series(1, 10000) g"
-    )
-
-    for table <- ~w(users authors projects sections) do
-      sql("ALTER TABLE #{table} ADD PRIMARY KEY (id)")
     end
   end
 
@@ -282,22 +257,6 @@ defmodule AuditLogPartitionBenchmark do
     now = DateTime.utc_now()
     quarter_start = start_date() |> DateTime.shift(year: 2)
 
-    admin = fn options ->
-      Ecto.Adapters.SQL.to_sql(
-        :all,
-        @repo,
-        Oli.Auditing.browse_events_query(
-          %Paging{offset: 0, limit: 25},
-          %Sorting{direction: :desc, field: :inserted_at},
-          options
-        )
-      )
-    end
-
-    {admin_default, admin_default_params} = admin.(%BrowseOptions{})
-    {admin_text, admin_text_params} = admin.(%BrowseOptions{text_search: "Student 4242"})
-    {admin_type, admin_type_params} = admin.(%BrowseOptions{event_type: :project_published})
-
     [
       {"all history, first page",
        "SELECT * FROM audit_log_events ORDER BY inserted_at DESC, id DESC LIMIT 25", []},
@@ -315,10 +274,7 @@ defmodule AuditLogPartitionBenchmark do
        []},
       {"one learner, all history, first page",
        "SELECT * FROM audit_log_events WHERE affected_user_id = 77 ORDER BY inserted_at DESC, id DESC LIMIT 25",
-       []},
-      {"admin list, default page", admin_default, admin_default_params},
-      {"admin list, text search", admin_text, admin_text_params},
-      {"admin list, one event type", admin_type, admin_type_params}
+       []}
     ]
   end
 

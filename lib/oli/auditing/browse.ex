@@ -14,7 +14,8 @@ defmodule Oli.Auditing.Browse do
     * families and the event become `event_type = ANY(types)`, so the planner sees each type's
       frequency (one branch per type hid it and read every partition for a rare type);
     * dates bound `inserted_at`, the partition key, as UTC days;
-    * project, section, actor, and affected use their `(column, inserted_at)` indexes.
+    * project, section, actor, and affected use their `(column, inserted_at)` indexes;
+    * the operation uses the `(operation_id, event_key)` index.
 
   Rows are ordered by `inserted_at` and `id` in the chosen direction, with `LIMIT` and
   `OFFSET`.
@@ -42,6 +43,11 @@ defmodule Oli.Auditing.Browse do
   The count stops at the cap (`LIMIT cap + 1`), so a broad filter never counts the whole
   history. With text, it uses the plain `OR` predicate: without ordering, PostgreSQL combines
   the indexes with a bitmap and stops at the cap.
+
+  ## Operation sizes
+
+  `operation_sizes/1` counts, for the operation IDs of a page, how many events each one
+  recorded, in one grouped query through the `(operation_id, event_key)` index.
 
   ## Custom plans
 
@@ -118,6 +124,28 @@ defmodule Oli.Auditing.Browse do
     end
   end
 
+  @doc """
+  Returns how many events each of `operation_ids` recorded, only for the operations that
+  recorded more than one.
+  """
+  @spec operation_sizes([Ecto.UUID.t()]) :: %{optional(Ecto.UUID.t()) => pos_integer()}
+  def operation_sizes([]), do: %{}
+
+  def operation_sizes(operation_ids) when is_list(operation_ids) do
+    ids = Enum.uniq(operation_ids)
+
+    with_custom_plans(fn ->
+      from(e in LogEvent,
+        where: e.operation_id in ^ids,
+        group_by: e.operation_id,
+        having: count() > 1,
+        select: {e.operation_id, count()}
+      )
+      |> Repo.all()
+      |> Map.new()
+    end)
+  end
+
   # -- Filters ---------------------------------------------------------------------------------
 
   defp filtered(%BrowseOptions{} = options) do
@@ -129,6 +157,7 @@ defmodule Oli.Auditing.Browse do
     |> where(^column(:section_id, options.section_id))
     |> where(^account(:actor, options.actor))
     |> where(^account(:affected, options.affected))
+    |> where(^column(:operation_id, options.operation_id))
   end
 
   defp event_types(%BrowseOptions{families: [], event_type: nil}), do: true

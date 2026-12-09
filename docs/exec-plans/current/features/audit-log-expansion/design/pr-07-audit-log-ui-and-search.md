@@ -71,8 +71,9 @@ A new `on_mount` clause, `OliWeb.AuthorAuth.on_mount(:ensure_system_admin, ...)`
 | `from`, `to` | `date_from`, `date_to` | ISO dates, read as UTC days; `to` is inclusive in the UI and becomes `< to + 1 day` in the query |
 | `project`, `section` | `project_id`, `section_id` | Positive integers |
 | `actor`, `affected` | `actor`, `affected` | `user:<id>` or `author:<id>` |
+| `operation_id` | `operation` | an operation UUID, set from a row of a bulk operation |
 | `sort` | `direction` | `desc` (default) or `asc` |
-| `offset`, `limit` | paging | `limit` in the table's options (default 25, at most 100); `offset` from 0 to the count cap |
+| `offset`, `limit` | paging | `limit` in the table's page sizes (10, 20, 50, 100; default 20); `offset` from 0 to the count cap |
 
 Every filter change is a `push_patch` with the full parameter set, so reload, back, and a copied link reproduce the page. "Clear All Filters" patches to `/admin/audit_log`.
 
@@ -123,16 +124,17 @@ Every query of the list and search lives in one module tree, so the strategy and
   - After the rows query, one batched query per kind with IDs on the page (users, authors, projects, sections) loads the live records for links and for the "deleted" mark. There are at most four, skipped when empty.
   - Names come from the event snapshot first, then the live record, then `User #id`.
   - Resource titles come from the entity snapshot or reference labels. Only titles the event does not carry are looked up: first in `SectionResourceDepot`, only for sections the node already holds (`get_cached_resources_by_ids/2`), then in one query on `section_resources` by `(section_id, resource_id)` through its unique index. The Audit Log never makes the depot load a section: a first load takes a cluster-wide lock, locks the section row, may migrate its projection, and keeps the whole section in memory with nothing evicting it, while the depot is meant for active sections and the Audit Log reaches sections of past terms. Resources of events without a section fall back to `Resource #id`.
-- **Replaced.** `browse_events_query/3`, `preload_associations/1`, the `total_count` virtual field, and `LogEvent.event_description/1`. `list_events/1` and `get_event!/2` stay for their callers.
+- **Replaced.** `browse_events/3`, `browse_events_query/3`, the `total_count` virtual field, `LogEvent.actor_name/1`, and `LogEvent.event_description/1`. `list_events/1` and `get_event!/2` stay for their callers, with `preload_associations/1`. The partition benchmark drops its old admin-list cases; the browse benchmark measures the new queries.
 
 ### 4.4 LiveView loading
 
 - `mount/3` assigns the static parts (catalog families and events, column specs) and runs no query.
 - `handle_params/3` parses the URL, then:
-  - starts the rows load with `assign_async(:page, ...)`, which keeps the previous rows visible while loading;
+  - starts the rows load with `start_async(:page, ...)`, keeping the previous rows in the `AsyncResult` and visible while loading;
   - starts the count with `start_async(:count, ...)`;
-  - resolves chip labels for `project`, `section`, `actor`, and `affected` with primary-key lookups, falling back to the snapshot of a matching row.
-- A newer `start_async` or `assign_async` with the same name makes LiveView ignore the earlier result, so a fast sequence of filter changes cannot show stale rows.
+  - when the rows arrive, `handle_async(:page, ...)` starts `start_async(:operations, ...)`, which counts the events of the page's operations (`Oli.Auditing.operation_sizes/1`), so rows of a bulk operation can say so without delaying the rows;
+  - resolves chip labels for `project`, `section`, `actor`, and `affected` with primary-key lookups (`Display.filter_records/1`); a deleted record shows its kind and ID, such as `User #9`.
+- A newer `start_async` with the same name makes LiveView ignore the earlier result, so a fast sequence of filter changes cannot show stale rows. The earlier task is not killed: it finishes its short query and its result is dropped. Killing it mid-query would also drop its database connection.
 - The table shows a loading state on first load and the error text "Could not load audit events." if a task fails. The count shows "1–25 of 10,000+" when it reaches the cap.
 
 ### 4.5 Components (reuse first)
@@ -140,9 +142,9 @@ Every query of the list and search lives in one module tree, so the strategy and
 | Element | Component |
 | --- | --- |
 | Search | `OliWeb.Common.SearchInput` (already in the page) |
-| Family filter | `OliWeb.Delivery.Content.MultiSelect` with the 25 catalog families |
+| Family filter | A native `<details>` disclosure with one checkbox per catalog family and an Apply button (owner decision 2026-12-07: native controls, reachable by keyboard) |
 | Event filter | The existing `<select>`, showing catalog labels; when families are selected it lists only their events |
-| Actor type | `OliWeb.Delivery.Content.SelectDropdown` (User, Author, System) |
+| Actor type | A native `<select>` (All actors, Users, Authors, System), like the event filter |
 | Dates | `<input type="date">` with the markup and token classes of `OliWeb.Components.FilterPanel`'s date row |
 | Filter chips | New `OliWeb.Components.RemovableChip.removable_chip/1`, extracted from `RecipientChipList` (below) |
 | Table | `StripedPagedTable` with `SortableTableModel` (already in the page) |
@@ -155,6 +157,8 @@ Every query of the list and search lives in one module tree, so the strategy and
 
 ### 4.6 Rendering (`OliWeb.Admin.AuditLog.TableModel`)
 
+`OliWeb.Admin.AuditLog.EventText` turns an event and the page's display records into text (names, links, filters, summary, change and detail rows); `TableModel` lays it out in the table and `OliWeb.Admin.AuditLog.DetailModal` in the modal. Names are buttons that add their filter, shown as plain text with a filter icon, and a separate "Open" link on the kind line goes to the record's page while it exists.
+
 | Column | Content |
 | --- | --- |
 | Timestamp | `FormatDateTime` with time zone, as today; the only sortable column (decision D2) |
@@ -165,7 +169,7 @@ Every query of the list and search lives in one module tree, so the strategy and
 | Summary | Up to two changed fields as "Label before → after", "changed (hidden)" for secret fields, and "+N more"; for lifecycle events without changes, the most relevant detail, otherwise the catalog label; then the outcome badge and "View details" |
 
 - **Tooltip.** One presentation helper, `TableModel.event_help/1`, calls `EventCatalog.fetch/1` and `EventCatalog.family_label/1` and returns the family, label, description, who may act (`actor_kinds`), who is affected (`affected_kinds`, `subject_is_affected`), scope (`required`, `required_one_of`), change fields with secret fields marked as hidden, detail keys, outcomes, and "Historical only" for `v1_only` or deprecated events. Keys are humanized (`deleted_by` → "Deleted by"). No text is added to the catalog.
-- **Detail modal.** The button sends only the row's `id`. The server finds the event among the rows already loaded for the page, so no query and no client data are involved. A stale ID shows "This event is no longer on the page." The modal shows the tooltip header, when (both `inserted_at` and `occurred_at` when they differ), actor, affected person, scope, source, a Before / After table of `changes` (including `effective_*`, `unit`, and `currency`), the `details` as label and value pairs, and references by role and label. Truncated values keep their stored text; secret fields show "changed (hidden)". Operation IDs and event keys appear in a collapsed "Technical details" section, and the schema version is not shown.
+- **Detail modal.** The button sends only the row's `id`. The server finds the event among the rows already loaded for the page, so no query and no client data are involved. A stale ID shows "This event is no longer on the page." The modal shows the event's label, when (both `inserted_at` and `occurred_at` when they differ), actor, affected person, scope, source, a Before / After table of `changes` (including `effective_*`, `unit`, and `currency`), the `details` as label and value pairs, and references by role and label. Truncated values keep their stored text; secret fields show "changed (hidden)". Fields whose names hide that they hold IDs say so in their label ("Children (resource IDs)"), stored values whose settings screens use different words add the screen's name, as in `global (Open)`, values that differ only in format show it formatted ("One at a time"), fields add their screen's title ("Assessment mode (Presentation)"), and the source says what it means (`api (Web app, through API)`), all from `OliWeb.Admin.AuditLog.ValueLabels`. Operation IDs and event keys appear in a collapsed "Technical details" section, followed by a collapsed "About this event type" section with the same help as the tooltip; the schema version is not shown.
 
 ## 5. Data Flow & Edge Cases
 
@@ -247,7 +251,7 @@ Main flow: URL → `handle_params/3` → `Params.parse/1` → async rows (`brows
   - TRIAGE-2569 fixed for the Audit Log only, with a mount check.
   - Tooltip per event from the catalog contract through one presentation helper, triggered by an info icon.
   - Mixed filter bar: Students-style inline controls, dates with `FilterPanel` markup, chips for click-to-filter.
-  - Family filter through the existing `MultiSelect` plus the event select narrowed by family.
+  - Family filter through native checkboxes plus the event select narrowed by family.
   - `removable_chip/1` extracted and applied to `RecipientChipList`.
   - Asynchronous loading and URL state.
 - **Owner decisions (2026-12-07, design review):**
