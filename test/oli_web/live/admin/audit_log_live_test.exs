@@ -103,6 +103,7 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
       html = render_loaded(view)
 
       assert html =~ "Showing 1–4 of 4 events"
+      assert has_element?(view, ~s([id^="event-help-"][id$="-content"][class*="w-[30rem]"]))
       assert rows_include?(view, "User deleted")
       assert rows_include?(view, "Section created")
       assert rows_include?(view, "Project published")
@@ -478,8 +479,7 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
 
       assert has_element?(
                view,
-               "#applied-filters",
-               "Operation: #{String.slice(first.operation_id, 0, 8)}…"
+               ~s(#applied-filters span[title="Operation: #{first.operation_id}"])
              )
     end
 
