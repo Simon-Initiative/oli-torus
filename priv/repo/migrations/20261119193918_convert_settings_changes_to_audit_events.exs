@@ -17,7 +17,9 @@ defmodule Oli.Repo.Migrations.ConvertSettingsChangesToAuditEvents do
 
   `down/0` recreates `settings_changes` from the converted rows, with their original IDs and the
   text `[redacted]` where a password was (the values are not recoverable), and deletes the
-  converted rows. Each direction is one transaction.
+  converted rows. Two row shapes the application never wrote do not come back as they were: a
+  row without `user_id` comes back without its `user_type`, and a row without `key` comes back
+  without its values. Each direction is one transaction.
   """
 
   use Ecto.Migration
