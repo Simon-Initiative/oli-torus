@@ -9,8 +9,9 @@ defmodule Oli.Auditing.EventCatalogTest do
   @expected %{
     authentication:
       ~w(user_logged_in author_logged_in user_logged_out author_logged_out session_revoked)a,
-    account: ~w(account_created account_updated account_locked account_unlocked account_linked
-        account_identity_linked account_identity_unlinked account_permissions_changed account_creation_rights_changed account_recovery_requested
+    account:
+      ~w(account_created account_updated account_locked account_unlocked author_account_link_changed
+        account_identity_linked account_identity_unlinked account_permissions_changed section_creation_rights_changed account_recovery_requested
         account_credential_recovered user_deleted author_deleted author_role_changed
         account_internal_flag_changed)a,
     project: ~w(project_created project_duplicated project_imported project_deleted

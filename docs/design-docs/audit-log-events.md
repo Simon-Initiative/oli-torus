@@ -48,7 +48,7 @@ columns an event sets; omitted columns are `NULL`, `{}`, or `[]`.
 | Family | Events |
 | --- | --- |
 | Authentication | `user_logged_in`, `author_logged_in`, `user_logged_out`, `author_logged_out`, `session_revoked` |
-| Account | `account_created`, `account_updated`, `account_locked`, `account_unlocked`, `account_linked`, `account_identity_linked`, `account_identity_unlinked`, `account_permissions_changed`, `account_creation_rights_changed`, `account_recovery_requested`, `account_credential_recovered`, `user_deleted`, `author_deleted`, `author_role_changed`, `account_internal_flag_changed` |
+| Account | `account_created`, `account_updated`, `account_locked`, `account_unlocked`, `author_account_link_changed`, `account_identity_linked`, `account_identity_unlinked`, `account_permissions_changed`, `section_creation_rights_changed`, `account_recovery_requested`, `account_credential_recovered`, `user_deleted`, `author_deleted`, `author_role_changed`, `account_internal_flag_changed` |
 | Project | `project_created`, `project_duplicated`, `project_imported`, `project_deleted`, `project_collaborator_changed`, `project_published` |
 | Assessment settings | `assessment_settings_changed`, `assessment_setting_changed` |
 | Student exceptions | `student_exception_created`, `student_exception_updated`, `student_exception_deleted` |
@@ -456,9 +456,9 @@ Example:
 }
 ```
 
-### `account_linked`
+### `author_account_link_changed`
 
-**Account linked.** A user account was linked to an author account (or the link was removed).
+**Author account link changed.** A user account was linked to an author account, or the link was removed.
 
 | Rule | Value |
 | --- | --- |
@@ -481,7 +481,7 @@ Example:
   "inserted_at": "2026-10-29T14:05:08.123456Z",
   "occurred_at": "2026-10-29T14:05:08.123456Z",
   "schema_version": 2,
-  "event_type": "account_linked",
+  "event_type": "author_account_link_changed",
   "outcome": "succeeded",
   "actor_type": "user",
   "user_id": 41,
@@ -494,7 +494,7 @@ Example:
   "changes": {"author_id":{"after":12,"before":null,"operation":"set"}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "account:primary:linked",
+  "event_key": "account:primary:author_link_changed",
   "search_text": "Grace Hopper grace.hopper@example.edu katherine.author@example.edu"
 }
 ```
@@ -625,7 +625,7 @@ Example:
 }
 ```
 
-### `account_creation_rights_changed`
+### `section_creation_rights_changed`
 
 **Section creation rights changed.** The right of a user to create course sections was granted or removed.
 
@@ -650,7 +650,7 @@ Example:
   "inserted_at": "2026-10-29T14:05:08.123456Z",
   "occurred_at": "2026-10-29T14:05:08.123456Z",
   "schema_version": 2,
-  "event_type": "account_creation_rights_changed",
+  "event_type": "section_creation_rights_changed",
   "outcome": "succeeded",
   "actor_type": "author",
   "author_id": 5,
@@ -662,7 +662,7 @@ Example:
   "changes": {"can_create_sections":{"after":true,"before":false,"operation":"set"}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "account:primary:creation_rights_changed",
+  "event_key": "account:primary:section_creation_rights_changed",
   "search_text": "Alan Admin alan.admin@example.edu Grace Hopper grace.hopper@example.edu"
 }
 ```

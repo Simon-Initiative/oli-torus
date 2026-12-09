@@ -7,11 +7,11 @@ account_created
 account_updated
 account_locked
 account_unlocked
-account_linked
+author_account_link_changed
 account_identity_linked
 account_identity_unlinked
 account_permissions_changed
-account_creation_rights_changed
+section_creation_rights_changed
 account_recovery_requested
 account_credential_recovered
 user_deleted
