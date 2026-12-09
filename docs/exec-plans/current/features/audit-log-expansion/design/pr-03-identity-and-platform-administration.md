@@ -84,7 +84,7 @@ Gathered at `ab1bae4434` by following each function's callers, changesets, direc
 | `accept_*_invitation*` (six functions, `accounts.ex:1131`-`1751`) | Account update plus enrollment or author_project | C: account part via `accept_invitation_multi/4` (`account_updated`); the enrollment or collaborator part stays with PR-04/06 |
 | `author_settings_live.ex:235`, `user_settings_live.ex:383` via `update_author/2`, `update_user/2` | Names submitted through the generic update | M: `update_own_profile/3`, names only |
 | `update_user_email/2`, `update_author_email/2` | Token-verified Multi | M: `confirm_email_change/3` |
-| `link_user_author_account/2`, `unlink_user_author_account/1` (`link_account_live.ex:39`, `:62`; `author_auth.ex:457`; SSO Multi) | `update_user(author_id)` | M/C: `link_accounts/3`, `link_accounts_multi/4`, `unlink_accounts/2` (`account_linked`) |
+| `link_user_author_account/2`, `unlink_user_author_account/1` (`link_account_live.ex:39`, `:62`; `author_auth.ex:457`; SSO Multi) | `update_user(author_id)` | M/C: `link_accounts/3`, `link_accounts_multi/4`, `unlink_accounts/2` (`author_account_link_changed`) |
 | Assent `add_identity_provider/2`, `delete_identity_providers/2` (connecting or disconnecting Google or GitHub from the settings pages, and SSO invitation acceptance) | Direct insert and delete | M: `link_identity/3`, `unlink_identities/3` (`account_identity_linked`, `account_identity_unlinked`, provider name only) |
 | `update_*_password/3`, `create_*_password/2`, `reset_*_password/2` (six functions) | Multi: password and delete all tokens | M: `change_password/4`, `create_password/3`, `reset_password/3`; `account_updated` or `account_credential_recovered` plus `session_revoked` |
 | `deliver_*_reset_password_instructions/2`, `generate_*_reset_password_token/1` (self-service and admin) | Token insert, then email | M: `request_recovery/3` (`account_recovery_requested`) |
@@ -196,10 +196,10 @@ Within the facade, persisted account fields map to events as follows. A single c
 | --- | --- |
 | `system_role_id` | `author_role_changed` (existing) |
 | `is_internal` | `account_internal_flag_changed` (existing) |
-| `can_create_sections` | `account_creation_rights_changed` |
+| `can_create_sections` | `section_creation_rights_changed` |
 | `independent_learner`, `hidden`, `guest`, `platform_roles` (new pseudo key) | `account_permissions_changed` |
 | `locked_at` | `account_locked` / `account_unlocked` |
-| `author_id` | `account_linked` |
+| `author_id` | `author_account_link_changed` |
 | Every other policy field, including `password` as a marker | `account_updated` |
 
 ## 4. Interfaces & Signatures
@@ -464,7 +464,7 @@ All are extensions or tightenings of PR-01 contracts that have no production row
 
 - **`Context`:** add the system actor `:unauthenticated_request` ("Unauthenticated request"). The database check already admits any well-formed key.
 - **Login-provider identities:** add `account_identity_linked` and `account_identity_unlinked` to the account family, with only the provider name in details; the provider's account uid is never recorded.
-- **System actor in account events:** admit `:system` in `account_updated`, `account_linked`, and `account_creation_rights_changed`, because identity-provider provisioning updates claims, links Cognito accounts, and grants Cognito users section creation.
+- **System actor in account events:** admit `:system` in `account_updated`, `author_account_link_changed`, and `section_creation_rights_changed`, because identity-provider provisioning updates claims, links Cognito accounts, and grants Cognito users section creation.
 - **`account` family:** add the `platform_roles` pseudo key (sorted role URIs as a `set` change) to `Fields.user_account/0` and its `schema_sources/0` declaration, and admit the system actor in `account_permissions_changed`, because LTI launches sync roles under `provider_provisioning`.
 - **Organizations family:** admit the system actor, because Scenario bootstrap creates institutions and communities under `playwright_setup`.
 - **Integrations family:** add `lms_registration_declined` ("LMS registration request declined", entity type `:pending_registration`, a lifecycle event without change fields). Drop the family's `required_one_of: [:institution_id, :section_id]`, which registrations and system-wide tools cannot satisfy: the facades set `institution_id` for deployments and `section_id` for deep links, registrations and tools carry no scope column, and `roster_settings_changed` and `grade_passback_settings_changed` require `section_id`.

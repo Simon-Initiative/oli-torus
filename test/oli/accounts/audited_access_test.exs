@@ -86,7 +86,7 @@ defmodule Oli.Accounts.AuditedAccessTest do
       assert updated.is_internal
 
       [updated_event] = events(:account_updated)
-      [rights_event] = events(:account_creation_rights_changed)
+      [rights_event] = events(:section_creation_rights_changed)
       [internal_event] = events(:account_internal_flag_changed)
 
       for event <- [updated_event, rights_event, internal_event] do
