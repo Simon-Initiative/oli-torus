@@ -1225,6 +1225,17 @@ defmodule OliWeb.DeliveryControllerTest do
       assert html_response(conn, 200) =~ section.title
       assert html_response(conn, 200) =~ "Enroll in Course Section"
     end
+
+    test "redirects enrollment link to account creation when section requires enrollment",
+         %{conn: conn} do
+      section = direct_delivery_section(%{requires_enrollment: true})
+      section_invite = insert(:section_invite, %{section: section})
+
+      conn = get(conn, Routes.delivery_path(conn, :enroll_independent, section_invite.slug))
+
+      assert redirected_to(conn) ==
+               ~p"/users/register?#{[section: section.slug, from_invitation_link?: true]}"
+    end
   end
 
   @moduletag :capture_log
@@ -1342,7 +1353,7 @@ defmodule OliWeb.DeliveryControllerTest do
                "You are attempting to access a section after its scheduled end date."
     end
 
-    test "redirects to login form with section slug and from_invitation_link? as true as query params",
+    test "redirects to account creation with section slug and from_invitation_link? as true as query params",
          %{conn: conn} do
       section = direct_delivery_section(%{requires_enrollment: true})
       section_invite = insert(:section_invite, %{section: section})
@@ -1355,7 +1366,8 @@ defmodule OliWeb.DeliveryControllerTest do
           )
         )
 
-      assert_redirect_to_login(conn, section.slug)
+      assert redirected_to(conn) ==
+               ~p"/users/register?#{[section: section.slug, from_invitation_link?: true]}"
     end
 
     test "shows enroll view and Sign In link", %{conn: conn} do

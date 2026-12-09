@@ -107,7 +107,7 @@ defmodule OliWeb.DeliveryController do
 
   def show_enroll(conn, params) do
     section = conn.assigns.section
-    from_invitation_link? = params["from_invitation_link?"] || false
+    from_invitation_link? = params["from_invitation_link?"] in [true, "true"]
     create_guest = false
 
     with {:available, section} <- Sections.available?(section),
@@ -149,15 +149,21 @@ defmodule OliWeb.DeliveryController do
 
       # guest user cannot access courses that require enrollment
       {:redirect, nil} ->
-        params = [
-          section: section.slug,
-          from_invitation_link?: true,
-          request_path: ~p"/sections/#{section.slug}/enroll"
-        ]
+        case from_invitation_link? do
+          true ->
+            redirect(conn,
+              to: ~p"/users/register?#{[section: section.slug, from_invitation_link?: true]}"
+            )
 
-        redirect(conn,
-          to: ~p"/users/log_in?#{params}"
-        )
+          false ->
+            params = [
+              section: section.slug,
+              from_invitation_link?: true,
+              request_path: ~p"/sections/#{section.slug}/enroll"
+            ]
+
+            redirect(conn, to: ~p"/users/log_in?#{params}")
+        end
     end
   end
 
