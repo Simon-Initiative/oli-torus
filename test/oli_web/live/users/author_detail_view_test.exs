@@ -71,6 +71,7 @@ defmodule OliWeb.Users.AuthorsDetailViewTest do
       )
 
       {:ok, view, _html} = live(conn, authors_detail_view(author.id))
+      render_async(view)
 
       assert has_element?(view, "#author_pending_invitations", "Pending Project")
 
@@ -89,6 +90,7 @@ defmodule OliWeb.Users.AuthorsDetailViewTest do
                project_id: project.id
              ).status == :accepted
 
+      render_async(view)
       refute has_element?(view, "#author_pending_invitations")
     end
 
@@ -109,6 +111,7 @@ defmodule OliWeb.Users.AuthorsDetailViewTest do
       )
 
       {:ok, view, _html} = live(conn, authors_detail_view(author.id))
+      render_async(view)
 
       view
       |> element("#author_pending_invitations button", "Decline")
