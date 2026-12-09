@@ -86,7 +86,7 @@ Guardrails:
   - [x] Make the banner sticky and add `scroll-padding-top` matching its height on the scroll container, so focused content is never obscured (AC-009, AC-019).
   - [x] Add the preview script:
     - focus the heading on load (AC-010);
-    - on Exit, send `{type: 'exit', activityId}` on the same-origin `oli:bank-question-preview` `BroadcastChannel`; when the bank acknowledges, call `window.close()`, and navigate to `bank_path` if no bank answers or the tab is still open after a short delay (AC-011, AC-012);
+    - on Exit, send `{type: 'exit', activityId, bankTabId}` (from the `bank_tab` query parameter) on the same-origin `oli:bank-question-preview` `BroadcastChannel`; when the bank acknowledges, call `window.close()`, and navigate to `bank_path` if no bank answers or the tab is still open after a short delay (AC-011, AC-012);
     - start it from `app.ts` on `DOMContentLoaded` when the banner is present, with no inline script in the template (review follow-up).
   - [x] Ensure the banner and Exit reflow at increased zoom and narrow widths (AC-019).
 - Testing Tasks:
@@ -115,7 +115,7 @@ Guardrails:
   - [x] Add the Preview link to the bank custom toolbar in `ActivityBank.tsx#createActivityEditors`, after Edit:
     - an `<a>` with `href` to the preview route, `target="_blank"`, `rel="noopener"`, and `data-bank-preview-id={activityId}`;
     - the visible label "Preview", `aria-label="Preview {title}"`, and styling per the brief (AC-001, AC-002, AC-018).
-  - [x] Listen on the `BroadcastChannel` in `ActivityBank` (mount and unmount); validate the message type and id, focus the matching `[data-bank-preview-id]` element, and acknowledge only when found. Missing targets are a no-op (AC-011).
+  - [x] Listen on the `BroadcastChannel` in `ActivityBank` (mount and unmount); validate the message type, id, and that the bank tab id is this tab's, focus the matching `[data-bank-preview-id]` element, and acknowledge only when found. Missing targets are a no-op (AC-011).
   - [x] Keep the helper that builds the preview URL and the message handler small and exported, so they can be unit tested.
 - Testing Tasks:
   - [x] Jest:

@@ -146,6 +146,9 @@ requirements:
       when the bank acknowledges"'
     - 'assets/test/apps/bank/preview_link_test.tsx: "focuses the exited question and acknowledges the
       preview tab"'
+    - 'assets/test/apps/bank/preview_link_test.tsx: "lets only the bank tab that opened the preview answer"'
+    - 'assets/test/phoenix/bank_question_preview_test.ts: "navigates to the bank when only another bank
+      tab lists the question"'
     - 'manual (2026-12-09, admin, dev project): with the BroadcastChannel exit, the bank tab focused that
       question''s Preview and acknowledged; a preview tab that could not close navigated to the bank'
     - 'manual (2026-12-09, Chrome, real click): Preview opened a noopener tab; Exit closed it and Chrome

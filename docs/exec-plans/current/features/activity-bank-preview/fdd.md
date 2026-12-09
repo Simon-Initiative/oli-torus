@@ -58,7 +58,7 @@ The toolbar controls (Edit title, View revision history, Edit, Copy, Delete) are
 - **Banner component.** A HEEx function component rendered with the design-system `Button` primitive (`variant={:primary}`, trailing icon). It is feature-local, inline in `lib/oli_web/templates/activity_bank/question_preview.html.heex`. A banner shared by all authoring previews is deferred to MER-6295.
 - **Bank client.**
   - `ActivityBank.tsx#createActivityEditors` adds a Preview link to the bank's custom toolbar after Edit, matching the Figma order (Edit title · View revision history · Edit · Preview · Copy · Delete). It is the `PreviewLink` component (`assets/src/apps/bank/PreviewLink.tsx`), an `<a>` rendered by the new React design-token primitive `assets/src/components/design_tokens/primitives/Button.tsx`, with `href={bankQuestionPreviewPath(projectSlug, activityId)}`, `target="_blank"`, `rel="noopener"`, `data-bank-preview-id={activityId}`, a visible "Preview" label, and `aria-label="Preview {title} (opens in a new tab)"`. Covers AC-001, AC-002, AC-018.
-  - `ActivityBank` listens on the `oli:bank-question-preview` `BroadcastChannel` on mount (closed on unmount, `listenForPreviewExit` in `PreviewLink.tsx`). For `{type: 'exit', activityId}` it focuses the matching `[data-bank-preview-id]` element and, only when it found one, replies `{type: 'exit-ack', activityId}`. Non-integer ids and missing targets are ignored. Covers AC-011.
+  - `ActivityBank` listens on the `oli:bank-question-preview` `BroadcastChannel` on mount (closed on unmount, `listenForPreviewExit` in `PreviewLink.tsx`). Each bank tab has an id (`BANK_TAB_ID`) that its Preview links pass as the `bank_tab` query parameter. For `{type: 'exit', activityId, bankTabId}` with its own id, the bank focuses the matching `[data-bank-preview-id]` element and, only when it found one, replies `{type: 'exit-ack', activityId}`. Other bank tabs, non-integer ids, and missing targets are ignored. Covers AC-011.
 - **Bank-scoped restyle.** `InlineActivityEditor` already receives `banked`.
   - When `banked` is true, it renders the revision-history link, the Copy icon button, and Delete with design-system styling and question-specific accessible names ("View revision history of {title}", "Copy {title}", "Delete {title}"). Decorative icons get `aria-hidden`.
   - When `banked` is true it renders a separate header (`renderBankedHeader`) built from the React design-token primitive and the new `ClockIcon`, `CopyIcon`, `LockIcon`, and `CheckIcon` in `components/misc/icons/Icons.tsx`. It passes the new optional `TextEditor` prop `affordanceClassName` so the Edit title affordance uses the primitive's text-button classes. Copy and Delete are icon buttons named "Copy {title}" and "Delete {title}"; Delete keeps the `editMode && canRemove` enablement and the bank's confirmation handler. The other repeated controls also carry the question title in their accessible names: "Edit title of {title}" (new optional `TextEditor` prop `affordanceAriaLabel`), "View revision history of {title}", and "Edit {title}" / "Done editing {title}" (`EditButton` receives `title`).
@@ -69,13 +69,13 @@ The toolbar controls (Edit title, View revision history, Edit, Copy, Delete) are
   Covers AC-013, AC-014, AC-015, AC-016, AC-017, AC-018, AC-019.
 
 ### 4.2 State & Data Flow
-1. The author activates Preview in the bank. The browser opens a new tab at `/authoring/project/:project_id/bank/preview/:activity_id`, without an opener (`rel="noopener"`).
+1. The author activates Preview in the bank. The browser opens a new tab at `/authoring/project/:project_id/bank/preview/:activity_id?bank_tab=<bank tab id>`, without an opener (`rel="noopener"`).
 2. The request runs the `/authoring/project` pipeline. `AuthorizeProject` validates the author and project, then the controller calls `ActivityBank.preview_activity/3`.
 3. The working-publication revision is wrapped in transient content, rendered to HTML in `:author_preview` mode, and returned. No database writes occur.
 4. In the preview tab, `initBankQuestionPreview` (started from the bundle) focuses the banner heading after load (AC-010). `initPreviewActivityBridge` handles submit (`/project/test/evaluate`), hints, and reset client-side (AC-008).
 5. When the author activates Exit:
-   - On a plain click (no modifier keys), the script sends `{type: 'exit', activityId}` on the `BroadcastChannel`. When a bank tab that lists the question acknowledges, it calls `window.close()`; if the tab is still open shortly after, it navigates to `bank_path`.
-   - If no bank tab acknowledges within 200 ms, or `BroadcastChannel` is unavailable, Exit navigates to `bank_path` (AC-012).
+   - On a plain click (no modifier keys), the script sends `{type: 'exit', activityId, bankTabId}` on the `BroadcastChannel`, with the `bank_tab` value from its URL. When the originating bank tab acknowledges, it calls `window.close()`; if the tab is still open shortly after, it navigates to `bank_path`.
+   - If the originating bank tab does not acknowledge within 200 ms, the URL has no `bank_tab`, or `BroadcastChannel` is unavailable, Exit navigates to `bank_path` (AC-012).
 6. The bank tab receives the message and focuses the Preview link for that question. Its search, filters, paging, and scroll position were never unmounted (AC-011).
 
 ### 4.3 Lifecycle & Ownership
@@ -103,7 +103,7 @@ The toolbar controls (Edit title, View revision history, Edit, Copy, Delete) are
   def preview_activity(project_slug, author, activity_id)
   ```
 - Controller assigns for `question_preview.html`: `content_html`, `bib_app_params` (`%{bibReferences: bib_revisions}`), `scripts`, `activity_id`, `activity_title`, `bank_path` (`~p"/workspaces/course_author/#{project_slug}/activity_bank"`), `title` (`"Preview | #{activity_title}"`, safe when the title is nil).
-- `BroadcastChannel` contract on `oli:bank-question-preview` (same-origin by construction): the preview sends `{type: "exit", activityId: number}`; a bank tab that lists the question replies `{type: "exit-ack", activityId: number}`.
+- `BroadcastChannel` contract on `oli:bank-question-preview` (same-origin by construction): the preview sends `{type: "exit", activityId: number, bankTabId: string}`; only the bank tab with that id, and only when it lists the question, replies `{type: "exit-ack", activityId: number}`.
 - Bank DOM contract: each Preview link carries `data-bank-preview-id="{activityId}"`.
 - `TextEditor`: new optional affordance-style prop; default preserves current output.
 - `InlineActivityEditor`: no new required props; bank styling keys off the existing `banked` prop.
