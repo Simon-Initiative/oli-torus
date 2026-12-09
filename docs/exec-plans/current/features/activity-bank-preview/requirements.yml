@@ -14,8 +14,8 @@ requirements:
     status: verified
     verification_method: hybrid
     proofs:
-    - 'assets/test/apps/bank/preview_link_test.tsx: "opens the question preview in a new tab that keeps
-      its opener"'
+    - 'assets/test/apps/bank/preview_link_test.tsx: "opens the question preview in a new tab without
+      an opener"'
     - 'manual (2026-12-08, admin, dev project, ui_workflow iterations 01-03): Preview link present on
       the workspace bank and the legacy /authoring/project/:id/bank route'
   - id: AC-002
@@ -24,8 +24,8 @@ requirements:
     status: verified
     verification_method: hybrid
     proofs:
-    - 'assets/test/apps/bank/preview_link_test.tsx: "opens the question preview in a new tab that keeps
-      its opener"'
+    - 'assets/test/apps/bank/preview_link_test.tsx: "opens the question preview in a new tab without
+      an opener"'
     - 'manual (2026-12-08, admin, dev project, ui_workflow iterations 01-03): Preview opened a new tab
       with the bank tab still mounted'
 - id: FR-002
@@ -93,6 +93,10 @@ requirements:
       delivery state"'
     - 'manual (2026-12-08, admin, dev project, ui_workflow iterations 01-03): after answering and exiting,
       0 activity_attempts and 0 resource_accesses for the previewed resource'
+    - 'manual (2026-12-09, admin, dev project): opening the preview, answering twice (re-evaluation) and
+      exiting left the counts of revisions, resources, published_resources, sections, section_resources,
+      enrollments, users, resource_accesses, resource_attempts, activity_attempts and part_attempts, and
+      the question''s latest revision, unchanged'
   - id: AC-008
     title: Supported author-preview interactions (submit and evaluation, hints, reset) work in preview,
       and no unsupported activity capabilities are added
@@ -138,12 +142,14 @@ requirements:
     verification_method: hybrid
     proofs:
     - 'assets/test/apps/bank/preview_link_test.tsx: "focuses the Preview link of the exited question"'
-    - 'assets/test/phoenix/bank_question_preview_test.ts: "notifies a same-origin opener and closes the
+    - 'assets/test/phoenix/bank_question_preview_test.ts: "notifies the bank and closes the preview tab
+      when the bank acknowledges"'
+    - 'assets/test/apps/bank/preview_link_test.tsx: "focuses the exited question and acknowledges the
       preview tab"'
-    - 'assets/test/phoenix/bank_question_preview_test.ts: "hides the opener from the page and embedded
-      frames"'
-    - 'manual (2026-12-09, admin, dev project): with window.opener cleared, Exit closed the preview tab
-      and focus returned to that question''s Preview'
+    - 'manual (2026-12-09, admin, dev project): with the BroadcastChannel exit, the bank tab focused that
+      question''s Preview and acknowledged; a preview tab that could not close navigated to the bank'
+    - 'manual (2026-12-09, Chrome, real click): Preview opened a noopener tab; Exit closed it and Chrome
+      returned to the bank with focus on that question''s Preview'
     - 'manual (2026-12-08, admin, dev project, ui_workflow iterations 01-03): with a text filter applied
       and the page scrolled, Exit closed the tab and focus returned to that question''s Preview with filter
       and scroll unchanged'
@@ -155,12 +161,13 @@ requirements:
     status: verified
     verification_method: hybrid
     proofs:
-    - 'assets/test/phoenix/bank_question_preview_test.ts: "lets the Exit link navigate to the bank when
-      there is no opener"'
+    - 'assets/test/phoenix/bank_question_preview_test.ts: "navigates to the bank when no bank tab answers"'
+    - 'assets/test/phoenix/bank_question_preview_test.ts: "lets the Exit link navigate when BroadcastChannel
+      is unavailable"'
     - 'assets/test/phoenix/bank_question_preview_test.ts: "navigates to the bank when the tab stays open
       after close()"'
-    - 'assets/test/phoenix/bank_question_preview_test.ts: "ignores an opener that no longer shows the
-      activity bank"'
+    - 'assets/test/phoenix/bank_question_preview_test.ts: "navigates to the bank when the bank no longer
+      lists the question"'
     - 'test/oli_web/controllers/activity_bank_controller_test.exs: "renders only the selected banked question
       in a standalone preview" (Exit href)'
     - 'manual (2026-12-08, admin, dev project, ui_workflow iterations 01-03): Exit without opener, and
@@ -245,8 +252,8 @@ requirements:
       edit mode"'
     - 'assets/test/apps/bank/bank_question_toolbar_test.tsx: "toggles edit mode from the locked state"'
     - 'assets/test/apps/bank/bank_question_toolbar_test.tsx: "releases edit mode with Done"'
-    - 'assets/test/apps/bank/preview_link_test.tsx: "opens the question preview in a new tab that keeps
-      its opener"'
+    - 'assets/test/apps/bank/preview_link_test.tsx: "opens the question preview in a new tab without
+      an opener"'
     - 'test/oli_web/controllers/activity_bank_controller_test.exs: "renders only the selected banked question
       in a standalone preview" (Exit is a link with an aria-hidden icon)'
   - id: AC-019

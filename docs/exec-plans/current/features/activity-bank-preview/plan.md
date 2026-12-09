@@ -86,15 +86,16 @@ Guardrails:
   - [x] Make the banner sticky and add `scroll-padding-top` matching its height on the scroll container, so focused content is never obscured (AC-009, AC-019).
   - [x] Add the preview script:
     - focus the heading on load (AC-010);
-    - on Exit, post `{type: 'oli:bank-question-preview-exit', activityId}` to a live same-origin opener with `targetOrigin` set to the current origin, call `window.close()`, and navigate to `bank_path` if no opener exists or the tab is still open after a short delay (AC-011, AC-012).
+    - on Exit, send `{type: 'exit', activityId}` on the same-origin `oli:bank-question-preview` `BroadcastChannel`; when the bank acknowledges, call `window.close()`, and navigate to `bank_path` if no bank answers or the tab is still open after a short delay (AC-011, AC-012);
+    - start it from `app.ts` on `DOMContentLoaded` when the banner is present, with no inline script in the template (review follow-up).
   - [x] Ensure the banner and Exit reflow at increased zoom and narrow widths (AC-019).
 - Testing Tasks:
   - [x] Extend the controller test to assert the banner heading, Exit control, accessible region label, and `bank_path` fallback data (AC-006, AC-012, AC-018).
-  - [x] Jest test for the preview script in `assets/test/phoenix/bank_question_preview_test.ts` (focus, scroll padding, same-origin, closed, and cross-origin opener, no opener).
+  - [x] Jest test for the preview script in `assets/test/phoenix/bank_question_preview_test.ts` (focus, scroll padding, acknowledged Exit, no answer, question no longer listed, no `BroadcastChannel`, modifier clicks).
   - [x] Browser check (manual):
     - entry focus (AC-010);
     - sticky banner while scrolling a long question (AC-009);
-    - Exit with no opener navigates to the bank (AC-012);
+    - Exit with no bank tab navigates to the bank (AC-012);
     - keyboard-only operation (AC-017);
     - zoom and narrow width (AC-019).
   - [x] `ui_workflow` layout and visual QA for the preview frame (2026-12-09: light and dark banner match Figma `484-13190` and `803-12386`; stacked layout on narrow screens approved by design).
@@ -112,14 +113,14 @@ Guardrails:
 - Goal: each bank question has a Preview link that opens the preview in a new tab, and exiting the preview restores focus to that link with the bank state intact.
 - Tasks:
   - [x] Add the Preview link to the bank custom toolbar in `ActivityBank.tsx#createActivityEditors`, after Edit:
-    - an `<a>` with `href` to the preview route, `target="_blank"`, `rel="opener"`, and `data-bank-preview-id={activityId}`;
+    - an `<a>` with `href` to the preview route, `target="_blank"`, `rel="noopener"`, and `data-bank-preview-id={activityId}`;
     - the visible label "Preview", `aria-label="Preview {title}"`, and styling per the brief (AC-001, AC-002, AC-018).
-  - [x] Register a `message` listener in `ActivityBank` (mount and unmount) that validates `event.origin` and the message type, then focuses the matching `[data-bank-preview-id]` element. Missing targets are a no-op (AC-011).
+  - [x] Listen on the `BroadcastChannel` in `ActivityBank` (mount and unmount); validate the message type and id, focus the matching `[data-bank-preview-id]` element, and acknowledge only when found. Missing targets are a no-op (AC-011).
   - [x] Keep the helper that builds the preview URL and the message handler small and exported, so they can be unit tested.
 - Testing Tasks:
   - [x] Jest:
     - the Preview link has the right attributes and accessible name (AC-001, AC-002, AC-018);
-    - the message handler focuses the matching link only for same-origin, correctly typed messages (AC-011).
+    - the exit handler focuses the matching link only for correctly typed messages and acknowledges only listed questions (AC-011).
   - [x] Browser check (manual):
     - with filters, search, and a non-first page applied, scroll to a question, open Preview, and Exit;
     - focus returns to that Preview link, and filters, page, and scroll are unchanged (AC-002, AC-011).

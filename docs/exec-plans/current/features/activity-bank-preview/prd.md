@@ -81,8 +81,8 @@ N/A
 - Restyling shared `InlineActivityEditor` controls leaks into the page editor: gate all control changes on the bank context and verify the page editor toolbar is unchanged.
 - The preview renderer or bridge attempts to persist attempts or page state: use a transient one-activity model and assert in tests that no delivery or revision records are created.
 - Forged or cross-project identifiers expose content: resolve the activity strictly within the authorized project's working publication and return the safe not-found response otherwise.
-- The opener tab is closed or navigated away, so focus cannot be restored: detect a missing opener and fall back to the project's activity bank route.
-- Browsers block programmatic tab closing or opener focus: open preview through a mechanism that keeps an opener reference and verify behavior in the supported browsers.
+- The bank tab is closed or navigated away, so focus cannot be restored: detect that no bank tab answered and fall back to the project's activity bank route.
+- Browsers block programmatic tab closing: close only after the bank acknowledges, fall back to navigating to the bank, and verify behavior in the supported browsers.
 - Activity types whose delivery element needs runtime context not available outside a page render incorrectly: limit preview to interactions the author-preview runtime already supports, keep the known limits listed in the Figma handoff note (`554-15342`), and verify each activity type available in the bank.
 - Restyling regresses edit locks, copy, admin-only revision history, title save/cancel, or Delete: keep existing handlers and add regression tests for each control.
 

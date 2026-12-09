@@ -5,7 +5,7 @@ Add a server-rendered, read-only preview for a single activity bank question and
 
 The bank's React toolbar gains a **Preview** link that opens a new tab at a new project-scoped route (`GET /authoring/project/:project_id/bank/preview/:activity_id`). A new domain function in `Oli.Authoring.Editing.ActivityBank` resolves the question from the project's working publication. The same function wraps that activity in a transient, in-memory one-activity page and renders it through the existing authoring preview renderer (`PageEditor.render_page_html/4` in `:author_preview` mode). The controller serves the result in a minimal delivery-styled shell: sticky "Student Preview" banner, Exit control, the question, bibliography, activity scripts, and `initPreviewActivityBridge`. Nothing is persisted.
 
-The bank tab stays mounted, which preserves search, filters, paging, and scroll for free. Exit notifies the bank tab through `postMessage` so the bank can restore focus to that question's Preview link, then closes the preview tab. If the bank tab is gone, Exit navigates to the workspace activity bank.
+The bank tab stays mounted, which preserves search, filters, paging, and scroll for free. Exit notifies the bank tab over a same-origin `BroadcastChannel` so the bank can restore focus to that question's Preview link; when the bank acknowledges, the preview tab closes. If no bank tab answers, Exit navigates to the workspace activity bank.
 
 The toolbar controls (Edit title, View revision history, Edit, Copy, Delete) are restyled only when rendered by the bank, through bank-scoped props on the shared `InlineActivityEditor` and `TextEditor`. Their handlers stay the same.
 
@@ -38,7 +38,7 @@ The toolbar controls (Edit title, View revision history, Edit, Copy, Delete) are
   - The `/authoring/project` scope runs `[:browser, :authoring_protected, :workspace, :authorize_project]`. `Oli.Plugs.AuthorizeProject` redirects unknown or inaccessible projects to `/workspaces/course_author` with a flash.
   - `OliWeb.Components.Delivery.Layouts.template_preview_banner/1` is an existing, similar (but differently styled) preview banner. HEEx design-system primitives live in `lib/oli_web/components/design_tokens/primitives/` (`button.ex`). React has no `design_tokens/` primitives yet; `components/common/Buttons` is the current React button.
 - Unknowns to confirm:
-  - Browser behavior for `window.close()` and tab activation when the preview was opened by a `target="_blank" rel="opener"` link (verified in the browser during implementation; fallback covers failure).
+  - Browser behavior for `window.close()` and tab activation when the preview was opened by a `target="_blank" rel="noopener"` link, which is script-closable while its history has a single entry (fallback navigation covers failure).
   - Whether the `ui_workflow` brief chooses to generalize `template_preview_banner` or keep a feature-local banner.
 
 ## 4. Proposed Design
@@ -53,13 +53,12 @@ The toolbar controls (Edit title, View revision history, Edit, Copy, Delete) are
   - A sticky `<header>` banner labelled by its heading, with a focusable heading "Student Preview" (`tabindex="-1"`, question title in screen-reader-only text) and an Exit preview link styled with the shared HEEx `Button` primitive. The link's `href` is `bank_path`, so it works as the fallback without script.
   - The `#eventIntercept` content container with `phx-update="ignore"`.
   - Bibliography references via `OliWeb.BibliographyView` `_references.html`.
-  - Activity scripts and the bridge init.
-  - A call to `OLI.initBankQuestionPreview` (bundled module `assets/src/phoenix/bank_question_preview.ts`) next to the bridge init. It handles entry focus, `scroll-padding-top` set to the live banner height, and Exit.
+  - The activity scripts. The template has no inline script: on `DOMContentLoaded`, `assets/src/phoenix/app.ts` detects `#bank-question-preview-banner` and calls `initBankQuestionPreview` (`assets/src/phoenix/bank_question_preview.ts`: entry focus, `scroll-padding-top` set to the live banner height, and Exit) and `initPreviewActivityBridge('eventIntercept')`.
   It includes no delivery header, navigation, objectives, or previous/next controls. Covers AC-006, AC-009, AC-010.
 - **Banner component.** A HEEx function component rendered with the design-system `Button` primitive (`variant={:primary}`, trailing icon). It is feature-local, inline in `lib/oli_web/templates/activity_bank/question_preview.html.heex`. A banner shared by all authoring previews is deferred to MER-6295.
 - **Bank client.**
-  - `ActivityBank.tsx#createActivityEditors` adds a Preview link to the bank's custom toolbar after Edit, matching the Figma order (Edit title · View revision history · Edit · Preview · Copy · Delete). It is the `PreviewLink` component (`assets/src/apps/bank/PreviewLink.tsx`), an `<a>` rendered by the new React design-token primitive `assets/src/components/design_tokens/primitives/Button.tsx`, with `href={bankQuestionPreviewPath(projectSlug, activityId)}`, `target="_blank"`, `rel="opener"`, `data-bank-preview-id={activityId}`, a visible "Preview" label, and `aria-label="Preview {title} (opens in a new tab)"`. Covers AC-001, AC-002, AC-018.
-  - `ActivityBank` registers a `message` listener on mount (removed on unmount). For an event with `event.origin === window.location.origin` and `data.type === 'oli:bank-question-preview-exit'`, it focuses the matching `[data-bank-preview-id]` element (`focusPreviewLinkOnExit` in `PreviewLink.tsx`; non-integer ids and missing targets are ignored). Covers AC-011.
+  - `ActivityBank.tsx#createActivityEditors` adds a Preview link to the bank's custom toolbar after Edit, matching the Figma order (Edit title · View revision history · Edit · Preview · Copy · Delete). It is the `PreviewLink` component (`assets/src/apps/bank/PreviewLink.tsx`), an `<a>` rendered by the new React design-token primitive `assets/src/components/design_tokens/primitives/Button.tsx`, with `href={bankQuestionPreviewPath(projectSlug, activityId)}`, `target="_blank"`, `rel="noopener"`, `data-bank-preview-id={activityId}`, a visible "Preview" label, and `aria-label="Preview {title} (opens in a new tab)"`. Covers AC-001, AC-002, AC-018.
+  - `ActivityBank` listens on the `oli:bank-question-preview` `BroadcastChannel` on mount (closed on unmount, `listenForPreviewExit` in `PreviewLink.tsx`). For `{type: 'exit', activityId}` it focuses the matching `[data-bank-preview-id]` element and, only when it found one, replies `{type: 'exit-ack', activityId}`. Non-integer ids and missing targets are ignored. Covers AC-011.
 - **Bank-scoped restyle.** `InlineActivityEditor` already receives `banked`.
   - When `banked` is true, it renders the revision-history link, the Copy icon button, and Delete with design-system styling and question-specific accessible names ("View revision history of {title}", "Copy {title}", "Delete {title}"). Decorative icons get `aria-hidden`.
   - When `banked` is true it renders a separate header (`renderBankedHeader`) built from the React design-token primitive and the new `ClockIcon`, `CopyIcon`, `LockIcon`, and `CheckIcon` in `components/misc/icons/Icons.tsx`. It passes the new optional `TextEditor` prop `affordanceClassName` so the Edit title affordance uses the primitive's text-button classes. Copy and Delete are icon buttons named "Copy {title}" and "Delete {title}"; Delete keeps the `editMode && canRemove` enablement and the bank's confirmation handler. The other repeated controls also carry the question title in their accessible names: "Edit title of {title}" (new optional `TextEditor` prop `affordanceAriaLabel`), "View revision history of {title}", and "Edit {title}" / "Done editing {title}" (`EditButton` receives `title`).
@@ -70,13 +69,13 @@ The toolbar controls (Edit title, View revision history, Edit, Copy, Delete) are
   Covers AC-013, AC-014, AC-015, AC-016, AC-017, AC-018, AC-019.
 
 ### 4.2 State & Data Flow
-1. The author activates Preview in the bank. The browser opens a new tab at `/authoring/project/:project_id/bank/preview/:activity_id`, with `window.opener` set to the bank tab (`rel="opener"`).
+1. The author activates Preview in the bank. The browser opens a new tab at `/authoring/project/:project_id/bank/preview/:activity_id`, without an opener (`rel="noopener"`).
 2. The request runs the `/authoring/project` pipeline. `AuthorizeProject` validates the author and project, then the controller calls `ActivityBank.preview_activity/3`.
 3. The working-publication revision is wrapped in transient content, rendered to HTML in `:author_preview` mode, and returned. No database writes occur.
-4. In the preview tab, `OLI.initBankQuestionPreview` focuses the banner heading after load (AC-010). `initPreviewActivityBridge` handles submit (`/project/test/evaluate`), hints, and reset client-side (AC-008).
+4. In the preview tab, `initBankQuestionPreview` (started from the bundle) focuses the banner heading after load (AC-010). `initPreviewActivityBridge` handles submit (`/project/test/evaluate`), hints, and reset client-side (AC-008).
 5. When the author activates Exit:
-   - On a plain click (no modifier keys), if `window.opener` exists, is not closed, is same-origin, and still shows the activity bank (it contains `[data-bank-preview-id]`), the script posts `{type: 'oli:bank-question-preview-exit', activityId}` to it with `targetOrigin = window.location.origin`, then calls `window.close()`.
-   - If the opener is unavailable, the Exit link navigates to `bank_path` normally. If the tab is still open shortly after `close()`, the script navigates to `bank_path` (AC-012).
+   - On a plain click (no modifier keys), the script sends `{type: 'exit', activityId}` on the `BroadcastChannel`. When a bank tab that lists the question acknowledges, it calls `window.close()`; if the tab is still open shortly after, it navigates to `bank_path`.
+   - If no bank tab acknowledges within 200 ms, or `BroadcastChannel` is unavailable, Exit navigates to `bank_path` (AC-012).
 6. The bank tab receives the message and focuses the Preview link for that question. Its search, filters, paging, and scroll position were never unmounted (AC-011).
 
 ### 4.3 Lifecycle & Ownership
@@ -90,7 +89,8 @@ The toolbar controls (Edit title, View revision history, Edit, Copy, Delete) are
 - **Same-tab navigation with bank state in the URL or session.** Rejected: it needs new state serialization for filters, paging, and scroll, which the ticket guidance explicitly avoids.
 - **A LiveView for the preview.** Rejected: there is no server-driven interaction, and the existing preview pipeline is a plain controller render. A controller keeps it simpler and matches `ResourceController.preview/2`.
 - **Reusing `ResourceController.preview/2` with a temporary page revision.** Rejected: it requires a persisted page revision, which the ticket forbids.
-- **Opening the preview with `window.open` from a button.** Rejected: the ticket's accessibility section requires links for navigation. A link with `rel="opener"` keeps link semantics (open in new tab, copy link) and still provides the opener reference.
+- **Opening the preview with `window.open` from a button.** Rejected: the ticket's accessibility section requires links for navigation. A link keeps link semantics (open in new tab, copy link).
+- **Keeping an opener reference (`rel="opener"` plus `postMessage`).** Rejected after review: it gives the preview page, and frames embedded in the question, access to the bank tab. A same-origin `BroadcastChannel` coordinates Exit without exposing any window reference.
 
 ## 5. Interfaces
 - Route (in the existing `/authoring/project` scope, next to `get("/:project_id/bank", ...)`): `get("/:project_id/bank/preview/:activity_id", ActivityBankController, :question_preview)`.
@@ -103,7 +103,7 @@ The toolbar controls (Edit title, View revision history, Edit, Copy, Delete) are
   def preview_activity(project_slug, author, activity_id)
   ```
 - Controller assigns for `question_preview.html`: `content_html`, `bib_app_params` (`%{bibReferences: bib_revisions}`), `scripts`, `activity_id`, `activity_title`, `bank_path` (`~p"/workspaces/course_author/#{project_slug}/activity_bank"`), `title` (`"Preview | #{activity_title}"`, safe when the title is nil).
-- Window message contract (same-origin only): `{type: "oli:bank-question-preview-exit", activityId: number}`.
+- `BroadcastChannel` contract on `oli:bank-question-preview` (same-origin by construction): the preview sends `{type: "exit", activityId: number}`; a bank tab that lists the question replies `{type: "exit-ack", activityId: number}`.
 - Bank DOM contract: each Preview link carries `data-bank-preview-id="{activityId}"`.
 - `TextEditor`: new optional affordance-style prop; default preserves current output.
 - `InlineActivityEditor`: no new required props; bank styling keys off the existing `banked` prop.
@@ -137,7 +137,8 @@ The toolbar controls (Edit title, View revision history, Edit, Copy, Delete) are
 ## 12. Security & Privacy
 - Authorization is layered: `authoring_protected` (authenticated author), then `AuthorizeProject` (`Accounts.can_access?/2` and active project), then `authorize_user/2` inside the domain function, so the domain contract is safe for other callers.
 - Identifier forging: the activity is resolved only inside the authorized project's working publication and must be a banked, non-deleted activity. Any other id yields the same not-found response, so existence in other projects is not disclosed.
-- `postMessage` uses an explicit `targetOrigin` of the current origin, and the bank listener checks `event.origin` and the message type. `rel="opener"` is used only for this same-origin link.
+- The Preview link uses `rel="noopener"`, so the preview page holds no reference to the bank tab. `BroadcastChannel` only reaches same-origin pages, and both ends validate the message type and activity id.
+- The preview template has no inline script; initialization lives in the bundle.
 - The preview exposes nothing beyond what the author can already see in the bank editor. No learner data is involved.
 
 ## 13. Testing Strategy
@@ -151,7 +152,7 @@ The toolbar controls (Edit title, View revision history, Edit, Copy, Delete) are
   - Not-found page for forged or missing ids (AC-005).
   - Row counts for revisions, sections, enrollments, resource accesses, and activity attempts are unchanged after the request (AC-007).
 - Jest (`assets/test/apps/bank/` or `assets/test/components/activity/`):
-  - The Preview link renders per question with `href`, `target`, `rel="opener"`, `data-bank-preview-id`, and `aria-label` containing the title (AC-001, AC-002, AC-018).
+  - The Preview link renders per question with `href`, `target`, `rel="noopener"`, `data-bank-preview-id`, and `aria-label` containing the title (AC-001, AC-002, AC-018).
   - The message handler focuses the matching link only for same-origin, correctly typed messages (AC-011).
   - With `banked`, the restyled controls call the same handlers: edit toggle, duplicate, delete with confirmation, title save and cancel (AC-014).
   - The revision link is rendered only when `revisionHistoryLink` is true (AC-015).
@@ -172,8 +173,7 @@ The toolbar controls (Edit title, View revision history, Edit, Copy, Delete) are
 
 ## 15. Risks & Mitigations
 - Bank restyle leaks into the page editor through shared components: gate on `banked` and an explicit optional `TextEditor` prop; add Jest assertions for unchanged non-bank output.
-- `window.close()` or tab activation behaves differently across browsers: postMessage first, then close, then a timed fallback navigation to `bank_path`; verify in supported browsers.
-- `rel="opener"` reintroduces an opener reference: the link targets a same-origin route only, and both ends validate origin and message type.
+- `window.close()` or tab activation behaves differently across browsers: notify the bank first, close only after it acknowledges, then a timed fallback navigation to `bank_path`; verify in supported browsers.
 - Transient content triggers code paths that expect a persisted page (ordinals, groups, bibliography): use the same `render_page_html/4` path the page preview uses (bibliography serialized with the same `BibUtils` helper), with an ungraded, single-activity model; cover with controller tests.
 - Sticky banner obscures focused content: the preview script sets `scroll-padding-top` on the document to the banner's live height (it grows when the banner wraps); verify with keyboard navigation at increased zoom.
 
