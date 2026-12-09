@@ -1,9 +1,9 @@
 # Activity Bank Preview - Product Requirements Document
 
 ## 1. Overview
-Authors can open any single activity bank question in a standalone, student-styled preview and return to the bank exactly where they left off. The work also restyles the bank question action controls (Edit, Copy, View revision, Edit title) with design-system components while preserving their current behavior and permissions.
+Authors can open any single activity bank question in a standalone, student-styled preview and return to the bank exactly where they left off. The work also restyles the bank question action controls (Edit, Copy, View revision, Edit title, Delete) with design-system components while preserving their current behavior and permissions.
 
-Jira: MER-6215 (epic MER-6158, User Preview November 2026). Design source: Figma "User Preview Overhaul" nodes `484-13117`, `484-13119`, `484-13190` (question preview) and `534-12632` (bank controls).
+Jira: MER-6215 (epic MER-6158, User Preview November 2026). Design source: Figma "User Preview Overhaul" nodes `484-13117`, `484-13119`, `484-13190` (question preview), `803-12386` (dark mode banner) and `534-12632` (bank controls).
 
 ## 2. Background & Problem Statement
 Activity bank questions are only visible inside the bank's authoring editor. `InlineActivityEditor` renders the activity's authoring element even when edit mode is off, so authors never see a banked question as students will see it. The only existing bank preview (`ActivityBankController.preview/2`) previews a delivery selection inside a section, which requires the question to already be used by a course page and a section to exist.
@@ -20,15 +20,17 @@ Authors therefore have no way to check a banked question's student-facing appear
 
 ### Non-Goals
 - Changes to bank filters, search, editor layout, tags, objectives, or other inline editors.
+- Redesigning the question card or question types; only the toolbar controls are restyled (design, 2026-12-09).
 - Changes to the page editor or any other surface that reuses `InlineActivityEditor`.
 - Changes to the existing section-based selection preview (`ActivityBankController.preview/2`).
 - New activity capabilities in preview beyond those already supported by the author-preview activity runtime.
 - Persisting any temporary page, section, enrollment, or learner attempt.
-- A dependency on the authoring page preview redesign (MER-6214); a small shared banner may be reused if suitable.
+- A dependency on the authoring page preview redesign (MER-6214).
+- A shared preview banner across all authoring previews; deferred to MER-6295 (design, 2026-12-09).
 
 ## 4. Users & Use Cases
 - Author with access to the project: opens Preview on a bank question, inspects and interacts with it in student styling, then exits and continues working in the bank at the same place.
-- Author with access to the project: uses the restyled Edit, Copy, View revision, and Edit title controls exactly as before.
+- Author with access to the project: uses the restyled Edit, Copy, View revision, Edit title, and Delete controls exactly as before.
 - Content admin: additionally sees and uses View revision (revision history), as today.
 - Keyboard and assistive-technology users: perform all of the above with keyboard only and with descriptive, question-specific accessible names.
 - Author without access to the project, or any unauthenticated user: cannot open the preview for that project's questions.
@@ -36,11 +38,11 @@ Authors therefore have no way to check a banked question's student-facing appear
 ## 5. UX / UI Requirements
 - Each bank question shows a secondary **Preview** button alongside the restyled action controls, matching Figma node `534-12632`.
 - Preview opens in a separate browser tab or window so the bank stays mounted; the bank's state is not serialized or stored.
-- The preview page contains only the selected question rendered with current student delivery styling, plus the preview banner with an exit control (Figma `484-13190`, `484-13119`). It contains no course navigation, instructor cards, or answer-key controls.
+- The preview page contains only the selected question rendered with current student delivery styling, plus the preview banner with an exit control (Figma `484-13190`, `484-13119`; dark mode `803-12386`). It contains no course navigation, instructor cards, or answer-key controls.
 - The banner and exit control remain visible while scrolling and do not cover the question content or any focused element.
 - On entering preview, focus moves to a logical starting point that identifies the question-preview context.
 - Exiting preview returns the author to the bank tab and restores focus to that question's Preview button. If the originating bank tab is no longer available, exit sends the author to the project's activity bank.
-- Edit, Copy, View revision, and Edit title use design-system components with consistent styling, sentence case labels as in Figma, and hover, focus, active, and disabled states.
+- Edit, Copy, View revision, Edit title, and Delete use design-system components with consistent styling, sentence case labels as in Figma, and hover, focus, active, and disabled states.
 - All controls remain usable at increased zoom and narrow viewport widths.
 
 ## 6. Functional Requirements
@@ -104,12 +106,12 @@ N/A
   - ExUnit: authorized author renders the single-question preview; unauthenticated and non-member authors are denied; forged project, cross-project question, and missing or deleted question return safe not-found.
   - ExUnit: opening the preview creates no revisions, sections, enrollments, or attempts and leaves the question unchanged.
   - ExUnit: preview HTML contains only the selected question, the banner, and the exit control; no course navigation or answer-key controls.
-  - Jest: Preview control renders per question with a question-specific accessible name and opens the preview target; restyled Edit, Copy, View revision, and Edit title invoke the same handlers; View revision appears only for content admins.
+  - Jest: Preview control renders per question with a question-specific accessible name and opens the preview target; restyled Edit, Copy, View revision, Edit title, and Delete invoke the same handlers; View revision appears only for content admins.
   - Existing activity bank LiveView and controller tests continue to pass.
 - Manual validation:
   - Browser: entering preview moves focus into the preview context; exiting restores focus to the originating Preview button with search, filters, page, and scroll position unchanged; fallback works when the bank tab is closed.
   - Browser: the banner stays visible while scrolling and does not cover focused content; controls and the exit control work at increased zoom and narrow viewport widths.
-  - Browser: evaluation, hints, and reset work in preview for each activity type available in the bank.
+  - Browser: evaluation, hints, and reset work in preview for representative bank activity types (multiple choice and check all that apply).
   - Browser: page editor activity toolbars look and behave unchanged.
   - UI fidelity against Figma through `ui_workflow` layout and visual QA.
 

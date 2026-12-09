@@ -12,7 +12,7 @@ requirements:
     title: Each bank question renders a secondary Preview control whose accessible name identifies the
       question
     status: verified
-    verification_method: automated
+    verification_method: hybrid
     proofs:
     - 'assets/test/apps/bank/preview_link_test.tsx: "opens the question preview in a new tab that keeps
       its opener"'
@@ -87,7 +87,7 @@ requirements:
     title: Opening, interacting with, and exiting preview create or modify no revisions, pages, sections,
       enrollments, or attempts, and the question is unchanged
     status: verified
-    verification_method: automated
+    verification_method: hybrid
     proofs:
     - 'test/oli_web/controllers/activity_bank_controller_test.exs: "does not persist any authoring or
       delivery state"'
@@ -113,7 +113,7 @@ requirements:
     title: The preview banner and exit control are displayed and remain visible while scrolling without
       obscuring question content or focused elements
     status: verified
-    verification_method: manual
+    verification_method: hybrid
     proofs:
     - 'assets/test/phoenix/bank_question_preview_test.ts: "reserves the banner height as scroll padding"'
     - 'manual (2026-12-08, admin, dev project, ui_workflow iterations 01-03): banner stays at top while
@@ -124,7 +124,7 @@ requirements:
     title: On entering preview, focus moves to a logical starting point that identifies the question-preview
       context
     status: verified
-    verification_method: manual
+    verification_method: hybrid
     proofs:
     - 'assets/test/phoenix/bank_question_preview_test.ts: "moves focus to the preview heading"'
     - 'test/oli_web/controllers/activity_bank_controller_test.exs: "renders only the selected banked question
@@ -135,7 +135,7 @@ requirements:
     title: Exiting preview returns the author to the bank with search, filters, paging, and list position
       preserved and focus restored to that question's Preview control
     status: verified
-    verification_method: manual
+    verification_method: hybrid
     proofs:
     - 'assets/test/apps/bank/preview_link_test.tsx: "focuses the Preview link of the exited question"'
     - 'assets/test/phoenix/bank_question_preview_test.ts: "notifies a same-origin opener and closes the
@@ -166,12 +166,12 @@ requirements:
     - 'manual (2026-12-08, admin, dev project, ui_workflow iterations 01-03): Exit without opener, and
       with the opener moved to Curriculum, navigated to the workspace bank'
 - id: FR-005
-  title: Edit, Copy, View revision, and Edit title use design-system components while preserving their
+  title: Edit, Copy, View revision, Edit title, and Delete use design-system components while preserving their
     behavior and permissions
   status: verified
   acceptance_criteria:
   - id: AC-013
-    title: Edit, Copy, View revision, and Edit title render with design-system components, sentence
+    title: Edit, Copy, View revision, Edit title, and Delete render with design-system components, sentence
       case labels as in Figma, and consistent hover, focus, active, and disabled states
     status: verified
     verification_method: hybrid
@@ -181,8 +181,8 @@ requirements:
     - 'assets/test/apps/bank/bank_question_toolbar_test.tsx: "releases edit mode with Done" (green Done)'
     - 'manual (2026-12-08, admin, dev project, ui_workflow iterations 01-03): order, sizes and colors
       match Figma 534:14459 within 2px; Edit/Done, disabled and focus states checked'
-    - 'design (Jess, 2026-12-09): states confirmed; Done green, sentence case labels, follow Figma over
-      the dev design system'
+    - 'design (Jess, 2026-12-09): states confirmed; Done green, sentence case labels, Delete restyled
+      as an icon button like Copy, follow Figma over the dev design system'
     - 'manual (2026-12-09, admin, dev project): Done renders green (#218358 border and text), labels
       in sentence case, Exit preview fill #0073E5'
   - id: AC-014
@@ -208,8 +208,10 @@ requirements:
     proofs:
     - 'assets/test/apps/bank/bank_question_toolbar_test.tsx: "shows the revision history link only when
       allowed"'
-    - 'test/oli_web/controllers/activity_bank_controller_test.exs: existing index tests asserting revisionHistoryLink
-      true/false'
+    - 'test/oli_web/controllers/activity_bank_controller_test.exs: "shows revision history link for admin
+      users"'
+    - 'test/oli_web/controllers/activity_bank_controller_test.exs: "does not show revision history link
+      for non-admin users"'
   - id: AC-016
     title: Activity toolbars outside the activity bank, such as in the page editor, are unchanged
     status: verified
@@ -237,11 +239,16 @@ requirements:
     status: verified
     verification_method: automated
     proofs:
-    - 'assets/test/apps/bank/bank_question_toolbar_test.tsx: role and name queries (Edit title of, View
-      revision history of, Copy, Delete, Edit/Done editing with question title)'
-    - 'assets/test/apps/bank/preview_link_test.tsx: Preview name includes the question title'
-    - 'test/oli_web/controllers/activity_bank_controller_test.exs: Exit is a link with an aria-hidden
-      icon'
+    - 'assets/test/apps/bank/bank_question_toolbar_test.tsx: "renders custom toolbar items between revision
+      history and Copy"'
+    - 'assets/test/apps/bank/bank_question_toolbar_test.tsx: "keeps Edit title and Delete disabled outside
+      edit mode"'
+    - 'assets/test/apps/bank/bank_question_toolbar_test.tsx: "toggles edit mode from the locked state"'
+    - 'assets/test/apps/bank/bank_question_toolbar_test.tsx: "releases edit mode with Done"'
+    - 'assets/test/apps/bank/preview_link_test.tsx: "opens the question preview in a new tab that keeps
+      its opener"'
+    - 'test/oli_web/controllers/activity_bank_controller_test.exs: "renders only the selected banked question
+      in a standalone preview" (Exit is a link with an aria-hidden icon)'
   - id: AC-019
     title: Bank action controls and the preview exit control remain usable at increased zoom and narrow
       viewport widths

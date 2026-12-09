@@ -495,6 +495,7 @@ defmodule Oli.Authoring.Editing.ActivityBankTest do
         999_999_999,
         deleted_bib_entry.resource_id,
         other_activity.resource_id,
+        9_223_372_036_854_775_808,
         "not-an-id"
       ]
 

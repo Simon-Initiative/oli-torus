@@ -82,7 +82,7 @@ Guardrails:
 ## Phase 3: Preview Shell UX (Banner, Focus, Exit)
 - Goal: the preview page matches Figma `484-13190`. The banner stays visible while scrolling, focus moves to the preview context on entry, and Exit returns to the bank or falls back to the bank route.
 - Tasks:
-  - [x] Implement the banner component per the brief: "Student Preview" heading (`tabindex="-1"`, question title available to assistive technology) and an "Exit Preview" primary button with a decorative trailing icon (AC-009, AC-010, AC-018).
+  - [x] Implement the banner component per the brief: "Student Preview" heading (`tabindex="-1"`, question title available to assistive technology) and an "Exit preview" primary button with a decorative trailing icon (AC-009, AC-010, AC-018).
   - [x] Make the banner sticky and add `scroll-padding-top` matching its height on the scroll container, so focused content is never obscured (AC-009, AC-019).
   - [x] Add the preview script:
     - focus the heading on load (AC-010);
@@ -167,7 +167,7 @@ Guardrails:
 ## Phase 6: Final Verification and Review
 - Goal: the whole change is verified end to end and is ready for a PR.
 - Tasks:
-  - [x] Run the `ui_workflow` human-review checkpoint with the user and close or record its remaining findings (2026-12-09: user browser pass; long-title wrap and Exit preview hover underline fixed; shared banner for other previews recorded as follow-up).
+  - [x] Run the `ui_workflow` human-review checkpoint with the user and close or record its remaining findings (2026-12-09: user browser pass; long-title wrap and Exit preview hover underline fixed; shared banner for other previews deferred to MER-6295).
   - [x] Run `harness-review` over the full diff, with the security and performance checklists plus the Elixir and UI checklists.
   - [x] Update `requirements.yml` proofs and statuses to reflect the tests and manual checks.
   - [x] Hand the running design-decisions log to the user for design confirmation.
