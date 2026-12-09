@@ -683,7 +683,7 @@ defmodule OliWeb.Delivery.Student.IndexLive do
         Course progress is calculated based on the pages you visit and the percentage of activities you complete.
       </span>
       <button
-        phx-click={JS.push_focus() |> Modal.show_modal("course_progress_calculation_modal")}
+        phx-click={Modal.show_modal("course_progress_calculation_modal")}
         class="text-[#353740] dark:text-[#eeebf5] text-sm font-bold underline leading-normal"
       >
         Learn more.
