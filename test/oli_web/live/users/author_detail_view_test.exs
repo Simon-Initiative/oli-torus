@@ -11,6 +11,9 @@ defmodule OliWeb.Users.AuthorsDetailViewTest do
   alias Oli.Auditing
   alias Oli.Auditing.Context
 
+  # The rows load in an async task; under a loaded suite, 100 ms is not always enough.
+  @async_timeout 2_000
+
   defp authors_detail_view(author_id) do
     Routes.live_path(OliWeb.Endpoint, OliWeb.Users.AuthorsDetailView, author_id)
   end
@@ -584,15 +587,18 @@ defmodule OliWeb.Users.AuthorsDetailViewTest do
                  %{email: "changed@example.com"}
                )
 
-      {:ok, view, _} = live(conn, ~p"/admin/audit_log?event_type=author_role_changed")
+      {:ok, view, _} = live(conn, ~p"/admin/audit_log?event=author_role_changed")
+      # The rows, then the count of their operations, which starts once the rows arrive.
+      render_async(view, @async_timeout)
+      render_async(view, @async_timeout)
       assert has_element?(view, ".audit-log-table", admin.name)
       assert has_element?(view, ".audit-log-table", admin.email)
       assert has_element?(view, ".audit-log-table", author.name)
       assert has_element?(view, ".audit-log-table", author.email)
       assert has_element?(view, ".audit-log-table", "Author → Content Admin")
 
-      view |> element("button", "View Details") |> render_click()
-      assert has_element?(view, "[role=dialog]", "previous_role")
+      view |> element("button", "View details") |> render_click()
+      assert has_element?(view, "[role=dialog]", "Previous role")
       assert has_element?(view, "[role=dialog]", "Content Admin")
     end
   end

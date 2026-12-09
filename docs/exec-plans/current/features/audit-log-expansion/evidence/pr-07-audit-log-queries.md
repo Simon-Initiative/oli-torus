@@ -85,3 +85,72 @@ Median execution time:
 - Family and event filters use `event_type = ANY(list)`.
 - The list and search queries run with custom plans.
 - All of this lives in `Oli.Auditing.Browse`, whose documentation explains the paths and links to this file.
+
+## Final benchmark (checkpoint E, 2026-12-07)
+
+`test/support/audit_log_browse_benchmark.exs` runs the real `Oli.Auditing.browse_events/2` and `count_events/2` end to end (identity resolution, probe, rows, and capped count) on a disposable database, 20 rows per page, median of 5 runs after a warm-up. Machine load average was under 4 when the run started; nothing else ran during it. The data follows the checkpoint B mix, with 200,000 users.
+
+### 1,000,000 rows (loaded in 43 s)
+
+| Case | Rows query median (min-max) | Count median | Count |
+| --- | --- | --- | --- |
+| All history, first page | 1.0 ms (0.9-4.1) | 1.0 ms | {:at_least, 10000} |
+| All history, last page under the cap | 2.2 ms (2.2-2.3) | 0.9 ms | {:at_least, 10000} |
+| Oldest first | 0.9 ms (0.9-1.0) | 0.9 ms | {:at_least, 10000} |
+| Last 30 days | 0.9 ms (0.9-1.1) | 1.1 ms | {:at_least, 10000} |
+| One day two years ago | 0.7 ms (0.7-0.9) | 0.4 ms | {:exact, 548} |
+| Family with 40% of events (student exceptions) | 1.7 ms (1.6-3.7) | 2.1 ms | {:at_least, 10000} |
+| Family with 10% of events (learner intervention) | 2.4 ms (2.4-2.5) | 2.3 ms | {:at_least, 10000} |
+| Family with no events (payments) | 2.1 ms (2.1-2.2) | 1.7 ms | {:exact, 0} |
+| One event type | 2.3 ms (2.1-2.5) | 2.2 ms | {:at_least, 10000} |
+| System actors | 2.5 ms (2.3-2.7) | 7.5 ms | {:at_least, 10000} |
+| The largest section | 2.4 ms (2.3-2.5) | 2.0 ms | {:at_least, 10000} |
+| A small section | 2.3 ms (2.0-2.6) | 1.5 ms | {:exact, 100} |
+| One instructor | 1.9 ms (1.7-2.1) | 1.4 ms | {:exact, 5} |
+| One affected learner | 1.8 ms (1.7-2.1) | 1.4 ms | {:exact, 5} |
+| Largest section, last 30 days | 1.6 ms (1.6-2.0) | 1.0 ms | {:exact, 3361} |
+| Search: broad section title (chemistry) | 10.6 ms (8.7-13.0) | 8.3 ms | {:at_least, 10000} |
+| Search: person (jane lastname4242) | 15.7 ms (15.6-17.3) | 7.9 ms | {:exact, 25} |
+| Search: email (user4242@school42.edu) | 24.4 ms (22.8-26.5) | 20.3 ms | {:exact, 10} |
+| Search: dense text (jane) | 11.6 ms (11.0-12.8) | 8.1 ms | {:at_least, 10000} |
+| Search: no match | 5.4 ms (5.4-6.9) | 3.8 ms | {:exact, 0} |
+| Search: section slug (sections-4242) | 7.0 ms (6.9-8.8) | 4.2 ms | {:exact, 100} |
+| Search with a family (jane, account) | 111.5 ms (106.6-131.8) | 57.0 ms | {:exact, 0} **over budget** |
+| Search: chemistry, last page under the cap | 13.1 ms (12.2-13.8) | 7.1 ms | {:at_least, 10000} |
+| Search: jane, last page under the cap | 16.6 ms (16.1-16.9) | 7.9 ms | {:at_least, 10000} |
+### 10,000,000 rows (loaded in 466 s)
+
+| Case | Rows query median (min-max) | Count median | Count |
+| --- | --- | --- | --- |
+| All history, first page | 2.2 ms (1.1-6.2) | 1.1 ms | {:at_least, 10000} |
+| All history, last page under the cap | 2.8 ms (2.5-3.4) | 1.1 ms | {:at_least, 10000} |
+| Oldest first | 1.1 ms (0.9-1.3) | 1.0 ms | {:at_least, 10000} |
+| Last 30 days | 1.0 ms (0.9-1.5) | 1.1 ms | {:at_least, 10000} |
+| One day two years ago | 0.7 ms (0.6-1.0) | 0.7 ms | {:exact, 5477} |
+| Family with 40% of events (student exceptions) | 1.8 ms (1.7-4.1) | 1.8 ms | {:at_least, 10000} |
+| Family with 10% of events (learner intervention) | 1.8 ms (1.8-2.0) | 1.9 ms | {:at_least, 10000} |
+| Family with no events (payments) | 1.3 ms (1.3-1.5) | 1.5 ms | {:exact, 0} |
+| One event type | 1.9 ms (1.8-2.1) | 1.6 ms | {:at_least, 10000} |
+| System actors | 1.9 ms (1.7-2.1) | 9.1 ms | {:at_least, 10000} |
+| The largest section | 1.7 ms (1.6-1.9) | 1.5 ms | {:at_least, 10000} |
+| A small section | 1.6 ms (1.4-1.6) | 1.3 ms | {:exact, 1000} |
+| One instructor | 1.7 ms (1.6-1.9) | 1.3 ms | {:exact, 50} |
+| One affected learner | 1.7 ms (1.5-2.0) | 1.2 ms | {:exact, 50} |
+| Largest section, last 30 days | 1.2 ms (1.2-1.7) | 1.1 ms | {:at_least, 10000} |
+| Search: broad section title (chemistry) | 11.1 ms (8.1-13.1) | 7.2 ms | {:at_least, 10000} |
+| Search: person (jane lastname4242) | 110.9 ms (108.5-113.2) | 55.2 ms | {:exact, 250} |
+| Search: email (user4242@school42.edu) | 22.8 ms (22.1-25.3) | 18.8 ms | {:exact, 100} |
+| Search: dense text (jane) | 10.9 ms (10.2-12.2) | 6.7 ms | {:at_least, 10000} |
+| Search: no match | 4.9 ms (4.8-5.4) | 3.5 ms | {:exact, 0} |
+| Search: section slug (sections-4242) | 6.4 ms (6.2-7.7) | 3.9 ms | {:exact, 1000} |
+| Search with a family (jane, account) | 2284.7 ms (2004.7-3618.4) | 1083.4 ms | {:exact, 0} **over budget** |
+| Search: chemistry, last page under the cap | 38.8 ms (36.8-40.9) | 6.6 ms | {:at_least, 10000} |
+| Search: jane, last page under the cap | 15.7 ms (15.5-16.9) | 6.7 ms | {:at_least, 10000} |
+
+### Reading
+
+- Every list, filter, and family case stays under 10 ms at both volumes, and every count under 10 ms.
+- Text search stays under 40 ms at 10M except the person search (111 ms rows, 55 ms count), within its 300 ms budget, and the case below.
+- **Over budget: a dense term combined with a filter it does not overlap** ("jane" in the Account family, no results). 112 ms at 1M; 2.3 s rows and 1.1 s count at 10M. The term matches many events and the family holds many events, but none match both. The probe and the count each read every text match through the GIN index and discard them by type, and the few-matches path reads them again for its CTE. Walking the time index instead would read the whole history for nothing, so no plan reads less: one of the two large sides must be read.
+- The last page under the cap with text stays under 40 ms at 10M; the deep-offset risk of section 7 of the design did not show in this data, where each person has few events.
+- **Owner decision (2026-12-07):** the budget is relaxed for this case only. A dense term with a filter it never overlaps is rare, and 2.3 s at 10M is acceptable for it. No statement timeout is added.

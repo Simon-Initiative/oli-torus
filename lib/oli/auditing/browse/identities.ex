@@ -18,6 +18,11 @@ defmodule Oli.Auditing.Browse.Identities do
 
   Users by email run only for tokens that contain `@`, and scan `users` (there is no general
   email index); authors are a small table and match name or email by word prefix.
+
+  Emails also match by plain prefix (`LIKE 'token%'`), for users and authors. Word prefix is
+  not enough while an email is being typed: PostgreSQL reads `admin@t` as the words `admin`
+  and `t`, not as the start of the stored lexeme `admin@test.com`, until the text looks like
+  a whole email (`admin@test.co`).
   """
 
   import Ecto.Query, warn: false
@@ -43,8 +48,8 @@ defmodule Oli.Auditing.Browse.Identities do
   @spec resolve([String.t()], String.t()) :: t()
   def resolve(tokens, tsquery) when is_list(tokens) and is_binary(tsquery) do
     %{
-      users: Enum.uniq(users_by_name(tsquery) ++ users_by_email(tokens)),
-      authors: authors(tsquery),
+      users: Enum.uniq(users_by_name(tsquery) ++ by_email(User, tokens)),
+      authors: Enum.uniq(authors(tsquery) ++ by_email(Author, tokens)),
       projects: by_title_or_slug(Project, tsquery, tokens),
       sections: by_title_or_slug(Section, tsquery, tokens)
     }
@@ -59,7 +64,7 @@ defmodule Oli.Auditing.Browse.Identities do
     |> Repo.all()
   end
 
-  defp users_by_email(tokens) do
+  defp by_email(schema, tokens) do
     case Enum.filter(tokens, &String.contains?(&1, "@")) do
       [] ->
         []
@@ -67,7 +72,7 @@ defmodule Oli.Auditing.Browse.Identities do
       emails ->
         prefixes = Enum.map(emails, &(escape_like(&1) <> "%"))
 
-        from(u in User,
+        from(u in schema,
           where: fragment("lower(?) LIKE ANY(?)", u.email, ^prefixes),
           limit: @limit,
           select: u.id

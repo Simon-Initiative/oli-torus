@@ -197,6 +197,16 @@ defmodule Oli.Auditing.BrowseTest do
       assert ids(options(text_search: "herp-fall"), @page) == [in_section.id]
     end
 
+    test "finds an account while its email is still being typed" do
+      user = insert(:user, email: "quintessa@school.edu")
+      author = insert(:author, email: "rutherford@school.edu")
+      by_user = insert_row(user_id: user.id)
+      by_author = insert_row(author_id: author.id)
+
+      assert ids(options(text_search: "quintessa@s"), @page) == [by_user.id]
+      assert ids(options(text_search: "rutherford@s"), @page) == [by_author.id]
+    end
+
     test "a row matched by several branches appears once, and other filters still apply" do
       user = insert(:user, name: "Quillon Abernathy")
 
@@ -237,6 +247,23 @@ defmodule Oli.Auditing.BrowseTest do
                Auditing.browse_events(options(text_search: "bartholomew"), @page)
 
       assert id == row.id
+    end
+  end
+
+  describe "operations" do
+    test "filters by operation and counts only the operations that recorded more than one event" do
+      bulk = Ecto.UUID.generate()
+      single = Ecto.UUID.generate()
+      [a, b] = insert_rows([[operation_id: bulk], [operation_id: bulk]])
+      c = insert_row(operation_id: single)
+      insert_row([])
+
+      assert ids(options(operation_id: bulk), @page) == [b.id, a.id]
+      assert ids(options(operation_id: single), @page) == [c.id]
+      assert Auditing.count_events(options(operation_id: bulk), 10) == {:exact, 2}
+
+      assert Auditing.operation_sizes([bulk, single, bulk, Ecto.UUID.generate()]) == %{bulk => 2}
+      assert Auditing.operation_sizes([]) == %{}
     end
   end
 

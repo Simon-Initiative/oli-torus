@@ -58,6 +58,22 @@ defmodule Oli.Auditing.Browse.Display do
     }
   end
 
+  @doc """
+  Returns the live records named by the project, section, actor, and affected filters of
+  `options`, keyed by ID like `load/1`, for labeling the applied filters.
+  """
+  @spec filter_records(Oli.Auditing.BrowseOptions.t()) :: map()
+  def filter_records(options) do
+    accounts = Enum.reject([options.actor, options.affected], &is_nil/1)
+
+    %{
+      users: by_id(User, for({:user, id} <- accounts, uniq: true, do: id)),
+      authors: by_id(Author, for({:author, id} <- accounts, uniq: true, do: id)),
+      projects: by_id(Project, List.wrap(options.project_id)),
+      sections: by_id(Section, List.wrap(options.section_id))
+    }
+  end
+
   defp ids(events, fields) do
     for event <- events,
         field <- fields,

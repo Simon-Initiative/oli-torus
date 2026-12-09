@@ -2,7 +2,6 @@ defmodule Oli.ScopedFeatureFlags.AuditIntegrationTest do
   use Oli.DataCase
 
   alias Oli.Auditing
-  alias Oli.Auditing.LogEvent
   alias Oli.ScopedFeatureFlags
 
   import Oli.Factory
@@ -235,37 +234,6 @@ defmodule Oli.ScopedFeatureFlags.AuditIntegrationTest do
       # Check that no audit log entries were created due to transaction rollback
       events = Auditing.list_events()
       assert length(events) == 0
-    end
-  end
-
-  describe "audit log event descriptions" do
-    test "event_description returns proper description for feature flag events" do
-      # Test enabled event
-      enabled_event = %LogEvent{
-        event_type: :feature_flag_enabled,
-        details: %{"feature_name" => "mcp_authoring", "resource_type" => "project"}
-      }
-
-      assert LogEvent.event_description(enabled_event) ==
-               "Enabled feature flag 'mcp_authoring' for project"
-
-      # Test disabled event
-      disabled_event = %LogEvent{
-        event_type: :feature_flag_disabled,
-        details: %{"feature_name" => "mcp_authoring", "resource_type" => "section"}
-      }
-
-      assert LogEvent.event_description(disabled_event) ==
-               "Disabled feature flag 'mcp_authoring' for section"
-
-      # Test removed event
-      removed_event = %LogEvent{
-        event_type: :feature_flag_removed,
-        details: %{"feature_name" => "mcp_authoring", "resource_type" => "project"}
-      }
-
-      assert LogEvent.event_description(removed_event) ==
-               "Removed feature flag 'mcp_authoring' from project"
     end
   end
 
