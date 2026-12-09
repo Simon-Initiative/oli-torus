@@ -52,6 +52,9 @@ defmodule Oli.Auditing.Browse.TextQuery do
   @doc """
   Returns the searchable tokens of the input, lowercased, in order, without duplicates.
 
+  Characters other than letters, digits, and `@ . _ -` separate words, as they do when
+  PostgreSQL parses the stored text, so `O'Brien` searches for `o` and `brien`.
+
       iex> Oli.Auditing.Browse.TextQuery.tokens("Intro-Bio  (fall) intro-bio")
       ["intro-bio", "fall"]
   """
@@ -60,8 +63,8 @@ defmodule Oli.Auditing.Browse.TextQuery do
     input
     |> String.slice(0, @max_length)
     |> String.downcase()
+    |> String.replace(~r/[^\p{L}\p{N}@._-]/u, " ")
     |> String.split()
-    |> Enum.map(&String.replace(&1, ~r/[^\p{L}\p{N}@._-]/u, ""))
     |> Enum.filter(&String.match?(&1, ~r/[\p{L}\p{N}]/u))
     |> Enum.uniq()
     |> Enum.take(@max_tokens)

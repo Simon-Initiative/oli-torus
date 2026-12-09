@@ -7,7 +7,8 @@ defmodule Oli.Auditing.Browse.Identities do
   migrated rows that store no identity, events whose section or project title is not part of
   their stored text, and accounts renamed after their events.
 
-  Each kind returns at most 50 IDs, in no particular order. The queries have no
+  Each kind returns at most 50 IDs, in no particular order; the Audit Log resolves a search
+  once and reuses the IDs for its rows, its count, and every page, so they stay consistent. The queries have no
   `ORDER BY`: ordering would let PostgreSQL walk the primary key and compute `to_tsvector` on
   every row until 50 match, which is the slow path for a rare name in a large table. Instead
   they read the matches through these indexes:
@@ -15,6 +16,11 @@ defmodule Oli.Auditing.Browse.Identities do
     * users by name: `users_name_trgm_idx` (`to_tsvector('english', name)`);
     * projects and sections by title: `projects_title_trgm_idx` and `sections_title_trgm_idx`;
     * projects and sections by exact slug: their unique slug indexes.
+
+  The `english` configuration is the one these indexes were built with. It stems words, so a
+  partly typed word can stem differently from the whole word: `universit` does not match
+  "University", while `univers` and `university` do. The event's own stored text still
+  matches, since it uses `simple`; matching names with `simple` would need new indexes.
 
   Users by email run only for a one-word search that contains `@`, and scan `users` (there is no general
   email index); authors are a small table and match name or email by word prefix.
@@ -109,10 +115,18 @@ defmodule Oli.Auditing.Browse.Identities do
         select: r.id
       )
 
+    # A union's first query lends its LIMIT to the whole union, so the title match is wrapped
+    # to keep its own and stop at 50 matches.
     query =
       case tokens do
-        [token] -> union(by_title, ^from(r in schema, where: r.slug == ^token, select: r.id))
-        _tokens -> by_title
+        [token] ->
+          union(
+            from(t in subquery(by_title), select: t.id),
+            ^from(r in schema, where: r.slug == ^token, select: r.id)
+          )
+
+        _tokens ->
+          by_title
       end
 
     from(r in subquery(query), limit: @limit, select: r.id)
