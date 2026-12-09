@@ -88,6 +88,7 @@ test.describe('Section lifecycle across instructor and admin views @pr', () => {
       await adminSections.filterToDeletedSections();
     });
     await adminSections.search(sectionTitle);
+    await expect(adminPage).toHaveURL((url) => url.searchParams.get('filter_status') === 'deleted');
     await adminSections.expectSectionStatus(sectionTitle, sectionSlug, 'Deleted');
   });
 
