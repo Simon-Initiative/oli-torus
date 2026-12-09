@@ -351,6 +351,14 @@ defmodule Oli.Delivery.Sections.SectionResourceDepotTest do
 
       assert resource_id == page_1_revision.resource_id
     end
+
+    test "checking a section that is not cached creates no atom" do
+      section_id = System.unique_integer([:positive]) + 900_000_000
+      name = "#{@depot_desc.table_name_prefix}_#{section_id}"
+
+      assert SectionResourceDepot.get_cached_resources_by_ids(section_id, [1]) == :not_cached
+      assert_raise ArgumentError, fn -> String.to_existing_atom(name) end
+    end
   end
 
   describe "get_section_resources_by_type_ids/2" do

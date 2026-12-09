@@ -163,10 +163,17 @@ defmodule Oli.Delivery.Sections.SectionResourceDepot do
   @spec get_cached_resources_by_ids(integer(), [integer()]) ::
           {:ok, [SectionResource.t()]} | :not_cached
   def get_cached_resources_by_ids(section_id, resource_ids) do
-    case Depot.table_exists?(@depot_desc, section_id) do
-      true -> {:ok, Depot.query(@depot_desc, section_id, {:resource_id, {:in, resource_ids}})}
-      false -> :not_cached
+    # `Depot.table_exists?/2` would create the table's name atom, and atoms are never freed,
+    # so checking arbitrary sections uses the existing name only.
+    with {:ok, table} <- DepotDesc.existing_table_name(@depot_desc, section_id),
+         true <- :ets.info(table) != :undefined do
+      {:ok, Depot.query(@depot_desc, section_id, {:resource_id, {:in, resource_ids}})}
+    else
+      _ -> :not_cached
     end
+  rescue
+    # The table can be dropped between the check and the read.
+    ArgumentError -> :not_cached
   end
 
   @doc """
