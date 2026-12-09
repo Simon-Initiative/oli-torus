@@ -31,6 +31,7 @@ defmodule OliWeb.Components.Delivery.PreviewLimitation do
         id={@id}
         label={"Preview limitation: #{@content_type}"}
         position="bottom"
+        offset={0}
         class="min-w-[210px] max-w-[260px] px-4 py-2 text-left text-sm font-normal normal-case leading-6 text-Text-text-high bg-Surface-surface-background border-[0.5px] border-Border-border-default rounded-md shadow-[0px_2px_4px_0px_rgba(0,52,99,0.10)]"
         trigger_class="inline-flex h-6 w-6 items-center justify-center rounded-full text-Text-text-high focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-Fill-Buttons-fill-primary"
       >

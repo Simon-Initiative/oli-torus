@@ -42,7 +42,7 @@ export const PreviewLimitationNotice: React.FC<PropsWithChildren<PreviewLimitati
         data-tooltip-mode="tooltip"
         data-tooltip-position="bottom"
         data-tooltip-align="center"
-        data-tooltip-offset="4"
+        data-tooltip-offset="0"
         className="inline-flex items-center"
       >
         <button

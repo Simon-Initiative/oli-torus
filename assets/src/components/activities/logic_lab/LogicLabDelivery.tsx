@@ -331,7 +331,7 @@ const LogicLab: React.FC<LogicLabDeliveryProps> = () => {
         </div>
       )}
       {loading === 'loaded' && baseUrl && (
-        <div className={mode === 'author_preview' ? 'min-w-[1024px]' : undefined}>
+        <div>
           {mode === 'author_preview' && (
             <div className="flex justify-end mb-1">
               <PreviewLimitationNotice
