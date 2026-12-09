@@ -413,6 +413,31 @@ defmodule OliWeb.AuthorSettingsLiveTest do
              )
     end
 
+    test "opening the reset dialog keeps unrelated notices", %{conn: conn} do
+      password = valid_author_password()
+      author = author_fixture(%{password: password})
+      {:ok, lv, _html} = conn |> log_in_author(author) |> live(~p"/authors/settings")
+
+      lv
+      |> form("#email_form", %{
+        "author" => %{"email" => unique_author_email(), "current_password" => password}
+      })
+      |> render_submit()
+
+      html = lv |> element("#reset_preview_user_button") |> render_click()
+
+      assert html =~ "A link to confirm your email change has been sent to the new address."
+    end
+
+    test "opening the reset dialog clears the previous reset result", %{conn: conn} do
+      {:ok, lv, _html} = live(conn, ~p"/authors/settings")
+      lv |> element("#reset_preview_user_modal-confirm") |> render_click()
+
+      html = lv |> element("#reset_preview_user_button") |> render_click()
+
+      refute html =~ "Preview user reset."
+    end
+
     test "replaces an earlier error message with the success message", %{
       conn: conn,
       author: author
