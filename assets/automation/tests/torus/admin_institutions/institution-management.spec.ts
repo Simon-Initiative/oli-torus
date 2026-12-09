@@ -1,4 +1,4 @@
-import { setRuntimeConfig } from '@core/runtimeConfig';
+import { resetRuntimeConfig, setRuntimeConfig } from '@core/runtimeConfig';
 import { test } from '@fixture/my-fixture';
 import { AdminInstitutionsPO } from '@pom/dashboard/AdminInstitutionsPO';
 import { ProductOverviewPO } from '@pom/product/ProductOverviewPO';
@@ -13,11 +13,14 @@ const originalDetails = {
   email: `original-${runId}@example.edu`,
   countryCode: 'US',
 };
-const botany = `Botany Colloquium ${runId}`;
-const chemistry = `Chemistry Workshop ${runId}`;
-const astronomy = `Astronomy Practicum ${runId}`;
-const projectTitle = `Life Sciences Source ${runId}`;
-const templateTitle = `Celestial Observation Template ${runId}`;
+// Slugs keep only the first 30 characters of a title, so the search words
+// after this prefix appear only in titles, never in the generated slugs.
+const slugPadding = 'Spring Semester Field Studies —';
+const botany = `${slugPadding} Botany Colloquium ${runId}`;
+const chemistry = `${slugPadding} Chemistry Workshop ${runId}`;
+const astronomy = `${slugPadding} Astronomy Practicum ${runId}`;
+const projectTitle = `${slugPadding} Life Sciences Source ${runId}`;
+const templateTitle = `${slugPadding} Celestial Observation Template ${runId}`;
 const studentEmail = `sofia-patel-${runId}@example.edu`;
 const password = 'changeme123456';
 
@@ -64,6 +67,8 @@ test.describe('MER-6160 Manage Institutions', { tag: '@pr' }, () => {
       },
     });
   });
+
+  test.afterAll(() => resetRuntimeConfig());
 
   test.beforeEach(async ({ page, homeTask, administrationTask }) => {
     institutions = new AdminInstitutionsPO(page);
