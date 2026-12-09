@@ -254,10 +254,16 @@ defmodule OliWeb.AnalyticsTest do
 
       assert log =~ "Dropped analytics event not in the catalog: \"page_exited\""
 
-      assert Utils.get_push_events(Analytics.track(%Socket{}, "page_entered")) == []
+      assert capture_log(fn ->
+               assert Utils.get_push_events(Analytics.track(%Socket{}, "page_exited")) == []
+             end) == ""
 
       Application.put_env(:oli, :analytics, gtm_container_id: nil)
-      assert Utils.get_push_events(Analytics.track(connected_socket(), "page_entered")) == []
+
+      assert capture_log(fn ->
+               assert Utils.get_push_events(Analytics.track(connected_socket(), "page_exited")) ==
+                        []
+             end) == ""
     end
   end
 

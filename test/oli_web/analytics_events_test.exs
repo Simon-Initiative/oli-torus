@@ -5,6 +5,7 @@ defmodule OliWeb.AnalyticsEventsTest do
   import Oli.Factory
 
   alias Lti_1p3.Roles.ContextRoles
+  alias Oli.Delivery.Attempts.PageLifecycle
   alias Oli.Delivery.Sections
   alias Oli.Resources.ResourceType
   alias OliWeb.Delivery.Student.Utils
@@ -25,7 +26,7 @@ defmodule OliWeb.AnalyticsEventsTest do
     put_connect_params(conn, %{"analytics_enabled" => true, "analytics_context" => nil})
   end
 
-  defp create_course(_context) do
+  defp create_course(context) do
     author = insert(:author)
     project = insert(:project, authors: [author])
 
@@ -46,13 +47,57 @@ defmodule OliWeb.AnalyticsEventsTest do
         }
       )
 
+    activities =
+      case context do
+        %{one_at_a_time: true} ->
+          activity_type = Oli.Activities.get_registration_by_slug("oli_multiple_choice")
+
+          [
+            insert(:revision,
+              resource_type_id: ResourceType.id_for_activity(),
+              activity_type_id: activity_type.id,
+              content: %{
+                "authoring" => %{
+                  "parts" => [
+                    %{
+                      "id" => "1",
+                      "hints" => [],
+                      "responses" => [
+                        %{
+                          "id" => "correct",
+                          "rule" => "input like {choice}",
+                          "score" => 1,
+                          "feedback" => %{"id" => "feedback", "content" => []}
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            )
+          ]
+
+        _ ->
+          []
+      end
+
     graded =
       insert(:revision,
         resource_type_id: ResourceType.id_for_page(),
         title: "Graded page",
         graded: true,
         max_attempts: 5,
-        content: %{"model" => []}
+        content: %{
+          "model" =>
+            Enum.map(activities, fn activity ->
+              %{
+                "id" => "question",
+                "type" => "activity-reference",
+                "children" => [],
+                "activity_id" => activity.resource_id
+              }
+            end)
+        }
       )
 
     root =
@@ -63,7 +108,7 @@ defmodule OliWeb.AnalyticsEventsTest do
         title: "Root"
       )
 
-    revisions = [practice, graded, root]
+    revisions = [practice, graded, root | activities]
 
     for revision <- revisions do
       insert(:project_resource, %{project_id: project.id, resource_id: revision.resource_id})
@@ -91,7 +136,13 @@ defmodule OliWeb.AnalyticsEventsTest do
     {:ok, section} = Sections.create_section_resources(section, publication)
     {:ok, _} = Sections.rebuild_contained_pages(section)
 
-    %{section: section, project: project, practice: practice, graded: graded}
+    %{
+      section: section,
+      project: project,
+      practice: practice,
+      graded: graded,
+      activity: List.first(activities)
+    }
   end
 
   defp enroll(%{user: user, section: section}) do
@@ -199,7 +250,46 @@ defmodule OliWeb.AnalyticsEventsTest do
       refute_push_event(view, "analytics:track", %{})
     end
 
-    test "reports page_completed when the learner submits a graded page", %{
+    for source <- ["submitted", "expired"] do
+      test "tracks graded finalization with source #{source} appropriately", %{
+        conn: conn,
+        section: section,
+        user: user,
+        graded: graded
+      } do
+        access = insert(:resource_access, user: user, section: section, resource: graded.resource)
+
+        insert(:resource_attempt,
+          resource_access: access,
+          revision: graded,
+          lifecycle_state: :active,
+          content: %{"model" => []}
+        )
+
+        {:ok, view, _html} =
+          live(analytics_conn(conn), Utils.lesson_live_path(section.slug, graded.slug))
+
+        show_content(view)
+
+        assert_push_event(view, "analytics:page_view", %{page_type: "graded"})
+        assert_push_event(view, "analytics:track", %{name: "page_entered"})
+
+        assert {:error, {:redirect, _}} =
+                 view
+                 |> element("button[id=submit_answers]")
+                 |> render_hook("finalize_attempt", %{"source" => unquote(source)})
+
+        case unquote(source) do
+          "submitted" ->
+            assert_push_event(view, "analytics:track", %{name: "page_completed", params: %{}})
+
+          "expired" ->
+            refute_push_event(view, "analytics:track", %{name: "page_completed"})
+        end
+      end
+    end
+
+    test "tracks embedded finalization only on the submitting view and not on a later mount", %{
       conn: conn,
       section: section,
       user: user,
@@ -207,25 +297,91 @@ defmodule OliWeb.AnalyticsEventsTest do
     } do
       access = insert(:resource_access, user: user, section: section, resource: graded.resource)
 
-      insert(:resource_attempt,
-        resource_access: access,
-        revision: graded,
+      attempt =
+        insert(:resource_attempt,
+          resource_access: access,
+          revision: graded,
+          lifecycle_state: :active,
+          content: %{"model" => []}
+        )
+
+      path = Utils.lesson_live_path(section.slug, graded.slug)
+      {:ok, submitting_view, _html} = live(analytics_conn(conn), path)
+      {:ok, other_view, _html} = live(analytics_conn(conn), path)
+      show_content(submitting_view)
+      show_content(other_view)
+
+      assert {:ok, _} =
+               PageLifecycle.finalize(section.slug, attempt.attempt_guid, "analytics-test")
+
+      for view <- [other_view, submitting_view] do
+        send(view.pid, {:page_attempt_finalized, attempt.attempt_guid, submitting_view.id})
+        assert_redirect(view)
+      end
+
+      assert_push_event(submitting_view, "analytics:track", %{name: "page_completed", params: %{}})
+
+      refute_push_event(other_view, "analytics:track", %{name: "page_completed"})
+
+      assert {:error, {:redirect, %{to: prologue_path}}} = live(analytics_conn(conn), path)
+      {:ok, revisiting_view, _html} = live(analytics_conn(conn), prologue_path)
+      refute_push_event(revisiting_view, "analytics:track", %{name: "page_completed"})
+    end
+
+    @tag one_at_a_time: true
+    test "tracks a newly evaluated response in a one-question-at-a-time assessment", %{
+      conn: conn,
+      section: section,
+      user: user,
+      graded: graded,
+      activity: activity
+    } do
+      section.id
+      |> Sections.get_section_resource(graded.resource_id)
+      |> Sections.update_section_resource(%{assessment_mode: :one_at_a_time, batch_scoring: true})
+
+      access = insert(:resource_access, user: user, section: section, resource: graded.resource)
+
+      attempt =
+        insert(:resource_attempt,
+          resource_access: access,
+          revision: graded,
+          lifecycle_state: :active,
+          content: graded.content
+        )
+
+      activity_attempt =
+        insert(:activity_attempt,
+          resource_attempt: attempt,
+          revision: activity,
+          resource: activity.resource,
+          lifecycle_state: :active
+        )
+
+      insert(:part_attempt,
+        activity_attempt: activity_attempt,
         lifecycle_state: :active,
-        content: %{"model" => []}
+        part_id: "1",
+        response: %{"input" => "choice"}
       )
 
-      {:ok, view, _html} =
-        live(analytics_conn(conn), Utils.lesson_live_path(section.slug, graded.slug))
-
+      path = Utils.lesson_live_path(section.slug, graded.slug)
+      {:ok, view, _html} = live(analytics_conn(conn), path)
+      {:ok, stale_view, _html} = live(analytics_conn(conn), path)
       show_content(view)
+      show_content(stale_view)
+      assert has_element?(view, "[data-analytics-lesson-content] #question_1")
+      submit_button = "button[phx-click=submit_selected_question]"
+      view |> element(submit_button) |> render_click()
 
-      assert_push_event(view, "analytics:page_view", %{page_type: "graded"})
-      assert_push_event(view, "analytics:track", %{name: "page_entered"})
+      assert_push_event(view, "analytics:track", %{
+        name: "attempt_submitted",
+        params: %{"activity_type" => "oli_multiple_choice"}
+      })
 
-      assert {:error, {:redirect, _}} =
-               view |> element("button[id=submit_answers]") |> render_hook("finalize_attempt")
-
-      assert_push_event(view, "analytics:track", %{name: "page_completed", params: %{}})
+      refute has_element?(view, submit_button)
+      stale_view |> element(submit_button) |> render_click()
+      refute_push_event(stale_view, "analytics:track", %{name: "attempt_submitted"})
     end
 
     test "nothing is pushed when the deployment has no container", %{

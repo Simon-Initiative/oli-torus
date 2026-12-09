@@ -132,8 +132,8 @@ defmodule OliWeb.Analytics do
   """
   @spec track(Phoenix.LiveView.Socket.t(), String.t(), map()) :: Phoenix.LiveView.Socket.t()
   def track(socket, name, params \\ %{}) do
-    with {:ok, params} <- validate(name, params),
-         true <- enabled?() and Phoenix.LiveView.connected?(socket) do
+    with true <- enabled?() and Phoenix.LiveView.connected?(socket),
+         {:ok, params} <- validate(name, params) do
       Phoenix.LiveView.push_event(socket, "analytics:track", %{name: name, params: params})
     else
       _ -> socket

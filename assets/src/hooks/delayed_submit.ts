@@ -1,7 +1,23 @@
+const EXPIRED_SUBMIT = 'torus:expired-submit';
+
+/** Preserves the traditional assessment's save delay when a timer expires. */
+export function submitExpiredAttempt(submitButtonId: string, submitImmediately: () => void) {
+  const button = document.getElementById(submitButtonId);
+  if (!button) {
+    console.error('Submit button not found');
+    return;
+  }
+
+  if (button.dispatchEvent(new Event(EXPIRED_SUBMIT, { cancelable: true }))) {
+    submitImmediately();
+  }
+}
+
 export const DelayedSubmit = {
   mounted() {
-    this.el.addEventListener('click', (event: any) => {
-      event.preventDefault(); // Prevent immediate click action
+    const submit = (event: Event, source: 'submitted' | 'expired') => {
+      event.preventDefault();
+      if (this.el.disabled) return;
 
       const inputs = document.querySelectorAll(
         'input[type="text"], input[type="number"], textarea, select',
@@ -23,10 +39,12 @@ export const DelayedSubmit = {
       // Delay the phx-click event by two full seconds
       setTimeout(() => {
         // Trigger the Phoenix event after the delay
-        this.pushEvent('finalize_attempt');
+        this.pushEvent('finalize_attempt', { source });
 
         // Optionally, remove the spinner and reset button state if needed
       }, 2000);
-    });
+    };
+    this.el.addEventListener('click', (event: Event) => submit(event, 'submitted'));
+    this.el.addEventListener(EXPIRED_SUBMIT, (event: Event) => submit(event, 'expired'));
   },
 };

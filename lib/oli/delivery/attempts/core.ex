@@ -487,8 +487,12 @@ defmodule Oli.Delivery.Attempts.Core do
     )
   end
 
-  def get_latest_part_attempts(activity_attempt_guid) do
-    Repo.all(
+  @doc """
+  Gets the latest attempts for an activity's parts. Use `lock: true` inside a
+  transaction that will evaluate and update those parts.
+  """
+  def get_latest_part_attempts(activity_attempt_guid, opts \\ []) do
+    query =
       from(aa in ActivityAttempt,
         join: pa1 in PartAttempt,
         on: aa.id == pa1.activity_attempt_id,
@@ -499,7 +503,18 @@ defmodule Oli.Delivery.Attempts.Core do
         where: aa.attempt_guid == ^activity_attempt_guid and is_nil(pa2),
         select: pa1
       )
-    )
+
+    case Keyword.get(opts, :lock, false) do
+      true ->
+        from([_, part] in query,
+          order_by: part.id,
+          lock: fragment("FOR NO KEY UPDATE OF ?", part)
+        )
+
+      false ->
+        query
+    end
+    |> Repo.all()
   end
 
   def get_latest_activity_attempt(resource_attempt_id, resource_id) do
@@ -1143,6 +1158,20 @@ defmodule Oli.Delivery.Attempts.Core do
   """
   def get_resource_attempt_by(clauses),
     do: Repo.get_by(ResourceAttempt, clauses) |> Repo.preload([:activity_attempts, :revision])
+
+  @doc """
+  Loads a resource attempt and locks it for finalization. Call inside a transaction
+  so manual and deadline finalization read and update the lifecycle state in order.
+  """
+  def lock_resource_attempt_for_finalization(attempt_guid) do
+    Repo.one(
+      from(attempt in ResourceAttempt,
+        where: attempt.attempt_guid == ^attempt_guid,
+        preload: [:activity_attempts, :revision],
+        lock: "FOR NO KEY UPDATE"
+      )
+    )
+  end
 
   @doc """
   Gets the lifecycle state for a resource attempt without loading the full attempt or its

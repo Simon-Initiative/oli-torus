@@ -104,13 +104,13 @@ Every event also carries `user_role` and `page_area`.
 | --- | --- | --- | --- |
 | `course_entered` | First time a user reaches a delivery or instructor page of a course in a browser-tab session. | `course_id`, `entry_point` | Writer, from the page context |
 | `page_entered` | User opens a lesson page. | `course_id`, `page_type` | `OliWeb.Delivery.Student.LessonLive` for basic pages; the adaptive delivery app (`assets/src/apps/delivery`) for adaptive pages |
-| `page_completed` | Learner submits (finalizes) a graded page. Practice-page completion and finalization of expired attempts are not reported. | `course_id`, `page_type` | `LessonLive` `finalize_attempt`; `assets/src/apps/delivery/layouts/deck/LessonFinishedDialog.tsx` |
-| `attempt_submitted` | Learner successfully submits an activity or part attempt, after the API succeeds. | `course_id`, `page_type`, `activity_type` | `assets/src/phoenix/activity_bridge.ts`; `assets/src/apps/delivery/store/features/adaptivity/actions/triggerCheck.ts` |
+| `page_completed` | Learner submits (finalizes) a graded page. Practice-page completion and finalization of expired attempts are not reported. | `course_id`, `page_type` | `LessonLive` handles submissions and embedded finalization notifications. Adaptive lessons use `LessonFinishedDialog.tsx`. |
+| `attempt_submitted` | Learner successfully submits an activity or part attempt. | `course_id`, `page_type`, `activity_type` | Activity bridge, one-question-at-a-time LiveComponent, and adaptive delivery trigger check. |
 | `hint_viewed` | Learner receives a hint. Requests that succeed after the last hint, with nothing to show, do not count. | `course_id`, `page_type`, `activity_type` | `assets/src/phoenix/activity_bridge.ts` |
 | `video_started` | First play of a video on a page view. | `course_id`, `page_type`, `video_source` | `assets/src/components/video_player/VideoPlayer.tsx`, `assets/src/components/youtube_player/YoutubePlayer.tsx`, `assets/src/hooks/video_player.ts` (Learn page intro videos) |
 | `video_completed` | Video reaches its end, the same trigger as xAPI `video_completed`. | `course_id`, `page_type`, `video_source` | Same as `video_started` |
 | `feature_used` | User completes a meaningful feature action. | `feature_name`, `feature_area`, `course_id`, `page_type` | See the feature table |
-| `file_link_clicked` | User clicks a file link in lesson content. | `course_id`, `file_type` | Writer, delegated click listener on `#page_content` |
+| `file_link_clicked` | User clicks a file link in lesson content. | `course_id`, `file_type` | Writer, delegated click listener for `[data-analytics-lesson-content]` |
 
 Parameter values:
 

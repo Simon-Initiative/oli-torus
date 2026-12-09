@@ -55,8 +55,8 @@ execution: tags can access student answers, account information and CSRF tokens.
    Google tag and send a GA4 event named `page_view`. Ensure Google tag setup runs
    before the event (tag sequencing), still with the additional consent check.
    Do not add All Pages, Initialization or History Change measurement triggers.
-   After acceptance, the application queues one current-page event before the container
-   loads. Navigations
+   After acceptance, the application queues one current-page event and delivers it
+   once the container loads, ahead of product events. Navigations
    to a different route template add one event; same-template patches, slug changes,
    reconnects and duplicate mounts add none. Page views also carry `user_role`,
    `course_id` and `page_type`; map them on the page view event too.

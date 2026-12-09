@@ -483,6 +483,7 @@ const Delivery: React.FC<DeliveryProps> = ({
         )}
       <div
         className="mainView"
+        data-analytics-lesson-content
         role={restrictNavigation ? undefined : 'main'}
         style={{ width: windowWidth }}
       >

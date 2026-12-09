@@ -6,6 +6,8 @@ export const VideoPlayer = {
     const cloudVideo = document.getElementById('cloud_video') as HTMLVideoElement;
     const youtubeIframe = document.getElementById('youtube_video') as HTMLIFrameElement;
     const videoWrapper = document.getElementById('student_video_wrapper') as HTMLDivElement;
+    this.eventListeners = new AbortController();
+    const { signal } = this.eventListeners;
 
     const metadata = {
       sectionId: null,
@@ -104,24 +106,31 @@ export const VideoPlayer = {
       track({ name: 'video_completed', params: { video_source: 'hosted' } });
     };
 
-    window.addEventListener('phx:play_video', (e) => {
-      const videoUrl = (e as CustomEvent).detail.video_url;
+    window.addEventListener(
+      'phx:play_video',
+      (event) => {
+        const {
+          video_url: videoUrl,
+          section_id,
+          module_resource_id,
+        } = (event as CustomEvent).detail;
+        metadata.sectionId = section_id;
+        metadata.resourceId = module_resource_id;
 
-      metadata.sectionId = (e as CustomEvent).detail.section_id;
-      metadata.resourceId = (e as CustomEvent).detail.module_resource_id;
-
-      videoWrapper.classList.remove('hidden');
-      if (videoUrl.includes('youtube.com') || videoUrl.includes('youtu.be')) {
-        // The plain autoplay embed exposes no player events, so the start is the play request.
-        trackStarted(videoUrl, 'youtube');
-        youtubeIframe.src = this.convertToEmbedURL(videoUrl);
-        youtubeIframe.requestFullscreen();
-      } else {
-        cloudVideo.requestFullscreen();
-        cloudVideo.setAttribute('src', videoUrl);
-        cloudVideo.play();
-      }
-    });
+        videoWrapper.classList.remove('hidden');
+        if (videoUrl.includes('youtube.com') || videoUrl.includes('youtu.be')) {
+          // The plain autoplay embed exposes no player events, so the start is the play request.
+          trackStarted(videoUrl, 'youtube');
+          youtubeIframe.src = this.convertToEmbedURL(videoUrl);
+          youtubeIframe.requestFullscreen();
+        } else {
+          cloudVideo.requestFullscreen();
+          cloudVideo.setAttribute('src', videoUrl);
+          cloudVideo.play();
+        }
+      },
+      { signal },
+    );
 
     /**
       The convertToEmbedURL function is designed to convert various YouTube URL formats into a standardized embeddable URL format. This is crucial for embedding YouTube videos within an iframe.
@@ -151,15 +160,22 @@ export const VideoPlayer = {
       }
     };
 
-    document.addEventListener('fullscreenchange', () => {
-      if (!document.fullscreenElement) {
-        cloudVideo.pause();
-        cloudVideo.currentTime = 0;
+    document.addEventListener(
+      'fullscreenchange',
+      () => {
+        if (!document.fullscreenElement) {
+          cloudVideo.pause();
+          cloudVideo.currentTime = 0;
 
-        youtubeIframe.src = '';
+          youtubeIframe.src = '';
 
-        videoWrapper.classList.add('hidden');
-      }
-    });
+          videoWrapper.classList.add('hidden');
+        }
+      },
+      { signal },
+    );
+  },
+  destroyed() {
+    this.eventListeners.abort();
   },
 };

@@ -1,6 +1,7 @@
 import { PageContext, initializeAnalytics } from '../../src/analytics';
 import { saveConsent } from '../../src/components/cookies/consent';
 import { SaveCookiePreferences } from '../../src/hooks/save_cookie_preferences';
+import { mockGtmLoad } from './gtm_loader';
 
 const accepted = {
   measurement_ids: ['G-QA123'],
@@ -26,6 +27,7 @@ describe('analytics', () => {
     delete window.dataLayer;
     delete window.gtag;
     document.head.innerHTML = '';
+    mockGtmLoad();
     listeners = jest.spyOn(window, 'addEventListener');
   });
 
@@ -127,32 +129,29 @@ describe('analytics', () => {
     expect(document.querySelectorAll('script')).toHaveLength(1);
   });
 
-  test('stored consent and one sanitized page view precede the async loader, which loads once', async () => {
-    const append = jest.spyOn(document.head, 'appendChild');
-    append.mockImplementation((node) => {
-      const commands = window.dataLayer!;
-      expect(Array.from(commands[0] as IArguments)).toEqual([
-        'consent',
-        'default',
-        {
-          analytics_storage: 'granted',
-          ad_storage: 'denied',
-          ad_user_data: 'denied',
-          ad_personalization: 'denied',
-        },
-      ]);
-      expect(pageViews()).toHaveLength(1);
-      return node;
-    });
-
+  test('stored consent is set before the single loader and the page view waits for it', async () => {
+    jest.spyOn(document.head, 'appendChild').mockRestore();
     initializeAnalytics({ container_id: 'GTM-QA123', ...accepted, context: initialContext });
     initializeAnalytics({ container_id: 'GTM-QA123', ...accepted, context: initialContext });
     await jest.runAllTimersAsync();
-    expect(append).toHaveBeenCalledTimes(1);
-    const loader = append.mock.calls[0][0] as HTMLScriptElement;
+    expect(Array.from(window.dataLayer![0] as IArguments)).toEqual([
+      'consent',
+      'default',
+      {
+        analytics_storage: 'granted',
+        ad_storage: 'denied',
+        ad_user_data: 'denied',
+        ad_personalization: 'denied',
+      },
+    ]);
+    expect(pageViews()).toHaveLength(0);
+    expect(document.querySelectorAll('script')).toHaveLength(1);
+    const loader = document.querySelector('script')!;
     expect(loader.src).toBe('https://www.googletagmanager.com/gtm.js?id=GTM-QA123');
     expect(loader.async).toBe(true);
     expect(loader.referrerPolicy).toBe('no-referrer');
+    loader.dispatchEvent(new Event('load'));
+    await jest.runAllTimersAsync();
     expect(pageViews()).toEqual([
       {
         event: 'torus_page_view',

@@ -112,7 +112,9 @@ defmodule OliWeb.ResourceController do
     # renders the equivalent of the full screen content.
     activity_types = Activities.activities_for_project(project)
 
-    put_root_layout(conn, {OliWeb.LayoutView, :chromeless})
+    conn
+    |> assign(:preview_mode, true)
+    |> put_root_layout({OliWeb.LayoutView, :chromeless})
     |> render("advanced_page_preview.html",
       additional_stylesheets: Map.get(revision.content, "additionalStylesheets", []),
       activity_types: activity_types,

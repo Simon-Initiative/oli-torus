@@ -1,3 +1,5 @@
+import { submitExpiredAttempt } from './delayed_submit';
+
 export const CountdownTimer = {
   mounted() {
     const {
@@ -25,6 +27,7 @@ export const CountdownTimer = {
       parsedEffectiveTimeInMs,
       parsedGracePeriodInMs,
       parsedAutoSubmit,
+      () => this.pushEvent('finalize_attempt', { source: 'expired' }),
     );
   },
 };
@@ -37,6 +40,7 @@ function countdownTimer(
   effectiveTimeInMs: number,
   gracePeriodInMs: number,
   autoSubmit: boolean,
+  submitImmediately: () => void,
 ) {
   const endTimeInMs = startTimeInMs + timeOutInMs; // Calculates the end of the time limit period
   const graceEndTimeInMs = endTimeInMs + gracePeriodInMs; // Calculates grace period end time
@@ -58,17 +62,16 @@ function countdownTimer(
         clearInterval(interval);
         update(timerId, '');
 
-        autoSubmit ? do_auto_submit(submitButtonId) : update(timerId, 'This is a late submission');
+        autoSubmit
+          ? submitExpiredAttempt(submitButtonId, submitImmediately)
+          : update(timerId, 'This is a late submission');
       }
     }, 1000);
   } else {
-    autoSubmit ? do_auto_submit(submitButtonId) : update(timerId, 'This is a late submission');
+    autoSubmit
+      ? submitExpiredAttempt(submitButtonId, submitImmediately)
+      : update(timerId, 'This is a late submission');
   }
-}
-
-function do_auto_submit(submitButtonId: string) {
-  const submitButton = document.getElementById(submitButtonId);
-  submitButton ? submitButton.click() : console.error('Submit button not found');
 }
 
 function update(id: string, content: string) {

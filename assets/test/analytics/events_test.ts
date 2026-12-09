@@ -1,6 +1,7 @@
 import { PageContext, initializeAnalytics } from '../../src/analytics';
 import { track } from '../../src/analytics/track';
 import { saveConsent } from '../../src/components/cookies/consent';
+import { mockGtmLoad } from './gtm_loader';
 
 const consent = {
   necessary: true,
@@ -78,6 +79,7 @@ describe('analytics events', () => {
     reload();
     delete window.TorusConsentState;
     document.head.innerHTML = '';
+    mockGtmLoad();
     document.body.innerHTML = '';
     windowListeners = jest.spyOn(window, 'addEventListener');
     documentListeners = jest.spyOn(document, 'addEventListener');
@@ -172,9 +174,9 @@ describe('analytics events', () => {
     init();
     await jest.runAllTimersAsync();
     expect(entries().map((entry) => entry.event)).toEqual([
+      'gtm.js',
       'torus_page_view',
       'course_entered',
-      'gtm.js',
     ]);
     expect(defined(events('course_entered')[0])).toEqual({
       event: 'course_entered',
@@ -352,43 +354,46 @@ describe('analytics events', () => {
     expect(JSON.stringify(window.dataLayer)).not.toMatch(/5555/);
   });
 
-  test('file links in lesson content report only the file type', async () => {
-    init(lesson, { media_url: 'https://media.torus.example/media' });
-    document.body.innerHTML = `
-      <div id="page_content">
+  test.each(['page_content', 'one_at_a_time_questions', 'adaptive_content'])(
+    'file links in %s report only the file type',
+    async (contentId) => {
+      init(lesson, { media_url: 'https://media.torus.example/media' });
+      document.body.innerHTML = `
+      <div id="${contentId}" data-analytics-lesson-content>
         <a id="pdf" href="https://cdn.example/files/private-syllabus.PDF?token=secret"><span>Syllabus</span></a>
         <a id="media" href="https://media.torus.example/media/private-data.zip">Data</a>
         <a id="lookalike" href="https://media.torus.example/media-other/private.zip">Other</a>
         <a id="page" href="/sections/private/lesson/private-page">Next page</a>
       </div>
       <a id="outside" href="https://cdn.example/files/outside.pdf">Outside</a>`;
-    // jsdom cannot navigate; the writer's capture-phase listener still runs first.
-    document.addEventListener('click', (event) => event.preventDefault());
+      // jsdom cannot navigate; the writer's capture-phase listener still runs first.
+      document.addEventListener('click', (event) => event.preventDefault());
 
-    (document.querySelector('#pdf span') as HTMLElement).click();
-    for (const id of ['media', 'lookalike', 'page', 'outside']) {
-      (document.getElementById(id) as HTMLElement).click();
-    }
+      (document.querySelector('#pdf span') as HTMLElement).click();
+      for (const id of ['media', 'lookalike', 'page', 'outside']) {
+        (document.getElementById(id) as HTMLElement).click();
+      }
 
-    await jest.runAllTimersAsync();
-    expect(events('file_link_clicked').map(defined)).toEqual([
-      {
-        event: 'file_link_clicked',
-        user_role: 'learner',
-        page_area: 'delivery',
-        course_id: 42,
-        file_type: 'pdf',
-      },
-      {
-        event: 'file_link_clicked',
-        user_role: 'learner',
-        page_area: 'delivery',
-        course_id: 42,
-        file_type: 'other',
-      },
-    ]);
-    expect(JSON.stringify(window.dataLayer)).not.toMatch(/private|secret|media\.torus|cdn/);
-  });
+      await jest.runAllTimersAsync();
+      expect(events('file_link_clicked').map(defined)).toEqual([
+        {
+          event: 'file_link_clicked',
+          user_role: 'learner',
+          page_area: 'delivery',
+          course_id: 42,
+          file_type: 'pdf',
+        },
+        {
+          event: 'file_link_clicked',
+          user_role: 'learner',
+          page_area: 'delivery',
+          course_id: 42,
+          file_type: 'other',
+        },
+      ]);
+      expect(JSON.stringify(window.dataLayer)).not.toMatch(/private|secret|media\.torus|cdn/);
+    },
+  );
 
   test('the emitter API is a no-op when analytics is not installed', () => {
     expect(() => track({ name: 'page_entered' })).not.toThrow();

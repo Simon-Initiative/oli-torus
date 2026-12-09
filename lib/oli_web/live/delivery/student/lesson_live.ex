@@ -355,6 +355,10 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     {:noreply, assign(socket, scripts_loaded: true)}
   end
 
+  def handle_event("finalize_attempt", %{"source" => "expired"}, socket) do
+    finalize_attempt(socket, :expired)
+  end
+
   def handle_event("finalize_attempt", _params, socket) do
     finalize_attempt(socket, :submitted)
   end
@@ -874,6 +878,20 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   end
 
   def handle_info(
+        {:page_attempt_finalized, attempt_guid, submitting_view_id},
+        %{id: submitting_view_id, assigns: %{attempt_guid: attempt_guid}} = socket
+      ) do
+    handle_info(
+      {:page_attempt_finalized, attempt_guid},
+      Analytics.track(socket, "page_completed")
+    )
+  end
+
+  def handle_info({:page_attempt_finalized, attempt_guid, _submitting_view_id}, socket) do
+    handle_info({:page_attempt_finalized, attempt_guid}, socket)
+  end
+
+  def handle_info(
         {:page_attempt_finalized, attempt_guid},
         %{assigns: %{attempt_guid: attempt_guid, effective_settings: effective_settings}} = socket
       ) do
@@ -1002,6 +1020,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
 
       <div
         id="page_content"
+        data-analytics-lesson-content
         class="content"
         phx-update="ignore"
         role="region"
@@ -1131,6 +1150,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
 
       <div
         id="page_content"
+        data-analytics-lesson-content
         class="content"
         phx-update="ignore"
         role="region"
@@ -1288,6 +1308,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
 
           <div
             id="page_content"
+            data-analytics-lesson-content
             class="content w-full"
             phx-update="ignore"
             role="region"

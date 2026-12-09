@@ -44,7 +44,7 @@ const titles: Record<PageArea, string> = {
 };
 
 const ENTERED_KEY = 'torus_analytics_entered';
-const LESSON_CONTENT = '#page_content';
+const LESSON_CONTENT = '[data-analytics-lesson-content]';
 const DELIVERY_BUDGET_MS = 8;
 const DEFERRED_TASK_TIMEOUT_MS = 1000;
 
@@ -254,49 +254,52 @@ export function initializeAnalytics(value: unknown): void {
 
   let currentContext = config.context;
   let lastQueuedPath = '';
-  let containerRequested = false;
-  let containerQueued = false;
+  let containerState: 'idle' | 'scheduled' | 'loading' | 'ready' | 'failed' = 'idle';
   const enteredInMemory = new Set<string>();
   let pending: (() => void)[] = [];
   let nextPending = 0;
   let draining = false;
+  let delivering = false;
 
   const discardPending = () => {
     pending = [];
     nextPending = 0;
-    containerQueued = false;
   };
 
-  const deliverPending = (deadline?: number) => {
-    while (nextPending < pending.length) {
-      // Also guard delivery if consent changes without the normal notification handler.
-      if (!isGranted()) {
-        discardPending();
-        break;
-      }
-      const deliver = pending[nextPending++];
-      try {
-        deliver();
-      } catch {
-        // GTM/tag failures must never reach an activity's success continuation.
-        warn('Analytics delivery failed; event dropped');
-      }
-      // Startup has no scheduling pause between its initial context and loader. Consent
-      // still gates each operation. Lifecycle flushes omit the deadline and send all pending work.
-      if (deadline !== undefined && !containerQueued && performance.now() >= deadline) break;
-    }
-    pending = pending.slice(nextPending);
-    nextPending = 0;
-  };
-
-  const drain = async (deferFirstBatch: boolean) => {
+  const deliverPending = () => {
+    // Tag code can dispatch a lifecycle event while a batch is being delivered.
+    if (containerState !== 'ready' || delivering) return;
+    delivering = true;
+    const deadline = performance.now() + DELIVERY_BUDGET_MS;
     try {
-      if (deferFirstBatch) await yieldToMain();
       while (nextPending < pending.length) {
-        deliverPending(performance.now() + DELIVERY_BUDGET_MS);
+        if (!isGranted()) {
+          discardPending();
+          break;
+        }
+        const deliver = pending[nextPending++];
+        try {
+          deliver();
+        } catch {
+          // GTM/tag failures must never reach an activity's success continuation.
+          warn('Analytics delivery failed; event dropped');
+        }
+        if (performance.now() >= deadline) break;
+      }
+    } finally {
+      pending = pending.slice(nextPending);
+      nextPending = 0;
+      delivering = false;
+    }
+  };
+
+  const drain = async () => {
+    try {
+      while (pending.length > 0) {
+        deliverPending();
         // Inside postTask, yield retains background priority. Its timer fallback also bounds
         // the wait between batches if background continuations are starved.
-        if (nextPending < pending.length) await yieldToMain();
+        if (pending.length > 0) await yieldToMain();
       }
     } catch {
       discardPending();
@@ -306,15 +309,16 @@ export function initializeAnalytics(value: unknown): void {
     }
   };
 
+  const scheduleDrain = () => {
+    if (containerState !== 'ready' || draining || pending.length === 0) return;
+    draining = true;
+    scheduleBackground(() => void drain());
+  };
+
   const enqueue = (deliver: () => void) => {
-    if (!isGranted()) return;
+    if (!isGranted() || containerState === 'failed') return;
     pending.push(deliver);
-    if (!draining) {
-      draining = true;
-      // Keep the initial page context and loader at the current priority for short visits.
-      if (containerRequested) scheduleBackground(() => void drain(false));
-      else void drain(true);
-    }
+    scheduleDrain();
   };
 
   // Course entry and preview launches count once per browser-tab session. Without session
@@ -417,34 +421,58 @@ export function initializeAnalytics(value: unknown): void {
   };
   window.TorusAnalytics = analytics;
 
-  const startMeasurement = () => {
-    if (!isGranted()) return;
-    analytics.pageView(currentContext);
-    if (containerRequested || containerQueued) return;
-    containerQueued = true;
-    // Bootstrap shares the initial context's task, before any later event batches.
-    enqueue(() => {
-      try {
-        if (containerRequested) return;
-        dataLayer.push({ 'gtm.start': Date.now(), event: 'gtm.js' });
-        if (!isGranted()) return;
-        const loader = document.createElement('script');
-        loader.async = true;
-        // The request itself must not carry a token-bearing Torus path or LMS referrer.
-        loader.referrerPolicy = 'no-referrer';
-        const params = new URLSearchParams({ id: config.container_id });
-        if (config.auth && config.preview) {
-          params.set('gtm_auth', config.auth);
-          params.set('gtm_preview', config.preview);
-          params.set('gtm_cookies_win', 'x');
-        }
-        loader.src = 'https://www.googletagmanager.com/gtm.js?' + params.toString();
-        document.head.appendChild(loader);
-        containerRequested = true;
-      } finally {
-        containerQueued = false;
+  const containerFailed = () => {
+    containerState = 'failed';
+    discardPending();
+    warn('Analytics container failed to load; pending events dropped');
+  };
+
+  const loadContainer = () => {
+    if (!isGranted()) {
+      containerState = 'idle';
+      return;
+    }
+    containerState = 'loading';
+    try {
+      dataLayer.push({ 'gtm.start': Date.now(), event: 'gtm.js' });
+      if (!isGranted()) {
+        containerState = 'idle';
+        return;
       }
-    });
+      const loader = document.createElement('script');
+      loader.async = true;
+      // The request itself must not carry a token-bearing Torus path or LMS referrer.
+      loader.referrerPolicy = 'no-referrer';
+      const params = new URLSearchParams({ id: config.container_id });
+      if (config.auth && config.preview) {
+        params.set('gtm_auth', config.auth);
+        params.set('gtm_preview', config.preview);
+        params.set('gtm_cookies_win', 'x');
+      }
+      loader.src = 'https://www.googletagmanager.com/gtm.js?' + params.toString();
+      // Keep events in Torus's queue while the script loads so withdrawal can discard them.
+      loader.addEventListener(
+        'load',
+        () => {
+          containerState = 'ready';
+          scheduleDrain();
+        },
+        { once: true },
+      );
+      loader.addEventListener('error', containerFailed, { once: true });
+      document.head.appendChild(loader);
+    } catch {
+      containerFailed();
+    }
+  };
+
+  const startMeasurement = () => {
+    if (!isGranted() || containerState === 'failed') return;
+    analytics.pageView(currentContext);
+    if (containerState === 'idle') {
+      containerState = 'scheduled';
+      void yieldToMain().then(loadContainer);
+    }
   };
 
   window.addEventListener('phx:analytics:page_view', (event: Event) => {
@@ -475,8 +503,8 @@ export function initializeAnalytics(value: unknown): void {
       lastQueuedPath = '';
     }
   });
-  // Capture lifecycle signals before tag handlers. This hands off pending events best-effort;
-  // it cannot guarantee network delivery, particularly while GTM is still loading.
+  // Use one delivery budget per lifecycle signal. If the page survives, the scheduled
+  // drain continues with any events that did not fit in this batch.
   window.addEventListener(
     'visibilitychange',
     () => {

@@ -290,21 +290,11 @@ defmodule OliWeb.Dialogue.WindowLive do
     ~H"""
     <div
       id="ai_bot_collapsed"
-      phx-hook="WakeUpDot"
+      data-open-dot={open_dot()}
       class={["lg:w-[170px] h-[74px] relative ml-auto", if(@is_page, do: "w-[80px]", else: "")]}
     >
       <button
-        phx-click={
-          JS.hide(to: "#ai_bot_collapsed")
-          |> JS.show(
-            to: "#ai_bot_conversation",
-            transition:
-              {"ease-out duration-200", "translate-x-full translate-y-full opacity-0",
-               "translate-x-0 translate-y-0 opacity-100"}
-          )
-          |> JS.focus(to: "#ai_bot_input")
-          |> Analytics.js_track("feature_used", %{feature_name: "dot_opened"})
-        }
+        phx-click={open_dot() |> Analytics.js_track("feature_used", %{feature_name: "dot_opened"})}
         class="absolute right-[1px] cursor-pointer hover:scale-105"
         id="ai_bot_collapsed_button"
         aria-label="Dot AI"
@@ -314,6 +304,17 @@ defmodule OliWeb.Dialogue.WindowLive do
       <.left_to_right_fade_in_icon is_page={@is_page} />
     </div>
     """
+  end
+
+  defp open_dot do
+    JS.hide(to: "#ai_bot_collapsed")
+    |> JS.show(
+      to: "#ai_bot_conversation",
+      transition:
+        {"ease-out duration-200", "translate-x-full translate-y-full opacity-0",
+         "translate-x-0 translate-y-0 opacity-100"}
+    )
+    |> JS.focus(to: "#ai_bot_input")
   end
 
   attr :current_user, :map
@@ -856,8 +857,9 @@ defmodule OliWeb.Dialogue.WindowLive do
         Server.engage(socket.assigns.dialogue, message, engagement_id)
 
         socket =
-          push_event(socket, "wakeup-dot", %{
-            to: "#ai_bot_collapsed"
+          push_event(socket, "js-exec", %{
+            to: "#ai_bot_collapsed",
+            attr: "data-open-dot"
           })
 
         {:noreply, start_streaming(socket, engagement_id)}

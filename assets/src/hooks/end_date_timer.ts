@@ -1,3 +1,5 @@
+import { submitExpiredAttempt } from './delayed_submit';
+
 export const EndDateTimer = {
   mounted() {
     const { timerId, submitButtonId, effectiveTimeInMs, autoSubmit } = this.el.dataset;
@@ -7,7 +9,9 @@ export const EndDateTimer = {
     const parsedAutoSubmit = autoSubmit === 'true';
     this.isPageHidden = false;
 
-    endDateTimer(timerId, submitButtonId, parsedEffectiveTimeInMs, parsedAutoSubmit);
+    endDateTimer(timerId, submitButtonId, parsedEffectiveTimeInMs, parsedAutoSubmit, () =>
+      this.pushEvent('finalize_attempt', { source: 'expired' }),
+    );
   },
 };
 
@@ -16,6 +20,7 @@ function endDateTimer(
   submitButtonId: string,
   effectiveTimeInMs: number,
   autoSubmit: boolean,
+  submitImmediately: () => void,
 ) {
   const now = new Date().getTime();
 
@@ -41,8 +46,7 @@ function endDateTimer(
         update(timerId, '');
 
         if (autoSubmit) {
-          const submitButton = document.getElementById(submitButtonId);
-          submitButton ? submitButton.click() : console.error('Submit button not found');
+          submitExpiredAttempt(submitButtonId, submitImmediately);
         } else {
           update(timerId, 'This is a late submission');
         }

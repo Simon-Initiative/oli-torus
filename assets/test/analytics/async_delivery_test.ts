@@ -2,6 +2,7 @@ import { initializeAnalytics } from '../../src/analytics';
 import { track } from '../../src/analytics/track';
 import { saveConsent } from '../../src/components/cookies/consent';
 import { initActivityBridge } from '../../src/phoenix/activity_bridge';
+import { mockGtmLoad } from './gtm_loader';
 
 const consent = {
   necessary: true,
@@ -57,6 +58,7 @@ describe('deferred analytics delivery', () => {
     delete window.dataLayer;
     delete window.gtag;
     document.head.innerHTML = '';
+    mockGtmLoad();
     document.body.innerHTML = '';
     windowListeners = jest.spyOn(window, 'addEventListener');
     documentListeners = jest.spyOn(document, 'addEventListener');
@@ -92,9 +94,9 @@ describe('deferred analytics delivery', () => {
     await jest.runAllTimersAsync();
 
     expect(events().map((event) => event.event)).toEqual([
+      'gtm.js',
       'torus_page_view',
       'course_entered',
-      'gtm.js',
       'page_entered',
     ]);
     expect(document.querySelectorAll('script')).toHaveLength(1);
@@ -103,7 +105,7 @@ describe('deferred analytics delivery', () => {
   test('keeps startup at the current priority and waits before invoking GTM', async () => {
     let resume!: () => void;
     const yieldTask = jest.fn(() => new Promise<void>((resolve) => (resume = resolve)));
-    const postTask = jest.fn();
+    const postTask = jest.fn(async (run: () => void) => run());
     scheduler({ yield: yieldTask, postTask });
     init();
     track({ name: 'page_entered' });
@@ -117,9 +119,9 @@ describe('deferred analytics delivery', () => {
     await jest.advanceTimersByTimeAsync(0);
 
     expect(events().map((event) => event.event)).toEqual([
+      'gtm.js',
       'torus_page_view',
       'course_entered',
-      'gtm.js',
       'page_entered',
       'feature_used',
     ]);
@@ -135,9 +137,9 @@ describe('deferred analytics delivery', () => {
     await jest.runAllTimersAsync();
 
     expect(events().map((event) => event.event)).toEqual([
+      'gtm.js',
       'torus_page_view',
       'course_entered',
-      'gtm.js',
     ]);
   });
 
@@ -149,10 +151,12 @@ describe('deferred analytics delivery', () => {
     expect(events()).toEqual([]);
 
     await jest.advanceTimersByTimeAsync(1);
+    expect(events().map((event) => event.event)).toEqual(['gtm.js']);
+    await jest.runAllTimersAsync();
     expect(events().map((event) => event.event)).toEqual([
+      'gtm.js',
       'torus_page_view',
       'course_entered',
-      'gtm.js',
     ]);
     resume();
     await jest.advanceTimersByTimeAsync(0);
@@ -170,9 +174,9 @@ describe('deferred analytics delivery', () => {
           };
         }),
     );
-    scheduler({ yield: () => Promise.resolve(), postTask });
     init();
-    await jest.advanceTimersByTimeAsync(0);
+    await jest.runAllTimersAsync();
+    scheduler({ yield: () => Promise.resolve(), postTask });
     expect(postTask).not.toHaveBeenCalled();
 
     track({ name: 'page_entered' });
@@ -202,18 +206,18 @@ describe('deferred analytics delivery', () => {
           };
         }),
     );
-    scheduler({ yield: () => Promise.resolve(), postTask });
     init();
-    await jest.advanceTimersByTimeAsync(0);
+    await jest.runAllTimersAsync();
+    scheduler({ yield: () => Promise.resolve(), postTask });
     track({ name: 'page_completed' });
 
     await jest.advanceTimersByTimeAsync(999);
     expect(events()).toHaveLength(3);
     await jest.advanceTimersByTimeAsync(1);
     expect(events().map((event) => event.event)).toEqual([
+      'gtm.js',
       'torus_page_view',
       'course_entered',
-      'gtm.js',
       'page_completed',
     ]);
     runBackground();
@@ -224,6 +228,8 @@ describe('deferred analytics delivery', () => {
   test.each(['throw', 'reject'])(
     'falls back if scheduler.postTask fails with %s',
     async (failure) => {
+      init();
+      await jest.runAllTimersAsync();
       scheduler({
         yield: () => Promise.resolve(),
         postTask: () => {
@@ -231,17 +237,15 @@ describe('deferred analytics delivery', () => {
           return Promise.reject(new Error('scheduler unavailable'));
         },
       });
-      init();
-      await jest.advanceTimersByTimeAsync(0);
       track({ name: 'page_entered' });
       expect(events()).toHaveLength(3);
 
       await jest.runAllTimersAsync();
 
       expect(events().map((event) => event.event)).toEqual([
+        'gtm.js',
         'torus_page_view',
         'course_entered',
-        'gtm.js',
         'page_entered',
       ]);
       expect(jest.getTimerCount()).toBe(0);
@@ -274,9 +278,9 @@ describe('deferred analytics delivery', () => {
     await jest.runAllTimersAsync();
 
     expect(events().map((event) => [event.event, event.course_id])).toEqual([
+      ['gtm.js', undefined],
       ['torus_page_view', 42],
       ['course_entered', 42],
-      ['gtm.js', undefined],
       ['attempt_submitted', 42],
       ['torus_page_view', 43],
       ['course_entered', 43],
@@ -303,9 +307,9 @@ describe('deferred analytics delivery', () => {
     await saveConsent(consent, { persist: false });
     await jest.runAllTimersAsync();
     expect(events().map((event) => event.event)).toEqual([
+      'gtm.js',
       'torus_page_view',
       'course_entered',
-      'gtm.js',
     ]);
   });
 
@@ -318,11 +322,11 @@ describe('deferred analytics delivery', () => {
     await jest.runAllTimersAsync();
 
     expect(events().map((event) => event.event)).toEqual([
+      'gtm.js',
       'torus_page_view',
       'course_entered',
-      'gtm.js',
     ]);
-    expect(events()[0].page_path).toBe('/sections/:section_slug/learn');
+    expect(events()[1].page_path).toBe('/sections/:section_slug/learn');
   });
 
   test.each(['visibilitychange', 'pagehide'])(
@@ -368,53 +372,72 @@ describe('deferred analytics delivery', () => {
     },
   );
 
-  test('lifecycle flushing preserves startup order even before the loader is requested', async () => {
+  test('withdrawal and reacceptance while GTM loads cannot replay the withdrawn visit', async () => {
+    jest.spyOn(document.head, 'appendChild').mockRestore();
     init();
-    track({ name: 'file_link_clicked', params: { file_type: 'pdf' } });
-    expect(events()).toEqual([]);
-
+    await jest.runAllTimersAsync();
+    const loader = document.querySelector('script')!;
+    track({ name: 'attempt_submitted', params: { activity_type: 'oli_multiple_choice' } });
     window.dispatchEvent(new Event('pagehide'));
+    await jest.runAllTimersAsync();
+
+    expect(events().map((event) => event.event)).toEqual(['gtm.js']);
+    expect(window.sessionStorage.getItem('torus_analytics_entered')).toBeNull();
+
+    await saveConsent({ ...consent, analytics: false }, { persist: false });
+    window.TorusAnalytics!.pageView({ ...context, page_path: '/sections/:section_slug/learn' });
+    await saveConsent(consent, { persist: false });
+    track({ name: 'file_link_clicked', params: { file_type: 'pdf' } });
+    loader.dispatchEvent(new Event('load'));
+    await jest.runAllTimersAsync();
 
     expect(events().map((event) => event.event)).toEqual([
+      'gtm.js',
       'torus_page_view',
       'course_entered',
-      'gtm.js',
       'file_link_clicked',
     ]);
+    expect(events()[1].page_path).toBe('/sections/:section_slug/learn');
     expect(document.querySelectorAll('script')).toHaveLength(1);
-    await jest.runAllTimersAsync();
-    expect(events()).toHaveLength(4);
   });
 
-  test('lifecycle flushing ignores the batch budget and isolates each tag failure', async () => {
-    init();
-    await jest.runAllTimersAsync();
-    const warning = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-    let elapsed = 0;
-    jest.spyOn(performance, 'now').mockImplementation(() => elapsed);
-    const push = window.dataLayer!.push.bind(window.dataLayer);
-    jest.spyOn(window.dataLayer!, 'push').mockImplementation((...entries) => {
-      elapsed += 100;
-      if ((entries[0] as { event?: string })?.event === 'page_completed') {
-        throw new Error('private tag failure');
-      }
-      return push(...entries);
-    });
-    track({ name: 'page_completed' });
-    track({ name: 'file_link_clicked', params: { file_type: 'pdf' } });
-    track({ name: 'video_completed', params: { video_source: 'youtube' } });
+  test.each(['visibilitychange', 'pagehide'])(
+    '%s respects the batch budget and isolates a tag failure',
+    async (type) => {
+      init();
+      await jest.runAllTimersAsync();
+      const warning = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      let elapsed = 0;
+      jest.spyOn(performance, 'now').mockImplementation(() => elapsed);
+      const push = window.dataLayer!.push.bind(window.dataLayer);
+      jest.spyOn(window.dataLayer!, 'push').mockImplementation((...entries) => {
+        elapsed += 5;
+        if ((entries[0] as { event?: string })?.event === 'page_completed') {
+          throw new Error('private tag failure');
+        }
+        return push(...entries);
+      });
+      track({ name: 'page_completed' });
+      track({ name: 'file_link_clicked', params: { file_type: 'pdf' } });
+      track({ name: 'video_completed', params: { video_source: 'youtube' } });
 
-    window.dispatchEvent(new Event('pagehide'));
+      jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+      (type === 'pagehide' ? window : document).dispatchEvent(new Event(type));
 
-    expect(
-      events()
-        .slice(3)
-        .map((event) => event.event),
-    ).toEqual(['file_link_clicked', 'video_completed']);
-    expect(warning).toHaveBeenCalledWith('Analytics delivery failed; event dropped');
-    await jest.runAllTimersAsync();
-    expect(events()).toHaveLength(5);
-  });
+      expect(
+        events()
+          .slice(3)
+          .map((event) => event.event),
+      ).toEqual(['file_link_clicked']);
+      expect(warning).toHaveBeenCalledWith('Analytics delivery failed; event dropped');
+      await jest.runAllTimersAsync();
+      expect(
+        events()
+          .slice(3)
+          .map((event) => event.event),
+      ).toEqual(['file_link_clicked', 'video_completed']);
+    },
+  );
 
   test('a lifecycle flush rechecks consent between queued operations', async () => {
     init();
@@ -548,8 +571,9 @@ describe('deferred analytics delivery', () => {
             };
           }),
       );
-      scheduler({ yield: yieldTask, postTask });
       init();
+      await jest.runAllTimersAsync();
+      scheduler({ yield: yieldTask, postTask });
       let elapsed = 0;
       jest.spyOn(performance, 'now').mockImplementation(() => elapsed);
       const push = window.dataLayer!.push.bind(window.dataLayer);
@@ -558,23 +582,11 @@ describe('deferred analytics delivery', () => {
         return push(...entries);
       });
 
-      resumes.shift()!();
-      await jest.advanceTimersByTimeAsync(0);
-
-      // Startup has no scheduling pause between its initial context and loader.
-      expect(events().map((event) => event.event)).toEqual([
-        'torus_page_view',
-        'course_entered',
-        'gtm.js',
-      ]);
-      expect(document.querySelectorAll('script')).toHaveLength(1);
-      expect(yieldTask).toHaveBeenCalledTimes(1);
-
       track({ name: 'page_entered' });
       track({ name: 'hint_viewed', params: { activity_type: 'oli_multiple_choice' } });
       runBackground();
       expect(events()[events().length - 1].event).toBe('page_entered');
-      expect(yieldTask).toHaveBeenCalledTimes(2);
+      expect(yieldTask).toHaveBeenCalledTimes(1);
       if (stalled) {
         await jest.advanceTimersByTimeAsync(999);
         expect(events()).toHaveLength(4);
@@ -584,9 +596,9 @@ describe('deferred analytics delivery', () => {
         await jest.advanceTimersByTimeAsync(0);
       }
       expect(events().map((event) => event.event)).toEqual([
+        'gtm.js',
         'torus_page_view',
         'course_entered',
-        'gtm.js',
         'page_entered',
         'hint_viewed',
       ]);

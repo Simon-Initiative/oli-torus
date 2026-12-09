@@ -230,7 +230,7 @@ defmodule Oli.Delivery.Attempts.PageLifecycle do
   def finalize(section_slug, resource_attempt_guid, datashop_session_id) do
     result =
       Repo.transaction(fn _ ->
-        case get_resource_attempt_by(attempt_guid: resource_attempt_guid) do
+        case lock_resource_attempt_for_finalization(resource_attempt_guid) do
           nil ->
             Repo.rollback({:not_found})
 

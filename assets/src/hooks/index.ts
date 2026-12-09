@@ -102,7 +102,6 @@ import { ThemeToggle } from './theme_toggle';
 import { AutoHideTooltip, Popover, TooltipInit, TooltipWithTarget } from './tooltip';
 import { VideoPlayer } from './video_player';
 import { PauseOthersOnSelected, VideoPreview } from './video_preview';
-import { WakeUpDot } from './wakeup_dot';
 
 export const Hooks = {
   AdaptiveIframeResize,
@@ -113,7 +112,6 @@ export const Hooks = {
   BrowserTimezoneForm,
   DebouncedTextInputListener,
   GlobalTooltip,
-  WakeUpDot,
   ExplainObjectiveButton,
   ExpandContainers,
   ShowTeaser,
