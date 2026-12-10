@@ -587,9 +587,14 @@ defmodule Oli.Delivery.Sections.Updates do
 
               current_children ->
                 # ensure we are comparing resource_ids to resource_ids (and not section_resource_ids)
-                # by translating the current section_resource children ids to resource_ids
+                # by translating the current section_resource children ids to resource_ids.
+                # Children whose section resources were removed earlier in this update (deleted
+                # in the new publication) no longer resolve; drop them so the merge sees a removal
+                # instead of an unrelated change, which would discard reorders in the publication.
                 current_children_resource_ids =
-                  Enum.map(current_children, &sr_id_to_resource_id[&1])
+                  current_children
+                  |> Enum.map(&sr_id_to_resource_id[&1])
+                  |> Enum.reject(&is_nil/1)
 
                 # check if the children resource_ids have diverged from the new value
                 if current_children_resource_ids != new_children do
