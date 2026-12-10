@@ -257,7 +257,7 @@ const EmbeddedDelivery = (props: DeliveryElementProps<OliEmbeddedModelSchema>) =
           <span>{model.title || 'OLI embedded activity'}</span>
           <PreviewLimitationNotice
             contentType="Embedded activity"
-            message="Page preview is not available for this embedded activity."
+            message="Unable to load this embedded activity in page preview. Reload the page to try again."
           />
         </div>
       ) : previewError ? (
