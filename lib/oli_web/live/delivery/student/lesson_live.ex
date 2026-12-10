@@ -84,6 +84,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
 
       socket =
         socket
+        |> suppress_page_entry_on_reconnect()
         |> assign_experiment_decisions()
         |> emit_page_viewed_event()
         |> assign_html_and_scripts()
@@ -183,6 +184,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
 
       socket =
         socket
+        |> suppress_page_entry_on_reconnect()
         |> assign_experiment_decisions()
         |> emit_page_viewed_event()
         |> assign_html_and_scripts()
@@ -942,6 +944,16 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       finalize_attempt(socket, :expired)
     else
       {:noreply, socket}
+    end
+  end
+
+  defp suppress_page_entry_on_reconnect(socket) do
+    case get_connect_params(socket) do
+      %{"_mounts" => mounts} when is_integer(mounts) and mounts > 0 ->
+        assign(socket, :analytics_page_entered?, true)
+
+      _ ->
+        socket
     end
   end
 

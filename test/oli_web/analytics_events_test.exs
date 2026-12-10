@@ -203,6 +203,65 @@ defmodule OliWeb.AnalyticsEventsTest do
       refute inspect(events) =~ practice.slug
     end
 
+    test "counts a lesson visit again after navigation but not after reconnect", %{
+      conn: conn,
+      section: section,
+      practice: practice
+    } do
+      path = Utils.lesson_live_path(section.slug, practice.slug)
+      lesson_conn = get(conn, path)
+
+      [root] =
+        lesson_conn
+        |> html_response(200)
+        |> Floki.parse_document!()
+        |> Floki.find("[data-phx-main]")
+
+      [id] = Floki.attribute(root, "id")
+      [session] = Floki.attribute(root, "data-phx-session")
+      [static] = Floki.attribute(root, "data-phx-static")
+
+      # LiveViewTest always sends a mount count of zero. Join the channel with the
+      # same signed view tokens to exercise the mount count sent on reconnect.
+      join = fn mounts ->
+        child_id = make_ref()
+
+        socket = %Phoenix.Socket{
+          endpoint: OliWeb.Endpoint,
+          transport_pid: self(),
+          serializer: Phoenix.ChannelTest.NoopSerializer,
+          private: %{connect_info: %{session: get_session(lesson_conn)}}
+        }
+
+        message = %Phoenix.Socket.Message{
+          topic: "lv:" <> id,
+          event: "phx_join",
+          payload: %{
+            "url" => Plug.Conn.request_url(lesson_conn),
+            "session" => session,
+            "static" => static,
+            "params" => %{"analytics_enabled" => true, "_mounts" => mounts}
+          }
+        }
+
+        assert {:ok, %{rendered: rendered}, pid} =
+                 Phoenix.Channel.Server.join(socket, Phoenix.LiveView.Channel, message,
+                   starter: fn _, _, spec -> {:ok, start_supervised!(spec, id: child_id)} end
+                 )
+
+        GenServer.stop(pid)
+        Map.get(rendered, :e, [])
+      end
+
+      page_entered = ["analytics:track", %{name: "page_entered", params: %{}}]
+      assert page_entered in join.(0)
+      refute page_entered in join.(1)
+
+      {:ok, new_visit, _html} = live(analytics_conn(conn), path)
+      show_content(new_visit)
+      assert_push_event(new_visit, "analytics:track", %{name: "page_entered", params: %{}})
+    end
+
     test "a hard-loaded lesson's head context is already typed, so no second page view is pushed",
          %{conn: conn, section: section, project: project, practice: practice} do
       path = Utils.lesson_live_path(section.slug, practice.slug)

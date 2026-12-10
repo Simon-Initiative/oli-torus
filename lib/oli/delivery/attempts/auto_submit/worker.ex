@@ -24,9 +24,7 @@ defmodule Oli.Delivery.Attempts.AutoSubmit.Worker do
         }
       }) do
     Oli.Repo.transaction(fn _ ->
-      case Oli.Delivery.Attempts.Core.lock_resource_attempt_for_finalization(
-             resource_attempt_guid
-           ) do
+      case Oli.Delivery.Attempts.Core.get_resource_attempt_by(attempt_guid: resource_attempt_guid) do
         nil ->
           Oli.Repo.rollback({:not_found})
 

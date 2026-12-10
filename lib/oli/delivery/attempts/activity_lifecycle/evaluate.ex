@@ -388,32 +388,30 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.Evaluate do
 
   @doc """
   Evaluates the latest active parts of a saved activity response and returns the inputs
-  processed by this submission. Repeated submissions return an empty list.
+  processed by this submission. Returns an empty list when there are no active parts.
   """
   def update_part_attempts_for_activity(activity_attempt, datashop_session_id, effective_settings) do
-    Repo.transact(fn ->
-      part_attempts = get_latest_part_attempts(activity_attempt.attempt_guid, lock: true)
+    part_attempts = get_latest_part_attempts(activity_attempt.attempt_guid)
 
-      part_inputs =
-        for %{lifecycle_state: :active} = part <- part_attempts do
-          {input, files} =
-            if part.response,
-              do: {Map.get(part.response, "input"), Map.get(part.response, "files", [])},
-              else: {nil, nil}
+    part_inputs =
+      for %{lifecycle_state: :active} = part <- part_attempts do
+        {input, files} =
+          if part.response,
+            do: {Map.get(part.response, "input"), Map.get(part.response, "files", [])},
+            else: {nil, nil}
 
-          %{
-            attempt_guid: part.attempt_guid,
-            input: %Oli.Delivery.Attempts.Core.StudentInput{input: input, files: files}
-          }
-        end
-
-      case activity_attempt
-           |> do_evaluate_submissions(part_inputs, part_attempts, effective_settings)
-           |> persist_evaluations(part_inputs, fn result -> result end, datashop_session_id) do
-        {:ok, _} -> {:ok, part_inputs}
-        error -> error
+        %{
+          attempt_guid: part.attempt_guid,
+          input: %Oli.Delivery.Attempts.Core.StudentInput{input: input, files: files}
+        }
       end
-    end)
+
+    case activity_attempt
+         |> do_evaluate_submissions(part_inputs, part_attempts, effective_settings)
+         |> persist_evaluations(part_inputs, fn result -> result end, datashop_session_id) do
+      {:ok, _} -> {:ok, part_inputs}
+      error -> error
+    end
   end
 
   defp submit_active_part_attempts(part_attempts) do
