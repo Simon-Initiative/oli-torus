@@ -112,10 +112,12 @@ describe('bank question toolbar', () => {
   });
 
   it('renders custom toolbar items between revision history and Copy', () => {
-    const Custom = () => <button type="button">Custom</button>;
     render(
       <InlineActivityEditor
-        {...props({ revisionHistoryLink: true, customToolbarItems: Custom })}
+        {...props({
+          revisionHistoryLink: true,
+          customToolbarItems: <button type="button">Custom</button>,
+        })}
       />,
     );
 
@@ -178,5 +180,24 @@ describe('EditButton', () => {
     fireEvent.click(done);
 
     expect(onChangeEditMode).toHaveBeenCalledWith(false);
+  });
+
+  it('keeps focus on custom toolbar items across rerenders', () => {
+    const { rerender } = render(
+      <InlineActivityEditor
+        {...props({ customToolbarItems: <button type="button">Custom</button> })}
+      />,
+    );
+    const custom = screen.getByRole('button', { name: 'Custom' });
+    custom.focus();
+
+    rerender(
+      <InlineActivityEditor
+        {...props({ customToolbarItems: <button type="button">Custom</button> })}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: 'Custom' })).toBe(custom);
+    expect(custom).toHaveFocus();
   });
 });

@@ -30,7 +30,7 @@ export interface ActivityEditorProps extends ActivityEditContext {
   banked: boolean;
   canRemove: boolean;
   contentBreaksExist: boolean;
-  customToolbarItems?: React.ComponentType;
+  customToolbarItems?: React.ReactNode;
   onEdit: (state: EditorUpdate) => void;
   onPostUndoable: (undoable: Undoable) => void;
   onRegisterNewObjective: (o: Objective) => void;
@@ -243,7 +243,7 @@ export class InlineActivityEditor extends React.Component<
               View revision history
             </Button>
           )}
-          {this.props.customToolbarItems && <this.props.customToolbarItems />}
+          {this.props.customToolbarItems}
           {onDuplicate && (
             <button
               type="button"
@@ -348,7 +348,7 @@ export class InlineActivityEditor extends React.Component<
         </div>
 
         <div className={styles.toolbar}>
-          {this.props.customToolbarItems && <this.props.customToolbarItems />}
+          {this.props.customToolbarItems}
           {this.props.onDuplicate && DuplicateButton}
           <DeleteButton
             className="ml-2"

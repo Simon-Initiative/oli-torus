@@ -555,7 +555,9 @@ export class ActivityBank extends React.Component<ActivityBankProps, ActivityBan
       };
       const onDuplicate = () => this.onDuplicateActivity(context);
 
-      const CustomToolbar = (_props: any) => (
+      // Passed as elements (not a component defined here) so rerenders keep the same
+      // DOM nodes and keyboard focus on the Preview link survives them.
+      const customToolbarItems = (
         <React.Fragment>
           <EditButton
             title={context.title}
@@ -588,7 +590,7 @@ export class ActivityBank extends React.Component<ActivityBankProps, ActivityBan
             canRemove={true}
             onRemove={onDelete}
             onDuplicate={onDuplicate}
-            customToolbarItems={CustomToolbar}
+            customToolbarItems={customToolbarItems}
             contentBreaksExist={false}
             {...context}
           />
