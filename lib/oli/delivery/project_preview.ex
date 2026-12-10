@@ -67,8 +67,9 @@ defmodule Oli.Delivery.ProjectPreview do
 
   @doc """
   Launch entry point: returns `{:error, :unpublished}` for a project that was never
-  published. Otherwise, when the project has neither a current preview section nor live
-  preview work, it enqueues the initial creation, and then returns `status/1`.
+  published. Otherwise, when the project has no current preview section, it enqueues the
+  initial creation (deduplicated while one is pending), and then returns `status/1`. A live
+  `sync` job alone is not enough, because it does not create a missing section.
   """
   @spec request(Project.t()) :: status() | {:error, :unpublished}
   def request(%Project{id: project_id}) do
@@ -76,13 +77,24 @@ defmodule Oli.Delivery.ProjectPreview do
       :unpublished ->
         {:error, :unpublished}
 
-      {:failed, nil} ->
+      {state, nil} when state in [:updating, :failed] ->
         {:ok, _job} = Oban.insert(Worker.new(%{"project_id" => project_id, "mode" => "ensure"}))
         status(project_id)
 
       status ->
         status
     end
+  end
+
+  @doc """
+  Enqueues a `sync` of the project's preview section. Publishing calls it inside the
+  publish transaction, so a rolled-back publish leaves no job. It is enqueued even when the
+  project has no preview section (the job is then a no-op), which closes the race between
+  a first creation in progress and a concurrent publish.
+  """
+  @spec schedule_sync(integer()) :: {:ok, Oban.Job.t()} | {:error, term()}
+  def schedule_sync(project_id) do
+    Oban.insert(Worker.new(%{"project_id" => project_id, "mode" => "sync"}))
   end
 
   @doc """

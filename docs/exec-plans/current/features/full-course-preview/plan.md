@@ -90,10 +90,10 @@ Phase 2 results (2026-12-10):
 
 ### Phase 3: Publish integration (FR-003)
 
-- [ ] Inside the `publish_project/3` transaction, after the publication update succeeds, call `ProjectPreview.schedule_sync/1`, which runs `Oban.insert` in the same transaction. Call it unconditionally (FDD section 4.4).
-- [ ] Exclude `:preview` from `Publishing.fetch_products_and_sections_eligible_for_update/3`.
-- [ ] Exclude `:preview` from the Publish view's section lists and counts: `Sections.get_active_sections_by_project/1` and `get_push_force_affected_sections/2`.
-- [ ] Run the full suite and fix tests that assert exact enqueued-job counts after a publish.
+- [x] Inside the `publish_project/3` transaction, after the publication update succeeds, call `ProjectPreview.schedule_sync/1`, which runs `Oban.insert` in the same transaction. Call it unconditionally (FDD section 4.4).
+- [x] Exclude `:preview` from `Publishing.fetch_products_and_sections_eligible_for_update/3`.
+- [x] Exclude `:preview` from the Publish view's section lists and counts: `Sections.get_active_sections_by_project/1` and `get_push_force_affected_sections/2`. No change needed: the first requires an end date, which a preview never has, and the second counts only `blueprint` and `enrollable`. A test pins both.
+- [x] Run the full suite and fix tests that assert exact enqueued-job counts after a publish.
 
 Verification:
 
@@ -102,6 +102,14 @@ Verification:
 - AC-009: auto-push enqueues no `Updates.Worker` job for the preview section, and Publish counts exclude it.
 - End to end: `ensure`, then Publish, then `perform` the `sync` job, then the section is Ready at the new publication.
 - Race: a creation still running while a Publish commits converges to the latest publication.
+
+Phase 3 results (2026-12-10):
+
+- **Implemented:** `ProjectPreview.schedule_sync/1`, called in the `publish_project/3` transaction, and the `:preview` exclusion in `fetch_products_and_sections_eligible_for_update/3`.
+- **Bug found by the tests and fixed:** Publish leaves a live `sync` job even when no preview section exists. `request/1` treated that as "updating" and did not enqueue the creation, so after the no-op sync the preview would show Failed. `request/1` now enqueues `ensure` whenever there is no current section (FDD section 4.6).
+- **Tests:** 23 in `project_preview_test.exs`, covering AC-007, AC-008 (an outer transaction rolled back after a publish leaves no job), AC-009 (only the ordinary section is pushed and counted) and Publish followed by draining the queue leaving the preview Ready. Five phase 2 tests were adapted because publishing now enqueues a job.
+- **Race:** not reproducible inside the sandbox. It is covered by design: the unconditional `sync` runs after the publish commits and waits for the advisory lock. It is included in the final manual pass.
+- **Full suite (`mix test`, seed 317959):** 10,972 tests, 7 failures. All are order-dependent tests outside this work, such as `list_projects`, `list_resources`, `list_brands`, the publishers API and one LTI launch, which see rows left by other tests. They pass in isolation. The base commit `b4f5952ef2` with the same seed has 24 failures of the same kind, so they predate this work.
 
 ### Phase 4: exclusion from listings and section management (FR-006)
 

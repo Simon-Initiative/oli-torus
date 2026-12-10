@@ -128,7 +128,7 @@ Why one snapshot is enough:
 
 - `ProjectPreview.request(project)`:
   - Returns `{:error, :unpublished}` for a never-published project (AC-003).
-  - If no current section and no live job exist, it inserts an `ensure` job.
+  - If no current section exists, it inserts an `ensure` job (deduplicated while one is pending). A live `sync` job is not enough, because `sync` never creates a section (found in phase 3).
   - It then returns `status/1`.
 
   This is the only operation that enqueues on behalf of launch. Plain `status/1` checks never enqueue (AC-021).

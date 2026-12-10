@@ -34,8 +34,8 @@ defmodule Oli.Delivery.ProjectPreviewTest do
       assert ProjectPreview.request(project) == {:updating, nil}
       assert ProjectPreview.request(project) == {:updating, nil}
 
-      assert [%{args: %{"project_id" => project_id, "mode" => "ensure"}}] =
-               all_enqueued(worker: Worker)
+      assert [%{args: %{"project_id" => project_id}}] =
+               all_enqueued(worker: Worker, args: %{"mode" => "ensure"})
 
       assert project_id == project.id
     end
@@ -49,7 +49,7 @@ defmodule Oli.Delivery.ProjectPreviewTest do
 
       assert {:ready, %Section{id: id}} = ProjectPreview.request(project)
       assert id == section.id
-      refute_enqueued(worker: Worker)
+      refute_enqueued(worker: Worker, args: %{"mode" => "ensure"})
     end
   end
 
@@ -229,7 +229,8 @@ defmodule Oli.Delivery.ProjectPreviewTest do
 
       assert Sections.get_current_publication(section.id, project.id).id == first.id
       assert section_resources(section) == before
-      assert {:failed, %Section{}} = ProjectPreview.status(project.id)
+      # The job enqueued by Publish is still live, so the preview keeps updating.
+      assert {:updating, %Section{}} = ProjectPreview.status(project.id)
 
       allow_contained_pages_inserts()
 
@@ -266,6 +267,83 @@ defmodule Oli.Delivery.ProjectPreviewTest do
     end
   end
 
+  describe "publish integration" do
+    test "a successful publish enqueues a preview sync without pushing to sections", %{
+      project: project,
+      author: author
+    } do
+      {:ok, _} = Publishing.publish_project(project, "initial", author.id)
+
+      assert_enqueued(worker: Worker, args: %{"project_id" => project.id, "mode" => "sync"})
+      refute_enqueued(worker: Oli.Delivery.Updates.Worker)
+    end
+
+    test "a rolled-back publish leaves no preview job", %{project: project, author: author} do
+      {:error, :aborted} =
+        Repo.transaction(fn ->
+          {:ok, _} = Publishing.publish_project(project, "initial", author.id)
+          Repo.rollback(:aborted)
+        end)
+
+      refute_enqueued(worker: Worker)
+      assert Publishing.get_latest_published_publication_by_slug(project.slug) == nil
+    end
+
+    test "publishing brings an existing preview to the new publication", %{
+      project: project,
+      author: author
+    } do
+      {:ok, _} = Publishing.publish_project(project, "initial", author.id)
+      {:ok, {:created, section}} = ProjectPreview.bring_up_to_date(project.id, :ensure)
+      delete_preview_jobs()
+
+      {:ok, latest} = Publishing.publish_project(project, "second", author.id)
+      assert {:updating, _} = ProjectPreview.status(project.id)
+
+      assert %{success: 1, failure: 0} = Oban.drain_queue(queue: :updates)
+      assert Sections.get_current_publication(section.id, project.id).id == latest.id
+      assert {:ready, _} = ProjectPreview.status(project.id)
+    end
+
+    test "pushes and Publish page section lists exclude the preview section", %{
+      project: project,
+      author: author,
+      institution: institution
+    } do
+      {:ok, first} = Publishing.publish_project(project, "initial", author.id)
+      {:ok, {:created, preview}} = ProjectPreview.bring_up_to_date(project.id, :ensure)
+
+      {:ok, ordinary} =
+        Sections.create_section(%{
+          title: "Ordinary",
+          registration_open: true,
+          context_id: UUID.uuid4(),
+          institution_id: institution.id,
+          base_project_id: project.id,
+          end_date: DateTime.add(DateTime.utc_now(), 30, :day)
+        })
+
+      {:ok, ordinary} = Sections.create_section_resources(ordinary, first)
+
+      {:ok, second} = Publishing.publish_project(project, "second", author.id)
+      Publishing.push_publication_update_to_sections(project, first, second)
+
+      pushed_slugs =
+        all_enqueued(worker: Oli.Delivery.Updates.Worker)
+        |> Enum.map(& &1.args["section_slug"])
+
+      assert pushed_slugs == [ordinary.slug]
+
+      assert [%Section{id: id}] = Sections.get_active_sections_by_project(project.id)
+      assert id == ordinary.id
+
+      assert %{section_count: 1, product_count: 0} =
+               Sections.get_push_force_affected_sections(project.id, first.id)
+
+      refute preview.slug in pushed_slugs
+    end
+  end
+
   describe "status/1" do
     setup %{project: project, author: author} do
       {:ok, _} = Publishing.publish_project(project, "initial", author.id)
@@ -298,6 +376,8 @@ defmodule Oli.Delivery.ProjectPreviewTest do
     test "is failed for a stale section with no live job (discarded or pruned)", %{
       project: project
     } do
+      # The job enqueued by Publish ran out of attempts and was pruned.
+      delete_preview_jobs()
       assert {:failed, %Section{}} = ProjectPreview.status(project.id)
 
       job = insert_sync_job(project)
@@ -327,6 +407,7 @@ defmodule Oli.Delivery.ProjectPreviewTest do
     } do
       # Same state as a creation whose job was discarded and pruned.
       {:ok, _} = Sections.soft_delete_section(ProjectPreview.current_section(project.id))
+      delete_preview_jobs()
 
       assert ProjectPreview.status(project.id) == {:failed, nil}
     end
@@ -337,9 +418,14 @@ defmodule Oli.Delivery.ProjectPreviewTest do
     ProjectPreview.status(project.id)
   end
 
+  # Returns the live sync job for the project (Publish already enqueues one).
   defp insert_sync_job(project) do
-    {:ok, job} = Oban.insert(Worker.new(%{"project_id" => project.id, "mode" => "sync"}))
+    {:ok, job} = ProjectPreview.schedule_sync(project.id)
     job
+  end
+
+  defp delete_preview_jobs do
+    from(j in Oban.Job, where: j.worker == ^inspect(Worker)) |> Repo.delete_all()
   end
 
   defp set_job_state(job, state, attempted_at \\ nil) do
