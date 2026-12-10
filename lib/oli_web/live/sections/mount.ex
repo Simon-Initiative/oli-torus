@@ -18,6 +18,11 @@ defmodule OliWeb.Sections.Mount do
       nil ->
         {:error, :not_found}
 
+      # A project's Full Course Preview section is managed by Oli.Delivery.ProjectPreview
+      # and has no section-management screens.
+      %Oli.Delivery.Sections.Section{type: :preview} ->
+        {:error, :not_found}
+
       %Oli.Delivery.Sections.Section{type: :blueprint} = section ->
         case ensure_author_of(section, current_author) do
           {:error, _} -> ensure_admin(section, current_author)

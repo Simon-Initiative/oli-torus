@@ -162,10 +162,12 @@ Inventory from 2026-12-10. Line numbers are approximate.
   - Instructor "transfer enrollment" targets: `Oli.Delivery.Transfer.get_sections_to_transfer_data/1`.
   - Experiments: `Oli.Experiments.eligible_sections_query/1` (`experiments.ex:2728`).
   - Admin "course section versions": `course_section_versions/queries.ex:23`, plus its `row_type_label`.
-- **Review for intent:**
+- **Review for intent (resolved in phase 4, left unchanged):**
   - `Sections.get_sections_by_base_project/1`, used by CSV import cache clearing, where including the preview is harmless.
-  - The generic `get_sections_by/1`.
-  - `Sections.apply_publication_update/2` (`sections.ex:4673`) is a legacy duplicate of the `Updates` logic, called only from a scenario test. The preview never uses it, so leave it unchanged.
+  - The generic `get_sections_by/1`, whose callers pass their own filters.
+  - `Sections.apply_publication_update/2` (`sections.ex:4673`) is a legacy duplicate of the `Updates` logic, called only from a scenario test. The preview never uses it.
+  - `list_user_enrolled_sections/1` (admin user detail) and `list_user_enrolled_lti_section_titles/1` list a given user's own enrollments; real users are never enrolled in a preview, and preview sections have no LTI context.
+  - The "must change" queries use `type != :preview` rather than `== :enrollable`, because they intentionally include products or product-seeded sections.
 - **Not gated on purpose:** `SetSection` and `RequireSection` load sections for delivery. The Learn experience needs them, and MER-6241 decides who may enter.
 
 ## 6. Verification for MER-6235

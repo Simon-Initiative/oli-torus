@@ -113,16 +113,27 @@ Phase 3 results (2026-12-10):
 
 ### Phase 4: exclusion from listings and section management (FR-006)
 
-- [ ] Re-run the listing audit from FDD section 5 against the current code and update the inventory there if it changed.
-- [ ] Reject `:preview` in `OliWeb.Sections.Mount.for/2` with the existing not-found or unauthorized response. Confirm that remix and the instructor dashboard are covered through it.
-- [ ] Add type constraints to the "must change" queries in FDD section 5: insights selectors, transfer-enrollment targets, experiments eligible sections, and admin course-section versions. Prefer `type == :enrollable` where products are already excluded.
-- [ ] Resolve the "review for intent" items and record the outcome in FDD section 5.
+- [x] Re-run the listing audit from FDD section 5 against the current code and update the inventory there if it changed.
+- [x] Reject `:preview` in `OliWeb.Sections.Mount.for/2` with the existing not-found or unauthorized response. Confirm that remix and the instructor dashboard are covered through it.
+- [x] Add type constraints to the "must change" queries in FDD section 5: insights selectors, transfer-enrollment targets, experiments eligible sections, and admin course-section versions. Prefer `type == :enrollable` where products are already excluded.
+- [x] Resolve the "review for intent" items and record the outcome in FDD section 5.
 
 Verification:
 
 - AC-015: tests show a preview section absent from each changed listing, plus "my courses" and the open-and-free catalog, which are safe through the creation attributes.
 - AC-016: management mounts reject a preview section for an admin and for an instructor-enrolled user.
 - Learner delivery mounts (`SetSection`, `RequireSection`) still load the section.
+
+Phase 4 results (2026-12-10):
+
+- **Audit:** the FDD section 5 inventory was collected on the same code base and is unchanged; "review for intent" outcomes are recorded there.
+- **Gate:** `Mount.for/2` returns `{:error, :not_found}` for `:preview`, which covers about 30 management LiveViews, remix (through its fallback) and the instructor dashboard (`InitialAssigns` calls `Mount.for/2`).
+- **Queries:** `type != :preview` added to `get_sections_containing_resources_of_given_project/1` (insights selectors), `Transfer.get_sections_to_transfer_data/1`, `Experiments.eligible_sections_query/1` and the admin course-section versions query. `!= :preview` was used instead of `== :enrollable` because these lists intentionally include products or product-seeded sections.
+- **Tests:**
+  - `test/oli/delivery/project_preview_exclusion_test.exs` (6) covers the four changed queries, plus admin and author browsing, the open-and-free catalog and "my courses", which were already safe through the creation attributes. The four changed-query tests fail without the change.
+  - `test/oli_web/live/sections/preview_section_management_test.exs` (7) covers `Mount.for/2` for an admin and for an enrolled instructor, the overview, edit, remix and schedule screens redirecting an admin to not found, and `RequireSection` still resolving the preview for delivery. The gate tests fail without the change.
+- **Checks:** 2,360 tests across `test/oli/experiments`, `test/oli/delivery`, `test/oli_web/live/sections`, `test/oli_web/live/admin`, insights, the course author workspace, remix and `sections_test.exs` pass except one Google Docs import test, which passes when rerun in isolation (unrelated, order-dependent).
+- **Residual:** controller routes that check section access without `Mount.for/2` (for example instructor CSV downloads under `/sections/:slug/instructor_dashboard/downloads`) are not gated. A preview has no real instructors; only an admin who types the URL could reach them, and they are read-only exports.
 
 ## MER-6236: launch view and readiness (FR-007)
 
