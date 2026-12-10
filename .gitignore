@@ -137,3 +137,6 @@ devops/.env
 test/support/dataset/python/dataset/__pycache__
 
 /oli_project_exports
+
+# Lean files Lynx writes when a law fails
+/tmp/
