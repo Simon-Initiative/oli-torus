@@ -1,0 +1,148 @@
+version: 1
+requirements:
+- id: FR-001
+  title: '[MER-6235] Each published project has at most one shared preview section,
+    created from its latest publication'
+  acceptance_criteria:
+  - id: AC-001
+    title: The first authorized creation request builds the preview section from the
+      project's latest publication
+  - id: AC-002
+    title: Repeated or concurrent creation requests reuse a single current preview
+      section and never create duplicates
+  - id: AC-003
+    title: A project that has never been published is not allocated a preview section
+      and the request reports that it is unavailable
+  - id: AC-004
+    title: The preview section is created without a schedule, surveys, payment requirements,
+      open enrollment or LMS registration, and is not linked to any product
+- id: FR-002
+  title: '[MER-6235] Preview sections carry a durable preview marker'
+  acceptance_criteria:
+  - id: AC-005
+    title: Direct database queries identify current and retired preview sections by
+      their marker and distinguish them from ordinary sections and products
+  - id: AC-006
+    title: At any time a project has at most one current preview section, and a retired
+      preview section keeps its marker
+- id: FR-003
+  title: '[MER-6235] Every successful Publish schedules an update of the project''s
+    preview section'
+  acceptance_criteria:
+  - id: AC-007
+    title: A successful Publish schedules the preview update even when pushing to
+      ordinary sections is off
+  - id: AC-008
+    title: A Publish that rolls back leaves no scheduled preview update
+  - id: AC-009
+    title: Optional pushes to ordinary sections never target the preview section or
+      schedule a competing outdated update for it
+- id: FR-004
+  title: '[MER-6235] Preview updates apply the complete published content and hierarchy
+    safely'
+  acceptance_criteria:
+  - id: AC-010
+    title: After an update the preview section shows the latest publication's content
+      and full hierarchy, including added, removed and moved containers and pages,
+      with coherent caches
+  - id: AC-011
+    title: A failed update leaves the section in its previous consistent state with
+      no partially completed update, and is retried automatically
+  - id: AC-012
+    title: Existing attempts and progress are preserved, including older revisions
+      kept by active graded attempts
+  - id: AC-013
+    title: Obsolete, duplicate or out-of-order update work cannot move the section
+      to an older publication or modify a retired or replacement section
+- id: FR-005
+  title: '[MER-6235] Preview readiness can be derived from persisted state'
+  acceptance_criteria:
+  - id: AC-014
+    title: Ready, Updating and Failed can be determined from section, publication
+      and live-job state even after job history is pruned; only applicable live work
+      counts as Updating
+- id: FR-006
+  title: '[MER-6235] Preview sections stay out of ordinary listings and section management'
+  acceptance_criteria:
+  - id: AC-015
+    title: Preview sections do not appear in admin, author, instructor or catalog
+      section listings, update-push targets, or insights and analytics selectors
+  - id: AC-016
+    title: Section-management surfaces such as edit, schedule, remix, payments and
+      the instructor dashboard reject preview sections
+- id: FR-007
+  title: '[MER-6236] A shared launch view waits for readiness and opens Learn automatically'
+  acceptance_criteria:
+  - id: AC-017
+    title: Review and Publish open the same launch view in a new tab; a ready preview
+      enters Learn immediately and an updating preview redirects automatically in
+      the same tab when ready
+  - id: AC-018
+    title: Readiness stays correct across completion before mount, missed notifications,
+      reconnects, pruned jobs and concurrent Publish, update or reset, and never shows
+      partial or stale content
+  - id: AC-019
+    title: A failed preview shows the reason, Reset Preview with its shared-progress
+      explanation, and Exit Preview, which closes the tab
+  - id: AC-020
+    title: Status changes are announced without moving focus; temporary check failures
+      show feedback and retry without inventing a final state; duplicate reset submissions
+      are prevented
+  - id: AC-021
+    title: Unauthorized users and never-published projects are denied; readiness checks
+      never create tabs or update jobs
+- id: FR-008
+  title: '[MER-6237] Authorized authors can reset a failed preview'
+  acceptance_criteria:
+  - id: AC-022
+    title: Authorized authors and admins can replace a failed preview (failed, cancelled,
+      exhausted or pruned updates) with a fresh section from the latest publication
+  - id: AC-023
+    title: Reset is rejected for unauthorized users, other projects, ordinary sections
+      or products, ready previews and previews with applicable live updates, rechecking
+      state server-side
+  - id: AC-024
+    title: The replacement is switched in atomically; a failed reset keeps the previous
+      association recoverable, and retired sections are rejected even through admin
+      bypass paths
+- id: FR-009
+  title: '[MER-6241] Full Course Preview uses the author''s preview user without changing
+    real logins'
+  acceptance_criteria:
+  - id: AC-025
+    title: The author's current preview user is enrolled using the role rule (instructor
+      for admins, learner for regular authors) and always sees the student-only presentation
+  - id: AC-026
+    title: A real learner tab, several project previews and admin section previews
+      keep their own user and section context through navigation, refresh and reconnect,
+      without logging the preview user in
+  - id: AC-027
+    title: Attempts, progress, grading and activity effects belong only to the preview
+      user and section; invalid or stale contexts are rejected without falling back
+      to another identity
+- id: FR-010
+  title: '[MER-6238] Publish offers Preview published course and the preview shell'
+  acceptance_criteria:
+  - id: AC-028
+    title: Publish shows Preview published course beside the latest version, announces
+      the new tab, and keeps the existing table unchanged; unpublished or unauthorized
+      launches are denied
+  - id: AC-029
+    title: The preview banner with a primary Exit Preview stays available across course
+      navigation, with no draft content or instructor controls
+  - id: AC-030
+    title: Learner flows that do not apply to a project preview, such as surveys,
+      onboarding and schedule-dependent views, are bypassed or handled gracefully
+- id: FR-011
+  title: '[MER-6239] Review shows the Full Course Preview card'
+  acceptance_criteria:
+  - id: AC-031
+    title: The card shows the never-published, published-without-drafts and published-with-drafts
+      states with the matching text and actions, including the published version and
+      excluded draft-change count
+  - id: AC-032
+    title: Open full course preview opens the shared launch view in an announced new
+      tab, and existing Review checks, warnings and chart keep working
+  - id: AC-033
+    title: The card has a programmatic heading, descriptive action names, text-based
+      status and non-focus-stealing announcements
