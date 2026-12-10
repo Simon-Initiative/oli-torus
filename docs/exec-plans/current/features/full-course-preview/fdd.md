@@ -111,7 +111,7 @@ In `do_update/4`, case 1 also accepts `type == :preview` (base project, no bluep
 
 `ProjectPreview.status(project_id)` returns `:unpublished | {:ready, section} | {:updating, section | nil} | {:failed, section | nil}`.
 
-It runs three reads in one `REPEATABLE READ` read-only transaction, so they share a snapshot: the latest publication, the current preview section with its pinned publication, and whether a live worker job exists for the project.
+It reads three things in a single SQL statement, so they share one snapshot: the latest publication, the current preview section with its pinned publication, and whether a live worker job exists for the project. (A `REPEATABLE READ` transaction was the original design; one statement gives the same guarantee more simply and also works inside the test sandbox.)
 
 - **Ready:** a section exists and its pinned publication is the latest.
 - **Updating:** otherwise, if a live job exists. Live means `available`, `scheduled`, `retryable`, or `executing` with `attempted_at` within the worker timeout plus a margin.

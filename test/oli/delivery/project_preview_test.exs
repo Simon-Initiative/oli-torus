@@ -1,0 +1,384 @@
+defmodule Oli.Delivery.ProjectPreviewTest do
+  use Oli.DataCase
+  use Oban.Testing, repo: Oli.Repo
+
+  import Ecto.Query, warn: false
+  import Oli.Factory
+
+  alias Oli.Delivery.Attempts.Core.{ResourceAccess, ResourceAttempt}
+  alias Oli.Delivery.ProjectPreview
+  alias Oli.Delivery.ProjectPreview.Worker
+  alias Oli.Delivery.Sections
+  alias Oli.Delivery.Sections.{Section, SectionResource}
+  alias Oli.Publishing
+  alias Oli.Publishing.DeliveryResolver
+  alias Oli.Repo
+  alias Oli.Seeder
+
+  setup do
+    Seeder.base_project_with_resource2()
+  end
+
+  describe "request/1" do
+    test "returns :unpublished and enqueues nothing for a never-published project", %{
+      project: project
+    } do
+      assert ProjectPreview.request(project) == {:error, :unpublished}
+      refute_enqueued(worker: Worker)
+      assert ProjectPreview.current_section(project.id) == nil
+    end
+
+    test "enqueues one creation job and reports updating", %{project: project, author: author} do
+      {:ok, _} = Publishing.publish_project(project, "initial", author.id)
+
+      assert ProjectPreview.request(project) == {:updating, nil}
+      assert ProjectPreview.request(project) == {:updating, nil}
+
+      assert [%{args: %{"project_id" => project_id, "mode" => "ensure"}}] =
+               all_enqueued(worker: Worker)
+
+      assert project_id == project.id
+    end
+
+    test "returns the ready section without enqueuing once it exists", %{
+      project: project,
+      author: author
+    } do
+      {:ok, _} = Publishing.publish_project(project, "initial", author.id)
+      {:ok, {:created, section}} = ProjectPreview.bring_up_to_date(project.id, :ensure)
+
+      assert {:ready, %Section{id: id}} = ProjectPreview.request(project)
+      assert id == section.id
+      refute_enqueued(worker: Worker)
+    end
+  end
+
+  describe "creation" do
+    test "builds the section from the latest publication with preview settings", %{
+      project: project,
+      author: author,
+      page1: page1,
+      page2: page2
+    } do
+      {:ok, _} = Publishing.publish_project(project, "first", author.id)
+      {:ok, latest} = Publishing.publish_project(project, "second", author.id)
+
+      assert :ok = perform_job(Worker, %{"project_id" => project.id, "mode" => "ensure"})
+
+      section = ProjectPreview.current_section(project.id)
+
+      assert %Section{
+               type: :preview,
+               status: :active,
+               base_project_id: base_project_id,
+               registration_open: false,
+               open_and_free: false,
+               requires_payment: false,
+               certificate_enabled: false,
+               grade_passback_enabled: false,
+               start_date: nil,
+               end_date: nil,
+               required_survey_resource_id: nil,
+               institution_id: nil,
+               lti_1p3_deployment_id: nil,
+               blueprint_id: nil
+             } = section
+
+      assert base_project_id == project.id
+      assert section.title == project.title
+      assert Sections.get_current_publication(section.id, project.id).id == latest.id
+
+      hierarchy = DeliveryResolver.full_hierarchy(section.slug)
+      assert Enum.map(hierarchy.children, & &1.resource_id) == [page1.id, page2.id]
+      assert {:ready, _} = ProjectPreview.status(project.id)
+    end
+
+    test "repeated creation reuses the current section", %{project: project, author: author} do
+      {:ok, _} = Publishing.publish_project(project, "initial", author.id)
+
+      {:ok, {:created, section}} = ProjectPreview.bring_up_to_date(project.id, :ensure)
+      assert {:ok, :up_to_date} = ProjectPreview.bring_up_to_date(project.id, :ensure)
+
+      assert [%Section{id: id}] = Repo.all(ProjectPreview.preview_sections())
+      assert id == section.id
+    end
+
+    test "the database rejects a second active preview section for a project", %{
+      project: project,
+      author: author
+    } do
+      {:ok, _} = Publishing.publish_project(project, "initial", author.id)
+      {:ok, {:created, _section}} = ProjectPreview.bring_up_to_date(project.id, :ensure)
+
+      assert {:error, changeset} =
+               Sections.create_section(%{
+                 type: :preview,
+                 title: "duplicate",
+                 registration_open: false,
+                 base_project_id: project.id
+               })
+
+      assert {"has already been taken", _} = changeset.errors[:base_project_id]
+    end
+
+    test "is not performed for an unpublished project or in sync mode", %{
+      project: project,
+      author: author
+    } do
+      assert {:ok, :unpublished} = ProjectPreview.bring_up_to_date(project.id, :ensure)
+
+      {:ok, _} = Publishing.publish_project(project, "initial", author.id)
+      assert {:ok, :no_section} = ProjectPreview.bring_up_to_date(project.id, :sync)
+      assert ProjectPreview.current_section(project.id) == nil
+    end
+  end
+
+  describe "updates" do
+    setup %{project: project, author: author} do
+      {:ok, first} = Publishing.publish_project(project, "initial", author.id)
+      {:ok, {:created, section}} = ProjectPreview.bring_up_to_date(project.id, :ensure)
+
+      %{first: first, section: section}
+    end
+
+    test "sync applies the latest publication, including new pages", %{
+      project: project,
+      author: author,
+      container: %{resource: root, revision: root_rev},
+      section: section
+    } do
+      working = Publishing.project_working_publication(project.slug)
+      %{resource: new_page} = Seeder.create_page("New page", working, project, author)
+      Seeder.attach_pages_to([new_page], root, root_rev, working)
+      {:ok, latest} = Publishing.publish_project(project, "add page", author.id)
+
+      assert {:updating, _} = status_with_sync_job(project)
+      assert :ok = perform_job(Worker, %{"project_id" => project.id, "mode" => "sync"})
+
+      assert Sections.get_current_publication(section.id, project.id).id == latest.id
+      assert new_page.id in hierarchy_ids(section)
+      assert {:ready, _} = ProjectPreview.status(project.id)
+    end
+
+    test "a job for a section already at the latest publication changes nothing", %{
+      project: project,
+      section: section
+    } do
+      before = section_resources(section)
+
+      assert {:ok, :up_to_date} = ProjectPreview.bring_up_to_date(project.id, :sync)
+      assert section_resources(section) == before
+    end
+
+    test "an obsolete job never moves the section to an older publication", %{
+      project: project,
+      author: author,
+      first: first,
+      section: section
+    } do
+      {:ok, _second} = Publishing.publish_project(project, "second", author.id)
+      {:ok, third} = Publishing.publish_project(project, "third", author.id)
+
+      # Whatever triggered them, every run applies the latest publication.
+      assert {:ok, {:updated, _}} = ProjectPreview.bring_up_to_date(project.id, :sync)
+      assert {:ok, :up_to_date} = ProjectPreview.bring_up_to_date(project.id, :sync)
+
+      current = Sections.get_current_publication(section.id, project.id)
+      assert current.id == third.id
+      refute current.id == first.id
+    end
+
+    test "a retired section is never modified and is not replaced by sync", %{
+      project: project,
+      author: author,
+      first: first,
+      section: section
+    } do
+      {:ok, _} = Sections.soft_delete_section(section)
+      {:ok, _} = Publishing.publish_project(project, "second", author.id)
+
+      assert {:ok, :no_section} = ProjectPreview.bring_up_to_date(project.id, :sync)
+      assert Sections.get_current_publication(section.id, project.id).id == first.id
+
+      assert [%Section{type: :preview, status: :deleted}] =
+               Repo.all(ProjectPreview.preview_sections())
+    end
+
+    @tag capture_log: true
+    test "a failed update leaves the section unchanged and a retry succeeds", %{
+      project: project,
+      author: author,
+      container: %{resource: root, revision: root_rev},
+      first: first,
+      section: section
+    } do
+      working = Publishing.project_working_publication(project.slug)
+      %{resource: new_page} = Seeder.create_page("New page", working, project, author)
+      Seeder.attach_pages_to([new_page], root, root_rev, working)
+      {:ok, latest} = Publishing.publish_project(project, "add page", author.id)
+
+      before = section_resources(section)
+
+      # Fail late in the update (after section resources and the pinned publication have
+      # been written) to prove that nothing from the attempt is kept.
+      fail_contained_pages_inserts()
+
+      assert_raise Postgrex.Error, fn ->
+        ProjectPreview.bring_up_to_date(project.id, :sync)
+      end
+
+      assert Sections.get_current_publication(section.id, project.id).id == first.id
+      assert section_resources(section) == before
+      assert {:failed, %Section{}} = ProjectPreview.status(project.id)
+
+      allow_contained_pages_inserts()
+
+      assert {:ok, {:updated, _}} = ProjectPreview.bring_up_to_date(project.id, :sync)
+      assert Sections.get_current_publication(section.id, project.id).id == latest.id
+    end
+
+    test "existing attempts keep their content revisions", %{
+      project: project,
+      author: author,
+      page1: page1,
+      revision1: revision1,
+      section: section
+    } do
+      access =
+        insert(:resource_access, section: section, resource: page1, user: insert(:user))
+
+      attempt = insert(:resource_attempt, resource_access: access, revision: revision1)
+
+      working = Publishing.project_working_publication(project.slug)
+
+      Seeder.revise_page(
+        %{"content" => %{"model" => [%{"type" => "p", "children" => [%{"text" => "v2"}]}]}},
+        page1,
+        revision1,
+        working
+      )
+
+      {:ok, _} = Publishing.publish_project(project, "edit page", author.id)
+      assert {:ok, {:updated, _}} = ProjectPreview.bring_up_to_date(project.id, :sync)
+
+      assert Repo.get(ResourceAccess, access.id)
+      assert Repo.get!(ResourceAttempt, attempt.id).revision_id == revision1.id
+    end
+  end
+
+  describe "status/1" do
+    setup %{project: project, author: author} do
+      {:ok, _} = Publishing.publish_project(project, "initial", author.id)
+      {:ok, {:created, section}} = ProjectPreview.bring_up_to_date(project.id, :ensure)
+      {:ok, _} = Publishing.publish_project(project, "second", author.id)
+
+      %{section: section}
+    end
+
+    test "is :unpublished for a project without publications" do
+      %{project: other} = Seeder.base_project_with_resource2()
+      assert ProjectPreview.status(other.id) == :unpublished
+    end
+
+    test "is ready when the section pins the latest publication, without job history", %{
+      project: project
+    } do
+      {:ok, _} = ProjectPreview.bring_up_to_date(project.id, :sync)
+      assert {:ready, _} = ProjectPreview.status(project.id)
+    end
+
+    test "is updating while a job is available or retryable", %{project: project} do
+      job = insert_sync_job(project)
+      assert {:updating, %Section{}} = ProjectPreview.status(project.id)
+
+      set_job_state(job, "retryable")
+      assert {:updating, %Section{}} = ProjectPreview.status(project.id)
+    end
+
+    test "is failed for a stale section with no live job (discarded or pruned)", %{
+      project: project
+    } do
+      assert {:failed, %Section{}} = ProjectPreview.status(project.id)
+
+      job = insert_sync_job(project)
+      set_job_state(job, "discarded")
+      assert {:failed, %Section{}} = ProjectPreview.status(project.id)
+
+      set_job_state(job, "cancelled")
+      assert {:failed, %Section{}} = ProjectPreview.status(project.id)
+    end
+
+    test "counts an executing job only until it is considered orphaned", %{project: project} do
+      job = insert_sync_job(project)
+      now = DateTime.utc_now()
+
+      set_job_state(job, "executing", now)
+      assert {:updating, _} = ProjectPreview.status(project.id)
+
+      orphaned_at =
+        DateTime.add(now, -(ProjectPreview.executing_cutoff_minutes() + 1) * 60, :second)
+
+      set_job_state(job, "executing", orphaned_at)
+      assert {:failed, _} = ProjectPreview.status(project.id)
+    end
+
+    test "is failed with no section when none is current and no job is live", %{
+      project: project
+    } do
+      # Same state as a creation whose job was discarded and pruned.
+      {:ok, _} = Sections.soft_delete_section(ProjectPreview.current_section(project.id))
+
+      assert ProjectPreview.status(project.id) == {:failed, nil}
+    end
+  end
+
+  defp status_with_sync_job(project) do
+    insert_sync_job(project)
+    ProjectPreview.status(project.id)
+  end
+
+  defp insert_sync_job(project) do
+    {:ok, job} = Oban.insert(Worker.new(%{"project_id" => project.id, "mode" => "sync"}))
+    job
+  end
+
+  defp set_job_state(job, state, attempted_at \\ nil) do
+    from(j in Oban.Job, where: j.id == ^job.id)
+    |> Repo.update_all(set: [state: state, attempted_at: attempted_at])
+  end
+
+  defp hierarchy_ids(section) do
+    section.slug
+    |> DeliveryResolver.full_hierarchy()
+    |> collect_ids()
+  end
+
+  defp collect_ids(node), do: [node.resource_id | Enum.flat_map(node.children, &collect_ids/1)]
+
+  defp section_resources(section) do
+    from(sr in SectionResource,
+      where: sr.section_id == ^section.id,
+      order_by: sr.id,
+      select: {sr.id, sr.resource_id, sr.children}
+    )
+    |> Repo.all()
+  end
+
+  defp fail_contained_pages_inserts do
+    Repo.query!("""
+    CREATE FUNCTION fail_contained_pages_insert() RETURNS trigger AS $$
+    BEGIN RAISE EXCEPTION 'injected failure'; END;
+    $$ LANGUAGE plpgsql
+    """)
+
+    Repo.query!("""
+    CREATE TRIGGER fail_contained_pages_insert BEFORE INSERT ON contained_pages
+    FOR EACH ROW EXECUTE FUNCTION fail_contained_pages_insert()
+    """)
+  end
+
+  defp allow_contained_pages_inserts do
+    Repo.query!("DROP TRIGGER fail_contained_pages_insert ON contained_pages")
+    Repo.query!("DROP FUNCTION fail_contained_pages_insert()")
+  end
+end

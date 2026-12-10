@@ -56,15 +56,15 @@ Phase 1 results (2026-12-10):
 
 ### Phase 2: `Oli.Delivery.ProjectPreview` context and worker (FR-001, FR-004, FR-005)
 
-- [ ] `ProjectPreview` query helpers: `current_section/1`, `preview_sections/0` (current and retired) and `exclude_preview/1`.
-- [ ] `ProjectPreview.Worker`, as in FDD section 4.1:
+- [x] `ProjectPreview` query helpers: `current_section/1`, `preview_sections/0` (current and retired) and `exclude_preview/1`.
+- [x] `ProjectPreview.Worker`, as in FDD section 4.1:
   - Queue `:updates`, `max_attempts: 3`, explicit `timeout/1`.
   - Args `project_id` and `mode` (`ensure` or `sync`), unique on both keys for the `available`, `scheduled` and `retryable` states.
   - `perform/1` runs one transaction: advisory lock on the project, resolve the latest publication and the current section, then create, update or do nothing. Post-commit cache clearing and broadcast follow.
-- [ ] Preview creation with the AC-004 attributes: `create_section_from_source/2`, `create_section_resources/3`, resource migration, deep links, contained pages and objectives, and post-processing (phase 1 findings).
-- [ ] `status/1`: one `REPEATABLE READ` read-only snapshot that returns `:unpublished`, `ready`, `updating` or `failed`, including the age cutoff for `executing` jobs.
-- [ ] `request/1`: returns `{:error, :unpublished}` for a never-published project. Otherwise it inserts an `ensure` job when there is neither a section nor a live job, then returns `status/1`.
-- [ ] Module and function docs, including the consumer contract for MER-6236 and MER-6237.
+- [x] Preview creation with the AC-004 attributes: `create_section_from_source/2`, `create_section_resources/3`, resource migration, deep links, contained pages and objectives, and post-processing (phase 1 findings).
+- [x] `status/1`: one consistent snapshot (a single SQL statement, see deviations) that returns `:unpublished`, `ready`, `updating` or `failed`, including the age cutoff for `executing` jobs.
+- [x] `request/1`: returns `{:error, :unpublished}` for a never-published project. Otherwise it inserts an `ensure` job when there is neither a section nor a live job, then returns `status/1`.
+- [x] Module and function docs, including the consumer contract for MER-6236 and MER-6237.
 
 Verification (ExUnit, Oban `:manual`, `perform_job/2`):
 
@@ -76,6 +76,17 @@ Verification (ExUnit, Oban `:manual`, `perform_job/2`):
   - Failed with a discarded or pruned job and a stale section.
   - Failed when creation failed and no section exists.
   - Failed with an aged `executing` job.
+
+Phase 2 results (2026-12-10):
+
+- **Implemented:** `lib/oli/delivery/project_preview.ex` (`current_section/1`, `preview_sections/0`, `exclude_preview/1`, `request/1`, `status/1`, `bring_up_to_date/2`) and `lib/oli/delivery/project_preview/worker.ex`. The section changeset now declares the partial unique index, so a duplicate insert returns a changeset error instead of raising.
+- **Tests:** 19 in `test/oli/delivery/project_preview_test.exs`, covering:
+  - Creation: AC-001, AC-003 and AC-004, plus reuse of the section and the index rejecting a duplicate (AC-002).
+  - Updates: AC-010 through the worker; AC-011 with a database trigger that fails the update after section resources and the pinned publication were written, so nothing is kept, and a retry then succeeds; AC-012, where an attempt keeps its revision; AC-013, with no-op jobs, no regression and an untouched retired section.
+  - Every readiness case listed above (AC-014).
+- **Deviation:** `status/1` reads the latest publication, the section's pinned publication and the live jobs in one SQL statement instead of a `REPEATABLE READ` transaction. A single statement already sees one snapshot. Setting the isolation level is impossible inside the test sandbox's outer transaction, and the statement is simpler.
+- **Coverage gap:** two creations racing on separate database connections cannot run inside the Ecto sandbox, which shares one connection. Concurrency safety rests on the advisory lock (both runs serialize; the second finds and reuses the section) and on the partial unique index, which is tested directly. The manual pass in the final completion section should include two near-simultaneous first launches.
+- **Checks:** `mix compile --warnings-as-errors` is clean. 113 tests pass across `project_preview_test.exs`, `preview_section_updates_test.exs`, `sections_test.exs` and `section_test.exs`.
 
 ### Phase 3: Publish integration (FR-003)
 

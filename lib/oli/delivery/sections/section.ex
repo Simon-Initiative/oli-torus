@@ -256,6 +256,7 @@ defmodule Oli.Delivery.Sections.Section do
     |> enforce_minimum_price()
     |> validate_dates_consistency(:start_date, :end_date)
     |> unique_constraint(:context_id, name: :sections_active_context_id_unique_index)
+    |> unique_constraint(:base_project_id, name: :sections_one_active_preview_per_project)
     |> check_constraint(:learning_model_version, name: :sections_learning_model_version_check)
     |> Slug.update_never("sections")
     |> validate_length(:title, max: 255)
