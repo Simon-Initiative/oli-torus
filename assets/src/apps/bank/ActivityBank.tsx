@@ -44,6 +44,7 @@ import styles from './ActivityBank.modules.scss';
 import { CreateActivity } from './CreateActivity';
 import { EditButton } from './EditButton';
 import { LogicFilter } from './LogicFilter';
+import { PreviewLink, listenForPreviewExit } from './PreviewLink';
 
 const PAGE_SIZE = 5;
 
@@ -189,6 +190,7 @@ function isEmptyFilterLogic(expressions: BankTypes.Expression[]): boolean {
 export class ActivityBank extends React.Component<ActivityBankProps, ActivityBankState> {
   persistence: Maybe<PersistenceStrategy>;
   editorById: { [id: number]: EditorDesc };
+  stopListeningForPreviewExit: () => void = () => undefined;
   constructor(props: ActivityBankProps) {
     super(props);
 
@@ -239,6 +241,11 @@ export class ActivityBank extends React.Component<ActivityBankProps, ActivityBan
   componentDidMount() {
     // Fetch the initial page of activities
     this.fetchActivities(this.state.logic, this.state.paging);
+    this.stopListeningForPreviewExit = listenForPreviewExit();
+  }
+
+  componentWillUnmount() {
+    this.stopListeningForPreviewExit();
   }
 
   publishErrorMessage(failure: any) {
@@ -548,9 +555,20 @@ export class ActivityBank extends React.Component<ActivityBankProps, ActivityBan
       };
       const onDuplicate = () => this.onDuplicateActivity(context);
 
-      const CustomToolbar = (_props: any) => (
+      // Passed as elements (not a component defined here) so rerenders keep the same
+      // DOM nodes and keyboard focus on the Preview link survives them.
+      const customToolbarItems = (
         <React.Fragment>
-          <EditButton editMode={editMode} onChangeEditMode={onChangeEditMode} />
+          <EditButton
+            title={context.title}
+            editMode={editMode}
+            onChangeEditMode={onChangeEditMode}
+          />
+          <PreviewLink
+            projectSlug={this.props.projectSlug}
+            activityId={context.activityId}
+            title={context.title}
+          />
         </React.Fragment>
       );
 
@@ -572,7 +590,7 @@ export class ActivityBank extends React.Component<ActivityBankProps, ActivityBan
             canRemove={true}
             onRemove={onDelete}
             onDuplicate={onDuplicate}
-            customToolbarItems={CustomToolbar}
+            customToolbarItems={customToolbarItems}
             contentBreaksExist={false}
             {...context}
           />

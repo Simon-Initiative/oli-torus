@@ -11,6 +11,12 @@ export interface TextEditorProps {
   showAffordances: boolean;
   size?: 'regular' | 'large';
   allowEmptyContents?: boolean;
+  // Replaces the default classes of the Edit Title affordance button.
+  affordanceClassName?: string;
+  // Accessible name of the Edit Title affordance when the visible label repeats on the page.
+  affordanceAriaLabel?: string;
+  // Font weight of the read-only text; defaults to normal.
+  titleFontWeight?: React.CSSProperties['fontWeight'];
   onEdit: (model: string) => void;
 }
 
@@ -101,7 +107,7 @@ export const TextEditor = (props: TextEditorProps) => {
       display: 'inline-block',
       whiteSpace: 'normal',
       textAlign: 'left',
-      fontWeight: 'normal',
+      fontWeight: valueOr(props.titleFontWeight, 'normal'),
       fontSize: props.size === 'large' ? '1.5rem' : '1rem',
     };
 
@@ -114,7 +120,8 @@ export const TextEditor = (props: TextEditorProps) => {
             onClick={onBeginEdit}
             type="button"
             disabled={!editMode}
-            className="btn btn-link btn-sm"
+            className={valueOr(props.affordanceClassName, 'btn btn-link btn-sm')}
+            aria-label={props.affordanceAriaLabel}
           >
             {valueOr(label, 'Edit Title')}
           </button>

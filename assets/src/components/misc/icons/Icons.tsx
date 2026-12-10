@@ -344,3 +344,90 @@ export const ArrowRight: React.FC<IconProps> = ({ className = '', width = 16, he
     />
   </svg>
 );
+
+// Design-system "Clock" icon (Figma 534:14465).
+export const ClockIcon: React.FC<IconProps> = ({ className = '', width = 16, height = 16 }) => (
+  <svg
+    className={className}
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 16 16"
+    width={width}
+    height={height}
+    fill="none"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <path
+      d="M8 4V8L10.6667 9.3333M14.6667 8C14.6667 11.6819 11.6819 14.6667 8 14.6667C4.3181 14.6667 1.3333 11.6819 1.3333 8C1.3333 4.3181 4.3181 1.3333 8 1.3333C11.6819 1.3333 14.6667 4.3181 14.6667 8Z"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+// Design-system "Locked-Solid" icon (Figma 534:14467).
+export const LockIcon: React.FC<IconProps> = ({ className = '', width = 16, height = 16 }) => (
+  <svg
+    className={className}
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 20 20"
+    width={width}
+    height={height}
+    fill="none"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <path
+      transform="translate(3.3333 1.6667)"
+      d="M6.66667 0C7.77174 0 8.83154 0.438987 9.61294 1.22039C10.3943 2.00179 10.8333 3.0616 10.8333 4.16667V6.66667C11.4964 6.66667 12.1323 6.93006 12.6011 7.3989C13.0699 7.86774 13.3333 8.50362 13.3333 9.16667V14.1667C13.3333 14.8297 13.0699 15.4656 12.6011 15.9344C12.1323 16.4033 11.4964 16.6667 10.8333 16.6667H2.5C1.83696 16.6667 1.20107 16.4033 0.732233 15.9344C0.263392 15.4656 0 14.8297 0 14.1667V9.16667C0 8.50362 0.263392 7.86774 0.732233 7.3989C1.20107 6.93006 1.83696 6.66667 2.5 6.66667V4.16667C2.5 3.0616 2.93899 2.00179 3.72039 1.22039C4.50179 0.438987 5.5616 0 6.66667 0ZM6.66667 10C6.24619 9.99987 5.84119 10.1587 5.53288 10.4446C5.22456 10.7305 5.0357 11.1224 5.00417 11.5417L5 11.6667C5 11.9963 5.09775 12.3185 5.28088 12.5926C5.46402 12.8667 5.72432 13.0803 6.02886 13.2065C6.3334 13.3326 6.66852 13.3656 6.99182 13.3013C7.31512 13.237 7.61209 13.0783 7.84518 12.8452C8.07827 12.6121 8.237 12.3151 8.30131 11.9918C8.36562 11.6685 8.33261 11.3334 8.20647 11.0289C8.08032 10.7243 7.8667 10.464 7.59262 10.2809C7.31853 10.0977 6.9963 10 6.66667 10ZM6.66667 1.66667C6.00363 1.66667 5.36774 1.93006 4.8989 2.3989C4.43006 2.86774 4.16667 3.50363 4.16667 4.16667V6.66667H9.16667V4.16667C9.16667 3.50363 8.90327 2.86774 8.43443 2.3989C7.96559 1.93006 7.32971 1.66667 6.66667 1.66667Z"
+      fill="currentColor"
+    />
+  </svg>
+);
+
+// Design-system "16px/Copy" icon (Figma 534:14468).
+export const CopyIcon: React.FC<IconProps> = ({ className = '', width = 24, height = 24 }) => (
+  <svg
+    className={className}
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 24 24"
+    width={width}
+    height={height}
+    fill="none"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <path
+      transform="translate(2.25 2.25)"
+      d="M1.762 14.487C1.45534 14.3122 1.20027 14.0595 1.02258 13.7545C0.84488 13.4495 0.750853 13.103 0.750002 12.75V2.75C0.750002 1.65 1.65 0.75 2.75 0.75H12.75C13.5 0.75 13.908 1.135 14.25 1.75M4.75 7.417C4.75 6.70967 5.03099 6.03131 5.53115 5.53115C6.03131 5.03099 6.70967 4.75 7.417 4.75H16.083C16.4332 4.75 16.78 4.81898 17.1036 4.95301C17.4272 5.08704 17.7212 5.28349 17.9689 5.53115C18.2165 5.7788 18.413 6.07281 18.547 6.39638C18.681 6.71996 18.75 7.06676 18.75 7.417V16.083C18.75 16.4332 18.681 16.78 18.547 17.1036C18.413 17.4272 18.2165 17.7212 17.9689 17.9689C17.7212 18.2165 17.4272 18.413 17.1036 18.547C16.78 18.681 16.4332 18.75 16.083 18.75H7.417C7.06677 18.75 6.71996 18.681 6.39639 18.547C6.07281 18.413 5.7788 18.2165 5.53115 17.9689C5.28349 17.7212 5.08704 17.4272 4.95302 17.1036C4.81899 16.78 4.75 16.4332 4.75 16.083V7.417Z"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+// Check mark, same glyph as `OliWeb.Icons.check/1`.
+export const CheckIcon: React.FC<IconProps> = ({ className = '', width = 16, height = 16 }) => (
+  <svg
+    className={className}
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 24 24"
+    width={width}
+    height={height}
+    fill="none"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <path
+      d="M5 12l5 5l10 -10"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
