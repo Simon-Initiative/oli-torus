@@ -89,5 +89,5 @@ Preview creation, Publish, background updates and reset run concurrently and can
 
 ### Open decisions
 
-- **Project deleted or archived:** what happens to its preview section. This is not covered by the ticket, and the proposal is to leave it unchanged (no cleanup) and confirm in the architecture.
+- **Project deleted or archived:** resolved in [fdd.md](fdd.md). The preview section is left unchanged, with no cleanup, and launch is denied by project authorization.
 - **Section title shown in Learn:** whether the preview section shows the project title or a distinct label. To confirm with design when MER-6238 starts.
