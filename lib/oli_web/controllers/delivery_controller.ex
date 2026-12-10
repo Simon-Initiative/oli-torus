@@ -108,6 +108,7 @@ defmodule OliWeb.DeliveryController do
   def show_enroll(conn, params) do
     section = conn.assigns.section
     from_invitation_link? = params["from_invitation_link?"] in [true, "true"]
+    from_invitation_route? = params[:from_invitation_route?] == true
     create_guest = false
 
     with {:available, section} <- Sections.available?(section),
@@ -149,13 +150,13 @@ defmodule OliWeb.DeliveryController do
 
       # guest user cannot access courses that require enrollment
       {:redirect, nil} ->
-        case from_invitation_link? do
-          true ->
+        case {section.open_and_free, from_invitation_route?} do
+          {true, true} ->
             redirect(conn,
               to: ~p"/users/register?#{[section: section.slug, from_invitation_link?: true]}"
             )
 
-          false ->
+          _ ->
             params = [
               section: section.slug,
               from_invitation_link?: true,
@@ -226,7 +227,14 @@ defmodule OliWeb.DeliveryController do
   end
 
   def enroll_independent(conn, %{"section_invite_slug" => _invite_slug} = params),
-    do: show_enroll(conn, Map.put(params, "from_invitation_link?", true))
+    do:
+      show_enroll(
+        conn,
+        Map.merge(params, %{
+          "from_invitation_link?" => true,
+          :from_invitation_route? => true
+        })
+      )
 
   defp recaptcha_verified?(g_recaptcha_response) do
     Oli.Recaptcha.verify(g_recaptcha_response) == {:success, true}
