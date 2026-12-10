@@ -232,11 +232,11 @@ defmodule OliWeb.AuthorSettingsLive do
     %{"author" => author_params} = params
     author = socket.assigns.current_author
 
-    case Accounts.update_author(author, author_params) do
+    case Accounts.update_author_details(author, author_params) do
       {:ok, author} ->
         author_form =
           author
-          |> Accounts.change_author_details(author_params)
+          |> Accounts.change_author_details()
           |> to_form()
 
         {:noreply,

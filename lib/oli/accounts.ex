@@ -2014,7 +2014,26 @@ defmodule Oli.Accounts do
 
   """
   def change_author_details(author, attrs \\ %{}) do
-    Author.noauth_changeset(author, attrs)
+    Author.settings_changeset(author, attrs)
+  end
+
+  @doc """
+  Updates the first and last name of an author from the account settings. Any other field in
+  `attrs` is ignored.
+
+  ## Examples
+
+      iex> update_author_details(author, %{"given_name" => "Jane", "family_name" => "Smith"})
+      {:ok, %Author{}}
+
+      iex> update_author_details(author, %{"given_name" => ""})
+      {:error, %Ecto.Changeset{}}
+
+  """
+  def update_author_details(%Author{} = author, attrs) do
+    author
+    |> Author.settings_changeset(attrs)
+    |> Repo.update()
   end
 
   @doc """

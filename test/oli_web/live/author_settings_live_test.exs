@@ -2,6 +2,7 @@ defmodule OliWeb.AuthorSettingsLiveTest do
   use OliWeb.ConnCase
 
   alias Oli.Accounts
+  alias Oli.Accounts.SystemRole
   import Phoenix.LiveViewTest
 
   describe "Settings page" do
@@ -329,6 +330,93 @@ defmodule OliWeb.AuthorSettingsLiveTest do
         |> render_submit()
 
       assert result =~ "Account details successfully updated."
+    end
+
+    test "saves trimmed first and last names and derives the full name", %{conn: conn} do
+      author = author_fixture(%{given_name: "John", family_name: "Doe"})
+
+      {:ok, lv, _html} =
+        conn
+        |> log_in_author(author)
+        |> live(~p"/authors/settings")
+
+      params = %{"author" => %{"given_name" => "  Jane ", "family_name" => " Smith  "}}
+
+      lv |> element("#author_form") |> render_change(params)
+      result = lv |> form("#author_form", params) |> render_submit()
+
+      assert result =~ "Account details successfully updated."
+
+      saved = Accounts.get_author!(author.id)
+      assert saved.given_name == "Jane"
+      assert saved.family_name == "Smith"
+      assert saved.name == "Jane Smith"
+    end
+
+    test "an unchanged submission keeps the display name of an author without first and last name",
+         %{conn: conn} do
+      author =
+        author_fixture()
+        |> Ecto.Changeset.change(given_name: nil, family_name: nil, name: "Dr. Ada Lovelace")
+        |> Oli.Repo.update!()
+
+      {:ok, lv, _html} =
+        conn
+        |> log_in_author(author)
+        |> live(~p"/authors/settings")
+
+      lv |> form("#author_form") |> render_submit()
+
+      saved = Accounts.get_author!(author.id)
+      assert saved.name == "Dr. Ada Lovelace"
+      assert saved.given_name == nil
+      assert saved.family_name == nil
+    end
+  end
+
+  describe "update_author event" do
+    test "saves only the first and last name and ignores every other author field", %{conn: conn} do
+      author = author_fixture(%{given_name: "John", family_name: "Doe"})
+
+      {:ok, lv, _html} =
+        conn
+        |> log_in_author(author)
+        |> live(~p"/authors/settings")
+
+      name_fields = %{"given_name" => "Grace", "family_name" => "Hopper"}
+
+      system_admin_role_id = SystemRole.role_id().system_admin
+      attacker_email = "attacker#{System.unique_integer([:positive])}@example.com"
+
+      protected_fields = %{
+        "name" => "Someone Else",
+        "system_role_id" => Integer.to_string(system_admin_role_id),
+        "email" => attacker_email,
+        "locked_at" => "2026-12-01T00:00:00Z",
+        "email_confirmed_at" => "2020-01-01T00:00:00Z",
+        "is_internal" => "true",
+        "picture" => "https://example.com/attacker.png",
+        "preferences" => %{"editor" => "markdown"}
+      }
+
+      render_submit(lv, "update_author", %{"author" => Map.merge(name_fields, protected_fields)})
+
+      saved = Accounts.get_author!(author.id)
+      assert saved.given_name == "Grace"
+      assert saved.family_name == "Hopper"
+
+      assert saved.system_role_id == author.system_role_id
+      assert saved.email == author.email
+      assert saved.locked_at == author.locked_at
+      assert saved.email_confirmed_at == author.email_confirmed_at
+      assert saved.is_internal == author.is_internal
+      assert saved.picture == author.picture
+      assert saved.preferences == author.preferences
+      assert saved.name == "Grace Hopper"
+
+      full_name_input = lv |> element("#author_form input[name='author[name]']") |> render()
+      assert full_name_input =~ ~s(value="Grace Hopper")
+      refute full_name_input =~ "Someone Else"
     end
   end
 end
