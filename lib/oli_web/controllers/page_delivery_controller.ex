@@ -772,7 +772,10 @@ defmodule OliWeb.PageDeliveryController do
 
     layout = "chromeless.html"
 
-    conn = put_root_layout(conn, {OliWeb.LayoutView, layout})
+    conn =
+      conn
+      |> assign(:page_revision, context.page)
+      |> put_root_layout({OliWeb.LayoutView, layout})
 
     resource_attempt = Enum.at(context.resource_attempts, 0)
 

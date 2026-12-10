@@ -1195,16 +1195,22 @@ defmodule OliWeb.LegacySuperactivityController do
     end
   end
 
-  defp process_command("endAttempt", %LegacySuperactivityContext{} = context, _params) do
+  defp process_command("endAttempt", %LegacySuperactivityContext{} = context, params) do
     if preview_context?(context) do
       preview_end_attempt(context)
     else
       case finalize_activity_attempt(context) do
         {:ok, _} ->
           case maybe_finalize_parent_resource_attempt(context) do
-            {:ok, finalization_summary} ->
+            {:ok, %FinalizationSummary{graded: true} = finalization_summary} ->
               maybe_schedule_grade_update(context.section, finalization_summary)
 
+              Broadcaster.broadcast_page_attempt_finalized(
+                context.resource_attempt.attempt_guid,
+                params["submitting_view_id"]
+              )
+
+            {:ok, _} ->
               Broadcaster.broadcast_page_attempt_finalized(context.resource_attempt.attempt_guid)
 
             :not_applicable ->

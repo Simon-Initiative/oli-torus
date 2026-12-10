@@ -129,6 +129,20 @@ defmodule OliWeb.ResourceControllerTest do
   end
 
   describe "preview" do
+    test "classifies fullscreen adaptive author previews for analytics", %{
+      conn: conn,
+      project: project,
+      adaptive_page_revision: revision
+    } do
+      conn =
+        get(conn, Routes.resource_path(conn, :preview_fullscreen, project.slug, revision.slug))
+
+      assert html_response(conn, 200) =~ ~s(data-react-class="Components.Delivery")
+
+      assert %{page_area: "authoring", preview_mode: "preview"} =
+               OliWeb.Analytics.context_for_conn(conn)
+    end
+
     test "renders an advanced lesson preview", %{
       conn: conn,
       project: project,

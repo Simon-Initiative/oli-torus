@@ -29,6 +29,17 @@ interface Context {
   user_guid: string;
   mode: string;
   part_ids: string;
+  auto_finalize_page?: boolean;
+}
+
+function commandServerUrl(context: Context): string {
+  const viewId = document.querySelector('[data-phx-main]')?.id;
+  if (!context.auto_finalize_page || !viewId) return context.server_url;
+
+  // Every open lesson tab can redirect, but only the tab that submitted reports completion.
+  const url = new URL(context.server_url, window.location.origin);
+  url.searchParams.set('submitting_view_id', viewId);
+  return url.toString();
 }
 
 const EmbeddedDelivery = (props: DeliveryElementProps<OliEmbeddedModelSchema>) => {
@@ -296,7 +307,7 @@ const EmbeddedDelivery = (props: DeliveryElementProps<OliEmbeddedModelSchema>) =
               data-authenticationtoken="none"
               data-sessionid="1958e2f50a0000562295c9a569354ab5"
               data-resourcetypeid={context.activity_type}
-              data-superactivityserver={context.server_url}
+              data-superactivityserver={commandServerUrl(context)}
               data-activitymode={context.mode}
               allowFullScreen={true}
               data-activitycontextguid={context.attempt_guid}

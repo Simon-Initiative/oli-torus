@@ -6,6 +6,7 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion do
 
   alias Oli.Delivery.Attempts.Core
   alias Oli.Delivery.Attempts.ActivityLifecycle.Evaluate
+  alias OliWeb.Analytics
   alias OliWeb.Components.Common
   alias OliWeb.Components.Modal
   alias OliWeb.Icons
@@ -113,6 +114,7 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion do
           />
           <div
             data-role="questions-content"
+            data-analytics-lesson-content
             class="content min-h-[484px] w-full min-w-0 max-w-[981px]"
           >
             <div
@@ -334,33 +336,43 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion do
          %{"attempt_guid" => attempt_guid, "question_id" => question_id},
          socket
        ) do
-    ## evaluate the activity attempt
+    %{questions: questions, effective_settings: settings, datashop_session_id: session_id} =
+      socket.assigns
 
-    Core.get_activity_attempt_by(attempt_guid: attempt_guid)
-    |> Oli.Repo.preload([:resource_attempt, :part_attempts, :revision])
-    |> Evaluate.update_part_attempts_for_activity(
-      socket.assigns.datashop_session_id,
-      socket.assigns.effective_settings
-    )
+    with %{selected: true, submitted: false} = question <-
+           Enum.find(questions, &(&1.state["attemptGuid"] == attempt_guid)),
+         attempt when not is_nil(attempt) <-
+           Core.get_activity_attempt_by(attempt_guid: attempt_guid),
+         attempt = Oli.Repo.preload(attempt, :resource_attempt),
+         {:ok, evaluated_parts} <-
+           Evaluate.update_part_attempts_for_activity(attempt, session_id, settings) do
+      state = get_updated_state(attempt_guid, settings)
 
-    ## and update it's state in the assigns (to render the feedback in the UI)
+      questions =
+        Enum.map(questions, fn
+          %{number: number} = current when number == question.number ->
+            %{current | state: state, submitted: true}
 
-    questions =
-      Enum.map(socket.assigns.questions, fn
-        %{selected: true} = selected_question ->
-          Map.merge(selected_question, %{
-            state: get_updated_state(attempt_guid, socket.assigns.effective_settings),
-            submitted: true
-          })
+          current ->
+            current
+        end)
 
-        not_selected_question ->
-          not_selected_question
-      end)
+      socket =
+        case evaluated_parts do
+          [] ->
+            socket
 
-    # Send a message to self to push the event after render
-    send(self(), {:disable_question_inputs, question_id})
+          [_ | _] ->
+            Analytics.track(socket, "attempt_submitted", %{
+              activity_type: attempt.revision.activity_type.slug
+            })
+        end
 
-    {:noreply, assign(socket, questions: questions)}
+      send(self(), {:disable_question_inputs, question_id})
+      {:noreply, assign(socket, questions: questions)}
+    else
+      _ -> {:noreply, socket}
+    end
   end
 
   defp update_activity(socket, params) do

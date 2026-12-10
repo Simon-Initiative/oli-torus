@@ -329,6 +329,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
 
       assert html =~ "data-react-class=\"Components.Delivery\""
       refute html =~ "data-phx-session="
+      assert %{page_type: "adaptive"} = OliWeb.Analytics.context_for_conn(conn)
     end
 
     test "adaptive fullscreen shows section instructors the Student Preview header", %{

@@ -45,13 +45,20 @@ defmodule Oli.Delivery.Attempts.PageLifecycle.Broadcaster do
   Broadcasts that a page attempt was finalized outside the delivery LiveView.
 
   Unlike live attempt-debugging updates, this notification is always emitted so an active
-  delivery LiveView can redirect after server-side auto-finalization.
+  delivery LiveView can redirect after server-side auto-finalization. For a new submission,
+  the submitting view ID lets only that view report completion.
   """
-  def broadcast_page_attempt_finalized(resource_attempt_guid) do
+  def broadcast_page_attempt_finalized(resource_attempt_guid, submitting_view_id \\ nil) do
+    notification =
+      case submitting_view_id do
+        "phx-" <> _ = view_id -> {:page_attempt_finalized, resource_attempt_guid, view_id}
+        _ -> {:page_attempt_finalized, resource_attempt_guid}
+      end
+
     PubSub.broadcast(
       Oli.PubSub,
       message_page_attempt_finalized(resource_attempt_guid),
-      {:page_attempt_finalized, resource_attempt_guid}
+      notification
     )
   end
 

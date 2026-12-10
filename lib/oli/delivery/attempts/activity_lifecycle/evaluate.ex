@@ -386,29 +386,31 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.Evaluate do
     {:ok, evaluations}
   end
 
+  @doc """
+  Evaluates the latest active parts of a saved activity response and returns the inputs
+  processed by this submission. Returns an empty list when there are no active parts.
+  """
   def update_part_attempts_for_activity(activity_attempt, datashop_session_id, effective_settings) do
     part_attempts = get_latest_part_attempts(activity_attempt.attempt_guid)
 
     part_inputs =
-      part_attempts
-      |> Enum.map(fn pa ->
+      for %{lifecycle_state: :active} = part <- part_attempts do
         {input, files} =
-          if pa.response,
-            do: {Map.get(pa.response, "input"), Map.get(pa.response, "files", [])},
+          if part.response,
+            do: {Map.get(part.response, "input"), Map.get(part.response, "files", [])},
             else: {nil, nil}
 
         %{
-          attempt_guid: pa.attempt_guid,
+          attempt_guid: part.attempt_guid,
           input: %Oli.Delivery.Attempts.Core.StudentInput{input: input, files: files}
         }
-      end)
-      |> filter_already_evaluated(part_attempts)
+      end
 
     case activity_attempt
          |> do_evaluate_submissions(part_inputs, part_attempts, effective_settings)
          |> persist_evaluations(part_inputs, fn result -> result end, datashop_session_id) do
       {:ok, _} -> {:ok, part_inputs}
-      e -> e
+      error -> error
     end
   end
 

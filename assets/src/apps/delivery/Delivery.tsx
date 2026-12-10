@@ -5,6 +5,7 @@ import { getModeFromLocalStorage } from 'components/misc/DarkModeSelector';
 import { janus_std } from 'adaptivity/janus-scripts/builtin_functions';
 import { defaultGlobalEnv, evalScript } from 'adaptivity/scripting';
 import { isDarkMode } from 'utils/browser';
+import { track } from '../../analytics/track';
 import { AdaptiveDialogueBridge } from './components/AdaptiveDialogueBridge';
 import PreviewTools from './components/PreviewTools';
 import { DeadlineTimer } from './layouts/deck/DeadlineTimer';
@@ -341,6 +342,8 @@ const Delivery: React.FC<DeliveryProps> = ({
   useEffect(() => {
     setInitialPageState();
     handleUserThemePreferende();
+    // The adaptive app is the single page_entered emitter for adaptive lessons.
+    if (!previewMode && !reviewMode) track({ name: 'page_entered' });
   }, []);
 
   useEffect(() => {
@@ -508,6 +511,7 @@ const Delivery: React.FC<DeliveryProps> = ({
         )}
       <div
         className="mainView"
+        data-analytics-lesson-content
         role={restrictNavigation ? undefined : 'main'}
         style={{ width: windowWidth }}
       >
