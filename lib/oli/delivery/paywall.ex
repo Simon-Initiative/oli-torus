@@ -5,7 +5,7 @@ defmodule Oli.Delivery.Paywall do
 
   alias Oli.Repo
   alias Oli.Repo.{Paging, Sorting}
-  alias Oli.Accounts.User
+  alias Oli.Accounts.{Author, User}
   alias Oli.Delivery.Paywall.Payment
   alias Oli.Delivery.Paywall.PaymentCodeBatch
   alias Oli.Delivery.Paywall.Discount
@@ -16,6 +16,7 @@ defmodule Oli.Delivery.Paywall do
   alias Oli.Delivery.Paywall.AccessSummary
 
   @maximum_batch_size 500
+  @maximum_named_batch_size 2_500
   @maximum_code_generation_attempts 3
   @maximum_bigint 9_223_372_036_854_775_807
 
@@ -248,28 +249,206 @@ defmodule Oli.Delivery.Paywall do
       do: {:error, {:invalid_batch_size}}
 
   def create_payment_code_batch(product_slug, number_of_codes, opts),
-    do: attempt_code_batch(product_slug, number_of_codes, opts, 1)
+    do: attempt_code_batch({:slug, product_slug}, number_of_codes, opts, 1)
+
+  @doc """
+  Returns a changeset for the named batch creation form, validating `"quantity"` (or `:quantity`)
+  and `"name"` (or `:name`) the same way `create_named_payment_code_batch/4` does.
+
+  The quantity must be a whole number from 1 to #{@maximum_named_batch_size}; the name is trimmed
+  and must be present and at most 255 characters. Error messages are the ones shown to admins.
+  Valid changes hold `:quantity` as an integer and `:name` as the trimmed string.
+  """
+  @spec change_named_code_batch(map()) :: Ecto.Changeset.t()
+  def change_named_code_batch(attrs \\ %{}) do
+    quantity = named_batch_input(attrs, :quantity)
+
+    # Both inputs are kept in the changeset's params, as entered, so a form can show them again.
+    {%{}, %{quantity: :integer, name: :string}}
+    |> Ecto.Changeset.cast(
+      %{"name" => named_batch_input(attrs, :name), "quantity" => quantity},
+      [:name]
+    )
+    |> Ecto.Changeset.update_change(:name, &String.trim/1)
+    |> Ecto.Changeset.validate_required(:name, message: "Enter a batch name.")
+    |> Ecto.Changeset.validate_length(:name,
+      max: 255,
+      count: :codepoints,
+      message: "Enter a batch name of 255 characters or fewer."
+    )
+    |> put_named_batch_quantity(quantity)
+  end
+
+  defp named_batch_input(attrs, key) when is_map(attrs),
+    do: Map.get(attrs, Atom.to_string(key), Map.get(attrs, key))
+
+  defp named_batch_input(_attrs, _key), do: nil
+
+  defp put_named_batch_quantity(changeset, quantity) do
+    case parse_named_batch_quantity(quantity) do
+      {:ok, quantity} when quantity in 1..@maximum_named_batch_size ->
+        Ecto.Changeset.put_change(changeset, :quantity, quantity)
+
+      :missing ->
+        Ecto.Changeset.add_error(
+          changeset,
+          :quantity,
+          "Enter the number of codes to generate.",
+          validation: :required
+        )
+
+      _ ->
+        Ecto.Changeset.add_error(
+          changeset,
+          :quantity,
+          "Enter a whole number between 1 and 2,500.",
+          validation: :number
+        )
+    end
+  end
+
+  defp parse_named_batch_quantity(quantity) when is_integer(quantity), do: {:ok, quantity}
+
+  defp parse_named_batch_quantity(quantity) when is_binary(quantity) do
+    case String.trim(quantity) do
+      "" ->
+        :missing
+
+      trimmed ->
+        case Integer.parse(trimmed) do
+          {quantity, ""} -> {:ok, quantity}
+          _ -> :invalid
+        end
+    end
+  end
+
+  defp parse_named_batch_quantity(nil), do: :missing
+  defp parse_named_batch_quantity(_), do: :invalid
+
+  @doc """
+  Creates a named batch of payment codes for the template in `scope`, recording `creator` as the
+  admin who created it.
+
+  `attrs` holds `"quantity"` (1 to #{@maximum_named_batch_size}) and `"name"`, validated by
+  `change_named_code_batch/1`; duplicate names are allowed. `request_id` is a UUID the caller keeps
+  for one submission, including its retries. The batch and all of its codes are stored in one
+  transaction, exactly as `create_payment_code_batch/3` does, and the request id is stored on the
+  batch, where the database keeps it unique.
+
+  When a batch with `request_id` already exists (the earlier attempt committed, even if its
+  response was lost), it is returned instead of creating another, but only when it was created
+  by the same admin, for the same template, with the same name and number of codes.
+
+  The scope is assigned by the server, never taken from request parameters. Callers must have
+  already checked that `creator` is an admin.
+
+  Returns `{:ok, %{batch: %PaymentCodeBatch{}, code_count: count}}`, or:
+
+    * `{:error, %Ecto.Changeset{}}` - invalid quantity or name (see `change_named_code_batch/1`),
+      or codes that cannot be stored (e.g. a template without a price)
+    * `{:error, :invalid_request}` - `request_id` is not a UUID
+    * `{:error, :request_conflict}` - `request_id` belongs to a different submission
+    * `{:error, {:invalid_product}}` - the template does not exist or is not active
+    * `{:error, {:code_generation_failed}}` - no attempt could store a full set of new codes
+  """
+  @spec create_named_payment_code_batch({:template, integer()}, map(), %Author{}, term()) ::
+          {:ok, %{batch: %PaymentCodeBatch{}, code_count: pos_integer()}}
+          | {:error, Ecto.Changeset.t() | atom() | tuple()}
+  def create_named_payment_code_batch(
+        {:template, template_id},
+        attrs,
+        %Author{id: author_id},
+        request_id
+      )
+      when is_integer(template_id) and is_integer(author_id) do
+    with {:ok, request_id} <- cast_request_id(request_id),
+         {:ok, %{quantity: quantity, name: name}} <-
+           Ecto.Changeset.apply_action(change_named_code_batch(attrs), :insert) do
+      request = %{
+        template_id: template_id,
+        author_id: author_id,
+        quantity: quantity,
+        name: name,
+        request_id: request_id
+      }
+
+      create_named_batch(request, 1)
+    end
+  end
+
+  defp cast_request_id(request_id) do
+    case Ecto.UUID.cast(request_id) do
+      {:ok, request_id} -> {:ok, request_id}
+      :error -> {:error, :invalid_request}
+    end
+  end
+
+  # A concurrent submission with the same request id makes the insert fail on the unique index
+  # once the other transaction commits; the next attempt then finds and replays that batch.
+  defp create_named_batch(_request, attempt) when attempt > @maximum_code_generation_attempts,
+    do: {:error, {:code_generation_failed}}
+
+  defp create_named_batch(request, attempt) do
+    case Repo.get_by(PaymentCodeBatch, request_id: request.request_id) do
+      nil ->
+        opts = [
+          source: :admin,
+          created_by_author_id: request.author_id,
+          name: request.name,
+          request_id: request.request_id
+        ]
+
+        case attempt_code_batch({:id, request.template_id}, request.quantity, opts, 1) do
+          {:ok, %{batch: batch, payments: payments}} ->
+            {:ok, %{batch: batch, code_count: length(payments)}}
+
+          {:error, %Ecto.Changeset{errors: errors} = changeset} ->
+            if Keyword.has_key?(errors, :request_id),
+              do: create_named_batch(request, attempt + 1),
+              else: {:error, changeset}
+
+          error ->
+            error
+        end
+
+      %PaymentCodeBatch{} = batch ->
+        replay_named_batch(batch, request)
+    end
+  end
+
+  defp replay_named_batch(batch, request) do
+    code_count =
+      Repo.aggregate(from(p in Payment, where: p.payment_code_batch_id == ^batch.id), :count)
+
+    if batch.source == :admin and batch.section_id == request.template_id and
+         batch.created_by_author_id == request.author_id and batch.name == request.name and
+         code_count == request.quantity do
+      {:ok, %{batch: batch, code_count: code_count}}
+    else
+      {:error, :request_conflict}
+    end
+  end
 
   defp attempt_code_batch(_, _, _, attempt) when attempt > @maximum_code_generation_attempts,
     do: {:error, {:code_generation_failed}}
 
-  defp attempt_code_batch(product_slug, number_of_codes, opts, attempt) do
-    Repo.transaction(fn -> insert_code_batch(product_slug, number_of_codes, opts) end)
+  defp attempt_code_batch(product_ref, number_of_codes, opts, attempt) do
+    Repo.transaction(fn -> insert_code_batch(product_ref, number_of_codes, opts) end)
   rescue
     error in Postgrex.Error ->
       case error.postgres do
         %{code: code} when code in [:unique_violation, :deadlock_detected] ->
-          attempt_code_batch(product_slug, number_of_codes, opts, attempt + 1)
+          attempt_code_batch(product_ref, number_of_codes, opts, attempt + 1)
 
         _ ->
           reraise error, __STACKTRACE__
       end
   end
 
-  defp insert_code_batch(product_slug, number_of_codes, opts) do
+  defp insert_code_batch(product_ref, number_of_codes, opts) do
     now = Oli.DateTime.utc_now() |> DateTime.truncate(:second)
 
-    with %Section{type: :blueprint, status: :active} = product <- lock_product(product_slug),
+    with %Section{type: :blueprint, status: :active} = product <- lock_product(product_ref),
          code_attrs = %{
            type: :deferred,
            generation_date: now,
@@ -300,8 +479,13 @@ defmodule Oli.Delivery.Paywall do
     end
   end
 
-  defp lock_product(product_slug) do
+  defp lock_product({:slug, product_slug}) do
     from(s in Section, where: s.slug == ^product_slug, lock: "FOR KEY SHARE")
+    |> Repo.one()
+  end
+
+  defp lock_product({:id, product_id}) do
+    from(s in Section, where: s.id == ^product_id, lock: "FOR KEY SHARE")
     |> Repo.one()
   end
 
@@ -313,7 +497,8 @@ defmodule Oli.Delivery.Paywall do
       source: source,
       created_by_author_id: Keyword.get(opts, :created_by_author_id),
       created_at: now,
-      section_id: product.id
+      section_id: product.id,
+      request_id: Keyword.get(opts, :request_id)
     })
   end
 

@@ -100,6 +100,72 @@ defmodule Oli.Delivery.PaywallConcurrencyTest do
     end)
   end
 
+  test "two submissions of the same named request create one batch and both return it",
+       %{product: product} do
+    email = "concurrent-admin-#{System.unique_integer([:positive])}@example.edu"
+
+    on_exit(fn ->
+      unboxed(fn -> Repo.delete_all(from a in Oli.Accounts.Author, where: a.email == ^email) end)
+    end)
+
+    admin = unboxed(fn -> Repo.insert!(%Oli.Accounts.Author{email: email, name: "Admin"}) end)
+    request_id = Ecto.UUID.generate()
+    attrs = %{"quantity" => "3", "name" => "Submitted twice"}
+    scope = {:template, product.id}
+    parent = self()
+
+    first =
+      Task.async(fn ->
+        unboxed(fn ->
+          Repo.transaction(fn ->
+            {:ok, created} =
+              Paywall.create_named_payment_code_batch(scope, attrs, admin, request_id)
+
+            send(parent, :first_inserted)
+
+            receive do
+              :commit -> created
+            end
+          end)
+        end)
+      end)
+
+    assert_receive :first_inserted, 5_000
+
+    second =
+      Task.async(fn ->
+        unboxed(fn ->
+          %{rows: [[backend_pid]]} = Repo.query!("SELECT pg_backend_pid()")
+          send(parent, {:second_backend, backend_pid})
+          Paywall.create_named_payment_code_batch(scope, attrs, admin, request_id)
+        end)
+      end)
+
+    # The second submission waits on the request id the first has not committed yet.
+    assert_receive {:second_backend, second_backend}, 5_000
+    await_lock_wait(second_backend)
+    send(first.pid, :commit)
+
+    assert {:ok, %{batch: first_batch, code_count: 3}} = Task.await(first, 5_000)
+    assert {:ok, %{batch: second_batch, code_count: 3}} = Task.await(second, 5_000)
+    assert second_batch.id == first_batch.id
+
+    unboxed(fn ->
+      assert [batch_id] =
+               Repo.all(
+                 from b in PaymentCodeBatch, where: b.section_id == ^product.id, select: b.id
+               )
+
+      assert batch_id == first_batch.id
+
+      assert Repo.aggregate(
+               from(p in Payment, where: p.payment_code_batch_id == ^batch_id),
+               :count
+             ) ==
+               3
+    end)
+  end
+
   describe "redeeming codes while other redemptions and enrollment transfers run" do
     setup %{product: product} do
       marker = "concurrent-redemption-#{System.unique_integer([:positive])}"

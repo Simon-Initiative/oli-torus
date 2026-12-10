@@ -1,0 +1,592 @@
+defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
+  @moduledoc """
+  Read queries and CSV export for payment code batch management.
+
+  Every function takes a scope assigned by the server, never by request parameters:
+
+    * `{:template, template_id}` - only the batches the template owns (`payment_code_batches.section_id`)
+    * `:global` - batches of every template
+
+  Batch ownership is authoritative: a code belongs to its batch even when an enrollment transfer
+  moved its payment to a course section, so membership is never inferred from
+  `payments.section_id`. The student and course section of a redeemed code come from the
+  redeeming enrollment.
+
+  Code statuses are derived in SQL, the same way for rows, counts and exports:
+
+    * `:unused` - deferred, enabled, with no enrollment and no application date
+    * `:deactivated` - deferred, disabled, with no enrollment and no application date
+    * `:redeemed` - deferred, with both an enrollment and an application date
+    * `:invalidated` - an invalidated code payment
+    * `:inconsistent` - anything else, e.g. a deferred code with only one of the redemption
+      fields; it is never counted as unused
+
+  A batch's total counts every code, so redeemed plus unused can be less than the total.
+
+  Code criteria (`criteria` arguments) are a map shared by the code table and its export; this
+  release defines no criteria, so every code of the batch matches.
+  """
+
+  import Ecto.Query, warn: false
+
+  alias Oli.Accounts.{Author, User}
+  alias Oli.Delivery.Paywall.{Payment, PaymentCodeBatch}
+  alias Oli.Delivery.Sections.{Enrollment, Section}
+  alias Oli.Repo
+  alias Oli.Repo.{Paging, Sorting}
+
+  @type scope :: {:template, integer()} | :global
+
+  @maximum_bigint 9_223_372_036_854_775_807
+  @export_page_size 1_000
+  @not_available "Not available"
+
+  @batch_sort_fields [
+    :name,
+    :total_codes,
+    :redeemed_count,
+    :unused_count,
+    :created_at,
+    :created_by
+  ]
+  @code_sort_fields [:code, :status, :redeemed_by, :redeemed_for]
+
+  @statuses %{
+    "unused" => :unused,
+    "deactivated" => :deactivated,
+    "redeemed" => :redeemed,
+    "invalidated" => :invalidated,
+    "inconsistent" => :inconsistent
+  }
+
+  defmacrop code_status(payment) do
+    quote do
+      fragment(
+        """
+        CASE
+          WHEN ? = 'invalidated' THEN 'invalidated'
+          WHEN ? <> 'deferred' THEN 'inconsistent'
+          WHEN ? IS NOT NULL AND ? IS NOT NULL THEN 'redeemed'
+          WHEN ? IS NOT NULL OR ? IS NOT NULL THEN 'inconsistent'
+          WHEN ? THEN 'unused'
+          ELSE 'deactivated'
+        END
+        """,
+        unquote(payment).type,
+        unquote(payment).type,
+        unquote(payment).enrollment_id,
+        unquote(payment).application_date,
+        unquote(payment).enrollment_id,
+        unquote(payment).application_date,
+        unquote(payment).code_enabled
+      )
+    end
+  end
+
+  @doc """
+  The batch fields that `browse_batches/3` can sort by.
+  """
+  @spec batch_sort_fields() :: [atom()]
+  def batch_sort_fields, do: @batch_sort_fields
+
+  @doc """
+  The code fields that `browse_codes/5` can sort by.
+  """
+  @spec code_sort_fields() :: [atom()]
+  def code_sort_fields, do: @code_sort_fields
+
+  @doc """
+  Returns one page of the batches in `scope` and the number of batches in scope.
+
+  Each row is a batch summary as described in `get_batch/2`. Rows are sorted by `sorting.field`
+  (one of `batch_sort_fields/0`; any other field sorts by creation time) with the batch id as the
+  tie-breaker. Batches without a creation time or creator sort last in both directions.
+
+  Returns `%{rows: [map()], total_count: non_neg_integer()}`.
+  """
+  @spec browse_batches(scope(), Paging.t(), Sorting.t()) :: %{
+          rows: [map()],
+          total_count: non_neg_integer()
+        }
+  def browse_batches(scope, %Paging{limit: limit, offset: offset}, %Sorting{} = sorting) do
+    total_count =
+      from(b in PaymentCodeBatch)
+      |> scope_batches(scope)
+      |> Repo.aggregate(:count)
+
+    rows =
+      batch_summary_query(scope)
+      |> sort_batches(sorting)
+      |> limit(^limit)
+      |> offset(^offset)
+      |> Repo.all()
+      |> Enum.map(&finalize_batch/1)
+
+    %{rows: rows, total_count: total_count}
+  end
+
+  @doc """
+  Returns the summary of batch `batch_id` when it belongs to `scope`.
+
+  The summary is a map with the batch's `:id`, `:name`, `:source`, `:created_at` and
+  `:created_by_name` (nil when unknown), its `:template` (a map with `:id`, `:title`, `:slug` and
+  `:amount`, the template's current cost; nil when the template was deleted), and the
+  `:total_codes`, `:redeemed_count` and `:unused_count` counts of its codes.
+
+  Returns `{:ok, summary}`, or `{:error, :not_found}` when the id is not a positive integer or no
+  such batch belongs to the scope.
+  """
+  @spec get_batch(scope(), term()) :: {:ok, map()} | {:error, :not_found}
+  def get_batch(scope, batch_id)
+      when is_integer(batch_id) and batch_id > 0 and
+             batch_id <= @maximum_bigint do
+    batch_summary_query(scope)
+    |> where([batch: b], b.id == ^batch_id)
+    |> Repo.one()
+    |> case do
+      nil -> {:error, :not_found}
+      batch -> {:ok, finalize_batch(batch)}
+    end
+  end
+
+  def get_batch(_scope, _batch_id), do: {:error, :not_found}
+
+  @doc """
+  Returns one page of the codes of batch `batch_id` that match `criteria`, and how many match.
+
+  Returns `{:ok, %{rows: [map()], total_count: count}}`, or `{:error, :not_found}` when the batch
+  does not belong to `scope`. Each row is a code as described in `stream_export/4`'s rows.
+  Rows are sorted by `sorting.field` (one of `code_sort_fields/0`; any other field sorts by the
+  formatted code) with the payment id as the tie-breaker.
+  """
+  @spec browse_codes(scope(), term(), map(), Paging.t(), Sorting.t()) ::
+          {:ok, %{rows: [map()], total_count: non_neg_integer()}} | {:error, :not_found}
+  def browse_codes(
+        scope,
+        batch_id,
+        criteria,
+        %Paging{limit: limit, offset: offset},
+        %Sorting{} = sorting
+      ) do
+    with {:ok, _batch} <- get_batch(scope, batch_id) do
+      query = codes_query(scope, batch_id, criteria)
+
+      rows =
+        query
+        |> sort_codes(sorting)
+        |> limit(^limit)
+        |> offset(^offset)
+        |> Repo.all()
+        |> Enum.map(&finalize_code/1)
+
+      {:ok, %{rows: rows, total_count: Repo.aggregate(query, :count)}}
+    end
+  end
+
+  @doc """
+  Calls `consume` with the summary of batch `batch_id` and a lazy stream of every code of that
+  batch that matches `criteria`, in creation order, and returns `{:ok, result}` with the value
+  `consume` returns. Returns `{:error, :not_found}`, without calling `consume`, when the batch does
+  not belong to `scope`.
+
+  The stream reads the codes in pages of #{@export_page_size}, each page checked again against the
+  scope, so it can export batches of any size without holding them in memory; `consume` must
+  enumerate it before returning.
+
+  Each code is a map with `:id`, `:code` (the formatted payment code), `:status` (see the module
+  documentation), `:amount` (the code's original value, a `Money`), `:redeemed_on` (the
+  application date) and, from the redeeming enrollment, `:student` (a map with `:id` and `:name`)
+  and `:section` (a map with `:id`, `:slug`, `:title` and `:status`); the last three are nil for
+  codes that were not redeemed.
+  """
+  @spec stream_export(scope(), term(), map(), (map(), Enumerable.t() -> result)) ::
+          {:ok, result} | {:error, :not_found}
+        when result: term()
+  def stream_export(scope, batch_id, criteria, consume) do
+    with {:ok, batch} <- get_batch(scope, batch_id) do
+      codes =
+        Stream.unfold(0, fn after_id ->
+          case export_page(scope, batch.id, criteria, after_id) do
+            [] -> nil
+            page -> {page, List.last(page).id}
+          end
+        end)
+        |> Stream.flat_map(& &1)
+
+      {:ok, consume.(batch, codes)}
+    end
+  end
+
+  @doc """
+  Returns the CSV header row of `csv_row/2`.
+  """
+  @spec csv_headers() :: [String.t()]
+  def csv_headers do
+    [
+      "Payment code",
+      "Status",
+      "Template",
+      "Batch ID",
+      "Batch name",
+      "Batch created (UTC)",
+      "Batch created by",
+      "Code amount",
+      "Code currency",
+      "Redeemed by",
+      "Redeemed on (UTC)",
+      "Redeemed for"
+    ]
+  end
+
+  @doc """
+  Returns the CSV cells of `code`, a code of `batch` as returned by `stream_export/4`.
+
+  Redemption cells are empty for codes that were not redeemed. Batch metadata that was never
+  recorded, such as the creation time and creator of historical batches, reads "Not available".
+  Every cell that a spreadsheet could read as a formula is prefixed with an apostrophe.
+  """
+  @spec csv_row(map(), map()) :: [String.t()]
+  def csv_row(batch, code) do
+    [
+      code.code,
+      status_label(code.status),
+      template_label(batch),
+      Integer.to_string(batch.id),
+      batch.name,
+      utc_timestamp(batch.created_at) || @not_available,
+      creator_label(batch),
+      money_amount(code.amount),
+      money_currency(code.amount),
+      code.student && code.student.name,
+      utc_timestamp(code.redeemed_on),
+      code.section && code.section.title
+    ]
+    |> Enum.map(&csv_cell/1)
+  end
+
+  @doc """
+  The readable label of a code status.
+  """
+  @spec status_label(atom()) :: String.t()
+  def status_label(:unused), do: "Unused"
+  def status_label(:deactivated), do: "Deactivated"
+  def status_label(:redeemed), do: "Redeemed"
+  def status_label(:invalidated), do: "Invalidated"
+  def status_label(_), do: "Inconsistent"
+
+  @doc """
+  The label of the admin who created `batch`: the creator's name, "API" for a batch created
+  through the payment API, or "Not available" when the creator was never recorded or was deleted.
+  """
+  @spec creator_label(map()) :: String.t()
+  def creator_label(%{created_by_name: name}) when is_binary(name) and name != "", do: name
+  def creator_label(%{source: :api}), do: "API"
+  def creator_label(_batch), do: @not_available
+
+  @doc """
+  The title of the template that owns `batch`, or "Not available" when it was deleted.
+  """
+  @spec template_label(map()) :: String.t()
+  def template_label(%{template: %{title: title}}) when is_binary(title), do: title
+  def template_label(_batch), do: @not_available
+
+  @doc """
+  The label shown for batch metadata that was never recorded.
+  """
+  @spec not_available() :: String.t()
+  def not_available, do: @not_available
+
+  # ------------------------------------------------------------------
+  # Queries
+
+  defp scope_batches(query, {:template, template_id}) when is_integer(template_id),
+    do: where(query, [b], b.section_id == ^template_id)
+
+  defp scope_batches(query, :global), do: query
+
+  defp batch_summary_query(scope) do
+    counts =
+      from(p in Payment,
+        where: p.payment_code_batch_id == parent_as(:batch).id,
+        select: %{
+          total: count(p.id),
+          redeemed: filter(count(p.id), code_status(p) == "redeemed"),
+          unused: filter(count(p.id), code_status(p) == "unused")
+        }
+      )
+
+    from(b in PaymentCodeBatch, as: :batch)
+    |> scope_batches(scope)
+    |> join(:left, [batch: b], s in Section, as: :template, on: s.id == b.section_id)
+    |> join(:left, [batch: b], a in Author, as: :creator, on: a.id == b.created_by_author_id)
+    |> join(:inner_lateral, [], c in subquery(counts), as: :counts, on: true)
+    |> select([batch: b, template: s, creator: a, counts: c], %{
+      id: b.id,
+      name: b.name,
+      source: b.source,
+      created_at: b.created_at,
+      creator_name: a.name,
+      creator_given_name: a.given_name,
+      creator_family_name: a.family_name,
+      template_id: s.id,
+      template_title: s.title,
+      template_slug: s.slug,
+      template_amount: s.amount,
+      total_codes: c.total,
+      redeemed_count: c.redeemed,
+      unused_count: c.unused
+    })
+  end
+
+  defp sort_batches(query, %Sorting{field: field, direction: direction}) do
+    direction = if direction == :asc, do: :asc, else: :desc
+
+    case field do
+      :name ->
+        order_by(query, [batch: b], [
+          {^direction, fragment("lower(?)", b.name)},
+          {^direction, b.id}
+        ])
+
+      :total_codes ->
+        order_by(query, [batch: b, counts: c], [{^direction, c.total}, {^direction, b.id}])
+
+      :redeemed_count ->
+        order_by(query, [batch: b, counts: c], [{^direction, c.redeemed}, {^direction, b.id}])
+
+      :unused_count ->
+        order_by(query, [batch: b, counts: c], [{^direction, c.unused}, {^direction, b.id}])
+
+      :created_by ->
+        order_by(query, [batch: b, creator: a], [
+          {^nulls_last(direction), fragment("lower(?)", a.name)},
+          {^direction, b.id}
+        ])
+
+      _created_at ->
+        order_by(query, [batch: b], [
+          {^nulls_last(direction), b.created_at},
+          {^direction, b.id}
+        ])
+    end
+  end
+
+  defp nulls_last(:asc), do: :asc_nulls_last
+  defp nulls_last(:desc), do: :desc_nulls_last
+
+  defp codes_query(scope, batch_id, _criteria) do
+    from(p in Payment,
+      as: :payment,
+      join: b in PaymentCodeBatch,
+      as: :batch,
+      on: b.id == p.payment_code_batch_id,
+      left_join: e in Enrollment,
+      as: :enrollment,
+      on: e.id == p.enrollment_id,
+      left_join: u in User,
+      as: :student,
+      on: u.id == e.user_id,
+      left_join: s in Section,
+      as: :section,
+      on: s.id == e.section_id,
+      where: b.id == ^batch_id,
+      select: %{
+        id: p.id,
+        code: p.code,
+        status: code_status(p),
+        amount: p.amount,
+        redeemed_on: p.application_date,
+        student_id: u.id,
+        student_name: u.name,
+        student_given_name: u.given_name,
+        student_family_name: u.family_name,
+        section_id: s.id,
+        section_slug: s.slug,
+        section_title: s.title,
+        section_status: s.status
+      }
+    )
+    |> scope_codes(scope)
+  end
+
+  defp scope_codes(query, {:template, template_id}) when is_integer(template_id),
+    do: where(query, [batch: b], b.section_id == ^template_id)
+
+  defp scope_codes(query, :global), do: query
+
+  defp sort_codes(query, %Sorting{field: field, direction: direction}) do
+    direction = if direction == :asc, do: :asc, else: :desc
+
+    case field do
+      :status ->
+        order_by(query, [payment: p], [
+          {^direction,
+           fragment(
+             """
+             CASE ?
+               WHEN 'unused' THEN 1
+               WHEN 'redeemed' THEN 2
+               WHEN 'deactivated' THEN 3
+               WHEN 'invalidated' THEN 4
+               ELSE 5
+             END
+             """,
+             code_status(p)
+           )},
+          {^direction, p.id}
+        ])
+
+      :redeemed_by ->
+        order_by(query, [payment: p, student: u], [
+          {^nulls_last(direction),
+           fragment(
+             "lower(COALESCE(NULLIF(trim(concat_ws(' ', ?, ?)), ''), ?))",
+             u.given_name,
+             u.family_name,
+             u.name
+           )},
+          {^direction, p.id}
+        ])
+
+      :redeemed_for ->
+        order_by(query, [payment: p, section: s], [
+          {^nulls_last(direction), fragment("lower(?)", s.title)},
+          {^direction, p.id}
+        ])
+
+      _code ->
+        order_by(query, [payment: p], [
+          {^direction, fragment("crockford_base32_encode(?)", p.code)},
+          {^direction, p.id}
+        ])
+    end
+  end
+
+  defp export_page(scope, batch_id, criteria, after_id) do
+    codes_query(scope, batch_id, criteria)
+    |> where([payment: p], p.id > ^after_id)
+    |> order_by([payment: p], asc: p.id)
+    |> limit(@export_page_size)
+    |> Repo.all()
+    |> Enum.map(&finalize_code/1)
+  end
+
+  # ------------------------------------------------------------------
+  # Row shaping
+
+  defp finalize_batch(row) do
+    template =
+      case row.template_id do
+        nil ->
+          nil
+
+        id ->
+          %{
+            id: id,
+            title: row.template_title,
+            slug: row.template_slug,
+            amount: row.template_amount
+          }
+      end
+
+    %{
+      id: row.id,
+      name: row.name,
+      source: row.source,
+      created_at: row.created_at,
+      created_by_name:
+        person_name(row.creator_name, row.creator_given_name, row.creator_family_name),
+      template: template,
+      total_codes: row.total_codes,
+      redeemed_count: row.redeemed_count,
+      unused_count: row.unused_count
+    }
+  end
+
+  defp finalize_code(row) do
+    student =
+      case row.student_id do
+        nil ->
+          nil
+
+        id ->
+          %{
+            id: id,
+            name:
+              person_name(row.student_name, row.student_given_name, row.student_family_name) ||
+                @not_available
+          }
+      end
+
+    section =
+      case row.section_id do
+        nil ->
+          nil
+
+        id ->
+          %{id: id, slug: row.section_slug, title: row.section_title, status: row.section_status}
+      end
+
+    %{
+      id: row.id,
+      code: Payment.to_human_readable(row.code),
+      status: Map.get(@statuses, row.status, :inconsistent),
+      amount: row.amount,
+      redeemed_on: row.redeemed_on,
+      student: student,
+      section: section
+    }
+  end
+
+  # "Given Family" when both are known, otherwise the full name, otherwise either part.
+  defp person_name(name, given_name, family_name) do
+    case {present(given_name), present(family_name), present(name)} do
+      {given, family, _} when is_binary(given) and is_binary(family) -> "#{given} #{family}"
+      {_, _, name} when is_binary(name) -> name
+      {given, family, _} -> given || family
+    end
+  end
+
+  defp present(value) when is_binary(value) do
+    case String.trim(value) do
+      "" -> nil
+      value -> value
+    end
+  end
+
+  defp present(_value), do: nil
+
+  # ------------------------------------------------------------------
+  # CSV cells
+
+  defp utc_timestamp(nil), do: nil
+
+  defp utc_timestamp(%DateTime{} = datetime),
+    do: datetime |> DateTime.truncate(:second) |> DateTime.to_iso8601()
+
+  defp money_amount(%Money{amount: amount}), do: Decimal.to_string(amount, :normal)
+  defp money_amount(_), do: nil
+
+  defp money_currency(%Money{currency: currency}), do: to_string(currency)
+  defp money_currency(_), do: nil
+
+  defp csv_cell(nil), do: ""
+
+  defp csv_cell(value) when is_binary(value) do
+    if formula?(value), do: "'" <> value, else: value
+  end
+
+  # A cell is read as a formula when it starts, after whitespace or a byte order mark, with one
+  # of = + - @; a leading tab or carriage return can also start one.
+  defp formula?(<<char::utf8, _rest::binary>>) when char in [?\t, ?\r], do: true
+
+  defp formula?(value) do
+    value
+    |> String.replace_prefix("\uFEFF", "")
+    |> String.trim_leading()
+    |> case do
+      <<char::utf8, _rest::binary>> when char in [?=, ?+, ?-, ?@] -> true
+      _ -> false
+    end
+  end
+end
