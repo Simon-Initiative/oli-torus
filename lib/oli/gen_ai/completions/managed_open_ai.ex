@@ -9,6 +9,7 @@ defmodule Oli.GenAI.Completions.ManagedOpenAI do
     model = plan.selected_model
     provider = plan.provider
     url = String.trim_trailing(Provider.endpoint(provider, model), "/") <> "/v1/chat/completions"
+    uri = URI.parse(url)
 
     body =
       OpenAI.completion_params(
@@ -20,6 +21,15 @@ defmodule Oli.GenAI.Completions.ManagedOpenAI do
         |> Keyword.put(:token_limit_parameter, Provider.token_limit_parameter(provider, model))
       )
       |> Map.new()
+
+    body =
+      case {String.downcase(uri.host || ""), model.model, functions} do
+        {"api.openai.com", name, [_ | _]} when name in ["gpt-6-luna", "gpt-6-sol"] ->
+          Map.put(body, :reasoning_effort, "none")
+
+        _ ->
+          body
+      end
       |> Jason.encode!()
 
     # Do not inherit global SDK credentials or automatic retries.
@@ -43,8 +53,6 @@ defmodule Oli.GenAI.Completions.ManagedOpenAI do
              recv_timeout: model.recv_timeout || 60_000
            ) do
       try do
-        uri = URI.parse(url)
-
         target =
           (uri.path || "/") <>
             case uri.query do
