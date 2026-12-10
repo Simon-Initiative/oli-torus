@@ -16,7 +16,7 @@ defmodule OliWeb.Components.Delivery.LayoutsTest do
     test "renders header with logo if include_logo is true" do
       assigns = %{
         include_logo: true,
-        preview_mode: false,
+        instructor_view: false,
         section: %Section{id: 1, brand: nil, lti_1p3_deployment: nil},
         ctx: %SessionContext{
           user: %User{id: 1},
@@ -35,7 +35,7 @@ defmodule OliWeb.Components.Delivery.LayoutsTest do
     test "renders logos with descriptive alt text" do
       assigns = %{
         include_logo: true,
-        preview_mode: false,
+        instructor_view: false,
         section: %Section{id: 1, brand: nil, lti_1p3_deployment: nil},
         ctx: %SessionContext{
           user: %User{id: 1},
@@ -56,7 +56,7 @@ defmodule OliWeb.Components.Delivery.LayoutsTest do
     test "does not offset the header in normal delivery mode" do
       assigns = %{
         include_logo: true,
-        preview_mode: false,
+        instructor_view: false,
         section: %Section{
           id: 1,
           slug: "test-section",
@@ -86,7 +86,7 @@ defmodule OliWeb.Components.Delivery.LayoutsTest do
     test "offsets the header below the instructor preview banner in instructor preview mode" do
       assigns = %{
         include_logo: true,
-        preview_mode: true,
+        instructor_view: true,
         instructor_preview_return: %{path: "/sections/test-section/remix", label: "Return"},
         section: %Section{
           id: 1,
@@ -136,17 +136,17 @@ defmodule OliWeb.Components.Delivery.LayoutsTest do
       assigns = %{
         section: %Section{title: "Test Section", brand: nil, lti_1p3_deployment: nil},
         rest: %{class: "custom-class"},
-        preview_mode: false
+        instructor_view: false
       }
 
       assert render_component(&Layouts.title/1, assigns) =~ "Test Section"
       assert render_component(&Layouts.title/1, assigns) =~ "custom-class"
     end
 
-    test "does not append '(Preview Mode)' when preview_mode is true" do
+    test "does not append '(Preview Mode)' when instructor_view is true" do
       assigns = %{
         section: %Section{title: "Test Section", brand: nil, lti_1p3_deployment: nil},
-        preview_mode: true,
+        instructor_view: true,
         rest: %{class: "custom-class"}
       }
 
@@ -279,7 +279,7 @@ defmodule OliWeb.Components.Delivery.LayoutsTest do
         sidebar_expanded: true,
         notes_enabled: false,
         discussions_enabled: false,
-        preview_mode: false,
+        instructor_view: false,
         has_scheduled_resources?: false,
         notification_badges: %{}
       }
@@ -293,6 +293,45 @@ defmodule OliWeb.Components.Delivery.LayoutsTest do
       assert html =~ ~s(aria-label="Close menu")
       assert html =~ ~s(aria-label="Settings")
       assert html =~ "Exit Course"
+    end
+
+    test "shows the Notes link with lesson notes only on ordinary delivery, not in Instructor View" do
+      assigns = %{
+        ctx: %SessionContext{
+          user: %User{id: 1, name: "Test User", platform_roles: []},
+          browser_timezone: "America/Montevideo",
+          is_liveview: true,
+          author: nil,
+          local_tz: "America/Montevideo"
+        },
+        is_admin: false,
+        section: %Section{
+          id: 1,
+          title: "Test Section",
+          slug: "test-section",
+          brand: nil,
+          lti_1p3_deployment: nil
+        },
+        active_tab: :index,
+        sidebar_expanded: true,
+        notes_enabled: true,
+        discussions_enabled: false,
+        instructor_view: false,
+        has_scheduled_resources?: false,
+        notification_badges: %{}
+      }
+
+      assert render_component(&Layouts.sidebar_nav/1, assigns) =~
+               ~s(id="desktop_discussions_nav_link")
+
+      refute render_component(&Layouts.sidebar_nav/1, %{assigns | instructor_view: true}) =~
+               ~s(id="desktop_discussions_nav_link")
+
+      assert render_component(&Layouts.sidebar_nav/1, %{
+               assigns
+               | instructor_view: true,
+                 discussions_enabled: true
+             }) =~ ~s(id="desktop_discussions_nav_link")
     end
   end
 
@@ -310,7 +349,7 @@ defmodule OliWeb.Components.Delivery.LayoutsTest do
         active_workspace: :student,
         active_view: nil,
         sidebar_expanded: true,
-        preview_mode: false,
+        instructor_view: false,
         section: %Section{
           id: 1,
           title: "Test Section",

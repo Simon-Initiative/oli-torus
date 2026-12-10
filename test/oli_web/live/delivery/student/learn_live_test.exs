@@ -8,13 +8,14 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
 
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Delivery.Sections
+  alias Oli.Delivery.Sections.SectionResource
   alias Oli.Resources.ResourceType
   alias Oli.Delivery.Attempts.Core
   alias Oli.Delivery.Attempts.Core.ResourceAccess
   alias Oli.Repo
   alias Oli.Analytics.Summary
   alias Oli.Analytics.Common.Pipeline
-  alias OliWeb.Delivery.Instructor.PreviewRoutes
+  alias OliWeb.Delivery.Instructor.{PreviewReturn, PreviewRoutes}
   alias OliWeb.Delivery.Student.Utils
   alias Oli.Analytics.XAPI.Events.Context
   alias Floki
@@ -835,6 +836,197 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
         live(conn, Utils.learn_live_path(section.slug))
 
       assert redirect_path == "/users/log_in"
+    end
+  end
+
+  describe "removed soft schedule dates" do
+    setup [:user_conn, :create_elixir_project, :enroll_as_student, :mark_section_visited]
+
+    for late_start <- [:allow, :disallow] do
+      test "hierarchy retains removed in-class dates only when late starts are disallowed: #{late_start}",
+           %{section: section, page_12: assignment} do
+        end_date = ~U[2024-01-15 23:59:59Z]
+
+        Sections.get_section_resource(section.id, assignment.resource_id)
+        |> Oli.TestHelpers.put_section_resource_fields(%{
+          scheduling_type: :inclass_activity,
+          removed_from_schedule: true,
+          late_start: unquote(late_start),
+          end_date: end_date
+        })
+
+        hierarchy = OliWeb.Delivery.Student.LearnLive.get_full_hierarchy(section, :outline, nil)
+
+        node =
+          Oli.Delivery.Hierarchy.find_in_hierarchy(
+            hierarchy,
+            &(&1["resource_id"] == assignment.resource_id)
+          )
+
+        assert node["section_resource"].end_date ==
+                 if(unquote(late_start) == :disallow, do: end_date)
+
+        assert Sections.get_section_resource(section.id, assignment.resource_id).end_date ==
+                 end_date
+      end
+    end
+
+    for selected_view <- [:gallery, :outline] do
+      @selected_view selected_view
+      test "#{selected_view} hides removed advisory dates while preserving assignment deadlines",
+           context do
+        %{
+          conn: conn,
+          section: section,
+          unit_1: unit,
+          module_1: module,
+          page_4: page,
+          page_12: assignment
+        } =
+          context
+
+        resources =
+          Enum.map([unit, module, page, assignment], fn revision ->
+            Sections.get_section_resource(section.id, revision.resource_id)
+          end)
+
+        updates =
+          Enum.map(resources, fn resource ->
+            %{
+              id: resource.id,
+              scheduling_type: Atom.to_string(resource.scheduling_type),
+              start_date:
+                case resource.resource_type_id do
+                  2 -> "2023-10-31"
+                  _ -> nil
+                end,
+              end_date:
+                case resource.scheduling_type do
+                  :due_by -> "2024-01-15"
+                  _ -> "2023-12-31"
+                end,
+              manually_scheduled: false,
+              removed_from_schedule: true
+            }
+          end)
+
+        assert {:ok, 4} =
+                 Oli.Delivery.Sections.Audited.update_schedule(
+                   audit_context(),
+                   section,
+                   updates,
+                   "Etc/UTC"
+                 )
+
+        hierarchy =
+          OliWeb.Delivery.Student.LearnLive.get_full_hierarchy(section, @selected_view, nil)
+
+        for resource <- resources do
+          node =
+            Oli.Delivery.Hierarchy.find_in_hierarchy(
+              hierarchy,
+              &(&1["resource_id"] == resource.resource_id)
+            )
+
+          assert node["section_resource"].start_date == nil
+
+          case resource.scheduling_type do
+            :due_by -> assert node["section_resource"].end_date == ~U[2024-01-15 23:59:59Z]
+            _ -> assert node["section_resource"].end_date == nil
+          end
+        end
+
+        {:ok, view, _html} =
+          live(conn, Utils.learn_live_path(section.slug, selected_view: @selected_view))
+
+        html = render(view)
+        assert html =~ unit.title
+        assert html =~ module.title
+        refute html =~ "Dec 31, 2023"
+
+        # Removal changes the student projection, preserving dates for the scheduler.
+        saved = Sections.Scheduling.retrieve(section)
+
+        assert Enum.find(saved, &(&1.id == hd(resources).id)).end_date ==
+                 ~U[2023-12-31 23:59:59Z]
+
+        student_pages =
+          Oli.Repo.all(
+            from(p in subquery(Sections.get_student_pages(section.slug, context.user.id)))
+          )
+
+        assert Enum.find(student_pages, &(&1.resource_id == assignment.resource_id)).end_date ==
+                 ~N[2024-01-15 23:59:59]
+
+        assert Enum.find(student_pages, &(&1.resource_id == page.resource_id)).end_date == nil
+
+        scheduled =
+          for {_, weeks} <- Sections.get_ordered_schedule(section, context.user.id, nil, :v2),
+              {_, groups} <- weeks,
+              group <- groups,
+              item <- group.resources,
+              do: item.resource.resource_id
+
+        assert assignment.resource_id in scheduled
+        refute page.resource_id in scheduled
+
+        updates = Enum.map(updates, &Map.put(&1, :removed_from_schedule, false))
+
+        assert {:ok, 4} =
+                 Oli.Delivery.Sections.Audited.update_schedule(
+                   audit_context(),
+                   section,
+                   updates,
+                   "Etc/UTC"
+                 )
+
+        {:ok, restored_view, _html} =
+          live(conn, Utils.learn_live_path(section.slug, selected_view: @selected_view))
+
+        assert render(restored_view) =~ "Dec 31, 2023"
+      end
+    end
+
+    test "removed items retain student date exceptions in their date groups", %{
+      conn: conn,
+      section: section,
+      user: user,
+      page_11: page,
+      page_12: assignment
+    } do
+      for revision <- [page, assignment] do
+        Sections.get_section_resource(section.id, revision.resource_id)
+        |> Oli.TestHelpers.put_section_resource_fields(%{removed_from_schedule: true})
+
+        insert(:student_exception,
+          section: section,
+          user: user,
+          resource: Oli.Repo.get!(Oli.Resources.Resource, revision.resource_id),
+          end_date: ~U[2027-06-01 20:00:00Z]
+        )
+      end
+
+      {:ok, view, _html} = live(conn, Utils.learn_live_path(section.slug))
+      view |> element(~s{div[data-role="unit-5"] div[data-card-index="4"]}) |> render_click()
+
+      unscheduled =
+        view |> element(~s{div[data-role="pages-grouped-by--Not yet scheduled"]}) |> render()
+
+      refute unscheduled =~ "Page 11"
+      refute unscheduled =~ "Page 12"
+      refute has_element?(view, ~s{div[data-role="pages-grouped-by-due_by-2023-11-03"]})
+
+      assert has_element?(
+               view,
+               ~s{div[data-role="pages-grouped-by-due_by-2027-06-01"]},
+               "Page 12"
+             )
+
+      assert has_element?(
+               view,
+               ~s{div[data-role="pages-grouped-by-read_by-2027-06-01"]},
+               "Page 11"
+             )
     end
   end
 
@@ -1672,13 +1864,16 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
 
     test "navigates to instructor preview page and preserves preview learn return state", %{
       conn: conn,
+      user: user,
       section: section,
       page_1: page_1
     } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
       {:ok, view, _html} =
         live(
           conn,
-          "/sections/#{section.slug}/preview/learn?selected_view=outline&sidebar_expanded=false&return_to=/sections/#{section.slug}/instructor_dashboard/overview/course_content"
+          "/sections/#{section.slug}/instructor/learn?selected_view=outline&sidebar_expanded=false&return_to=/sections/#{section.slug}/instructor_dashboard/overview/course_content"
         )
 
       view
@@ -1698,7 +1893,7 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
       assert_redirect(
         view,
         Utils.lesson_live_path(section.slug, page_1.slug, %{
-          "preview_mode" => true,
+          "instructor_view" => true,
           "request_path" => return_to,
           "return_to" => "/sections/#{section.slug}/instructor_dashboard/overview/course_content"
         })
@@ -1707,13 +1902,16 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
 
     test "sanitizes preview learn return state before preserving it in page links", %{
       conn: conn,
+      user: user,
       section: section,
       page_1: page_1
     } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
       {:ok, view, _html} =
         live(
           conn,
-          "/sections/#{section.slug}/preview/learn?selected_view=outline&return_to=https://example.com/phish"
+          "/sections/#{section.slug}/instructor/learn?selected_view=outline&return_to=https://example.com/phish"
         )
 
       view
@@ -1722,7 +1920,7 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
       )
       |> render_click()
 
-      sanitized_return_to = "/sections/#{section.slug}/remix"
+      sanitized_return_to = PreviewReturn.fallback_path(section.slug)
 
       request_path =
         PreviewRoutes.learn_path(section.slug, %{
@@ -1735,7 +1933,7 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
       assert_redirect(
         view,
         Utils.lesson_live_path(section.slug, page_1.slug, %{
-          "preview_mode" => true,
+          "instructor_view" => true,
           "request_path" => request_path,
           "return_to" => sanitized_return_to
         })
@@ -3302,10 +3500,12 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
       assert has_element?(view, ~s{button[id=slider_right_button_#{unit_1.resource_id}]})
     end
 
-    test "can switch views in preview mode", %{conn: conn, section: section} do
+    test "can switch views in preview mode", %{conn: conn, user: user, section: section} do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
       # Start in gallery view in preview mode
       {:ok, view, _html} =
-        live(conn, "/sections/#{section.slug}/preview/learn?selected_view=gallery")
+        live(conn, "/sections/#{section.slug}/instructor/learn?selected_view=gallery")
 
       assert has_element?(view, "#instructor-preview-header")
 
@@ -3583,16 +3783,26 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
 
     test "redirects and ensures navigation to the preview Notes page", %{
       conn: conn,
+      user: user,
       author: author,
       section: section,
       page_1: page_1,
       page_2: page_2,
       page_3: page_3
     } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
       enable_all_sidebar_links(section, author, page_1, page_2, page_3)
 
+      # Instructor View links to Notes only when Course Discussion is enabled
+      {:ok, _} =
+        SectionResource
+        |> Repo.get!(section.root_section_resource_id)
+        |> Oli.TestHelpers.put_section_resource_fields(%{
+          collab_space_config: %Oli.Resources.Collaboration.CollabSpaceConfig{status: :enabled}
+        })
+
       stub_current_time(~U[2023-11-04 20:00:00Z])
-      {:ok, view, _html} = live(conn, "/sections/#{section.slug}/preview")
+      {:ok, view, _html} = live(conn, "/sections/#{section.slug}/instructor")
 
       assert has_element?(view, "#instructor-preview-header")
 
@@ -3601,7 +3811,7 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
       |> render_click()
 
       redirect_path =
-        ~p"/sections/#{section.slug}/preview/discussions?#{%{sidebar_expanded: true}}"
+        ~p"/sections/#{section.slug}/instructor/discussions?#{%{sidebar_expanded: true}}"
 
       assert_redirect(view, redirect_path)
 
@@ -3613,15 +3823,17 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
 
     test "redirects and ensures navigation to the preview Practice page", %{
       conn: conn,
+      user: user,
       section: section,
       author: author,
       page_1: page_1,
       page_2: page_2,
       page_3: page_3
     } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
       enable_all_sidebar_links(section, author, page_1, page_2, page_3)
       stub_current_time(~U[2023-11-04 20:00:00Z])
-      {:ok, view, _html} = live(conn, "/sections/#{section.slug}/preview")
+      {:ok, view, _html} = live(conn, "/sections/#{section.slug}/instructor")
 
       assert has_element?(view, "#instructor-preview-header")
 
@@ -3631,7 +3843,7 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
 
       redirect_path =
         Utils.practice_live_path(section.slug,
-          preview_mode: true,
+          instructor_view: true,
           sidebar_expanded: true
         )
 
@@ -3925,11 +4137,13 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
 
     test "search works in preview mode without causing routing errors", %{
       conn: conn,
+      user: user,
       section: section
     } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
       # Start in outline view in preview mode
       {:ok, view, _html} =
-        live(conn, "/sections/#{section.slug}/preview/learn?selected_view=outline")
+        live(conn, "/sections/#{section.slug}/instructor/learn?selected_view=outline")
 
       # Perform a search - this should not cause a routing error
       view

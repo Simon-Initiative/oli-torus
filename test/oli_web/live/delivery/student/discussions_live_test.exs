@@ -808,6 +808,93 @@ defmodule OliWeb.Delivery.Student.DiscussionsLiveTest do
     end
   end
 
+  describe "instructor presentation" do
+    setup attrs do
+      {:ok, conn: conn, user: user} = user_conn(attrs)
+
+      Map.merge(%{conn: conn, instructor: user}, create_elixir_project(conn))
+    end
+
+    test "shows My Notes to instructors on the ordinary route", %{
+      conn: conn,
+      instructor: instructor,
+      section: section
+    } do
+      Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
+      {:ok, view, _html} = live(conn, live_view_discussions_live_route(section.slug))
+
+      assert has_element?(
+               view,
+               ~s{div[id="discussions_content"] div[phx-value-tab='notes']},
+               "My Notes"
+             )
+    end
+
+    test "hides My Notes in Instructor View", %{
+      conn: conn,
+      instructor: instructor,
+      section: section
+    } do
+      Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
+      {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}/instructor/discussions")
+
+      refute has_element?(view, ~s{div[id="discussions_content"] div[phx-value-tab='notes']})
+
+      assert has_element?(
+               view,
+               ~s{div[id="discussions_content"] div[phx-value-tab='discussions']},
+               "Course Discussion"
+             )
+
+      assert has_element?(view, "section#posts")
+    end
+
+    test "creates a discussion and a reply in Instructor View without a certification check",
+         %{
+           conn: conn,
+           instructor: instructor,
+           section: section
+         } do
+      Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      {:ok, section} = put_section_fields(section, %{certificate_enabled: true})
+
+      {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}/instructor/discussions")
+
+      view
+      |> element("form[id=\"new_discussion_form\"]")
+      |> render_submit(%{
+        "post" => %{"anonymous" => "false", "content" => %{"message" => "Instructor discussion"}}
+      })
+
+      assert render(view) =~ "Instructor discussion"
+
+      post = Oli.Repo.get_by!(Collaboration.Post, user_id: instructor.id, section_id: section.id)
+
+      view
+      |> element("button[phx-click='toggle_post_replies'][phx-value-post-id='#{post.id}']")
+      |> render_click
+
+      wait_while(fn -> has_element?(view, "svg.loading") end)
+
+      view
+      |> element("form[phx-value-parent-post-id='#{post.id}']")
+      |> render_submit(%{
+        "anonymous" => "false",
+        "content" => "Instructor reply",
+        "parent-post-id" => "#{post.id}"
+      })
+
+      assert render(view) =~ "Instructor reply"
+
+      refute_enqueued(
+        worker: CheckCertification,
+        args: %{"user_id" => instructor.id, "section_id" => section.id}
+      )
+    end
+  end
+
   describe "student with course collab space disabled" do
     setup attrs do
       {:ok, conn: conn, user: user} = user_conn(attrs, %{name: "Lionel Messi"})

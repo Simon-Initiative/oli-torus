@@ -76,7 +76,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewPageContext do
         |> Enum.reject(&is_nil/1)
         |> Enum.concat(preview_data.activity_bank_selection_scripts)
         |> Enum.uniq(),
-      preview_mode: true,
+      instructor_view: true,
       previous_page: previous,
       next_page: next,
       numbered_revisions: numbered_revisions,

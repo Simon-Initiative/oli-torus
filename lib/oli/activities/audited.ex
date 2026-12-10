@@ -20,6 +20,7 @@ defmodule Oli.Activities.Audited do
 
   import Ecto.Query, only: [from: 2]
 
+  alias Oli.Activities
   alias Oli.Activities.{ActivityRegistration, ActivityRegistrationProject}
   alias Oli.Auditing
   alias Oli.Auditing.Context
@@ -29,24 +30,37 @@ defmodule Oli.Activities.Audited do
   @doc """
   Makes the activities in `:add` available in the project with ID `project_id` and removes
   those in `:remove`, in one transaction. Activity IDs are registration IDs. Returns `:ok`.
+
+  Every activity to add must be one the project can add for an actor with `is_admin?` (see
+  `Oli.Activities.not_addable_titles/3`); if any is not, nothing is added or removed and
+  `{:error, {:not_addable, titles}}` names them. Removals are not checked.
   """
-  @spec update_project_activities(Context.t(), pos_integer(), %{
-          optional(:add) => [pos_integer()],
-          optional(:remove) => [pos_integer()]
-        }) :: :ok | {:error, term()}
-  def update_project_activities(%Context{} = context, project_id, changes)
-      when is_integer(project_id) and is_map(changes) do
+  @spec update_project_activities(
+          Context.t(),
+          pos_integer(),
+          %{optional(:add) => [pos_integer()], optional(:remove) => [pos_integer()]},
+          boolean()
+        ) :: :ok | {:error, {:not_addable, [String.t()]}} | {:error, term()}
+  def update_project_activities(%Context{} = context, project_id, changes, is_admin?)
+      when is_integer(project_id) and is_map(changes) and is_boolean(is_admin?) do
     to_add = Map.get(changes, :add, [])
     to_remove = Map.get(changes, :remove, [])
 
     change_availability(context, project_id, fn ->
-      upsert_enabled(project_id, to_add)
-      delete_registrations(project_id, to_remove)
-      :ok
+      case Activities.not_addable_titles(project_id, to_add, is_admin?) do
+        [] ->
+          upsert_enabled(project_id, to_add)
+          delete_registrations(project_id, to_remove)
+          :ok
+
+        titles ->
+          {:error, {:not_addable, titles}}
+      end
     end)
   end
 
-  def update_project_activities(_context, _project_id, _changes), do: {:error, :invalid_request}
+  def update_project_activities(_context, _project_id, _changes, _is_admin?),
+    do: {:error, :invalid_request}
 
   @doc """
   Enables or disables an activity the project already lists. Returns `{:error, message}` when the

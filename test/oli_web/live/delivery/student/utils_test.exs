@@ -12,6 +12,42 @@ defmodule OliWeb.Delivery.Student.UtilsTest do
   alias Oli.Resources
   alias OliWeb.Delivery.Student.Utils
 
+  test "page headers retain operative dates for removed assignments" do
+    settings = %Oli.Delivery.Settings.Combined{
+      removed_from_schedule: true,
+      scheduling_type: :due_by,
+      start_date: ~U[2027-01-01 00:00:00Z],
+      end_date: ~U[2027-06-01 00:00:00Z]
+    }
+
+    context =
+      struct(PageContext,
+        page: %Oli.Resources.Revision{title: "Optional page"},
+        effective_settings: settings
+      )
+
+    html =
+      render_component(&Utils.page_header/1,
+        page_context: context,
+        ctx: %OliWeb.Common.SessionContext{
+          local_tz: "Etc/UTC",
+          browser_timezone: "Etc/UTC",
+          author: nil,
+          user: nil,
+          is_liveview: true
+        },
+        objectives: [],
+        index: nil,
+        container_label: nil,
+        has_assignments?: false
+      )
+
+    assert html =~ "Optional page"
+    assert html =~ ~s(data-role="page schedule")
+    assert html =~ ~s(data-role="page start schedule")
+    assert context.effective_settings.end_date == ~U[2027-06-01 00:00:00Z]
+  end
+
   describe "reset_attempts_button/1" do
     test "shows Refresh Activities for an empty attempt whose authored page has activities" do
       html =
@@ -392,41 +428,41 @@ defmodule OliWeb.Delivery.Student.UtilsTest do
   describe "preview-aware route helpers" do
     test "builds preview and normal section home paths" do
       assert Utils.section_home_path("math") == "/sections/math"
-      assert Utils.section_home_path("math", true) == "/sections/math/preview"
+      assert Utils.section_home_path("math", true) == "/sections/math/instructor"
     end
 
-    test "builds preview-aware learn and lesson paths without leaking preview_mode into query params" do
+    test "builds preview-aware learn and lesson paths without leaking instructor_view into query params" do
       assert Utils.learn_live_path("math",
-               preview_mode: true,
-               request_path: "/sections/math/preview"
+               instructor_view: true,
+               request_path: "/sections/math/instructor"
              ) ==
-               "/sections/math/preview/learn?request_path=%2Fsections%2Fmath%2Fpreview"
+               "/sections/math/instructor/learn?request_path=%2Fsections%2Fmath%2Finstructor"
 
       assert Utils.lesson_live_path("math", "intro",
-               preview_mode: true,
-               request_path: "/sections/math/preview"
+               instructor_view: true,
+               request_path: "/sections/math/instructor"
              ) ==
-               "/sections/math/preview/lesson/intro?request_path=%2Fsections%2Fmath%2Fpreview"
+               "/sections/math/instructor/lesson/intro?request_path=%2Fsections%2Fmath%2Finstructor"
 
       assert Utils.prologue_live_path("math", "intro",
-               preview_mode: true,
-               request_path: "/sections/math/preview/learn"
+               instructor_view: true,
+               request_path: "/sections/math/instructor/learn"
              ) ==
-               "/sections/math/preview/lesson/intro?request_path=%2Fsections%2Fmath%2Fpreview%2Flearn"
+               "/sections/math/instructor/lesson/intro?request_path=%2Fsections%2Fmath%2Finstructor%2Flearn"
 
       assert Utils.lesson_live_path("math", "intro",
-               preview_mode: true,
-               request_path: "/sections/math/preview/learn",
+               instructor_view: true,
+               request_path: "/sections/math/instructor/learn",
                return_to: "/sections/math/instructor_dashboard/overview/course_content"
              ) ==
-               "/sections/math/preview/lesson/intro?return_to=%2Fsections%2Fmath%2Finstructor_dashboard%2Foverview%2Fcourse_content&request_path=%2Fsections%2Fmath%2Fpreview%2Flearn"
+               "/sections/math/instructor/lesson/intro?return_to=%2Fsections%2Fmath%2Finstructor_dashboard%2Foverview%2Fcourse_content&request_path=%2Fsections%2Fmath%2Finstructor%2Flearn"
 
       assert Utils.prologue_live_path("math", "intro",
-               preview_mode: true,
-               request_path: "/sections/math/preview/learn",
+               instructor_view: true,
+               request_path: "/sections/math/instructor/learn",
                return_to: "/sections/math/instructor_dashboard/overview/course_content"
              ) ==
-               "/sections/math/preview/lesson/intro?return_to=%2Fsections%2Fmath%2Finstructor_dashboard%2Foverview%2Fcourse_content&request_path=%2Fsections%2Fmath%2Fpreview%2Flearn"
+               "/sections/math/instructor/lesson/intro?return_to=%2Fsections%2Fmath%2Finstructor_dashboard%2Foverview%2Fcourse_content&request_path=%2Fsections%2Fmath%2Finstructor%2Flearn"
 
       assert Utils.learn_live_path("math", request_path: "/sections/math") ==
                "/sections/math/learn?request_path=%2Fsections%2Fmath"
@@ -436,17 +472,17 @@ defmodule OliWeb.Delivery.Student.UtilsTest do
     end
 
     test "builds preview-aware section surfaces" do
-      assert Utils.schedule_live_path("math", preview_mode: true) ==
-               "/sections/math/preview/student_schedule"
+      assert Utils.schedule_live_path("math", instructor_view: true) ==
+               "/sections/math/instructor/student_schedule"
 
-      assert Utils.assignments_live_path("math", preview_mode: true) ==
-               "/sections/math/preview/assignments"
+      assert Utils.assignments_live_path("math", instructor_view: true) ==
+               "/sections/math/instructor/assignments"
 
-      assert Utils.explorations_live_path("math", preview_mode: true) ==
-               "/sections/math/preview/explorations"
+      assert Utils.explorations_live_path("math", instructor_view: true) ==
+               "/sections/math/instructor/explorations"
 
-      assert Utils.practice_live_path("math", preview_mode: true) ==
-               "/sections/math/preview/practice"
+      assert Utils.practice_live_path("math", instructor_view: true) ==
+               "/sections/math/instructor/practice"
     end
   end
 

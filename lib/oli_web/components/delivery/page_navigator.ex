@@ -7,7 +7,7 @@ defmodule OliWeb.Components.Delivery.PageNavigator do
   attr(:page_number, :integer, required: true)
   attr(:next_page, :map)
   attr(:previous_page, :map)
-  attr(:preview_mode, :boolean, default: false)
+  attr(:instructor_view, :boolean, default: false)
   attr(:section_slug, :string, required: true)
   attr(:numbered_revisions, :list, required: true)
   attr(:show_navigation_arrows, :boolean, default: true)
@@ -29,7 +29,7 @@ defmodule OliWeb.Components.Delivery.PageNavigator do
                 PageDeliveryView.previous_url(
                   OliWeb.Endpoint,
                   assigns.previous_page,
-                  assigns.preview_mode,
+                  assigns.instructor_view,
                   assigns.section_slug
                 )
             ),
@@ -40,7 +40,7 @@ defmodule OliWeb.Components.Delivery.PageNavigator do
                 PageDeliveryView.next_url(
                   OliWeb.Endpoint,
                   assigns.next_page,
-                  assigns.preview_mode,
+                  assigns.instructor_view,
                   assigns.section_slug
                 )
             ),
@@ -118,7 +118,7 @@ defmodule OliWeb.Components.Delivery.PageNavigator do
         autocomplete="off"
         value={@page_number}
       />
-      <input hidden name="preview_mode" value={"#{@preview_mode}"} />
+      <input hidden name="instructor_view" value={"#{@instructor_view}"} />
       <input :for={{key, value} <- @navigation_params} hidden name={key} value={value} />
       <input hidden type="submit" />
       <p

@@ -45,7 +45,7 @@ defmodule OliWeb.Delivery.Student.PracticeLive do
           :for={practice <- practices}
           practice={practice}
           section_slug={@section.slug}
-          preview_mode={@preview_mode}
+          instructor_view={@instructor_view}
           instructor_preview_return={assigns[:instructor_preview_return]}
         />
       <% end %>

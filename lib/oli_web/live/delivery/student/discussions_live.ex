@@ -4,7 +4,6 @@ defmodule OliWeb.Delivery.Student.DiscussionsLive do
   alias Oli.Auditing.Context
   alias Oli.Resources.Collaboration
   alias Oli.Resources.Collaboration.Post
-  alias Oli.Delivery.Sections
   import OliWeb.ViewHelpers, only: [is_section_instructor_or_admin?: 2]
   alias Oli.Publishing.DeliveryResolver
   alias OliWeb.Components.Modal
@@ -22,8 +21,6 @@ defmodule OliWeb.Delivery.Student.DiscussionsLive do
 
   def mount(_params, _session, socket) do
     %{current_user: current_user, section: section} = socket.assigns
-
-    is_instructor = Sections.has_instructor_role?(current_user, section.slug)
 
     %{resource_id: root_curriculum_resource_id} =
       DeliveryResolver.root_container(section.slug)
@@ -72,9 +69,12 @@ defmodule OliWeb.Delivery.Student.DiscussionsLive do
     {
       :ok,
       assign(socket,
-        is_instructor: is_instructor,
         active_tab: :discussions,
-        active_sub_tab: if(socket.assigns.notes_enabled, do: :notes, else: :discussions),
+        active_sub_tab:
+          if(socket.assigns.notes_enabled and not socket.assigns.instructor_view,
+            do: :notes,
+            else: :discussions
+          ),
         posts: posts,
         notes: notes,
         expanded_posts: %{},
@@ -581,7 +581,7 @@ defmodule OliWeb.Delivery.Student.DiscussionsLive do
     >
       <div class="flex gap-12">
         <.tab
-          :if={@notes_enabled && not @is_instructor}
+          :if={@notes_enabled && not @instructor_view}
           label="My Notes"
           value={:notes}
           active={@active_sub_tab}
@@ -597,7 +597,7 @@ defmodule OliWeb.Delivery.Student.DiscussionsLive do
       <%= case @active_sub_tab do %>
         <% :notes -> %>
           <.notes_section
-            :if={@notes_enabled && not @is_instructor}
+            :if={@notes_enabled && not @instructor_view}
             ctx={@ctx}
             section_slug={@section.slug}
             current_user={@current_user}

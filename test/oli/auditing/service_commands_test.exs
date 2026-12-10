@@ -5,7 +5,7 @@ defmodule Oli.Auditing.ServiceCommandsTest do
   import ExUnit.CaptureLog
   import Oli.Factory
 
-  alias Oli.Auditing.{Changes, Context, Error, LogEvent}
+  alias Oli.Auditing.{Context, Error, LogEvent}
   alias Oli.ScopedFeatureFlags
 
   setup do
@@ -14,28 +14,34 @@ defmodule Oli.Auditing.ServiceCommandsTest do
   end
 
   describe "AI services" do
-    test "provider keys are recorded only as redaction markers", %{context: context} do
+    test "model settings are recorded and provider credentials never are", %{context: context} do
+      {:ok, provider} =
+        Oli.GenAI.create_provider(%{
+          name: "Audited provider",
+          adapter: :null,
+          api_key: "MARKER-AI-KEY"
+        })
+
       {:ok, model} =
         Oli.GenAI.Audited.create(context, :registered_model, %{
           name: "Audited model",
-          provider: :open_ai,
+          provider_id: provider.id,
           model: "gpt-test",
-          url_template: "https://api.example.edu",
-          api_key: "MARKER-AI-KEY",
-          secondary_api_key: "MARKER-AI-KEY-2",
           timeout: 8000,
           recv_timeout: 60000
         })
 
       {:ok, _} =
-        Oli.GenAI.Audited.update(context, :registered_model, model.id, %{
-          api_key: "MARKER-AI-KEY-3"
-        })
+        Oli.GenAI.Audited.update(context, :registered_model, model.id, %{timeout: 9000})
 
       assert [created, updated] = events(:ai_service_settings_changed)
       assert created.entity_id == "registered_model:#{model.id}"
-      assert created.changes["api_key"] == Changes.secret_record()
-      assert updated.changes == %{"api_key" => Changes.secret_record()}
+      assert created.changes["provider_id"]["after"] == provider.id
+
+      assert updated.changes == %{
+               "timeout" => %{"operation" => "set", "before" => 8000, "after" => 9000}
+             }
+
       refute inspect(stored_audit_fields([created, updated])) =~ "MARKER-AI-KEY"
     end
   end

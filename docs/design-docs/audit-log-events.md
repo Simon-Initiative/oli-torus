@@ -3796,7 +3796,7 @@ Example:
 | Affected person | none |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `auth_login_url`, `auth_server`, `auth_token_url`, `client_id`, `custom` (secret), `custom_params` (secret), `deep_linking_enabled`, `deployment_id`, `description`, `grade_passback_enabled`, `institution_id`, `issuer`, `key_set_url`, `keyset_url`, `line_items_service_domain`, `line_items_service_url`, `login_url`, `name`, `nrps_context_memberships_url`, `nrps_enabled`, `private_key` (secret), `redirect_uris`, `status`, `target_link_uri`, `text`, `title`, `tool_jwk_id`, `url` |
+| Change fields | `auth_login_url`, `auth_server`, `auth_token_url`, `availability`, `client_id`, `custom` (secret), `custom_params` (secret), `deep_linking_enabled`, `deployment_id`, `description`, `grade_passback_enabled`, `institution_id`, `issuer`, `key_set_url`, `keyset_url`, `line_items_service_domain`, `line_items_service_url`, `login_url`, `name`, `nrps_context_memberships_url`, `nrps_enabled`, `private_key` (secret), `redirect_uris`, `status`, `target_link_uri`, `text`, `title`, `tool_jwk_id`, `url` |
 | Detail keys | none |
 | Reference roles | `provider` |
 | Status | active |
@@ -3879,7 +3879,7 @@ Example:
 | Affected person | none |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `auth_login_url`, `auth_server`, `auth_token_url`, `client_id`, `custom` (secret), `custom_params` (secret), `deep_linking_enabled`, `deployment_id`, `description`, `grade_passback_enabled`, `institution_id`, `issuer`, `key_set_url`, `keyset_url`, `line_items_service_domain`, `line_items_service_url`, `login_url`, `name`, `nrps_context_memberships_url`, `nrps_enabled`, `private_key` (secret), `redirect_uris`, `status`, `target_link_uri`, `text`, `title`, `tool_jwk_id`, `url` |
+| Change fields | `auth_login_url`, `auth_server`, `auth_token_url`, `availability`, `client_id`, `custom` (secret), `custom_params` (secret), `deep_linking_enabled`, `deployment_id`, `description`, `grade_passback_enabled`, `institution_id`, `issuer`, `key_set_url`, `keyset_url`, `line_items_service_domain`, `line_items_service_url`, `login_url`, `name`, `nrps_context_memberships_url`, `nrps_enabled`, `private_key` (secret), `redirect_uris`, `status`, `target_link_uri`, `text`, `title`, `tool_jwk_id`, `url` |
 | Detail keys | none |
 | Reference roles | `provider` |
 | Status | active |
@@ -3922,7 +3922,7 @@ Example:
 | Affected person | none |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `auth_login_url`, `auth_server`, `auth_token_url`, `client_id`, `custom` (secret), `custom_params` (secret), `deep_linking_enabled`, `deployment_id`, `description`, `grade_passback_enabled`, `institution_id`, `issuer`, `key_set_url`, `keyset_url`, `line_items_service_domain`, `line_items_service_url`, `login_url`, `name`, `nrps_context_memberships_url`, `nrps_enabled`, `private_key` (secret), `redirect_uris`, `status`, `target_link_uri`, `text`, `title`, `tool_jwk_id`, `url` |
+| Change fields | `auth_login_url`, `auth_server`, `auth_token_url`, `availability`, `client_id`, `custom` (secret), `custom_params` (secret), `deep_linking_enabled`, `deployment_id`, `description`, `grade_passback_enabled`, `institution_id`, `issuer`, `key_set_url`, `keyset_url`, `line_items_service_domain`, `line_items_service_url`, `login_url`, `name`, `nrps_context_memberships_url`, `nrps_enabled`, `private_key` (secret), `redirect_uris`, `status`, `target_link_uri`, `text`, `title`, `tool_jwk_id`, `url` |
 | Detail keys | none |
 | Reference roles | `provider` |
 | Status | active |
@@ -3964,7 +3964,7 @@ Example:
 | Affected person | none |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `auth_login_url`, `auth_server`, `auth_token_url`, `client_id`, `custom` (secret), `custom_params` (secret), `deep_linking_enabled`, `deployment_id`, `description`, `grade_passback_enabled`, `institution_id`, `issuer`, `key_set_url`, `keyset_url`, `line_items_service_domain`, `line_items_service_url`, `login_url`, `name`, `nrps_context_memberships_url`, `nrps_enabled`, `private_key` (secret), `redirect_uris`, `status`, `target_link_uri`, `text`, `title`, `tool_jwk_id`, `url` |
+| Change fields | `auth_login_url`, `auth_server`, `auth_token_url`, `availability`, `client_id`, `custom` (secret), `custom_params` (secret), `deep_linking_enabled`, `deployment_id`, `description`, `grade_passback_enabled`, `institution_id`, `issuer`, `key_set_url`, `keyset_url`, `line_items_service_domain`, `line_items_service_url`, `login_url`, `name`, `nrps_context_memberships_url`, `nrps_enabled`, `private_key` (secret), `redirect_uris`, `status`, `target_link_uri`, `text`, `title`, `tool_jwk_id`, `url` |
 | Detail keys | none |
 | Reference roles | `provider` |
 | Status | active |
@@ -4006,7 +4006,7 @@ Example:
 | Affected person | none |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `auth_login_url`, `auth_server`, `auth_token_url`, `client_id`, `custom` (secret), `custom_params` (secret), `deep_linking_enabled`, `deployment_id`, `description`, `grade_passback_enabled`, `institution_id`, `issuer`, `key_set_url`, `keyset_url`, `line_items_service_domain`, `line_items_service_url`, `login_url`, `name`, `nrps_context_memberships_url`, `nrps_enabled`, `private_key` (secret), `redirect_uris`, `status`, `target_link_uri`, `text`, `title`, `tool_jwk_id`, `url` |
+| Change fields | `auth_login_url`, `auth_server`, `auth_token_url`, `availability`, `client_id`, `custom` (secret), `custom_params` (secret), `deep_linking_enabled`, `deployment_id`, `description`, `grade_passback_enabled`, `institution_id`, `issuer`, `key_set_url`, `keyset_url`, `line_items_service_domain`, `line_items_service_url`, `login_url`, `name`, `nrps_context_memberships_url`, `nrps_enabled`, `private_key` (secret), `redirect_uris`, `status`, `target_link_uri`, `text`, `title`, `tool_jwk_id`, `url` |
 | Detail keys | none |
 | Reference roles | `provider` |
 | Status | active |
@@ -4048,7 +4048,7 @@ Example:
 | Affected person | none |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `auth_login_url`, `auth_server`, `auth_token_url`, `client_id`, `custom` (secret), `custom_params` (secret), `deep_linking_enabled`, `deployment_id`, `description`, `grade_passback_enabled`, `institution_id`, `issuer`, `key_set_url`, `keyset_url`, `line_items_service_domain`, `line_items_service_url`, `login_url`, `name`, `nrps_context_memberships_url`, `nrps_enabled`, `private_key` (secret), `redirect_uris`, `status`, `target_link_uri`, `text`, `title`, `tool_jwk_id`, `url` |
+| Change fields | `auth_login_url`, `auth_server`, `auth_token_url`, `availability`, `client_id`, `custom` (secret), `custom_params` (secret), `deep_linking_enabled`, `deployment_id`, `description`, `grade_passback_enabled`, `institution_id`, `issuer`, `key_set_url`, `keyset_url`, `line_items_service_domain`, `line_items_service_url`, `login_url`, `name`, `nrps_context_memberships_url`, `nrps_enabled`, `private_key` (secret), `redirect_uris`, `status`, `target_link_uri`, `text`, `title`, `tool_jwk_id`, `url` |
 | Detail keys | none |
 | Reference roles | `provider` |
 | Status | active |
@@ -4092,7 +4092,7 @@ Example:
 | Affected person | `author` (optional) |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `api_key` (secret), `backup_model_id`, `feature`, `max_concurrent`, `model`, `name`, `pool_class`, `primary_model_id`, `provider`, `recv_timeout`, `routing_breaker_429_threshold`, `routing_breaker_error_rate_threshold`, `routing_breaker_latency_p95_ms`, `routing_half_open_probe_count`, `routing_open_cooldown_ms`, `secondary_api_key` (secret), `secondary_model_id`, `service_config_id`, `timeout`, `url_template` |
+| Change fields | `backup_model_id`, `backup_pool_capacity`, `feature`, `health_check`, `max_concurrent`, `model`, `name`, `primary_model_id`, `primary_pool_capacity`, `provider_id`, `recv_timeout`, `routing_breaker_429_threshold`, `routing_breaker_error_rate_threshold`, `routing_breaker_latency_p95_ms`, `routing_half_open_probe_count`, `routing_open_cooldown_ms`, `secondary_model_id`, `secondary_pool_capacity`, `service_config_id`, `timeout` |
 | Detail keys | `hint` |
 | Reference roles | none |
 | Status | active |
@@ -4112,7 +4112,7 @@ Example:
   "entity_type": "ai_service",
   "entity_id": "4",
   "entity_snapshot": {"id":4,"name":"Default completion service"},
-  "changes": {"api_key":{"changed":true,"operation":"set","redacted":true},"backup_model_id":{"after":7,"before":null,"operation":"set"}},
+  "changes": {"backup_model_id":{"after":7,"before":null,"operation":"set"},"backup_pool_capacity":{"after":50,"before":100,"operation":"set"}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "ai_service:4:changed",

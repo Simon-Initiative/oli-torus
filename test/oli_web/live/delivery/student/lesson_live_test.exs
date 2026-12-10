@@ -11,10 +11,13 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Delivery.Attempts.Core
   alias Oli.Delivery.Attempts.Core.ResourceAccess
+  alias Oli.Delivery.Page.PageContext
   alias Oli.Delivery.Sections
   alias Oli.Resources.Collaboration
   alias Oli.Resources.ResourceType
   alias OliWeb.Delivery.Student.Utils
+  alias OliWeb.LiveSessionPlugs.InitPage
+  alias Phoenix.LiveView.Socket
 
   @default_selected_view :gallery
   @sayg_banner_title "Score as you go Activity"
@@ -792,6 +795,233 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
     ensure_content_is_visible(view)
 
     assert has_element?(view, "span", "The best course ever!")
+  end
+
+  defp create_section_without_consent(%{project: project, publication: publication}) do
+    section =
+      insert(:section,
+        base_project: project,
+        institution: insert(:institution, research_consent: :no_form),
+        open_and_free: true,
+        lti_1p3_deployment: nil,
+        lti_1p3_deployment_id: nil
+      )
+
+    {:ok, section} = Sections.create_section_resources(section, publication)
+    {:ok, _} = Sections.rebuild_contained_pages(section)
+    section
+  end
+
+  describe "research consent" do
+    setup [:setup_tags, :user_conn, :create_elixir_project]
+
+    setup %{user: user} do
+      {:ok, _identity} =
+        Oli.AssentAuth.UserAssentAuth.add_identity_provider(user, %{
+          "provider" => "google",
+          "uid" => UUID.uuid4()
+        })
+
+      :ok
+    end
+
+    test "direct content URLs require an answer before rendering or creating attempts", c do
+      {:ok, _} = Oli.Accounts.update_user(c.user, %{research_opt_out: nil})
+      Sections.enroll(c.user.id, c.section.id, [ContextRoles.get_role(:context_learner)])
+
+      for suffix <- [
+            "",
+            "/learn",
+            "/assignments",
+            "/welcome",
+            "/prologue/#{c.page_3.slug}",
+            "/lesson/#{c.page_1.slug}",
+            "/lesson/#{c.page_1.slug}/attempt/existing-attempt/review",
+            "/adaptive_lesson/#{c.graded_adaptive_page_revision.slug}/attempt/existing-attempt/review",
+            "/container/#{c.unit_1.slug}",
+            "/page/#{c.page_1.slug}",
+            "/page_fullscreen/#{c.page_1.slug}",
+            "/page/#{c.page_1.slug}/attempt"
+          ] do
+        path = "/sections/#{c.section.slug}#{suffix}"
+        conn = get(c.conn, path)
+
+        assert redirected_to(conn) ==
+                 "/research_consent?" <> URI.encode_query(%{"user_return_to" => path})
+      end
+
+      refute Oli.Repo.get_by(ResourceAccess, user_id: c.user.id, section_id: c.section.id)
+      assert Oli.Repo.get!(Oli.Accounts.User, c.user.id).research_opt_out == nil
+    end
+
+    test "attempt-state redirects still require consent at the destination before creating attempts",
+         c do
+      {:ok, _} = Oli.Accounts.update_user(c.user, %{research_opt_out: nil})
+      Sections.enroll(c.user.id, c.section.id, [ContextRoles.get_role(:context_learner)])
+
+      for {path, page} <- [
+            {Utils.lesson_live_path(c.section.slug, c.page_3.slug), c.page_3},
+            {~p"/sections/#{c.section.slug}/adaptive_lesson/#{c.graded_adaptive_page_revision.slug}",
+             c.graded_adaptive_page_revision}
+          ] do
+        destination = c.conn |> get(path) |> redirected_to()
+        prologue_path = ~p"/sections/#{c.section.slug}/prologue/#{page.slug}"
+
+        assert URI.parse(destination).path == prologue_path
+
+        assert c.conn |> get(destination) |> redirected_to() ==
+                 "/research_consent?" <>
+                   URI.encode_query(%{"user_return_to" => prologue_path})
+      end
+
+      refute Oli.Repo.get_by(ResourceAccess, user_id: c.user.id, section_id: c.section.id)
+      assert Oli.Repo.get!(Oli.Accounts.User, c.user.id).research_opt_out == nil
+    end
+
+    for target <- [:course, :lesson, :prologue, :review, :onboarding] do
+      @target target
+      test "an existing #{@target} tab rechecks consent when its LiveView connects", c do
+        Sections.enroll(c.user.id, c.section.id, [ContextRoles.get_role(:context_learner)])
+        Sections.mark_section_visited_for_student(c.section, c.user)
+
+        path =
+          case @target do
+            :course ->
+              ~p"/sections/#{c.section.slug}/learn"
+
+            :onboarding ->
+              ~p"/sections/#{c.section.slug}/welcome"
+
+            :lesson ->
+              Utils.lesson_live_path(c.section.slug, c.page_1.slug)
+
+            :prologue ->
+              ~p"/sections/#{c.section.slug}/prologue/#{c.page_3.slug}"
+
+            :review ->
+              attempt =
+                create_attempt(c.user, c.section, c.page_1, %{lifecycle_state: :evaluated})
+
+              ~p"/sections/#{c.section.slug}/lesson/#{c.page_1.slug}/attempt/#{attempt.attempt_guid}/review"
+          end
+
+        conn = get(c.conn, path)
+        assert html_response(conn, 200)
+        {:ok, _} = Oli.Accounts.update_user(c.user, %{research_opt_out: nil})
+
+        assert {:error, {:redirect, %{to: to}}} = live(conn)
+        assert to =~ "/research_consent?"
+
+        assert URI.decode_query(URI.parse(to).query)["user_return_to"] ==
+                 "/sections/#{c.section.slug}"
+      end
+    end
+
+    for choice <- [true, false] do
+      @choice choice
+      test "answering with research_opt_out #{choice} returns the student to the lesson", c do
+        {:ok, _} = Oli.Accounts.update_user(c.user, %{research_opt_out: nil})
+        Sections.enroll(c.user.id, c.section.id, [ContextRoles.get_role(:context_learner)])
+        Sections.mark_section_visited_for_student(c.section, c.user)
+        path = Utils.lesson_live_path(c.section.slug, c.page_1.slug)
+
+        consent_path = c.conn |> get(path) |> redirected_to()
+        assert c.conn |> get(consent_path) |> html_response(200) =~ "research_consent"
+
+        conn =
+          post(c.conn, ~p"/research_consent",
+            consent: to_string(not @choice),
+            user_return_to: path
+          )
+
+        assert redirected_to(conn) == path
+        assert Oli.Repo.get!(Oli.Accounts.User, c.user.id).research_opt_out == @choice
+
+        assert {:ok, view, _} = live(conn, path)
+        assert has_element?(view, "#eventIntercept")
+      end
+    end
+
+    test "live navigation checks the target section without an HTTP request", c do
+      other_section = create_section_without_consent(c)
+      {:ok, _} = Oli.Accounts.update_user(c.user, %{research_opt_out: nil})
+
+      for section <- [c.section, other_section] do
+        Sections.enroll(c.user.id, section.id, [ContextRoles.get_role(:context_learner)])
+        Sections.mark_section_visited_for_student(section, c.user)
+      end
+
+      {:ok, view, _} = live(c.conn, ~p"/sections/#{other_section.slug}/learn")
+
+      assert {:error, {:redirect, %{to: to}}} =
+               live_redirect(view, to: ~p"/sections/#{c.section.slug}/learn")
+
+      assert to ==
+               "/research_consent?" <>
+                 URI.encode_query(%{"user_return_to" => "/sections/#{c.section.slug}"})
+    end
+
+    test "live navigation checks enrollment before consent in the target section", c do
+      other_section = create_section_without_consent(c)
+      {:ok, _} = Oli.Accounts.update_user(c.user, %{research_opt_out: nil})
+      Sections.enroll(c.user.id, other_section.id, [ContextRoles.get_role(:context_learner)])
+      Sections.mark_section_visited_for_student(other_section, c.user)
+
+      {:ok, view, _} = live(c.conn, ~p"/sections/#{other_section.slug}/learn")
+
+      assert {:error, {:redirect, %{to: to}}} =
+               live_redirect(view, to: ~p"/sections/#{c.section.slug}/learn")
+
+      assert to == ~p"/sections/#{c.section.slug}/enroll"
+      refute Oli.Repo.get_by(ResourceAccess, user_id: c.user.id, section_id: c.section.id)
+    end
+
+    test "a connecting lesson validates enrollment before consent or creating attempts", c do
+      Sections.enroll(c.user.id, c.section.id, [ContextRoles.get_role(:context_learner)])
+      Sections.mark_section_visited_for_student(c.section, c.user)
+
+      conn = get(c.conn, Utils.lesson_live_path(c.section.slug, c.page_1.slug))
+      assert html_response(conn, 200)
+
+      Sections.get_enrollment(c.section.slug, c.user.id)
+      |> Ecto.Changeset.change(status: :suspended)
+      |> Oli.Repo.update!()
+
+      {:ok, _} = Oli.Accounts.update_user(c.user, %{research_opt_out: nil})
+
+      assert {:error, {:redirect, %{to: to}}} = live(conn)
+      assert to == ~p"/users/log_in?request_path=#{"/sections/#{c.section.slug}"}"
+      refute Oli.Repo.get_by(ResourceAccess, user_id: c.user.id, section_id: c.section.id)
+    end
+
+    test "a section with no consent form allows a student with no answer", c do
+      institution = insert(:institution, research_consent: :no_form)
+      Oli.Repo.update!(Ecto.Changeset.change(c.section, institution_id: institution.id))
+      {:ok, _} = Oli.Accounts.update_user(c.user, %{research_opt_out: nil})
+      Sections.enroll(c.user.id, c.section.id, [ContextRoles.get_role(:context_learner)])
+      Sections.mark_section_visited_for_student(c.section, c.user)
+
+      assert {:ok, view, _} = live(c.conn, Utils.lesson_live_path(c.section.slug, c.page_1.slug))
+      assert has_element?(view, "#eventIntercept")
+    end
+
+    test "instructors must answer consent on student routes and can use explicit instructor previews",
+         c do
+      {:ok, _} = Oli.Accounts.update_user(c.user, %{research_opt_out: nil})
+      Sections.enroll(c.user.id, c.section.id, [ContextRoles.get_role(:context_instructor)])
+
+      for path <- [
+            Utils.lesson_live_path(c.section.slug, c.page_1.slug),
+            ~p"/sections/#{c.section.slug}/instructor/learn"
+          ] do
+        assert {:error, {:redirect, %{to: "/research_consent?" <> _}}} = live(c.conn, path)
+      end
+
+      assert {:ok, view, _html} =
+               live(c.conn, ~p"/sections/#{c.section.slug}/instructor/lesson/#{c.page_1.slug}")
+
+      assert has_element?(view, "#instructor-preview-lesson")
+    end
   end
 
   describe "authors" do
@@ -2472,6 +2702,112 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
     end
   end
 
+  describe "student preview header" do
+    setup [:user_conn, :create_elixir_project]
+
+    test "shows instructors the view selector and keeps the Return across lesson navigation", %{
+      conn: conn,
+      section: section,
+      user: user,
+      page_1: page_1
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      return_to = "/sections/#{section.slug}/remix"
+      query = URI.encode_query(%{"return_to" => return_to})
+
+      {:ok, view, _html} =
+        live(conn, Utils.lesson_live_path(section.slug, page_1.slug, return_to: return_to))
+
+      ensure_content_is_visible(view)
+
+      assert has_element?(view, "#instructor-preview-header[data-preview-view='student']")
+      assert has_element?(view, "#preview-view-option-student[aria-selected='true']")
+
+      assert has_element?(
+               view,
+               ~s|#preview-view-option-instructor[data-href="/sections/#{section.slug}/instructor/lesson/#{page_1.slug}?#{query}"]|
+             )
+
+      assert has_element?(view, "#instructor-preview-return[href='#{return_to}']")
+      assert has_element?(view, ~s|div[data-role="next_page"] a[href*="#{query}"]|)
+
+      # Sticky elements sit below the taller preview header instead of under it.
+      assert has_element?(view, "#live_flash_container.top-\\[136px\\]")
+    end
+
+    test "keeps the Return in the lesson outline panel links", %{
+      conn: conn,
+      section: section,
+      user: user,
+      page_1: page_1
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      return_to = "/sections/#{section.slug}/manage"
+      query = URI.encode_query(%{"return_to" => return_to})
+
+      {:ok, view, _html} =
+        live(conn, Utils.lesson_live_path(section.slug, page_1.slug, return_to: return_to))
+
+      ensure_content_is_visible(view)
+
+      view
+      |> element(~s{button[data-role='toggle-outline-button'][data-view='desktop']})
+      |> render_click()
+
+      assert has_element?(view, ~s|a[id^="outline_item_"][href*="#{query}"]|)
+    end
+
+    test "keeps the Return when a graded attempt is finalized", %{
+      conn: conn,
+      section: section,
+      user: user,
+      page_3: graded_page
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      return_to = "/sections/#{section.slug}/manage"
+
+      resource_attempt =
+        create_attempt(user, section, graded_page, %{lifecycle_state: :active})
+
+      {:ok, view, _html} =
+        live(conn, Utils.lesson_live_path(section.slug, graded_page.slug, return_to: return_to))
+
+      ensure_content_is_visible(view)
+
+      send(view.pid, {:page_attempt_finalized, resource_attempt.attempt_guid})
+
+      {redirect_path, _flash} = assert_redirect(view)
+
+      assert redirect_path =~
+               "/sections/#{section.slug}/lesson/#{graded_page.slug}/attempt/#{resource_attempt.attempt_guid}/review"
+
+      assert redirect_path =~ URI.encode_query(%{"return_to" => return_to})
+    end
+
+    test "does not show learners the preview header", %{
+      conn: conn,
+      section: section,
+      user: user,
+      page_1: page_1
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+      Sections.mark_section_visited_for_student(section, user)
+
+      {:ok, view, _html} =
+        live(
+          conn,
+          Utils.lesson_live_path(section.slug, page_1.slug,
+            return_to: "/sections/#{section.slug}/remix"
+          )
+        )
+
+      ensure_content_is_visible(view)
+
+      refute has_element?(view, "#instructor-preview-header")
+      refute has_element?(view, "#preview-view-selector")
+    end
+  end
+
   describe "annotations panel" do
     setup [:user_conn, :create_elixir_project]
 
@@ -2519,6 +2855,60 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
                view,
                "div",
                "There are no notes yet"
+             )
+    end
+
+    test "shows instructors the student presentation on the ordinary lesson route", %{
+      conn: conn,
+      section: section,
+      user: user,
+      page_1: page_1
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, page_1.slug))
+      ensure_content_is_visible(view)
+
+      view
+      |> element(~s{button[data-role='toggle-notes-button'][data-view='desktop']})
+      |> render_click
+
+      wait_while(fn -> has_element?(view, "svg.loading") end)
+
+      assert has_element?(
+               view,
+               "#annotations_panel button[phx-value-tab='my_notes'][class*='bg-Fill-Buttons-fill-primary']",
+               "My Notes"
+             )
+
+      assert has_element?(view, "#annotations_panel button[phx-value-tab='class_notes']")
+    end
+
+    test "keeps the instructor presentation in Instructor View", %{
+      conn: conn,
+      section: section,
+      user: user,
+      page_1: page_1
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
+      {:ok, view, _html} =
+        live(
+          conn,
+          OliWeb.Delivery.Instructor.PreviewRoutes.lesson_path(section.slug, page_1.slug)
+        )
+
+      view
+      |> element("#toggle_notes_button")
+      |> render_click
+
+      wait_while(fn -> has_element?(view, "svg.loading") end)
+
+      refute has_element?(view, "#annotations_panel button[phx-value-tab='my_notes']")
+
+      assert has_element?(
+               view,
+               "#annotations_panel button[phx-value-tab='class_notes'][class*='bg-Fill-Buttons-fill-primary']"
              )
     end
 
@@ -4068,6 +4458,29 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
 
       # Verify it redirects to the adaptive route
       assert redirect_path =~ "/adaptive_lesson/"
+    end
+
+    test "disables idle timeout in connected adaptive chromeless page props", %{
+      user: user,
+      section: section,
+      exploration_1: exploration_1
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+      Sections.mark_section_visited_for_student(section, user)
+      create_attempt(user, section, exploration_1, %{lifecycle_state: :active})
+
+      page_context = PageContext.create_for_visit(section, exploration_1.slug, user, UUID.uuid4())
+
+      socket = %Socket{
+        endpoint: @endpoint,
+        transport_pid: self(),
+        assigns: %{__changed__: %{}, page_context: page_context, section: section}
+      }
+
+      assert {:cont, socket} = InitPage.on_mount(:init_context_state, %{}, %{}, socket)
+
+      assert socket.assigns.view == :adaptive_chromeless
+      assert %{screenIdleTimeOutInSeconds: 0, signoutUrl: nil} = socket.assigns.app_params
     end
   end
 

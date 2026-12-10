@@ -150,7 +150,7 @@ defmodule OliWeb.Delivery.NewCourse do
         <.header
           ctx={@ctx}
           section={@section}
-          preview_mode={@preview_mode}
+          instructor_view={@instructor_view}
           is_admin={@is_admin}
           include_logo
         />
