@@ -31,12 +31,12 @@ Delivered as a single PR, with one commit per phase (decided 2026-12-10). The wo
 
 Goal: settle the riskiest assumption before building on it. The assumption is that the existing major-update path correctly applies hierarchy changes to a section of type `:preview`.
 
-- [ ] Add `:preview` to `Section.type`.
-- [ ] Add a migration with `mix ecto.gen.migration add_preview_section_unique_index`. In explicit `up/0`/`down/0`, add and drop the partial unique index `sections_one_active_preview_per_project` on `base_project_id` where `type = 'preview' AND status = 'active'`.
-- [ ] Extract the publication-to-section projection steps from `Blueprint.do_create_blueprint/6` into one public, documented function in `Oli.Delivery.Sections`: create section resources, migrate, initialize deep links, post-process. Blueprint creation calls it with no behavior change.
-- [ ] Refactor `Updates.apply_publication_update/2` into a public transactional core and a post-commit finisher, as in FDD section 4.3. `apply_publication_update/2` composes both with no behavior change.
-- [ ] In `do_update/4`, route `type == :preview` (base project, no blueprint) through `do_major_update/5`.
-- [ ] Validation test: build a preview section from publication 1, then apply a series of publications that add, remove and move units, modules and pages. After each step, compare the section hierarchy, numbering, previous/next index and contained pages with a section freshly created from the same publication.
+- [x] Add `:preview` to `Section.type`.
+- [x] Add a migration with `mix ecto.gen.migration add_preview_section_unique_index`. In explicit `up/0`/`down/0`, add and drop the partial unique index `sections_one_active_preview_per_project` on `base_project_id` where `type = 'preview' AND status = 'active'`.
+- [x] ~~Extract the publication-to-section projection steps from `Blueprint.do_create_blueprint/6` into one public function.~~ Dropped (see deviations): phase 2 composes the existing public steps directly, as `Delivery.create_from_publication/3` and `Blueprint` already do.
+- [x] Refactor `Updates.apply_publication_update/2` into a public transactional core and a post-commit finisher, as in FDD section 4.3. `apply_publication_update/2` composes both with no behavior change.
+- [x] In `do_update/4`, route `type == :preview` (base project, no blueprint) through `do_major_update/5`.
+- [x] Validation test: build a preview section from publication 1, then apply a series of publications that add, remove and move units, modules and pages. After each step, compare the section hierarchy, numbering, previous/next index and contained pages with a section freshly created from the same publication.
 
 Verification:
 
@@ -45,6 +45,15 @@ Verification:
 
 **Decision point:** if the validation test shows structural drift that cannot be fixed with small changes, switch to the FDD fallback (`rebuild_section_curriculum/3` under the same lock) and record the deviation here before phase 2.
 
+Phase 1 results (2026-12-10):
+
+- **Validation** (`test/oli/delivery/sections/preview_section_updates_test.exs`): across three publications adding a unit, module and pages, then moving, reordering and deleting pages, then removing the unit, the preview section's hierarchy and numbering, previous/next index and contained pages equal a section freshly created from each publication. Its section resources equal those of an ordinary section that received the same updates. No fallback needed.
+- **Existing bug found and fixed** (affects ordinary sections too): when a publication deletes a page and also reorders or inserts siblings in the same container, `update_container_children/3` translated the deleted child to `nil`. The three-way merge then classified the change as "other" and kept the old order, appending new items at the end. The fix drops unresolvable children before merging. Regression test: `apply_publication_update/2 applies a reorder published together with a page deletion` in `test/oli/sections_test.exs`. Both tests fail without the fix.
+- **Creation finding for phase 2:** `create_section_resources/3` followed by `PostProcessing.apply(:all)` does not build contained pages or objectives. The preview creation must also call `Sections.rebuild_contained_pages/1` and `rebuild_contained_objectives/1`, as `Delivery.create_from_publication/3` does.
+- **Deviation:** the Blueprint extraction was dropped. The two existing creation paths already compose these public steps differently, and a third composition in `ProjectPreview` is simpler than a shared helper that only two callers would use.
+- **Migration:** built `CONCURRENTLY` (no DDL transaction), as in the MER-6276 migrations, so `sections` is not write-locked. Verified rollback and re-run on the test database; the index definition is as designed.
+- **Checks:** `mix compile --warnings-as-errors` is clean. 511 tests pass across `sections_test.exs`, `major_updates_test.exs`, `test/oli/delivery/sections`, the LTI external-tool scenarios, `publishing_test.exs` and the projects LiveViews.
+
 ### Phase 2: `Oli.Delivery.ProjectPreview` context and worker (FR-001, FR-004, FR-005)
 
 - [ ] `ProjectPreview` query helpers: `current_section/1`, `preview_sections/0` (current and retired) and `exclude_preview/1`.
@@ -52,7 +61,7 @@ Verification:
   - Queue `:updates`, `max_attempts: 3`, explicit `timeout/1`.
   - Args `project_id` and `mode` (`ensure` or `sync`), unique on both keys for the `available`, `scheduled` and `retryable` states.
   - `perform/1` runs one transaction: advisory lock on the project, resolve the latest publication and the current section, then create, update or do nothing. Post-commit cache clearing and broadcast follow.
-- [ ] Preview creation with the AC-004 attributes, using the phase 1 projection function.
+- [ ] Preview creation with the AC-004 attributes: `create_section_from_source/2`, `create_section_resources/3`, resource migration, deep links, contained pages and objectives, and post-processing (phase 1 findings).
 - [ ] `status/1`: one `REPEATABLE READ` read-only snapshot that returns `:unpublished`, `ready`, `updating` or `failed`, including the age cutoff for `executing` jobs.
 - [ ] `request/1`: returns `{:error, :unpublished}` for a never-published project. Otherwise it inserts an `ensure` job when there is neither a section nor a live job, then returns `status/1`.
 - [ ] Module and function docs, including the consumer contract for MER-6236 and MER-6237.

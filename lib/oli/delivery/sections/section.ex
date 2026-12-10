@@ -27,7 +27,8 @@ defmodule Oli.Delivery.Sections.Section do
   ]
 
   schema "sections" do
-    field(:type, Ecto.Enum, values: [:enrollable, :blueprint], default: :enrollable)
+    # :preview marks the shared Full Course Preview section of a project (current or retired).
+    field(:type, Ecto.Enum, values: [:enrollable, :blueprint, :preview], default: :enrollable)
 
     field(:registration_open, :boolean, default: false)
     field(:start_date, :utc_datetime)

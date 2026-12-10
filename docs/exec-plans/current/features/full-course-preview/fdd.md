@@ -84,9 +84,7 @@ This shape gives the robustness guarantees:
 
 ### 4.2 Creation
 
-Extract from `Blueprint.do_create_blueprint/6` the steps that project a publication into a new section: create section resources, migrate, initialize deep links and post-process. They become one public function, for example `Sections.project_publication_into_section/3`, used by both blueprint creation and preview creation. Blueprint behavior does not change.
-
-Preview creation is `create_section_from_source(preview_attrs, project)` followed by that function, all inside the worker's transaction.
+Preview creation composes the existing public steps inside the worker's transaction, as `Delivery.create_from_publication/3` and `Blueprint` already do: `create_section_from_source(preview_attrs, project)`, `create_section_resources/3`, `SectionResourceMigration.migrate/1`, `PlatformExternalTools.initialize_section_deep_links/2`, `rebuild_contained_pages/1`, `rebuild_contained_objectives/1` and `PostProcessing.apply(section, :all)`. No shared helper is extracted (decided in phase 1). `create_section_resources/3` plus post-processing alone does not build contained pages or objectives.
 
 ### 4.3 Updates
 
@@ -99,7 +97,7 @@ Refactor `Updates.apply_publication_update/2` without changing its behavior. Spl
 
 In `do_update/4`, case 1 also accepts `type == :preview` (base project, no blueprint), so major diffs run `do_major_update/5`. That function already handles added, removed and moved containers, culls unreachable pages, rebuilds the previous/next index and contained pages and objectives, and renumbers (AC-010). Attempts are never touched by updates, and graded attempts keep their own revision references (AC-012).
 
-**Assumption to verify first** (plan phase 1): `do_major_update/5` behaves correctly on a section created by the blueprint creation path for hierarchy additions, removals and moves across several publications. It is the same path that ordinary project sections use today, so the risk is low but central.
+**Validated in phase 1:** `do_major_update/5` applies additions, removals, moves and reorders to a preview section so that it matches a freshly created section. This required fixing an existing bug in `update_container_children/3`, which also affected ordinary sections: a child deleted in the same publication resolved to `nil` and made the three-way merge drop a reorder of its siblings. Unresolvable children are now dropped before the merge.
 
 ### 4.4 Publish hook
 
@@ -224,7 +222,7 @@ These are refined in each sub-task's own work.
 
 ## 9. Material risks
 
-- **Structural correctness of the major path on a preview section.** This is the central assumption, and it is checked first. If it fails, the fallback is to rebuild the curriculum from the publication's hierarchy with `Sections.rebuild_section_curriculum/3` under the same lock. That function upserts section resources, and attempts are keyed by resource, so they are kept.
+- **Structural correctness of the major path on a preview section.** Validated in phase 1 after a small fix to the shared merge input (section 4.3). Changes that the three-way merge classifies as "other" still keep the section's order for ordinary sections by design; for a preview section, which is never customized, the section order equals the previous publication, so the merge resolves to the new publication. If a case is ever found where it does not, the fallback is `Sections.rebuild_section_curriculum/3` under the same lock.
 - **Long transactions on large courses.** The advisory lock and section lock are held for the whole update, as ordinary major updates already do. Readers never see a partial state. A concurrent `ensure` or `sync` waits for the lock rather than failing.
 - **Missed listing.** A preview section could surface in an unaudited listing. Mitigations: the audit in section 5, the positive `:enrollable` filter as the default, and a review checklist item for future listing code.
 - **Rolling back the enum.** If code is reverted after preview rows exist, loading those rows fails. Acceptable on an integration branch. Called out for the final integration PR.
