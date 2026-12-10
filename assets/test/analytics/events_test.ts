@@ -213,6 +213,44 @@ describe('analytics events', () => {
     expect(events('course_entered')).toHaveLength(1);
   });
 
+  test('page entry counts once per visit, so a LiveView reconnect adds none', async () => {
+    const pageLoading = (kind: string) =>
+      window.dispatchEvent(new CustomEvent('phx:page-loading-start', { detail: { kind } }));
+    const navigate = (detail: Record<string, unknown>) =>
+      window.dispatchEvent(new CustomEvent('phx:navigate', { detail }));
+
+    init();
+    track({ name: 'page_entered' });
+    // A reconnect rejoins the view, which mounts the lesson and reports it again.
+    pageLoading('initial');
+    track({ name: 'page_entered' });
+    // Patches, including back or forward between them, stay in the same visit.
+    pageLoading('patch');
+    navigate({ pop: true, patch: true });
+    track({ name: 'page_entered' });
+    await jest.runAllTimersAsync();
+    expect(events('page_entered')).toHaveLength(1);
+
+    // Following a link, or going back or forward, starts a new visit.
+    pageLoading('redirect');
+    track({ name: 'page_entered' });
+    navigate({ pop: true, patch: false });
+    track({ name: 'page_entered' });
+    await jest.runAllTimersAsync();
+    expect(events('page_entered')).toHaveLength(3);
+  });
+
+  test('a lesson that unlocks during a reconnect counts its first entry', async () => {
+    init();
+    // The first mount showed the access warning and reported no entry.
+    window.dispatchEvent(
+      new CustomEvent('phx:page-loading-start', { detail: { kind: 'initial' } }),
+    );
+    track({ name: 'page_entered' });
+    await jest.runAllTimersAsync();
+    expect(events('page_entered')).toHaveLength(1);
+  });
+
   test('nothing is sent or remembered before consent, and nothing after withdrawal', async () => {
     init(lesson, { consent: undefined });
     track({ name: 'page_entered' });

@@ -84,7 +84,6 @@ defmodule OliWeb.Delivery.Student.LessonLive do
 
       socket =
         socket
-        |> suppress_page_entry_on_reconnect()
         |> assign_experiment_decisions()
         |> emit_page_viewed_event()
         |> assign_html_and_scripts()
@@ -184,7 +183,6 @@ defmodule OliWeb.Delivery.Student.LessonLive do
 
       socket =
         socket
-        |> suppress_page_entry_on_reconnect()
         |> assign_experiment_decisions()
         |> emit_page_viewed_event()
         |> assign_html_and_scripts()
@@ -947,17 +945,8 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     end
   end
 
-  defp suppress_page_entry_on_reconnect(socket) do
-    case get_connect_params(socket) do
-      %{"_mounts" => mounts} when is_integer(mounts) and mounts > 0 ->
-        assign(socket, :analytics_page_entered?, true)
-
-      _ ->
-        socket
-    end
-  end
-
-  # Tracked from handle_params so the analytics context push for this page precedes it.
+  # Tracked from handle_params so the analytics context push for this page precedes it, once
+  # per mount. A reconnect mounts again; the browser writer counts one entry per visit.
   # Adaptive lessons are reported by the adaptive delivery app instead.
   defp maybe_track_page_entered(%{assigns: %{view: view} = assigns} = socket)
        when view in [:practice_page, :graded_page] do

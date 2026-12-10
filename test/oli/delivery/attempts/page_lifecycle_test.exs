@@ -8,6 +8,9 @@ defmodule Oli.Delivery.Attempts.PageLifecycleTest do
   alias Oli.Delivery.Attempts.PageLifecycle.VisitContext
   alias Oli.Delivery.Attempts.Core
   alias Oli.Delivery.Attempts.PageLifecycle.FinalizationSummary
+  alias Oli.Delivery.Attempts.PageLifecycle.{FinalizationContext, Graded}
+  alias Oli.Delivery.Attempts.Core.ResourceAccess
+  alias Oli.Delivery.Settings
   alias Oli.Delivery.InstructorCustomizations.ActivityExclusion
 
   alias Oli.Experiments.Schemas.{
@@ -507,6 +510,48 @@ defmodule Oli.Delivery.Attempts.PageLifecycleTest do
       assert is_nil(ra2.date_evaluated)
       refute is_nil(ra2.date_submitted)
     end
+
+    @tag capture_log: true
+    test "a finalization that read the attempt before another one finished rolls back", %{
+      section: section,
+      attempt1: evaluated_on_finalization,
+      attempt2: submitted_on_finalization
+    } do
+      for attempt <- [evaluated_on_finalization, submitted_on_finalization] do
+        # Manual submission and the deadline worker both read the attempt while it is active.
+        stale = Core.get_resource_attempt_by(attempt_guid: attempt.attempt_guid)
+        assert stale.lifecycle_state == :active
+
+        {:ok, _} = PageLifecycle.finalize(section.slug, attempt.attempt_guid, UUID.uuid4())
+        finalized = finalization_state(attempt)
+
+        access = Repo.get!(ResourceAccess, stale.resource_access_id)
+
+        context = %FinalizationContext{
+          resource_attempt: stale,
+          section_slug: section.slug,
+          datashop_session_id: UUID.uuid4(),
+          effective_settings:
+            Settings.get_combined_settings(stale.revision, access.section_id, access.user_id)
+        }
+
+        assert {:error, {:already_submitted}} =
+                 Repo.transaction(fn ->
+                   case Graded.finalize(context) do
+                     {:ok, summary} -> summary
+                     {:error, error} -> Repo.rollback(error)
+                   end
+                 end)
+
+        assert finalization_state(attempt) == finalized
+      end
+    end
+  end
+
+  defp finalization_state(attempt) do
+    attempt
+    |> Repo.reload!()
+    |> Map.take([:lifecycle_state, :date_submitted, :date_evaluated, :score, :out_of])
   end
 
   describe "reset ungraded page attempts" do

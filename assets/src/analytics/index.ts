@@ -256,6 +256,7 @@ export function initializeAnalytics(value: unknown): void {
   let lastQueuedPath = '';
   let containerState: 'idle' | 'scheduled' | 'loading' | 'ready' | 'failed' = 'idle';
   const enteredInMemory = new Set<string>();
+  let pageEnteredQueued = false;
   let pending: (() => void)[] = [];
   let nextPending = 0;
   let draining = false;
@@ -315,10 +316,11 @@ export function initializeAnalytics(value: unknown): void {
     scheduleBackground(() => void drain());
   };
 
-  const enqueue = (deliver: () => void) => {
-    if (!isGranted() || containerState === 'failed') return;
+  const enqueue = (deliver: () => void): boolean => {
+    if (!isGranted() || containerState === 'failed') return false;
     pending.push(deliver);
     scheduleDrain();
+    return true;
   };
 
   // Course entry and preview launches count once per browser-tab session. Without session
@@ -340,11 +342,11 @@ export function initializeAnalytics(value: unknown): void {
   };
 
   // Previews only measure their launch, so learner behavior never mixes with preview traffic.
-  const send = (name: EventName, params: Record<string, string>, entryKey?: string) => {
-    if (!isGranted()) return;
+  const send = (name: EventName, params: Record<string, string>, entryKey?: string): boolean => {
+    if (!isGranted()) return false;
     const entry = dataLayerEvent(name, params, currentContext);
-    if (currentContext.preview_mode && entry.feature_area !== 'preview') return;
-    enqueue(() => {
+    if (currentContext.preview_mode && entry.feature_area !== 'preview') return false;
+    return enqueue(() => {
       // Reserve tab entries only on delivery, so canceled visits do not consume their keys.
       if (entryKey !== undefined && !firstInTab(entryKey)) return;
       dataLayer.push(entry);
@@ -416,7 +418,12 @@ export function initializeAnalytics(value: unknown): void {
             result.dropped.join(', '),
         );
       }
-      send(name as EventName, result.params);
+      if (name !== 'page_entered') {
+        send(name as EventName, result.params);
+      } else if (!pageEnteredQueued) {
+        // A LiveView reconnect mounts the lesson again; count one entry per visit.
+        pageEnteredQueued = send(name, result.params);
+      }
     },
   };
   window.TorusAnalytics = analytics;
@@ -475,6 +482,17 @@ export function initializeAnalytics(value: unknown): void {
     }
   };
 
+  // Live navigation starts a new visit; a reconnect stays in the current one. A followed link
+  // starts redirect page loading before the next view joins, and browser back or forward
+  // dispatches phx:navigate first. A reconnect does neither.
+  window.addEventListener('phx:page-loading-start', (event: Event) => {
+    const detail = (event as CustomEvent<{ kind?: unknown } | null>).detail;
+    if (detail?.kind === 'redirect') pageEnteredQueued = false;
+  });
+  window.addEventListener('phx:navigate', (event: Event) => {
+    const detail = (event as CustomEvent<{ pop?: unknown; patch?: unknown } | null>).detail;
+    if (detail?.pop === true && detail.patch !== true) pageEnteredQueued = false;
+  });
   window.addEventListener('phx:analytics:page_view', (event: Event) => {
     analytics.pageView((event as CustomEvent<unknown>).detail);
   });

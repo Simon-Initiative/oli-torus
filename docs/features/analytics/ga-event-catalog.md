@@ -101,7 +101,7 @@ Every event also carries `user_role` and `page_area`.
 | Event | When it fires | Parameters | Designated emitter |
 | --- | --- | --- | --- |
 | `course_entered` | First time a user reaches a delivery or instructor page of a course in a browser-tab session. | `course_id`, `entry_point` | Writer, from the page context |
-| `page_entered` | User opens a lesson page. | `course_id`, `page_type` | `OliWeb.Delivery.Student.LessonLive` for basic pages; the adaptive delivery app (`assets/src/apps/delivery`) for adaptive pages |
+| `page_entered` | User opens a lesson page. Counts once per visit: following a link or using back or forward starts a new visit, and a LiveView reconnect does not. | `course_id`, `page_type` | `OliWeb.Delivery.Student.LessonLive` for basic pages; the adaptive delivery app (`assets/src/apps/delivery`) for adaptive pages |
 | `page_completed` | Learner submits (finalizes) a graded page. Practice-page completion and finalization of expired attempts are not reported. | `course_id`, `page_type` | `LessonLive` handles submissions and embedded finalization notifications. Adaptive lessons use `LessonFinishedDialog.tsx`. |
 | `attempt_submitted` | Learner successfully submits an activity or part attempt. | `course_id`, `page_type`, `activity_type` | Activity bridge, one-question-at-a-time LiveComponent, and adaptive delivery trigger check. |
 | `hint_viewed` | Learner receives a hint. Requests that succeed after the last hint, with nothing to show, do not count. | `course_id`, `page_type`, `activity_type` | `assets/src/phoenix/activity_bridge.ts` |

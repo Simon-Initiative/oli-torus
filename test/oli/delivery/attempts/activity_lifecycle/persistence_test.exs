@@ -48,4 +48,41 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.PersistenceTest do
       assert persisted(0.5, 0) == {0.5, 1.0}
     end
   end
+
+  describe "persist_evaluations/5 with only_active" do
+    defp persist_only_active(part_attempt, input) do
+      Persistence.persist_evaluations(
+        {:ok, [{:ok, %FeedbackAction{score: 0, out_of: 1, feedback: %{}}}]},
+        [%{attempt_guid: part_attempt.attempt_guid, input: input}],
+        & &1,
+        "session",
+        only_active: true
+      )
+    end
+
+    test "evaluates a part attempt that is still active" do
+      part_attempt = Oli.Factory.insert(:part_attempt, lifecycle_state: :active)
+
+      assert {:ok, [%FeedbackAction{}]} = persist_only_active(part_attempt, %{"input" => "a"})
+
+      stored = Oli.Repo.get!(PartAttempt, part_attempt.id)
+      assert {stored.lifecycle_state, stored.response} == {:evaluated, %{"input" => "a"}}
+    end
+
+    test "does not overwrite a part attempt evaluated after it was read" do
+      part_attempt =
+        Oli.Factory.insert(:part_attempt,
+          lifecycle_state: :evaluated,
+          response: %{"input" => "graded"},
+          score: 1.0,
+          out_of: 1.0
+        )
+
+      assert {:error, :already_submitted} =
+               persist_only_active(part_attempt, %{"input" => "stale"})
+
+      stored = Oli.Repo.get!(PartAttempt, part_attempt.id)
+      assert {stored.response, stored.score} == {%{"input" => "graded"}, 1.0}
+    end
+  end
 end

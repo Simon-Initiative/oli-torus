@@ -321,7 +321,7 @@ defmodule Oli.Delivery.Attempts.PageLifecycle.Graded do
 
     now = DateTime.utc_now()
 
-    update_resource_attempt(resource_attempt, %{
+    update_lifecycle(resource_attempt, %{
       score: score,
       out_of: out_of,
       date_evaluated: now,
@@ -337,7 +337,7 @@ defmodule Oli.Delivery.Attempts.PageLifecycle.Graded do
       :active ->
         now = DateTime.utc_now()
 
-        update_resource_attempt(resource_attempt, %{
+        update_lifecycle(resource_attempt, %{
           date_submitted: now,
           lifecycle_state: :submitted,
           was_late: Settings.was_late?(resource_attempt, effective_settings, now)
@@ -347,6 +347,25 @@ defmodule Oli.Delivery.Attempts.PageLifecycle.Graded do
         {:ok, resource_attempt}
     end
   end
+
+  # An attempt leaves :active once. Manual submission and deadline finalization can both read
+  # it as active, so that write applies only while the row is still active. The request that
+  # loses the race gets the already-submitted result, and its caller rolls back its transaction.
+  defp update_lifecycle(%ResourceAttempt{lifecycle_state: :active} = resource_attempt, attrs) do
+    changeset = ResourceAttempt.changeset(resource_attempt, attrs)
+    changeset = %{changeset | filters: Map.put(changeset.filters, :lifecycle_state, :active)}
+
+    case Oli.Repo.update(changeset, stale_error_field: :lifecycle_state) do
+      {:error, %Ecto.Changeset{errors: [lifecycle_state: {_, [stale: true]}]}} ->
+        {:error, {:already_submitted}}
+
+      result ->
+        result
+    end
+  end
+
+  defp update_lifecycle(resource_attempt, attrs),
+    do: update_resource_attempt(resource_attempt, attrs)
 
   defp is_evaluated?(activity_attempts) do
     Enum.all?(activity_attempts, fn aa ->

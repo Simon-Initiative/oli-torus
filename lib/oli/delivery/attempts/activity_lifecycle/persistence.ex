@@ -19,13 +19,25 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.Persistence do
 
   The return value here is {:ok, [%{}]}, where the maps in the array are the
   evaluation result that will be sent back to the client.
+
+  With `only_active: true`, only part attempts that are still active are updated, and
+  `{:error, :already_submitted}` is returned when none are. A caller that read the parts
+  before another request evaluated them then cannot overwrite that evaluation.
   """
+  def persist_evaluations(result, part_inputs, roll_up_fn, datashop_session_id, opts \\ [])
 
-  def persist_evaluations({:error, error}, _, _, _), do: {:error, error}
+  def persist_evaluations({:error, error}, _, _, _, _), do: {:error, error}
 
-  def persist_evaluations({:ok, []}, _, roll_up_fn, _), do: roll_up_fn.({:ok, []})
+  def persist_evaluations({:ok, []}, _, roll_up_fn, _, _), do: roll_up_fn.({:ok, []})
 
-  def persist_evaluations({:ok, evaluations}, part_inputs, roll_up_fn, datashop_session_id) do
+  def persist_evaluations(
+        {:ok, evaluations},
+        part_inputs,
+        roll_up_fn,
+        datashop_session_id,
+        opts
+      ) do
+    only_active? = Keyword.get(opts, :only_active, false)
     right_now = DateTime.utc_now()
 
     {values, params, _} =
@@ -78,9 +90,11 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.Persistence do
               VALUES #{values}
           ) AS batch_values (attempt_guid, response, lifecycle_state, date_evaluated, date_submitted, score, out_of, feedback, datashop_session_id)
           WHERE part_attempts.attempt_guid = batch_values.attempt_guid
+          #{active_filter(only_active?)}
         """
 
         case Ecto.Adapters.SQL.query(Repo, sql, params) do
+          {:ok, %Postgrex.Result{num_rows: 0}} when only_active? -> {:error, :already_submitted}
           {:ok, _} -> roll_up_fn.({:ok, Enum.map(evaluations, fn {:ok, action} -> action end)})
           e -> e
         end
@@ -156,6 +170,9 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.Persistence do
   end
 
   defp attrs_for(_, _, _), do: nil
+
+  defp active_filter(true), do: "AND part_attempts.lifecycle_state = 'active'"
+  defp active_filter(false), do: ""
 
   defp ensure_valid_part_grade(score, out_of) do
     normalized_out_of =
