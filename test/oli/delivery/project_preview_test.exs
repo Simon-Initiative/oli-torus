@@ -411,6 +411,75 @@ defmodule Oli.Delivery.ProjectPreviewTest do
 
       assert ProjectPreview.status(project.id) == {:failed, nil}
     end
+
+    test "without a section, only creation work counts as updating", %{project: project} do
+      {:ok, _} = Sections.soft_delete_section(ProjectPreview.current_section(project.id))
+
+      # The sync job enqueued by Publish never creates a section.
+      assert ProjectPreview.status(project.id) == {:failed, nil}
+
+      {:ok, _} = Oban.insert(Worker.new(%{"project_id" => project.id, "mode" => "ensure"}))
+      assert ProjectPreview.status(project.id) == {:updating, nil}
+    end
+
+    test "ignores live jobs of other projects", %{project: project, section: section} do
+      %{project: other} = Seeder.base_project_with_resource2()
+      delete_preview_jobs()
+      {:ok, _} = ProjectPreview.schedule_sync(other.id)
+
+      assert ProjectPreview.status(project.id) == {:failed, Repo.get(Section, section.id)}
+    end
+  end
+
+  describe "worker" do
+    setup %{project: project, author: author} do
+      {:ok, _} = Publishing.publish_project(project, "initial", author.id)
+      :ok
+    end
+
+    test "snoozes instead of waiting while another run holds the project lock", %{
+      project: project
+    } do
+      hold_project_lock(project.id)
+
+      assert ProjectPreview.bring_up_to_date(project.id, :ensure) == {:error, :locked}
+
+      assert {:snooze, _seconds} =
+               perform_job(Worker, %{"project_id" => project.id, "mode" => "ensure"})
+
+      assert ProjectPreview.current_section(project.id) == nil
+    end
+
+    test "creates the section and cancels jobs with an unknown mode", %{project: project} do
+      assert :ok = perform_job(Worker, %{"project_id" => project.id, "mode" => "ensure"})
+      assert %Section{type: :preview} = ProjectPreview.current_section(project.id)
+
+      assert {:cancel, :unknown_mode} =
+               perform_job(Worker, %{"project_id" => project.id, "mode" => "other"})
+    end
+  end
+
+  describe "section type" do
+    setup %{project: project, author: author, institution: institution} do
+      {:ok, _} = Publishing.publish_project(project, "initial", author.id)
+      {:ok, {:created, preview}} = ProjectPreview.bring_up_to_date(project.id, :ensure)
+
+      ordinary =
+        insert(:section, base_project: project, institution: institution, type: :enrollable)
+
+      %{preview: preview, ordinary: ordinary}
+    end
+
+    test "an existing section cannot become a preview section", %{ordinary: ordinary} do
+      assert {:error, changeset} = Sections.update_section(ordinary, %{"type" => "preview"})
+      assert changeset.errors[:type]
+      assert Repo.get(Section, ordinary.id).type == :enrollable
+    end
+
+    test "a preview section cannot change its type", %{preview: preview} do
+      assert {:error, changeset} = Sections.update_section(preview, %{"type" => "enrollable"})
+      assert changeset.errors[:type]
+    end
   end
 
   defp status_with_sync_job(project) do
@@ -422,6 +491,13 @@ defmodule Oli.Delivery.ProjectPreviewTest do
   defp insert_sync_job(project) do
     {:ok, job} = ProjectPreview.schedule_sync(project.id)
     job
+  end
+
+  # Holds the project's preview lock from a connection outside the test sandbox, as a
+  # concurrent run in another process would.
+  defp hold_project_lock(project_id) do
+    conn = start_supervised!({Postgrex, Keyword.delete(Repo.config(), :pool)})
+    Postgrex.query!(conn, "SELECT pg_advisory_lock($1, $2)", [62_170, project_id])
   end
 
   defp delete_preview_jobs do

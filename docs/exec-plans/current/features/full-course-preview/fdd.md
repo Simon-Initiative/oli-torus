@@ -67,7 +67,7 @@ A new context module, `lib/oli/delivery/project_preview.ex`, and a worker, `lib/
   - `sync` is enqueued on Publish: bring an existing section up to date, and never create one.
 - Unique: `keys: [:project_id, :mode]`, `states: [:available, :scheduled, :retryable]`, `period: :infinity`. A second Publish while a sync job waits or retries is deduplicated, which is correct because the job resolves the latest publication when it runs. `executing` is excluded, so a Publish during a running update still enqueues a follow-up.
 - `perform/1` runs one `Repo.transaction`:
-  1. `pg_advisory_xact_lock(<preview namespace>, project_id)` serializes all preview work for the project: ensure, sync and reset.
+  1. `pg_try_advisory_xact_lock(<preview namespace>, project_id)` serializes all preview work for the project: ensure, sync and reset. When another run holds the lock, the job snoozes for 30 seconds instead of waiting (changed in final review). An unknown mode is cancelled, not retried.
   2. Resolve `latest` (the latest published publication) and `section` (the current preview section).
   3. Decide what to do:
      - no `latest`: no-op, the project is unpublished.
@@ -104,7 +104,7 @@ In `do_update/4`, case 1 also accepts `type == :preview` (base project, no bluep
 - Inside the `publish_project/3` transaction, after `update_publication/2` succeeds, call `ProjectPreview.schedule_sync(project.id)`, which runs `Oban.insert/1` on the same repo and transaction. It is unconditional:
   - A rollback discards the job (AC-008), and it runs whether or not auto-push is on (AC-007).
   - When no preview section exists, the job is a cheap no-op.
-  - Enqueueing unconditionally, rather than only when a section exists, closes a race. A launch-time `ensure` could build the section from publication N while Publish N+1 commits without seeing a section. The `sync` job then runs after N+1 is committed and waits for the advisory lock, so it updates the new section.
+  - Enqueueing unconditionally, rather than only when a section exists, closes a race. A launch-time `ensure` could build the section from publication N while Publish N+1 commits without seeing a section. The `sync` job then runs after N+1 is committed; while the `ensure` holds the advisory lock it snoozes, then updates the new section.
 - `fetch_products_and_sections_eligible_for_update/3` adds `s.type != :preview`, so auto-push never targets the preview section (AC-009).
 
 ### 4.5 Readiness (FR-005)
@@ -114,7 +114,7 @@ In `do_update/4`, case 1 also accepts `type == :preview` (base project, no bluep
 It reads three things in a single SQL statement, so they share one snapshot: the latest publication, the current preview section with its pinned publication, and whether a live worker job exists for the project. (A `REPEATABLE READ` transaction was the original design; one statement gives the same guarantee more simply and also works inside the test sandbox.)
 
 - **Ready:** a section exists and its pinned publication is the latest.
-- **Updating:** otherwise, if a live job exists. Live means `available`, `scheduled`, `retryable`, or `executing` with `attempted_at` within the worker timeout plus a margin.
+- **Updating:** otherwise, if a live job exists. Live means `available`, `scheduled`, `retryable`, or `executing` with `attempted_at` within the worker timeout plus a margin. Without a section only `ensure` jobs count, because a `sync` job never creates one (found in final review).
 - **Failed:** otherwise. This covers a stale section with no live job, and a missing section whose `ensure` job was discarded or pruned.
 
 Why one snapshot is enough:
@@ -157,7 +157,9 @@ Inventory from 2026-12-10. Line numbers are approximate.
 - **Must change:**
   - Management gate: `OliWeb.Sections.Mount.for/2` (`lib/oli_web/live/sections/mount.ex:21`). About 30 management LiveViews use it, including the instructor dashboard, edit, schedule, gating, assessment settings and overview. Reject `:preview` there.
   - Remix: `RemixSection` falls through to `Mount.for`, so it is covered by the gate. Confirm with a test.
-  - Publish view: `Sections.get_active_sections_by_project/1` (`publish_view.ex:85`, `publish_live.ex:50`), `Sections.get_push_force_affected_sections/2`, whose raw SQL counts only blueprint and enrollable, and `Publishing.fetch_products_and_sections_eligible_for_update/3`.
+  - Publish view: `Publishing.fetch_products_and_sections_eligible_for_update/3`. `Sections.get_active_sections_by_project/1` (`publish_view.ex:85`, `publish_live.ex:50`) and `Sections.get_push_force_affected_sections/2` turned out safe through existing filters (an end date, which a preview never has; raw SQL that counts only blueprint and enrollable), pinned by a test.
+  - Instructor dashboard downloads (`DeliveryController.ensure_instructor_access/1`), which do not go through `Mount.for/2` (added in final review).
+  - `Section.changeset/2` casts `type`, so form input could turn a section into a preview section or back. A changeset validation rejects any type change to or from `:preview` on an existing section (added in final review).
   - Insights selectors: `Sections.get_sections_containing_resources_of_given_project/1`, used by `insights.ex:36` and `insights_live.ex:33`.
   - Instructor "transfer enrollment" targets: `Oli.Delivery.Transfer.get_sections_to_transfer_data/1`.
   - Experiments: `Oli.Experiments.eligible_sections_query/1` (`experiments.ex:2728`).
@@ -177,7 +179,7 @@ The tests cover the following. ExUnit runs with Oban in manual mode; `perform_jo
 - **Creation:**
   - The first `ensure` builds from the latest publication with the AC-004 attributes.
   - A second `ensure` reuses the section.
-  - Two concurrent `ensure` runs in separate processes yield one section, and the partial index rejects a manual duplicate.
+  - While another connection holds the project lock, a run returns `{:error, :locked}` and the worker snoozes. The partial index rejects a manual duplicate. Two truly concurrent `ensure` runs cannot run inside the test sandbox and are part of the manual verification.
   - An unpublished project gets no section.
 - **Publish:**
   - A successful Publish inserts a `sync` job with auto-push off.
@@ -225,7 +227,7 @@ These are refined in each sub-task's own work.
 ## 9. Material risks
 
 - **Structural correctness of the major path on a preview section.** Validated in phase 1 after a small fix to the shared merge input (section 4.3). Changes that the three-way merge classifies as "other" still keep the section's order for ordinary sections by design; for a preview section, which is never customized, the section order equals the previous publication, so the merge resolves to the new publication. If a case is ever found where it does not, the fallback is `Sections.rebuild_section_curriculum/3` under the same lock.
-- **Long transactions on large courses.** The advisory lock and section lock are held for the whole update, as ordinary major updates already do. Readers never see a partial state. A concurrent `ensure` or `sync` waits for the lock rather than failing.
+- **Long transactions on large courses.** The advisory lock and section lock are held for the whole update, as ordinary major updates already do. Readers never see a partial state. A concurrent `ensure` or `sync` that finds the lock taken snoozes (`pg_try_advisory_xact_lock`) instead of waiting, so it never holds one of the shared `updates` queue slots or a pooled connection while idle. Snoozing does not consume an attempt.
 - **Missed listing.** A preview section could surface in an unaudited listing. Mitigations: the audit in section 5, the positive `:enrollable` filter as the default, and a review checklist item for future listing code.
 - **Rolling back the enum.** If code is reverted after preview rows exist, loading those rows fails. Acceptable on an integration branch. Called out for the final integration PR.
 

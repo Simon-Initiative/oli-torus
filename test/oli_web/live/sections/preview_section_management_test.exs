@@ -51,7 +51,8 @@ defmodule OliWeb.Sections.PreviewSectionManagementTest do
         {"overview", "/sections/:slug/manage"},
         {"edit", "/sections/:slug/edit"},
         {"remix", "/sections/:slug/remix"},
-        {"schedule", "/sections/:slug/schedule"}
+        {"schedule", "/sections/:slug/schedule"},
+        {"instructor dashboard", "/sections/:slug/instructor_dashboard/insights/dashboard"}
       ] do
     @path path
     test "the #{name} screen redirects an admin to not found", %{conn: conn, preview: preview} do
@@ -59,5 +60,14 @@ defmodule OliWeb.Sections.PreviewSectionManagementTest do
 
       assert {:error, {:redirect, %{to: "/not_found"}}} = live(conn, path)
     end
+  end
+
+  test "instructor dashboard downloads are not found for a preview section", %{
+    conn: conn,
+    preview: preview
+  } do
+    conn = get(conn, "/sections/#{preview.slug}/instructor_dashboard/downloads/course_content")
+
+    assert conn.status == 404
   end
 end

@@ -255,6 +255,7 @@ defmodule Oli.Delivery.Sections.Section do
     |> validate_positive_money()
     |> enforce_minimum_price()
     |> validate_dates_consistency(:start_date, :end_date)
+    |> validate_preview_type_unchanged()
     |> unique_constraint(:context_id, name: :sections_active_context_id_unique_index)
     |> unique_constraint(:base_project_id, name: :sections_one_active_preview_per_project)
     |> check_constraint(:learning_model_version, name: :sections_learning_model_version_check)
@@ -322,6 +323,20 @@ defmodule Oli.Delivery.Sections.Section do
 
   defp has_grace_period?(changeset),
     do: get_field(changeset, :has_grace_period) and get_field(changeset, :requires_payment)
+
+  # The :preview type is assigned only when ProjectPreview creates the section; an existing
+  # section can never become, or stop being, a preview section through form input.
+  defp validate_preview_type_unchanged(%Ecto.Changeset{data: %{id: nil}} = changeset),
+    do: changeset
+
+  defp validate_preview_type_unchanged(changeset) do
+    case {changeset.data.type, get_change(changeset, :type)} do
+      {_type, nil} -> changeset
+      {:preview, _new} -> add_error(changeset, :type, "cannot change for a preview section")
+      {_type, :preview} -> add_error(changeset, :type, "cannot change to preview")
+      _ -> changeset
+    end
+  end
 
   defp is_product?(changeset), do: get_field(changeset, :type) == :blueprint
 end

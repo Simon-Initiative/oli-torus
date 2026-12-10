@@ -135,6 +135,34 @@ Phase 4 results (2026-12-10):
 - **Checks:** 2,360 tests across `test/oli/experiments`, `test/oli/delivery`, `test/oli_web/live/sections`, `test/oli_web/live/admin`, insights, the course author workspace, remix and `sections_test.exs` pass except one Google Docs import test, which passes when rerun in isolation (unrelated, order-dependent).
 - **Residual:** controller routes that check section access without `Mount.for/2` (for example instructor CSV downloads under `/sections/:slug/instructor_dashboard/downloads`) are not gated. A preview has no real instructors; only an admin who types the URL could reach them, and they are read-only exports.
 
+### MER-6235 final review and verification (2026-12-10)
+
+Independent reviewers ran for security, performance, Elixir and requirements (`docs/CODEREVIEW.md`). Fixed:
+
+- **Security:** `Section.changeset/2` casts `type`, so a crafted edit form could turn a section into the preview section (or back). A changeset validation now rejects any type change to or from `:preview` on an existing section.
+- **Performance / Elixir:** a waiting job blocked on the advisory lock while holding one of the two shared `updates` queue slots and a pooled connection. The worker now uses `pg_try_advisory_xact_lock` and snoozes for 30 seconds when the lock is held. Unknown modes are cancelled, and `request/1` returns `{:error, reason}` when the insert fails.
+- **Requirements (AC-014):** without a section, a `sync` job made `status/1` report updating although it never creates one. Only `ensure` jobs count now. The job lookup uses JSONB containment, which can use the `args` index.
+- **Requirements (AC-016):** instructor dashboard downloads (`DeliveryController.ensure_instructor_access/1`) now return not found for a preview section. This closes the phase 4 residual.
+
+Verification:
+
+- New tests cover all four fixes, plus the instructor dashboard redirect.
+- `mix format --check-formatted` and `mix compile --warnings-as-errors` are clean.
+- The related suites (`test/oli/delivery`, `sections_test.exs`, `publishing_test.exs`, `test/oli_web/live/sections`, the delivery controller, products and the course author workspace) ran 2,198 tests with 0 failures.
+- The full suite before the review fixes ran 10,985 tests with 2 failures (`Oli.GenAI.Dialogue.ServerTest`, `OliWeb.DeploymentControllerTest`). Both pass when rerun in isolation; they are order-dependent and unrelated.
+- AC-001..AC-016 evidence is recorded in `requirements.yml` and validated.
+
+Residual risks and gaps:
+
+- Truly concurrent creations on separate connections can't be reproduced in the sandbox. The manual pass should cover two near-simultaneous first launches and a Publish during a long creation.
+- Some ACs are covered weakly:
+  - AC-011: automatic retry relies on `max_attempts: 3`, which no test exercises end to end.
+  - AC-012: no test uses a graded active attempt.
+  - AC-010: cache clearing is not asserted.
+- `InviteController.create_bulk/2` (`POST /sections/:slug/instructor_dashboard/enrollments`) is not gated. Its form is only reachable from gated screens, and only an admin could post directly. Revisit it in MER-6241, together with preview users.
+- The 30-minute timeout and how long locks are held have not been measured on a large course.
+- `request/1` and `status/1` don't authorize; the MER-6236 launch route must.
+
 ## MER-6236: launch view and readiness (FR-007)
 
 - [ ] Authorized launch route and LiveView used by Review and Publish. It calls `ProjectPreview.request/1` once on mount, then polls `status/1` while connected, with no overlapping checks. Polling is optionally accelerated by `Updates.Broadcaster` messages.

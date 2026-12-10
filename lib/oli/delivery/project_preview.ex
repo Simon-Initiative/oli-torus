@@ -71,15 +71,17 @@ defmodule Oli.Delivery.ProjectPreview do
   initial creation (deduplicated while one is pending), and then returns `status/1`. A live
   `sync` job alone is not enough, because it does not create a missing section.
   """
-  @spec request(Project.t()) :: status() | {:error, :unpublished}
+  @spec request(Project.t()) :: status() | {:error, term()}
   def request(%Project{id: project_id}) do
     case status(project_id) do
       :unpublished ->
         {:error, :unpublished}
 
       {state, nil} when state in [:updating, :failed] ->
-        {:ok, _job} = Oban.insert(Worker.new(%{"project_id" => project_id, "mode" => "ensure"}))
-        status(project_id)
+        case Oban.insert(Worker.new(%{"project_id" => project_id, "mode" => "ensure"})) do
+          {:ok, _job} -> status(project_id)
+          {:error, reason} -> {:error, reason}
+        end
 
       status ->
         status
@@ -102,7 +104,8 @@ defmodule Oli.Delivery.ProjectPreview do
 
     * `{:ready, section}`: the current preview section pins the latest publication.
     * `{:updating, section_or_nil}`: otherwise, while live preview work exists for the
-      project (available, scheduled, retryable, or recently started).
+      project (available, scheduled, retryable, or recently started). Without a section,
+      only `ensure` work counts, because a `sync` job never creates one.
     * `{:failed, section_or_nil}`: otherwise. `nil` means no section exists, either because
       it was never requested or because its creation failed.
     * `:unpublished`: the project has no publication.
@@ -126,7 +129,8 @@ defmodule Oli.Delivery.ProjectPreview do
           EXISTS (
             SELECT 1 FROM oban_jobs j
             WHERE j.worker = $2
-              AND (j.args->>'project_id')::bigint = $1
+              AND j.args @> jsonb_build_object('project_id', $1::bigint)
+              AND (s.id IS NOT NULL OR j.args @> '{"mode": "ensure"}')
               AND (j.state IN ('available', 'scheduled', 'retryable')
                    OR (j.state = 'executing'
                        AND j.attempted_at > (now() AT TIME ZONE 'utc') - make_interval(mins => $3)))
@@ -155,8 +159,10 @@ defmodule Oli.Delivery.ProjectPreview do
 
   `mode` is `:ensure` (create the section when missing) or `:sync` (only update an existing
   section). Runs in one transaction under a per-project advisory lock, resolving the latest
-  publication and the current section after the lock is held. Any failure rolls back the
-  whole transaction, leaving the section unchanged.
+  publication and the current section after the lock is held. When another run holds the
+  lock it returns `{:error, :locked}` at once instead of waiting, so the worker can snooze
+  without occupying a queue slot. Any failure rolls back the whole transaction, leaving
+  the section unchanged.
 
   Returns `{:ok, outcome}` where outcome is `{:created, section}`, `{:updated, section}`,
   `:up_to_date`, `:no_section` or `:unpublished`; or `{:error, reason}`.
@@ -165,13 +171,9 @@ defmodule Oli.Delivery.ProjectPreview do
   def bring_up_to_date(project_id, mode) when mode in [:ensure, :sync] do
     result =
       Repo.transaction(fn ->
-        Repo.query!("SELECT pg_advisory_xact_lock($1, $2)", [@lock_namespace, project_id])
-
-        case {latest_publication(project_id), current_section(project_id), mode} do
-          {nil, _section, _mode} -> :unpublished
-          {_latest, nil, :sync} -> :no_section
-          {latest, nil, :ensure} -> create_section(project_id, latest)
-          {latest, section, _mode} -> update_section(section, project_id, latest)
+        case Repo.query!("SELECT pg_try_advisory_xact_lock($1, $2)", [@lock_namespace, project_id]) do
+          %{rows: [[true]]} -> bring_up_to_date_locked(project_id, mode)
+          %{rows: [[false]]} -> {:error, :locked}
         end
         |> case do
           {:error, reason} -> Repo.rollback(reason)
@@ -186,6 +188,15 @@ defmodule Oli.Delivery.ProjectPreview do
 
       other ->
         other
+    end
+  end
+
+  defp bring_up_to_date_locked(project_id, mode) do
+    case {latest_publication(project_id), current_section(project_id), mode} do
+      {nil, _section, _mode} -> :unpublished
+      {_latest, nil, :sync} -> :no_section
+      {latest, nil, :ensure} -> create_section(project_id, latest)
+      {latest, section, _mode} -> update_section(section, project_id, latest)
     end
   end
 
