@@ -1,0 +1,146 @@
+# Implementation plan: Full Course Preview (MER-6217)
+
+## Scope
+
+- Story: [MER-6217](https://eliterate.atlassian.net/browse/MER-6217).
+- Inputs: [prd.md](prd.md), [requirements.yml](requirements.yml) (FR and AC ids below refer to it) and [fdd.md](fdd.md).
+- Integration branch: `story/MER-6217-full-course-preview`. Each sub-task gets a working branch and a PR into it. The final `[INTEGRATION]` PR goes to `master`.
+- Deliverable base for the final review: `master` at the time of the integration PR.
+
+How to read this plan:
+
+- **Phases 1 to 4 are MER-6235** and are detailed.
+- **Later phases are one per sub-task** and stay coarse. Each one is refined in this file when its sub-task starts, keeping the AC mapping.
+
+Sub-task order and dependencies:
+
+```
+6235 (phases 1-4) ──> 6236 ──> 6237
+                        │
+       MER-6225 ──> 6241 ┤
+                        └──> 6238 ──> 6239
+```
+
+6236 can be built and tested up to the redirect to Learn before 6241 lands. The end-to-end launch as the preview user needs 6241.
+
+## MER-6235: shared preview section
+
+Delivered as a single PR, with one commit per phase (decided 2026-12-10). The worker timeout starts at 30 minutes and is re-evaluated against measured major-update timings.
+
+### Phase 1: data model and structural-update validation (FR-002; validates the central FDD assumption)
+
+Goal: settle the riskiest assumption before building on it. The assumption is that the existing major-update path correctly applies hierarchy changes to a section of type `:preview`.
+
+- [ ] Add `:preview` to `Section.type`.
+- [ ] Add a migration with `mix ecto.gen.migration add_preview_section_unique_index`. In explicit `up/0`/`down/0`, add and drop the partial unique index `sections_one_active_preview_per_project` on `base_project_id` where `type = 'preview' AND status = 'active'`.
+- [ ] Extract the publication-to-section projection steps from `Blueprint.do_create_blueprint/6` into one public, documented function in `Oli.Delivery.Sections`: create section resources, migrate, initialize deep links, post-process. Blueprint creation calls it with no behavior change.
+- [ ] Refactor `Updates.apply_publication_update/2` into a public transactional core and a post-commit finisher, as in FDD section 4.3. `apply_publication_update/2` composes both with no behavior change.
+- [ ] In `do_update/4`, route `type == :preview` (base project, no blueprint) through `do_major_update/5`.
+- [ ] Validation test: build a preview section from publication 1, then apply a series of publications that add, remove and move units, modules and pages. After each step, compare the section hierarchy, numbering, previous/next index and contained pages with a section freshly created from the same publication.
+
+Verification:
+
+- The validation test passes, and the existing `Updates`, `Blueprint` and section-creation tests pass unchanged.
+- The migration runs, rolls back and runs again cleanly.
+
+**Decision point:** if the validation test shows structural drift that cannot be fixed with small changes, switch to the FDD fallback (`rebuild_section_curriculum/3` under the same lock) and record the deviation here before phase 2.
+
+### Phase 2: `Oli.Delivery.ProjectPreview` context and worker (FR-001, FR-004, FR-005)
+
+- [ ] `ProjectPreview` query helpers: `current_section/1`, `preview_sections/0` (current and retired) and `exclude_preview/1`.
+- [ ] `ProjectPreview.Worker`, as in FDD section 4.1:
+  - Queue `:updates`, `max_attempts: 3`, explicit `timeout/1`.
+  - Args `project_id` and `mode` (`ensure` or `sync`), unique on both keys for the `available`, `scheduled` and `retryable` states.
+  - `perform/1` runs one transaction: advisory lock on the project, resolve the latest publication and the current section, then create, update or do nothing. Post-commit cache clearing and broadcast follow.
+- [ ] Preview creation with the AC-004 attributes, using the phase 1 projection function.
+- [ ] `status/1`: one `REPEATABLE READ` read-only snapshot that returns `:unpublished`, `ready`, `updating` or `failed`, including the age cutoff for `executing` jobs.
+- [ ] `request/1`: returns `{:error, :unpublished}` for a never-published project. Otherwise it inserts an `ensure` job when there is neither a section nor a live job, then returns `status/1`.
+- [ ] Module and function docs, including the consumer contract for MER-6236 and MER-6237.
+
+Verification (ExUnit, Oban `:manual`, `perform_job/2`):
+
+- **Creation:** AC-001, AC-003, AC-004. AC-002 covers repeated `ensure` runs, two concurrent `ensure` runs in separate processes, and the partial index rejecting a direct duplicate insert.
+- **Update and robustness:** AC-010 reuses the phase 1 scenario through the worker. AC-011 injects a failure mid-update, checks that pinned publication and section resources are unchanged, then checks that a retry succeeds. AC-012 checks that progress and an active graded attempt keep their revision after an update. AC-013 checks that an older or duplicate job is a no-op and that a retired section is never modified.
+- **Readiness (AC-014):**
+  - Ready with the job pruned.
+  - Updating with an available job and with a retryable job.
+  - Failed with a discarded or pruned job and a stale section.
+  - Failed when creation failed and no section exists.
+  - Failed with an aged `executing` job.
+
+### Phase 3: Publish integration (FR-003)
+
+- [ ] Inside the `publish_project/3` transaction, after the publication update succeeds, call `ProjectPreview.schedule_sync/1`, which runs `Oban.insert` in the same transaction. Call it unconditionally (FDD section 4.4).
+- [ ] Exclude `:preview` from `Publishing.fetch_products_and_sections_eligible_for_update/3`.
+- [ ] Exclude `:preview` from the Publish view's section lists and counts: `Sections.get_active_sections_by_project/1` and `get_push_force_affected_sections/2`.
+- [ ] Run the full suite and fix tests that assert exact enqueued-job counts after a publish.
+
+Verification:
+
+- AC-007: a `sync` job is enqueued when auto-push is off.
+- AC-008: a publish rolled back after the hook leaves no job.
+- AC-009: auto-push enqueues no `Updates.Worker` job for the preview section, and Publish counts exclude it.
+- End to end: `ensure`, then Publish, then `perform` the `sync` job, then the section is Ready at the new publication.
+- Race: a creation still running while a Publish commits converges to the latest publication.
+
+### Phase 4: exclusion from listings and section management (FR-006)
+
+- [ ] Re-run the listing audit from FDD section 5 against the current code and update the inventory there if it changed.
+- [ ] Reject `:preview` in `OliWeb.Sections.Mount.for/2` with the existing not-found or unauthorized response. Confirm that remix and the instructor dashboard are covered through it.
+- [ ] Add type constraints to the "must change" queries in FDD section 5: insights selectors, transfer-enrollment targets, experiments eligible sections, and admin course-section versions. Prefer `type == :enrollable` where products are already excluded.
+- [ ] Resolve the "review for intent" items and record the outcome in FDD section 5.
+
+Verification:
+
+- AC-015: tests show a preview section absent from each changed listing, plus "my courses" and the open-and-free catalog, which are safe through the creation attributes.
+- AC-016: management mounts reject a preview section for an admin and for an instructor-enrolled user.
+- Learner delivery mounts (`SetSection`, `RequireSection`) still load the section.
+
+## MER-6236: launch view and readiness (FR-007)
+
+- [ ] Authorized launch route and LiveView used by Review and Publish. It calls `ProjectPreview.request/1` once on mount, then polls `status/1` while connected, with no overlapping checks. Polling is optionally accelerated by `Updates.Broadcaster` messages.
+- [ ] Ready and Updating states with automatic redirect to Learn. Failed state with reason, Reset (wired by 6237) and Exit, which closes the tab. Temporary check-failure feedback.
+- [ ] Accessible status announcements, and protection against duplicate submissions.
+- [ ] Verification: AC-017 to AC-021, including reconnect, missed notifications and pruned jobs.
+
+## MER-6237: Reset Preview (FR-008)
+
+- [ ] A `reset` worker mode, as in FDD section 7: recheck failed state under the lock, soft-delete the old section and build the replacement in one transaction.
+- [ ] An authorized, CSRF-protected action that rechecks authorization and state, wired into the 6236 Failed state.
+- [ ] Rejection of retired-section contexts, including admin bypass paths.
+- [ ] Verification: AC-022 to AC-024, including a reset concurrent with Publish and a failed reset that keeps the old association.
+
+## MER-6241: preview identity (FR-009; needs MER-6225)
+
+- [ ] Enroll the author's current preview user in the current preview section using the role rule.
+- [ ] Carry the validated author, preview-user and section context through Learn, pages and activities, reusing MER-6225's delivery-context handling.
+- [ ] Audit delivery paths that branch on `type: :enrollable` or `:blueprint` for `:preview` (Jira note of 2026-12-10).
+- [ ] Verification: AC-025 to AC-027.
+
+## MER-6238: Publish entry point and preview shell (FR-010)
+
+- [ ] Run `ui_workflow` with the Figma screenshots and nodes the user shares.
+- [ ] Add Preview published course beside the latest version, opening in an announced new tab.
+- [ ] Full Course Preview banner with a primary Exit. Student-only shell with no draft content or instructor controls.
+- [ ] Bypass learner flows that don't apply, such as surveys, onboarding and schedule-dependent views (AC-030).
+- [ ] Decide the title shown in Learn (open decision in the FDD).
+- [ ] Verification: AC-028 to AC-030, and browser checks of banner, focus and tab close.
+
+## MER-6239: Review card (FR-011)
+
+- [ ] Run `ui_workflow` with the Review screenshots and nodes.
+- [ ] Card with the three publication states, version and excluded draft-change count, reusing Publish's version and diff helpers.
+- [ ] Opens the 6236 launch view in an announced new tab. Existing QA checks, warnings and chart are preserved.
+- [ ] Verification: AC-031 to AC-033.
+
+## Final completion
+
+- [ ] Integration checks on the integration branch, synced with `master`:
+  - full `mix test` with clean ExUnit output;
+  - frontend tests for touched assets;
+  - migration run, rollback and re-run;
+  - a manual pass of first launch, Publish while previewing, a forced failure followed by Reset, and two tabs (real learner and preview).
+- [ ] Requirements coverage: every AC in `requirements.yml` has recorded evidence, and `requirements_trace.py --action validate` passes.
+- [ ] Independent review of the complete deliverable before the `[INTEGRATION]` PR, following `.review/` (security, performance, Elixir, UI, requirements).
+
+Record concise verification results, material deviations and remaining blockers here.
