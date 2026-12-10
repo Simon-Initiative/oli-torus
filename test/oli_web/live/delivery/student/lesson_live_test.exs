@@ -1720,7 +1720,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, graded_page.slug))
       ensure_content_is_visible(view)
 
-      send(view.pid, {:page_attempt_finalized, resource_attempt.attempt_guid})
+      send(view.pid, {:page_attempt_finalized, resource_attempt.attempt_guid, nil})
 
       {redirect_path, _flash} = assert_redirect(view)
 

@@ -252,19 +252,18 @@ export function initializeAnalytics(value: unknown): void {
     ad_personalization: 'denied',
   });
 
+  // Private, so only sanitized server context reaches the data layer.
   let currentContext = config.context;
   let lastQueuedPath = '';
   let containerState: 'idle' | 'scheduled' | 'loading' | 'ready' | 'failed' = 'idle';
   const enteredInMemory = new Set<string>();
   let pageEnteredQueued = false;
-  let pending: (() => void)[] = [];
-  let nextPending = 0;
+  const pending: (() => void)[] = [];
   let draining = false;
   let delivering = false;
 
   const discardPending = () => {
-    pending = [];
-    nextPending = 0;
+    pending.length = 0;
   };
 
   const deliverPending = () => {
@@ -273,12 +272,12 @@ export function initializeAnalytics(value: unknown): void {
     delivering = true;
     const deadline = performance.now() + DELIVERY_BUDGET_MS;
     try {
-      while (nextPending < pending.length) {
+      while (pending.length > 0) {
         if (!isGranted()) {
           discardPending();
           break;
         }
-        const deliver = pending[nextPending++];
+        const deliver = pending.shift() as () => void;
         try {
           deliver();
         } catch {
@@ -288,8 +287,6 @@ export function initializeAnalytics(value: unknown): void {
         if (performance.now() >= deadline) break;
       }
     } finally {
-      pending = pending.slice(nextPending);
-      nextPending = 0;
       delivering = false;
     }
   };
@@ -378,14 +375,16 @@ export function initializeAnalytics(value: unknown): void {
   };
 
   const analytics: TorusAnalyticsApi & { context: PageContext } = {
-    context: currentContext,
+    // Read-only: the LiveSocket sends it on connect so unchanged context is not pushed again.
+    get context() {
+      return currentContext;
+    },
     pageView(value: unknown) {
       const context = sanitizeContext(value);
       if (!context) return;
-      currentContext = context;
       // Track the current route even while denied, so accepting never replays
       // the routes visited before consent or counts the initial LiveView mount.
-      analytics.context = context;
+      currentContext = context;
       if (!isGranted()) return;
       if (context.page_path !== lastQueuedPath) {
         lastQueuedPath = context.page_path;
