@@ -724,18 +724,20 @@ export class CurriculumTask {
   //endregion Activity
 
   //region Course
-  @step("Create a new course section with name '{courseName}' project")
+  @step("Create a new course section named '{courseName}'")
   async createNewCourseSection(
     courseName: string,
     startDate: Date,
     endDate: Date,
     courseSectionID = courseName,
+    sourceTitle = courseName,
   ) {
     await this.instructorDB.clickCreateNewSection();
-    await this.newCS.step1.searchProject(courseName);
-    await this.newCS.step1.clickOnCardProject(courseName);
+    await this.newCS.step1.searchProject(sourceTitle);
+    await this.newCS.step1.clickOnCardProject(sourceTitle);
     await this.newCS.step2.fillCourseName(courseName);
     await this.newCS.step2.fillCourseSectionNumber(courseSectionID);
+    await this.newCS.step2.selectSelfPaced();
     await this.newCS.step2.goToNextStep();
     await this.newCS.step3.fillStartDate(startDate);
     await this.newCS.step3.fillEndDate(endDate);
