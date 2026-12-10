@@ -1990,17 +1990,9 @@ defmodule OliWeb.Router do
       # General
       get("/confidence.html", ConfidenceController, :index)
       live("/", Admin.AdminView)
-      live("/vr_user_agents", Admin.VrUserAgentsView)
       live("/products", Products.ProductsView)
       live("/datasets", Workspaces.CourseAuthor.DatasetsLive)
-      live("/agent_monitor", Admin.AgentMonitorView)
       live("/intelligent_dashboard", Admin.IntelligentDashboardLive)
-
-      # Gen AI
-      live("/gen_ai/providers", GenAI.ProvidersView)
-      live("/gen_ai/registered_models", GenAI.RegisteredModelsView)
-      live("/gen_ai/service_configs", GenAI.ServiceConfigsView)
-      live("/gen_ai/feature_configs", GenAI.FeatureConfigsView)
 
       live("/products/:product_id/discounts", Products.Payments.Discounts.ProductsIndexView)
 
@@ -2097,9 +2089,6 @@ defmodule OliWeb.Router do
         live("/external_tools/new", Admin.ExternalTools.NewExternalToolView)
         live("/external_tools/:platform_instance_id/details", Admin.ExternalTools.DetailsView)
         live("/external_tools/:platform_instance_id/usage", Admin.ExternalTools.UsageView)
-
-        # MCP Bearer Tokens
-        live("/mcp_tokens", Admin.MCPTokens.MCPTokensView)
       end
     end
 
@@ -2108,6 +2097,16 @@ defmodule OliWeb.Router do
       pipe_through([:require_authenticated_system_admin])
 
       live_session :system_admin, on_mount: [{OliWeb.AuthorAuth, :ensure_system_admin}] do
+        live("/vr_user_agents", Admin.VrUserAgentsView)
+        live("/agent_monitor", Admin.AgentMonitorView)
+        live("/mcp_tokens", Admin.MCPTokens.MCPTokensView)
+
+        # Gen AI
+        live("/gen_ai/providers", GenAI.ProvidersView)
+        live("/gen_ai/registered_models", GenAI.RegisteredModelsView)
+        live("/gen_ai/service_configs", GenAI.ServiceConfigsView)
+        live("/gen_ai/feature_configs", GenAI.FeatureConfigsView)
+
         live("/audit_log", Admin.AuditLogLive)
         live("/ai_recommendation_feedback", Admin.RecommendationFeedbackLive)
         get("/activity_review", ActivityReviewController, :index)
