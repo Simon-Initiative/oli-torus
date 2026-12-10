@@ -2,8 +2,9 @@ defmodule OliWeb.PaymentController do
   use OliWeb, :controller
   require Logger
   alias Oli.Delivery.Paywall
-  alias Oli.Delivery.Paywall.AccessSummary
+  alias Oli.Delivery.Paywall.{AccessSummary, PaymentCodeBatches}
   alias Oli.Delivery.Sections
+  alias Oli.Delivery.Sections.Section
   alias OliWeb.Common.SessionContext
   alias OliWeb.Common.FormatDateTime
 
@@ -181,6 +182,109 @@ defmodule OliWeb.PaymentController do
   def download_payment_codes(conn, %{"product_id" => product_slug}) do
     codes = Oli.Delivery.Paywall.list_payments_by_count(product_slug, conn.params["count"] || 50)
     create_payment_codes_file(conn, codes, product_slug)
+  end
+
+  @doc """
+  Streams every code of payment code batch `batch_id` of the template `product_id` as a CSV
+  attachment named after the template and the batch, whatever the batch's size.
+
+  Admins only (the route's pipeline). The batch is looked up within the template's scope, so an
+  id from another template finds nothing. When the template or batch is not found, or the export
+  fails before the file starts, the admin is sent back to `return` with an error and can retry.
+  `return` must be a local path within the template's Manage Payments pages; any other value is
+  replaced by the template's batch list.
+  """
+  def download_code_batch(conn, %{"product_id" => product_slug, "batch_id" => batch_id} = params) do
+    return_path = download_return_path(product_slug, params["return"])
+
+    with %Section{type: :blueprint} = product <- Sections.get_section_by(slug: product_slug),
+         {batch_id, ""} <- Integer.parse(batch_id),
+         scope = {:template, product.id},
+         {:ok, batch} <- PaymentCodeBatches.get_batch(scope, batch_id) do
+      conn =
+        conn
+        |> put_resp_content_type("text/csv")
+        |> put_resp_header(
+          "content-disposition",
+          ~s(attachment; filename="#{code_batch_filename(product, batch)}")
+        )
+        |> send_chunked(200)
+
+      try do
+        case PaymentCodeBatches.stream_export(
+               scope,
+               batch_id,
+               %{},
+               &stream_code_batch(conn, &1, &2)
+             ) do
+          {:ok, conn} -> conn
+          {:error, reason} -> code_batch_export_failed(conn, reason)
+        end
+      rescue
+        exception -> code_batch_export_failed(conn, exception)
+      end
+    else
+      _ -> code_batch_download_failed(conn, return_path)
+    end
+  rescue
+    exception in [DBConnection.ConnectionError, Postgrex.Error] ->
+      Logger.error("Payment code batch download failed: #{Exception.message(exception)}")
+      code_batch_download_failed(conn, download_return_path(product_slug, params["return"]))
+  end
+
+  defp stream_code_batch(conn, batch, codes) do
+    [PaymentCodeBatches.csv_headers()]
+    |> Stream.concat(Stream.map(codes, &PaymentCodeBatches.csv_row(batch, &1)))
+    |> CSV.encode()
+    |> Stream.chunk_every(100)
+    |> Enum.reduce_while(conn, fn lines, conn ->
+      case chunk(conn, lines) do
+        {:ok, conn} -> {:cont, conn}
+        {:error, _} -> {:halt, conn}
+      end
+    end)
+  end
+
+  # The headers are sent: end the chunked response instead of sending another one.
+  defp code_batch_export_failed(conn, reason) do
+    Logger.error("Payment code batch export failed: #{inspect(reason, limit: 10)}")
+    conn
+  end
+
+  defp code_batch_download_failed(conn, return_path) do
+    conn
+    |> put_flash(:error, "The batch could not be downloaded. Try again.")
+    |> redirect(to: return_path)
+  end
+
+  defp download_return_path(product_slug, return) do
+    base = "/authoring/products/#{product_slug}/payments"
+
+    with return when is_binary(return) <- return,
+         %URI{scheme: nil, host: nil, path: path, query: query} when is_binary(path) <-
+           URI.parse(return),
+         true <- path == base or String.starts_with?(path, base <> "/"),
+         false <- String.contains?(return, ["//", "\\"]),
+         false <- Enum.any?(String.split(path, "/"), &(&1 in [".", ".."])) do
+      if query, do: path <> "?" <> query, else: path
+    else
+      _ -> base
+    end
+  end
+
+  defp code_batch_filename(product, batch) do
+    name =
+      batch.name
+      |> String.downcase()
+      |> String.replace(~r/[^a-z0-9]+/u, "-")
+      |> String.trim("-")
+      |> String.slice(0, 60)
+      |> String.trim("-")
+
+    ["payment-codes", product.slug, "batch-#{batch.id}", name]
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.join("-")
+    |> Kernel.<>(".csv")
   end
 
   @doc """

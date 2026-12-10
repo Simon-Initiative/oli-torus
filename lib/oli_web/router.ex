@@ -563,7 +563,13 @@ defmodule OliWeb.Router do
     get("/products/:product_id/usage/export", ProductsController, :export_usage_csv)
     live("/products/:product_id", Products.DetailsView)
     live("/products/:product_id/usage", Products.UsageView, metadata: %{route_name: :authoring})
-    live("/products/:product_id/payments", Products.PaymentsView)
+    live("/products/:product_id/payments", Products.PaymentsView, :index, as: :product_payments)
+
+    live("/products/:product_id/payments/batches/:batch_id", Products.PaymentsView, :batch,
+      as: :product_payments
+    )
+
+    live("/products/:product_id/payments/existing", Products.Payments.ExistingPaymentsView)
     live("/products/:section_slug/source_materials", Delivery.ManageSourceMaterials)
 
     live("/products/:product_id/certificate_settings", Certificates.CertificatesSettingsLive,
@@ -642,6 +648,12 @@ defmodule OliWeb.Router do
         "/products/:product_id/payments/download_codes",
         PaymentController,
         :download_payment_codes
+      )
+
+      get(
+        "/products/:product_id/payments/batches/:batch_id/download",
+        PaymentController,
+        :download_code_batch
       )
 
       get("/products/:product_id/payments/:count", PaymentController, :download_codes)
