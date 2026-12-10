@@ -163,7 +163,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
 
         case Core.get_resource_attempt_lifecycle_state(resource_attempt.attempt_guid) do
           lifecycle_state when lifecycle_state not in [:active, nil] ->
-            send(self(), {:page_attempt_finalized, resource_attempt.attempt_guid, nil})
+            send(self(), {:page_attempt_finalized, resource_attempt.attempt_guid})
 
           _ ->
             :ok
@@ -877,13 +877,17 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     end
   end
 
+  def handle_info({:page_attempt_finalized, attempt_guid}, socket) do
+    handle_info({:page_attempt_finalized, attempt_guid, nil}, socket)
+  end
+
   # Every open view of the attempt redirects; only the view that submitted reports completion.
   def handle_info(
         {:page_attempt_finalized, attempt_guid, submitting_view_id},
         %{assigns: %{attempt_guid: attempt_guid, effective_settings: effective_settings}} = socket
       ) do
     socket =
-      case submitting_view_id == socket.id do
+      case is_binary(submitting_view_id) and submitting_view_id == socket.id do
         true -> Analytics.track(socket, "page_completed")
         false -> socket
       end

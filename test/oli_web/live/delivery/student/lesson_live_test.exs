@@ -11,6 +11,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Delivery.Attempts.Core
   alias Oli.Delivery.Attempts.Core.ResourceAccess
+  alias Oli.Delivery.Attempts.PageLifecycle.Broadcaster
   alias Oli.Delivery.Sections
   alias Oli.Resources.Collaboration
   alias Oli.Resources.ResourceType
@@ -1720,7 +1721,11 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, graded_page.slug))
       ensure_content_is_visible(view)
 
-      send(view.pid, {:page_attempt_finalized, resource_attempt.attempt_guid, nil})
+      attempt_guid = resource_attempt.attempt_guid
+      :ok = Broadcaster.subscribe_to_page_attempt_finalized(attempt_guid)
+      :ok = Broadcaster.broadcast_page_attempt_finalized(attempt_guid)
+      assert_receive {:page_attempt_finalized, ^attempt_guid} = message
+      send(view.pid, message)
 
       {redirect_path, _flash} = assert_redirect(view)
 

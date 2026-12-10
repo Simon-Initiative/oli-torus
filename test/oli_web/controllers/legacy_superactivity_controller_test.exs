@@ -748,6 +748,7 @@ defmodule OliWeb.LegacySuperactivityControllerTest do
 
       assert response(unauthorized_conn, 403) == "Unauthorized"
       refute_receive {:page_attempt_finalized, _resource_attempt_guid, _view_id}
+      refute_receive {:page_attempt_finalized, _resource_attempt_guid}
 
       assert Attempts.get_resource_attempt_by(
                attempt_guid: attempt_map.resource_attempt.attempt_guid

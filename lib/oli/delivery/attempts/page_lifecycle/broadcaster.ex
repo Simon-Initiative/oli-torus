@@ -46,13 +46,20 @@ defmodule Oli.Delivery.Attempts.PageLifecycle.Broadcaster do
 
   Unlike live attempt-debugging updates, this notification is always emitted so an active
   delivery LiveView can redirect after server-side auto-finalization. For a new submission,
-  the submitting view ID lets only that view report completion; otherwise it is `nil`.
+  the submitting view ID lets only that view report completion. Redirect-only notifications
+  use the two-element message that older nodes understand.
   """
   def broadcast_page_attempt_finalized(resource_attempt_guid, submitting_view_id \\ nil) do
+    notification =
+      case submitting_view_id do
+        "phx-" <> _ -> {:page_attempt_finalized, resource_attempt_guid, submitting_view_id}
+        _ -> {:page_attempt_finalized, resource_attempt_guid}
+      end
+
     PubSub.broadcast(
       Oli.PubSub,
       message_page_attempt_finalized(resource_attempt_guid),
-      {:page_attempt_finalized, resource_attempt_guid, submitting_view_id}
+      notification
     )
   end
 
