@@ -370,9 +370,16 @@ defmodule OliWeb.AuthorSettingsLiveTest do
       {:ok, old_user} = PreviewUsers.resolve_preview_user(author)
       {:ok, lv, _html} = live(conn, ~p"/authors/settings")
 
-      html = lv |> element("#reset_preview_user_modal-confirm") |> render_click()
+      assert has_element?(lv, "#reset_preview_user_result[role=status][aria-live=polite]")
+      refute has_element?(lv, "#reset_preview_user_result p")
 
-      assert html =~ "Preview user reset. Your next preview will use a new preview user."
+      lv |> element("#reset_preview_user_modal-confirm") |> render_click()
+
+      assert has_element?(
+               lv,
+               "#reset_preview_user_result",
+               "Preview user reset. Your next preview will use a new preview user."
+             )
 
       {:ok, new_user} = PreviewUsers.resolve_preview_user(author)
       refute new_user.id == old_user.id
@@ -402,10 +409,15 @@ defmodule OliWeb.AuthorSettingsLiveTest do
       {:ok, lv, _html} = live(conn, ~p"/authors/settings")
       Repo.delete!(author)
 
-      {html, log} =
+      {_html, log} =
         with_log(fn -> lv |> element("#reset_preview_user_modal-confirm") |> render_click() end)
 
-      assert html =~ "Couldn&#39;t reset your preview user. Please try again."
+      assert has_element?(
+               lv,
+               "#reset_preview_user_result",
+               "Couldn't reset your preview user. Please try again."
+             )
+
       assert log =~ "Preview user reset failed for author #{author.id}: :author_not_found"
 
       refute Repo.exists?(
@@ -413,10 +425,11 @@ defmodule OliWeb.AuthorSettingsLiveTest do
              )
     end
 
-    test "opening the reset dialog keeps unrelated notices", %{conn: conn} do
+    test "keeps the email change notice visible when the reset succeeds", %{conn: conn} do
       password = valid_author_password()
       author = author_fixture(%{password: password})
       {:ok, lv, _html} = conn |> log_in_author(author) |> live(~p"/authors/settings")
+      email_notice = "A link to confirm your email change has been sent to the new address."
 
       lv
       |> form("#email_form", %{
@@ -424,18 +437,25 @@ defmodule OliWeb.AuthorSettingsLiveTest do
       })
       |> render_submit()
 
-      html = lv |> element("#reset_preview_user_button") |> render_click()
+      lv |> element("#reset_preview_user_button") |> render_click()
+      html = lv |> element("#reset_preview_user_modal-confirm") |> render_click()
 
-      assert html =~ "A link to confirm your email change has been sent to the new address."
+      assert html =~ email_notice
+
+      assert has_element?(
+               lv,
+               "#reset_preview_user_result",
+               "Preview user reset. Your next preview will use a new preview user."
+             )
     end
 
     test "opening the reset dialog clears the previous reset result", %{conn: conn} do
       {:ok, lv, _html} = live(conn, ~p"/authors/settings")
       lv |> element("#reset_preview_user_modal-confirm") |> render_click()
 
-      html = lv |> element("#reset_preview_user_button") |> render_click()
+      lv |> element("#reset_preview_user_button") |> render_click()
 
-      refute html =~ "Preview user reset."
+      refute has_element?(lv, "#reset_preview_user_result p")
     end
 
     test "replaces an earlier error message with the success message", %{
@@ -447,10 +467,10 @@ defmodule OliWeb.AuthorSettingsLiveTest do
       with_log(fn -> lv |> element("#reset_preview_user_modal-confirm") |> render_click() end)
       Repo.insert!(author |> Ecto.put_meta(state: :built))
 
-      html = lv |> element("#reset_preview_user_modal-confirm") |> render_click()
+      lv |> element("#reset_preview_user_modal-confirm") |> render_click()
 
-      assert html =~ "Preview user reset. Your next preview will use a new preview user."
-      refute html =~ "Couldn&#39;t reset your preview user."
+      assert has_element?(lv, "#reset_preview_user_result", "Preview user reset.")
+      refute has_element?(lv, "#reset_preview_user_result", "Couldn't reset")
     end
   end
 end

@@ -100,7 +100,7 @@ Design (no Figma; built from existing Torus components and confirmed with the te
 - A "Preview User" `Group` at the end of Author Account Settings (`lib/oli_web/live/author_settings_live.ex`), after Preferences, because it is an infrequent action. It explains that a reset starts the next preview with no progress and keeps earlier progress.
 - The "Reset Preview User" primary button (same style as Save and Change Password) opens a confirmation `Modal.modal` (same pattern as Regenerate Bearer Token). Confirming pushes `reset_preview_user` and closes the modal.
 - The event takes no parameters and always resets `current_author`, so client-sent IDs are ignored.
-- Feedback uses the workspace flash (`role="alert"`): success "Preview user reset. Your next preview will use a new preview user."; failure "Couldn't reset your preview user. Please try again." Opening the modal clears the flash so a repeated result is announced again, and failures are logged with the reason.
+- Feedback is shown below the button in its own `role="status"` / `aria-live="polite"` region, so it never replaces page notices such as the email change confirmation: success "Preview user reset. Your next preview will use a new preview user."; failure "Couldn't reset your preview user. Please try again." Opening the modal clears it so a repeated result is announced again, and failures are logged with the reason.
 - Accessibility: native buttons with visible text and focus rings; the button references the explanation with `aria-describedby`; the modal is a labelled and described `role="dialog"` with focus trapped inside, Escape to close, and focus returned to the button (`JS.push_focus/0` before `show_modal`).
 
 Implementation:
@@ -111,5 +111,5 @@ Implementation:
 Verification:
 
 - `mix test test/oli_web/live/author_settings_live_test.exs test/oli/accounts/preview_users_test.exs`: all pass; `mix compile --warnings-as-errors` clean.
-- Manual check in the dev server with Playwright: keyboard Tab reaches the button with a visible focus ring, Enter opens the modal, Escape closes it and returns focus to the button, confirming shows the success flash, and reopening the modal clears it.
+- Manual check in the dev server with Playwright: keyboard Tab reaches the button with a visible focus ring, Enter opens the modal, Escape closes it and returns focus to the button, confirming shows the success message below the button while the email change notice stays visible, and reopening the modal clears it. Dark and light mode contrast was measured from computed colors: every text is at least 4.5:1 and every focus ring and icon at least 3:1, except the shared primary button text in light mode (4.45:1, unchanged across Torus).
 - Independent security, performance, Elixir and UI reviews: no blocking findings; the low-severity ones (flash re-announcement and stale error, confirm button style, failure logging, confirm-button test) are fixed. Not addressed: rate limiting and audit events for resets (see Known limitations).

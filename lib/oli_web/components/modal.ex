@@ -115,7 +115,7 @@ defmodule OliWeb.Components.Modal do
                 <button
                   :if={@show_close}
                   type="button"
-                  class="text-gray-400 bg-transparent hover:bg-gray-200 hover:text-gray-900 rounded-lg text-sm w-8 h-8 ml-auto inline-flex justify-center items-center dark:hover:bg-gray-600 dark:hover:text-white"
+                  class="text-gray-500 bg-transparent hover:bg-gray-200 hover:text-gray-900 rounded-lg text-sm w-8 h-8 ml-auto inline-flex justify-center items-center focus:outline-none focus:ring-2 focus:ring-primary-400 dark:text-gray-400 dark:hover:bg-gray-600 dark:hover:text-white dark:focus:ring-primary-300"
                   phx-click={hide_modal(@on_cancel, @id)}
                   aria-label={gettext("close")}
                 >

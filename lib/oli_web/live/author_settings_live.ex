@@ -198,6 +198,17 @@ defmodule OliWeb.AuthorSettingsLive do
           >
             Reset Preview User
           </.button>
+          <div id="reset_preview_user_result" role="status" aria-live="polite">
+            <p
+              :if={@reset_result == :success}
+              class="font-medium text-green-700 dark:text-green-400"
+            >
+              {reset_message(:success)}
+            </p>
+            <p :if={@reset_result == :error} class="font-medium text-red-700 dark:text-red-400">
+              {reset_message(:error)}
+            </p>
+          </div>
         </div>
       </Group.render>
     </Groups.render>
@@ -208,6 +219,7 @@ defmodule OliWeb.AuthorSettingsLive do
       header_level={2}
       body_class=""
       subtitle_class="mt-2 text-sm leading-6 text-zinc-600 dark:text-gray-300"
+      cancel_class="rounded bg-transparent text-primary-600 hover:underline hover:bg-transparent focus:outline-none focus:ring-2 focus:ring-primary-400 dark:text-primary-300 dark:focus:ring-primary-300"
       confirm_class="px-4 py-2 rounded text-white hover:text-white bg-primary-500 hover:bg-primary-600 active:bg-primary-700 focus:ring-2 focus:ring-primary-400 dark:bg-primary-600 dark:hover:bg-primary dark:active:bg-primary-400 focus:outline-none dark:focus:ring-primary-300 hover:no-underline"
       on_confirm={
         JS.push("reset_preview_user")
@@ -258,6 +270,7 @@ defmodule OliWeb.AuthorSettingsLive do
       |> assign(:trigger_submit, false)
       |> assign(:login_providers, login_providers_and_statuses(author))
       |> assign(:has_password, AuthorAssentAuth.has_password?(author))
+      |> assign(:reset_result, nil)
 
     {:ok, socket}
   end
@@ -408,35 +421,25 @@ defmodule OliWeb.AuthorSettingsLive do
   end
 
   def handle_event("clear_reset_result", _params, socket) do
-    {:noreply, clear_reset_result(socket)}
+    {:noreply, assign(socket, :reset_result, nil)}
   end
 
   def handle_event("reset_preview_user", _params, socket) do
     author = socket.assigns.current_author
-    socket = clear_reset_result(socket)
 
     case PreviewUsers.reset_preview_user(author) do
       {:ok, _preview_user} ->
-        {:noreply, put_flash(socket, :info, @reset_success_message)}
+        {:noreply, assign(socket, :reset_result, :success)}
 
       {:error, reason} ->
         Logger.warning("Preview user reset failed for author #{author.id}: #{inspect(reason)}")
 
-        {:noreply, put_flash(socket, :error, @reset_error_message)}
+        {:noreply, assign(socket, :reset_result, :error)}
     end
   end
 
-  # Clears only a previous preview user reset result, so a repeated result is announced
-  # again without removing unrelated notices such as the email change confirmation.
-  defp clear_reset_result(socket) do
-    Enum.reduce([info: @reset_success_message, error: @reset_error_message], socket, fn
-      {key, message}, socket ->
-        case Phoenix.Flash.get(socket.assigns.flash, key) do
-          ^message -> clear_flash(socket, key)
-          _ -> socket
-        end
-    end)
-  end
+  defp reset_message(:success), do: @reset_success_message
+  defp reset_message(:error), do: @reset_error_message
 
   defp login_providers_and_statuses(%Author{} = author) do
     author_identity_providers_map =
