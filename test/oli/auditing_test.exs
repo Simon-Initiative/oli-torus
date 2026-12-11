@@ -339,4 +339,27 @@ defmodule Oli.AuditingTest do
       assert LogEvent.event_description(event) == "unknown_event"
     end
   end
+
+  describe "payment code owner inference events" do
+    test "are system events without an actor, and the rows the payment code batches migration writes load with their type" do
+      assert LogEvent.changeset(%LogEvent{}, %{
+               event_type: :payment_code_owner_inferred,
+               details: %{"rule" => "same_second"}
+             }).valid?
+
+      refute LogEvent.changeset(%LogEvent{}, %{event_type: :user_deleted}).valid?
+
+      %{rows: [[id]]} =
+        Repo.query!(
+          "INSERT INTO audit_log_events (event_type, details, inserted_at) VALUES ('payment_code_owner_inferred', '{\"rule\": \"no_candidate\"}', now() AT TIME ZONE 'UTC') RETURNING id"
+        )
+
+      assert %LogEvent{
+               event_type: :payment_code_owner_inferred,
+               user_id: nil,
+               author_id: nil,
+               details: %{"rule" => "no_candidate"}
+             } = Auditing.get_event!(id)
+    end
+  end
 end

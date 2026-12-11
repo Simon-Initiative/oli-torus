@@ -82,8 +82,8 @@ defmodule OliWeb.Api.PaymentController do
        }
   def new(conn, %{"product_slug" => product_slug, "batch_size" => batch_size}) do
     if is_valid_api_key?(conn, &Oli.Interop.validate_for_payments/1) do
-      case Paywall.create_payment_codes(product_slug, batch_size) do
-        {:ok, payments} ->
+      case Paywall.create_payment_code_batch(product_slug, batch_size, source: :api) do
+        {:ok, %{payments: payments}} ->
           json(conn, %{"result" => "success", "codes" => serialize_payment(payments)})
 
         {:error, {:invalid_product}} ->

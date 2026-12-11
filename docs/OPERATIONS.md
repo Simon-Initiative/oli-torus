@@ -196,3 +196,147 @@ Older releases that read credentials from registered models are unsupported. To 
 to such a release, stop the new processes and restore the pre-migration database backup
 together with the matching release. The migration's `down/0` restores the model key
 and connection columns empty; it does not copy Provider settings back into models.
+
+## Payment code batches
+
+The migration `20261201193540_add_payment_code_batches` creates `payment_code_batches`,
+adds `payments.payment_code_batch_id` and `payments.code_enabled`, and puts every existing
+payment code into one "Legacy Codes" batch for the template (blueprint section) that owns
+it. A code whose payment section is a template belongs to that template. A code whose
+payment section is not a template (for example, a course section after an enrollment
+transfer) gets an inferred owner, in this order:
+
+1. `same_second`: the template that holds the other codes generated in the same second
+   (`generation_date`), when exactly one template does. A creation makes up to 500 codes in
+   one second, so this is the template that holds the rest of that creation.
+2. `course_blueprint`: otherwise, the template its course section was created from
+   (`blueprint_id`), when that section is a template.
+3. `no_candidate`: otherwise, no template. These codes share one "Legacy Codes" batch with no
+   template.
+
+Each inferred owner is a prediction for people to review after the migration, not an
+approval: the migration records each one as a `payment_code_owner_inferred` event in the
+audit log (`audit_log_events`, the admin Audit Log page, actor "System"), with the payment, its
+section and generation date, the template chosen (none for `no_candidate`) and the rule, and
+prints one line per code with the same fields. The lines are printed before the transaction
+commits: if the migration then fails, they describe nothing that was applied. The migration
+checks that no code is left without a batch, that every payment row and its existing columns are unchanged, and that each
+owner (each template, and "no template") has exactly one non-empty legacy batch, and adds the
+constraint `payments_code_requires_batch` (a payment with a code must belong to a batch).
+
+Everything runs in one transaction. A failed check, an error or a timeout rolls the whole
+migration back: no table, column, batch or audit event remains, and the migration is not
+recorded as applied.
+
+### Deployment
+
+Older releases cannot run on the migrated schema: they create codes without a batch, which
+the new constraint rejects, and their template code transfer moves codes without their
+batches. Stop older instances before applying the migration; mixed-version operation is
+unsupported. This applies to every environment that runs the migration. Merging to `master`
+starts the automatic deployment to the test server (`guides/process/deployment.md`,
+`.github/workflows/auto-deploy.yml`): before the PR lands, confirm that this deployment stops
+older instances before it migrates, or disable it for that merge (the `AUTO_DEPLOY_ENABLED`
+Actions variable), deploy the test server by the steps below, and enable it again.
+
+1. Keep a recoverable database backup and the previous release.
+2. Stop every instance of the older release.
+3. Apply the migration (the release's `bin/migrate`), then run the invariant query below. It
+   must return no rows.
+4. Start the new release.
+5. Review the inferred owners: the `payment_code_owner_inferred` events on the Audit Log page,
+   or the inferred owners query below. The people responsible for that data decide whether
+   each code belongs to the template the migration chose; moving a code to another template's
+   batch is a data change outside this migration.
+
+The migration starts with `SET LOCAL lock_timeout = '5s'` and
+`SET LOCAL statement_timeout = '60s'`. Both apply to the migration's own statements, and
+either one rolls the whole migration back, so nothing has changed when it fires:
+
+- A lock timeout (`lock_not_available`) means another session holds a lock the migration
+  needs, such as an instance that is still running or a long transaction; the migration
+  fails after 5 seconds instead of queueing every `payments` query behind it. Find that
+  session in `pg_stat_activity`, stop it, and apply the migration again.
+- A statement timeout (`query_canceled`) means one statement ran for more than 60 seconds.
+  Do not end other sessions to work around it; find out why the statement is slow before
+  applying the migration again.
+
+Invariant, after the migration:
+
+```sql
+SELECT 'code payment without a batch' AS problem, p.id
+  FROM payments p
+ WHERE p.code IS NOT NULL AND p.payment_code_batch_id IS NULL
+UNION ALL
+SELECT 'constraint payments_code_requires_batch missing or not validated', NULL
+ WHERE NOT EXISTS (SELECT 1
+                     FROM pg_constraint
+                    WHERE conrelid = 'payments'::regclass
+                      AND conname = 'payments_code_requires_batch'
+                      AND convalidated)
+UNION ALL
+SELECT 'legacy batch without payments', b.id
+  FROM payment_code_batches b
+ WHERE b.source = 'legacy'
+   AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.payment_code_batch_id = b.id)
+UNION ALL
+SELECT 'owner with more than one legacy batch', b.section_id
+  FROM payment_code_batches b
+ WHERE b.source = 'legacy'
+ GROUP BY b.section_id
+HAVING count(*) > 1
+UNION ALL
+SELECT 'legacy batch owned by a section that is not a template', b.id
+  FROM payment_code_batches b
+  JOIN sections s ON s.id = b.section_id
+ WHERE b.source = 'legacy'
+   AND s.type <> 'blueprint';
+```
+
+Inferred owners, after the migration (read-only; `template_id` is empty for `no_candidate`):
+
+```sql
+SELECT (e.details->>'payment_id')::bigint AS payment_id,
+       (e.details->>'section_id')::bigint AS section_id,
+       e.details->>'generation_date' AS generation_date,
+       (e.details->>'template_id')::bigint AS template_id,
+       e.details->>'rule' AS rule
+  FROM audit_log_events e
+ WHERE e.event_type = 'payment_code_owner_inferred'
+ ORDER BY 1;
+```
+
+### Rollback
+
+A routine rollback keeps the migrated schema and its batches: stop the new release and start
+the older one on the migrated schema, without rolling the migration back. The older release
+writes payment codes as it did before batches existed, so on this schema:
+
+- Creating codes (browser, API, create and download) fails: the older release writes a code
+  without a batch, and `payments_code_requires_batch` rejects it.
+- A template code transfer would move the codes without their batches, leaving a batch on one
+  template and its codes on another, and the older release does not refuse a transfer request
+  (the project's transfer setting only hides the action). Start the older release only with a
+  patch that refuses template code transfers, keeps the payment admin checks and knows the
+  audit event (the last two items).
+- Enrollment transfers and code redemption work as before. The older release ignores
+  `code_enabled`; nothing in this release sets it to false.
+- The older release lets any signed-in author, admin or not, open a template's payments page
+  and download its existing codes: the admin checks on those routes came with this release
+  (`OliWeb.Products.PaymentsView` mounts with `:ensure_admin`, and the two code download routes
+  pipe through `:require_authenticated_admin`). The patch must keep those checks, or the payment
+  routes must be blocked while the older release runs.
+- The older release does not know the `payment_code_owner_inferred` event type, so the Audit
+  Log page fails on any page of results that includes one. The patch must add it to
+  `Oli.Auditing.LogEvent` (its event types and its system events).
+
+Rolling the migration back is a destructive rollback for rehearsals and development, not for
+routine recovery. Stop the new release and roll the migration back before starting the older
+one: `bin/oli eval 'Oli.Release.rollback(Oli.Repo, 20261201193540)'`. Its `down/0` deletes the
+migration's `payment_code_owner_inferred` events, drops the constraint, the two payment
+columns and the batch table, and leaves the existing payment columns as they are. What only
+the dropped schema records is lost: each code's batch; each batch's name, source, creator and
+creation time; the template that owns a code whose payment an enrollment transfer moved to a
+course section, including any owner corrected after the review; and `code_enabled`, so a
+disabled code is redeemable again under the older release. Applying the migration again later
+infers those owners again from the data at that time and records new events.
