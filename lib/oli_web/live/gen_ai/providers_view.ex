@@ -345,11 +345,13 @@ defmodule OliWeb.GenAI.ProvidersView do
       Ecto.Changeset.get_field(cs, :organization_key)
     ]
 
+    stored_keys = [cs.data.api_key, cs.data.organization_key]
+
     data = %{
       cs.data
       | api_key: nil,
         organization_key: nil,
-        base_url: Provider.safe_url(cs.data.base_url, keys)
+        base_url: Provider.safe_url(cs.data.base_url, keys, stored_keys)
     }
 
     changes = Map.drop(cs.changes, [:api_key, :organization_key])
@@ -357,7 +359,7 @@ defmodule OliWeb.GenAI.ProvidersView do
     changes =
       case changes[:base_url] do
         nil -> changes
-        url -> Map.put(changes, :base_url, Provider.safe_url(url, keys))
+        url -> Map.put(changes, :base_url, Provider.safe_url(url, keys, stored_keys))
       end
 
     params = Map.drop(cs.params || %{}, ["api_key", "organization_key"])
@@ -365,7 +367,7 @@ defmodule OliWeb.GenAI.ProvidersView do
     params =
       case params["base_url"] do
         nil -> params
-        url -> Map.put(params, "base_url", Provider.safe_url(url, keys))
+        url -> Map.put(params, "base_url", Provider.safe_url(url, keys, stored_keys))
       end
 
     cs = %{cs | data: data, changes: changes, params: params}

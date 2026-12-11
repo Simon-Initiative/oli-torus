@@ -11,7 +11,7 @@ defmodule Oli.AccountsTest do
   alias Oli.Groups
   alias Oli.Groups.CommunityAccount
   alias Oli.Delivery.Sections
-  alias Oli.Delivery.Sections.Enrollment
+  alias Oli.Delivery.Sections.{Enrollment, Section}
   alias Lti_1p3.Roles.PlatformRoles
 
   describe "authors" do
@@ -1431,6 +1431,11 @@ defmodule Oli.AccountsTest do
                Accounts.list_pending_user_invitations(user.id)
 
       assert enrollment_id == enrollment.id
+
+      assert %Enrollment{section: %Section{id: section_id}} =
+               Accounts.get_pending_user_invitation(user.id, enrollment.id)
+
+      assert section_id == section.id
 
       assert {:ok, _} =
                Audited.admin_accept_user_invitation(context, user.id, enrollment.id)

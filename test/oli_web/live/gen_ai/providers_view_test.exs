@@ -63,6 +63,34 @@ defmodule OliWeb.GenAI.ProvidersViewTest do
                "rotated-private-key"
     end
 
+    test "masks the stored key in a re-rendered URL after the key is rotated", %{conn: conn} do
+      {:ok, provider} =
+        GenAI.create_provider(%{
+          name: "Rotating Provider",
+          adapter: :open_ai,
+          base_url: "https://provider.example",
+          api_key: "stored-private-key"
+        })
+
+      {:ok, view, _} = live(conn, @route)
+      render_click(view, "select", %{"id" => to_string(provider.id)})
+      view |> element("form#toggle_editing") |> render_change(%{"toggle_editing" => "on"})
+
+      html =
+        view
+        |> form("#provider-form",
+          provider: %{
+            name: "",
+            base_url: "https://provider.example/?key=stored-private-key",
+            api_key: "rotated-private-key"
+          }
+        )
+        |> render_submit()
+
+      refute html =~ "stored-private-key"
+      refute html =~ "rotated-private-key"
+    end
+
     test "renders disabled, unknown, stale and missing-model diagnostics accessibly", _ do
       provider = %Oli.GenAI.Provider{id: 88, name: "Display Provider"}
 

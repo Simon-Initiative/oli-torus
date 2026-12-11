@@ -359,7 +359,10 @@ defmodule Oli.Accounts.PreviewUsersTest do
       admin: admin
     } do
       author = insert(:author)
-      [section, other_section, instructor_section] = insert_list(3, :section)
+
+      [section, other_section, instructor_section, roleless_section, developer_section] =
+        insert_list(5, :section)
+
       {:ok, superseded} = PreviewUsers.enroll_preview_user(author, section)
       {:ok, _} = PreviewUsers.reset_preview_user(author)
       {:ok, user} = PreviewUsers.enroll_preview_user(author, section)
@@ -377,6 +380,14 @@ defmodule Oli.Accounts.PreviewUsersTest do
           ContextRoles.get_role(:context_instructor)
         ])
 
+      roleless_enrollment = insert(:enrollment, user: user, section: roleless_section)
+
+      {:ok, developer_enrollment} =
+        Sections.enroll(user.id, developer_section.id, [
+          ContextRoles.get_role(:context_content_developer),
+          ContextRoles.get_role(:context_instructor)
+        ])
+
       resource_access = insert(:resource_access, user: user, section: section)
       enrollments_before = audit_events(:enrollment_changed, affected_user_id: user.id)
 
@@ -385,12 +396,22 @@ defmodule Oli.Accounts.PreviewUsersTest do
 
       assert enrollment_roles(user, section) == [:context_instructor]
       assert enrollment_roles(user, other_section) == [:context_instructor]
+      assert enrollment_roles(user, roleless_section) == [:context_instructor]
+      assert enrollment_roles(user, developer_section) == [:context_instructor]
       assert Repo.reload!(suspended_enrollment).status == :suspended
       assert enrollment_roles(superseded, section) == [:context_learner]
       assert Repo.reload!(resource_access).access_count == resource_access.access_count
 
       enrollment = Repo.get_by!(Enrollment, user_id: user.id, section_id: section.id)
-      upgraded_ids = Enum.sort([enrollment.id, suspended_enrollment.id])
+
+      upgraded_ids =
+        Enum.sort([
+          enrollment.id,
+          suspended_enrollment.id,
+          roleless_enrollment.id,
+          developer_enrollment.id
+        ])
+
       preview_user_id = user.id
 
       assert %{

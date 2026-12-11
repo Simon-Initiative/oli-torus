@@ -1271,7 +1271,7 @@ defmodule Oli.Accounts do
   end
 
   @doc """
-  Gets a pending enrollment invitation scoped to a user and enrollment.
+  Gets a pending enrollment invitation scoped to a user and enrollment, with its section loaded.
   """
   def get_pending_user_invitation(user_id, enrollment_id) do
     from(e in Enrollment,
@@ -1282,7 +1282,8 @@ defmodule Oli.Accounts do
       where:
         e.id == ^enrollment_id and e.user_id == ^user_id and
           e.status == :pending_confirmation,
-      where: ^valid_user_invitation_token()
+      where: ^valid_user_invitation_token(),
+      preload: [section: s]
     )
     |> Repo.one()
   end

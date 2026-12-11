@@ -47,20 +47,30 @@ defmodule Oli.Accounts.Audited.Mutations do
   def upgrade_preview_enrollments(user_id) do
     instructor_role_id = ContextRoles.get_role(:context_instructor).id
 
-    enrollments =
+    locked_ids =
       from(e in Enrollment,
         where: e.user_id == ^user_id,
         order_by: e.id,
         lock: "FOR NO KEY UPDATE",
-        select: struct(e, [:id])
+        select: e.id
       )
       |> Repo.all()
-      |> Repo.preload(:context_roles)
 
+    # Postgres refuses a row lock with GROUP BY, so the roles are compared in a second query
+    # that returns only the IDs whose roles are not exactly instructor.
     changed_ids =
-      for enrollment <- enrollments,
-          not match?([%{id: ^instructor_role_id}], enrollment.context_roles),
-          do: enrollment.id
+      from(e in Enrollment,
+        left_join: r in EnrollmentContextRole,
+        on: r.enrollment_id == e.id,
+        where: e.id in ^locked_ids,
+        group_by: e.id,
+        having:
+          count(r.context_role_id) != 1 or
+            coalesce(max(r.context_role_id), 0) != ^instructor_role_id,
+        order_by: e.id,
+        select: e.id
+      )
+      |> Repo.all()
 
     case changed_ids do
       [] ->
