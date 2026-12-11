@@ -1,0 +1,40 @@
+version: 1
+requirements:
+- id: FR-001
+  title: Select private lookup storage for each dataset backend
+  acceptance_criteria:
+  - id: AC-001
+    title: Unset Runner settings preserve the AWS EMR default and its existing bucket
+      for context writes, results, and reads.
+  - id: AC-002
+    title: A Runner job uses its recorded MinIO endpoint and the runner-approved results
+      bucket. Missing or mismatched storage settings prevent submission without redirecting
+      the job to AWS.
+  - id: AC-003
+    title: The Torus identity can stage and verify context in the approved prefix,
+      the exporter can read it, and anonymous access is denied.
+- id: FR-002
+  title: Stage matching lookup JSON before submitting a Runner job
+  acceptance_criteria:
+  - id: AC-004
+    title: Torus persists the export intent and uses its recorded output ID in both
+      the context key and the typed Runner request. A failed context write prevents
+      submission.
+  - id: AC-005
+    title: An uncertain submission retries with the recorded request ID, output ID,
+      and identical lookup bytes. A conflicting existing object blocks submission
+      and is preserved.
+  - id: AC-006
+    title: The staged lookup matches the export project and section, and an anonymized
+      export omits the user map.
+- id: FR-003
+  title: Verify the first Torus-initiated Runner export in staging
+  acceptance_criteria:
+  - id: AC-007
+    title: A bounded anonymized CSV job submitted through Torus produces the expected
+      private context object, and the exporter reads that exact object under its runtime
+      identity.
+  - id: AC-008
+    title: The Runner reports success and writes a private manifest and a CSV chunk
+      with the expected fixture row. Evidence correlates both job IDs, output ID,
+      object location, and lookup digest without recording sensitive contents.
