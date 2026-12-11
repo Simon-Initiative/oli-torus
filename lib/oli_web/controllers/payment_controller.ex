@@ -191,61 +191,69 @@ defmodule OliWeb.PaymentController do
   Admins only (the route's pipeline). The batch is looked up within the template's scope, so an
   id from another template finds nothing. The CSV is written in full to a temporary file, from
   one consistent read of the batch, and is sent only when it holds every code of the batch, so a
-  download never succeeds with part of a batch. When the template or batch is not found, or the
-  export fails or is incomplete, nothing is sent: the admin is sent back to `return` with an
-  error and can retry. `return` must be a local path within the template's Manage Payments
+  download never succeeds with part of a batch. When the template or batch is not found, the file
+  cannot be created or written, or the export fails or is incomplete, nothing is sent: the admin
+  is sent back to `return` with an error and can retry. `return` must be a local path within the template's Manage Payments
   pages; any other value is replaced by the template's batch list.
   """
   def download_code_batch(conn, %{"product_id" => product_slug, "batch_id" => batch_id} = params) do
     return_path = download_return_path(product_slug, params["return"])
-    path = Plug.Upload.random_file!("payment_codes")
 
-    try do
-      with %Section{type: :blueprint} = product <- Sections.get_section_by(slug: product_slug),
-           {batch_id, ""} <- Integer.parse(batch_id),
-           {:ok, {batch, {:ok, rows}}} <- export_code_batch(product, batch_id, path),
-           :ok <- check_complete(batch, rows) do
-        send_code_batch_file(conn, path, code_batch_filename(product, batch))
-      else
-        {:incomplete, _, _} = incomplete ->
-          Logger.error("Payment code batch export was incomplete: #{inspect(incomplete)}")
-          code_batch_download_failed(conn, return_path)
+    case Plug.Upload.random_file("payment_codes") do
+      {:ok, path} ->
+        try do
+          case export_code_batch_file(product_slug, batch_id, path) do
+            {:ok, filename} -> send_code_batch_file(conn, path, filename)
+            :error -> code_batch_download_failed(conn, return_path)
+          end
+        after
+          File.rm(path)
+        end
 
-        _ ->
-          code_batch_download_failed(conn, return_path)
-      end
-    rescue
-      exception in [DBConnection.ConnectionError, Postgrex.Error, File.Error] ->
-        Logger.error("Payment code batch download failed: #{Exception.message(exception)}")
+      error ->
+        Logger.error("Could not create a file for a payment code batch: #{inspect(error)}")
         code_batch_download_failed(conn, return_path)
-    after
-      File.rm(path)
     end
   end
 
-  defp export_code_batch(product, batch_id, path) do
-    PaymentCodeBatches.stream_export({:template, product.id}, batch_id, %{}, fn batch, codes ->
-      {batch, write_code_batch_csv(path, batch, codes)}
-    end)
+  # Writes the whole CSV of the batch to `path` and returns `{:ok, filename}` only when the file
+  # holds every code of the batch; any failure returns `:error`, before anything is sent.
+  defp export_code_batch_file(product_slug, batch_id, path) do
+    with %Section{type: :blueprint} = product <- Sections.get_section_by(slug: product_slug),
+         {batch_id, ""} <- Integer.parse(batch_id),
+         {:ok, {batch, {:ok, rows}}} <-
+           PaymentCodeBatches.stream_export({:template, product.id}, batch_id, %{}, fn batch,
+                                                                                       codes ->
+             {batch, PaymentCodeBatches.write_csv(path, batch, codes)}
+           end),
+         :ok <- check_complete(batch, rows) do
+      {:ok, code_batch_filename(product, batch)}
+    else
+      {:ok, {_batch, {:error, reason}}} ->
+        Logger.error("Could not write a payment code batch file: #{inspect(reason)}")
+        :error
+
+      {:incomplete, _, _} = incomplete ->
+        Logger.error("Payment code batch export was incomplete: #{inspect(incomplete)}")
+        :error
+
+      _ ->
+        :error
+    end
+  rescue
+    exception ->
+      Logger.error(
+        "Payment code batch export failed: " <>
+          Exception.format(:error, exception, __STACKTRACE__)
+      )
+
+      :error
   end
 
   # The export reads the codes after the summary, so a change in between (e.g. a transfer of the
   # batch) shows as a different count; such a file is never sent.
   defp check_complete(%{total_codes: rows}, rows), do: :ok
   defp check_complete(batch, rows), do: {:incomplete, rows, batch.total_codes}
-
-  # Returns `{:ok, rows}`, the number of codes written after the header row.
-  defp write_code_batch_csv(path, batch, codes) do
-    File.open(path, [:write, :binary], fn file ->
-      [PaymentCodeBatches.csv_headers()]
-      |> Stream.concat(Stream.map(codes, &PaymentCodeBatches.csv_row(batch, &1)))
-      |> CSV.encode()
-      |> Enum.reduce(-1, fn line, rows ->
-        :ok = IO.binwrite(file, line)
-        rows + 1
-      end)
-    end)
-  end
 
   # The file is complete: send it in chunks from this process, so it can be removed afterwards.
   defp send_code_batch_file(conn, path, filename) do

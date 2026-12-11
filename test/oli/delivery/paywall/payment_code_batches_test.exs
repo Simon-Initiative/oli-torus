@@ -396,6 +396,42 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
     end
   end
 
+  describe "write_csv/3" do
+    setup c do
+      {:ok, batch} = PaymentCodeBatches.get_batch(c.scope, c.legacy.id)
+
+      code = %{
+        code: "ABC-DEF",
+        status: :unused,
+        amount: nil,
+        redeemed_on: nil,
+        student: nil,
+        section: nil
+      }
+
+      %{batch: batch, code: code}
+    end
+
+    @tag :tmp_dir
+    test "writes the header row and one row per code", %{batch: batch, code: code, tmp_dir: dir} do
+      path = Path.join(dir, "codes.csv")
+
+      assert {:ok, 2} = PaymentCodeBatches.write_csv(path, batch, [code, code])
+      assert [_header, _first, _second] = path |> File.read!() |> String.split("\r\n", trim: true)
+    end
+
+    test "returns the error when the file cannot be created", %{batch: batch, code: code} do
+      path = Path.join(["/nonexistent-#{System.unique_integer([:positive])}", "codes.csv"])
+
+      assert {:error, :enoent} = PaymentCodeBatches.write_csv(path, batch, [code])
+    end
+
+    test "returns the error when the file cannot be written", %{batch: batch, code: code} do
+      # Every write to /dev/full fails with "no space left on device".
+      assert {:error, :enospc} = PaymentCodeBatches.write_csv("/dev/full", batch, [code])
+    end
+  end
+
   describe "csv_row/2" do
     test "writes redemption details, unavailable metadata and code values", c do
       {:ok, rows} =
