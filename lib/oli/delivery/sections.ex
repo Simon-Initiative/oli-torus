@@ -1431,14 +1431,15 @@ defmodule Oli.Delivery.Sections do
   @doc """
   Gets all sections that have any resource that belongs to a given project
   (The section could have been created using the given project as a base project,
-  or have been created from another project and then adding resources of the given one by remixing the course)
+  or have been created from another project and then adding resources of the given one by remixing the course).
+  Full Course Preview sections are excluded.
   """
   def get_sections_containing_resources_of_given_project(project_id) do
     from(
       s in Section,
       join: spp in SectionsProjectsPublications,
       on: s.id == spp.section_id,
-      where: spp.project_id == ^project_id and s.status == :active,
+      where: spp.project_id == ^project_id and s.status == :active and s.type != :preview,
       distinct: [s],
       select: s
     )
@@ -1655,17 +1656,23 @@ defmodule Oli.Delivery.Sections do
   Creates a Section whose learning-model selection is copied from a trusted Project or Section.
 
   The persisted source value takes precedence over any value present in `attrs`.
+
+  `base` is the struct the section is built from. It defaults to `%Section{}`; trusted
+  callers pass a base struct to set fields that attributes cannot, such as the
+  `:preview` type.
   """
-  def create_section_from_source(attrs, %Project{} = source),
-    do: create_section_from_trusted_source(attrs, source.learning_model_version)
+  def create_section_from_source(attrs, source, base \\ %Section{})
 
-  def create_section_from_source(attrs, %Section{} = source),
-    do: create_section_from_trusted_source(attrs, source.learning_model_version)
+  def create_section_from_source(attrs, %Project{} = source, %Section{} = base),
+    do: create_section_from_trusted_source(attrs, source.learning_model_version, base)
 
-  defp create_section_from_trusted_source(attrs, learning_model_version) do
+  def create_section_from_source(attrs, %Section{} = source, %Section{} = base),
+    do: create_section_from_trusted_source(attrs, source.learning_model_version, base)
+
+  defp create_section_from_trusted_source(attrs, learning_model_version, base) do
     attrs = normalize_unnumbered_unit_ids_param(attrs)
 
-    %Section{}
+    base
     |> Section.changeset(attrs)
     |> Section.trusted_learning_model_changeset(%{
       learning_model_version: learning_model_version

@@ -1415,6 +1415,59 @@ defmodule Oli.SectionsTest do
     end
 
     @tag capture_log: true
+    test "apply_publication_update/2 applies a reorder published together with a page deletion",
+         %{
+           author: author,
+           project: project,
+           container: %{resource: container_resource, revision: container_revision},
+           page1: page1,
+           revision1: revision1,
+           page2: page2,
+           institution: institution
+         } do
+      {:ok, initial_publication} = Publishing.publish_project(project, "initial", author.id)
+
+      {:ok, section} =
+        Sections.create_section(%{
+          title: "1",
+          registration_open: true,
+          context_id: UUID.uuid4(),
+          institution_id: institution.id,
+          base_project_id: project.id
+        })
+        |> then(fn {:ok, section} -> section end)
+        |> Sections.create_section_resources(initial_publication)
+
+      # In one publication: add a page before page2 and delete page1.
+      working_publication = Publishing.project_working_publication(project.slug)
+
+      %{resource: new_page} =
+        Seeder.create_page("New page", working_publication, project, author)
+
+      container_revision =
+        Seeder.replace_pages_with(
+          [new_page, page1, page2],
+          container_resource,
+          container_revision,
+          working_publication
+        )
+
+      Seeder.delete_page(
+        page1,
+        revision1,
+        container_resource,
+        container_revision,
+        working_publication
+      )
+
+      {:ok, publication} = Publishing.publish_project(project, "reorder and delete", author.id)
+      {:ok, _} = Oli.Delivery.Sections.Updates.apply_publication_update(section, publication.id)
+
+      hierarchy = DeliveryResolver.full_hierarchy(section.slug)
+      assert Enum.map(hierarchy.children, & &1.resource_id) == [new_page.id, page2.id]
+    end
+
+    @tag capture_log: true
     test "apply_publication_update/2 preserves remix removals while adding unrelated major updates",
          %{
            author: author,

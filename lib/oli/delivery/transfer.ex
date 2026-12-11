@@ -24,6 +24,8 @@ defmodule Oli.Delivery.Transfer do
           on: spp.section_id == section.id,
           ## condition 1: sections must have the same base_project_id (taken from the sections table)
           where: section.base_project_id == ^source_section.base_project_id,
+          ## Full Course Preview sections are never transfer targets
+          where: section.type != :preview,
           select: {spp, spp.section_id, section},
           order_by: [asc: section.title]
         )

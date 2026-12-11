@@ -9,7 +9,7 @@ defmodule Oli.Delivery.Sections.Updates do
   alias Oli.Delivery.Sections
   alias Oli.Publishing
   alias Oli.Resources.ResourceType
-  alias Oli.Publishing.Publications.PublicationDiff
+  alias Oli.Publishing.Publications.{Publication, PublicationDiff}
   alias Oli.Delivery.Updates.Broadcaster
   alias Oli.Delivery.Sections.PostProcessing
   alias Oli.Delivery.Hierarchy.HierarchyNode
@@ -74,36 +74,64 @@ defmodule Oli.Delivery.Sections.Updates do
     Broadcaster.broadcast_update_progress(section.id, publication_id, 0)
 
     new_publication = Publishing.get_publication!(publication_id)
-    project = Oli.Repo.get(Oli.Authoring.Course.Project, new_publication.project_id)
-    current_publication = Sections.get_current_publication(section_id, project.id)
+    current_publication = Sections.get_current_publication(section_id, new_publication.project_id)
 
     result =
-      Oli.Repo.transaction(fn ->
-        SectionResourceMigration.lock_section!(section.id)
-
-        updated_section =
-          case do_update(section, project.id, current_publication, new_publication) do
-            {:ok, _} ->
-              SectionResourceMigration.migrate(section.id)
-              do_post_processing_steps(section)
-
-            e ->
-              Oli.Repo.rollback(e)
-          end
-
-        case PlatformExternalTools.initialize_section_deep_links(section.id, publication_id) do
-          {:ok, _} -> updated_section
+      Repo.transaction(fn ->
+        case apply_update_in_transaction(section, current_publication, new_publication) do
+          {:ok, updated_section} -> updated_section
           {:error, reason} -> Repo.rollback(reason)
         end
       end)
 
+    finish_update(section, new_publication, result)
+
+    result
+  end
+
+  @doc """
+  Applies `new_publication` to `section`, assuming the section currently pins
+  `current_publication` for the publication's project.
+
+  Must run inside a caller-owned transaction; it locks the section row first, so callers
+  that read section state to decide on the update should take that lock before reading.
+  On `{:error, reason}` the caller must roll back. Cache invalidation and progress
+  broadcasts are not performed here; call `finish_update/3` after the transaction ends.
+  """
+  @spec apply_update_in_transaction(%Section{}, %Publication{}, %Publication{}) ::
+          {:ok, %Section{}} | {:error, term()}
+  def apply_update_in_transaction(%Section{} = section, current_publication, new_publication) do
+    SectionResourceMigration.lock_section!(section.id)
+
+    case do_update(section, new_publication.project_id, current_publication, new_publication) do
+      {:ok, _} ->
+        SectionResourceMigration.migrate(section.id)
+        updated_section = do_post_processing_steps(section)
+
+        case PlatformExternalTools.initialize_section_deep_links(section.id, new_publication.id) do
+          {:ok, _} -> {:ok, updated_section}
+          {:error, reason} -> {:error, reason}
+        end
+
+      e ->
+        {:error, e}
+    end
+  end
+
+  @doc """
+  Runs the post-transaction steps of an update given the transaction `result`: on success
+  it clears the section caches and broadcasts completion; otherwise it broadcasts that
+  the update is no longer progressing.
+  """
+  @spec finish_update(%Section{}, %Publication{}, {:ok, term()} | {:error, term()}) :: :ok
+  def finish_update(%Section{} = section, new_publication, result) do
     case result do
       {:ok, _} ->
         Oli.Delivery.Sections.SectionCache.clear(section.slug)
 
         Oli.Delivery.DepotCoordinator.clear_synchronously(
           Oli.Delivery.Sections.SectionResourceDepot.depot_desc(),
-          section_id
+          section.id
         )
 
         Broadcaster.broadcast_update_progress(section.id, new_publication.id, :complete)
@@ -112,7 +140,7 @@ defmodule Oli.Delivery.Sections.Updates do
         Broadcaster.broadcast_update_progress(section.id, new_publication.id, 0)
     end
 
-    result
+    :ok
   end
 
   defp do_post_processing_steps(section) do
@@ -132,8 +160,9 @@ defmodule Oli.Delivery.Sections.Updates do
 
       %PublicationDiff{classification: :major} = diff ->
         cond do
-          # Case 1: The course section is based on this project, but is not a product and is not seeded from a product
-          section.base_project_id == project_id and section.type == :enrollable and
+          # Case 1: The course section (or the project's preview section) is based on this
+          # project, but is not a product and is not seeded from a product
+          section.base_project_id == project_id and section.type in [:enrollable, :preview] and
               is_nil(section.blueprint_id) ->
             do_major_update(diff, section, project_id, current_publication, new_publication)
 
@@ -587,9 +616,14 @@ defmodule Oli.Delivery.Sections.Updates do
 
               current_children ->
                 # ensure we are comparing resource_ids to resource_ids (and not section_resource_ids)
-                # by translating the current section_resource children ids to resource_ids
+                # by translating the current section_resource children ids to resource_ids.
+                # Children whose section resources were removed earlier in this update (deleted
+                # in the new publication) no longer resolve; drop them so the merge sees a removal
+                # instead of an unrelated change, which would discard reorders in the publication.
                 current_children_resource_ids =
-                  Enum.map(current_children, &sr_id_to_resource_id[&1])
+                  current_children
+                  |> Enum.map(&sr_id_to_resource_id[&1])
+                  |> Enum.reject(&is_nil/1)
 
                 # check if the children resource_ids have diverged from the new value
                 if current_children_resource_ids != new_children do

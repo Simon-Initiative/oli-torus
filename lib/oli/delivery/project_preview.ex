@@ -1,0 +1,277 @@
+defmodule Oli.Delivery.ProjectPreview do
+  @moduledoc """
+  Manages the shared Full Course Preview section of a project.
+
+  Each published project has at most one current preview section: an ordinary delivery
+  section with `type: :preview`, built from the project's latest publication on the first
+  launch and kept up to date by `Oli.Delivery.ProjectPreview.Worker`. Retired preview
+  sections keep `type: :preview` with `status: :deleted`.
+
+  All writes go through the worker, which resolves the latest publication when it runs and
+  serializes per project with an advisory lock. Obsolete, duplicate or out-of-order jobs
+  therefore converge to the latest publication instead of moving the section backward.
+
+  Consumer contract (launch and readiness views):
+
+    * `request/1` is called once when a preview is launched; it enqueues the initial
+      creation when needed and returns the current status.
+    * `status/1` is a read-only check that never enqueues work; poll it while waiting.
+    * Callers must authorize the author for the project before calling either function.
+  """
+
+  import Ecto.Query, warn: false
+
+  alias Oli.Authoring.Course.Project
+  alias Oli.Delivery.ProjectPreview.Worker
+  alias Oli.Delivery.Sections
+  alias Oli.Delivery.Sections.{PostProcessing, Section, SectionResourceMigration, Updates}
+  alias Oli.Lti.PlatformExternalTools
+  alias Oli.Publishing.Publications.Publication
+  alias Oli.Repo
+
+  # First key of the two-key advisory lock taken per project (second key is the project id).
+  @lock_namespace 62_170
+
+  # A job in the `executing` state for longer than the worker timeout plus this margin is
+  # treated as orphaned (for example, its node crashed), so it no longer counts as live.
+  @executing_margin_minutes 5
+
+  @type status ::
+          :unpublished
+          | {:ready, Section.t()}
+          | {:updating, Section.t() | nil}
+          | {:failed, Section.t() | nil}
+
+  @doc """
+  Returns the project's current (active) preview section, or nil.
+  """
+  @spec current_section(integer()) :: Section.t() | nil
+  def current_section(project_id) do
+    from(s in preview_sections(),
+      where: s.base_project_id == ^project_id and s.status == :active
+    )
+    |> Repo.one()
+  end
+
+  @doc """
+  Returns a query over all preview sections, current and retired.
+  """
+  @spec preview_sections() :: Ecto.Query.t()
+  def preview_sections, do: from(s in Section, where: s.type == :preview)
+
+  @doc """
+  Restricts a query whose first binding is a `Section` to exclude preview sections.
+  """
+  @spec exclude_preview(Ecto.Queryable.t()) :: Ecto.Query.t()
+  def exclude_preview(query), do: where(query, [s], s.type != :preview)
+
+  @doc """
+  Launch entry point: returns `{:error, :unpublished}` for a project that was never
+  published. Otherwise, when the project has no current preview section, it enqueues the
+  initial creation (deduplicated while one is pending), and then returns `status/1`. A live
+  `sync` job alone is not enough, because it does not create a missing section.
+  """
+  @spec request(Project.t()) :: status() | {:error, term()}
+  def request(%Project{id: project_id}) do
+    case status(project_id) do
+      :unpublished ->
+        {:error, :unpublished}
+
+      {state, nil} when state in [:updating, :failed] ->
+        case Oban.insert(Worker.new(%{"project_id" => project_id, "mode" => "ensure"})) do
+          {:ok, _job} -> status(project_id)
+          {:error, reason} -> {:error, reason}
+        end
+
+      status ->
+        status
+    end
+  end
+
+  @doc """
+  Enqueues a `sync` of the project's preview section for `publication_id`. Publishing
+  calls it inside the publish transaction, so a rolled-back publish leaves no job. It is
+  enqueued even when the project has no preview section (the job is then a no-op), which
+  closes the race between a first creation in progress and a concurrent publish.
+
+  Each publication gets its own job: a `sync` is never deduplicated against one enqueued
+  by an earlier Publish, which could start before this publication commits and miss it.
+  The job still applies whatever publication is latest when it runs.
+  """
+  @spec schedule_sync(integer(), integer()) :: {:ok, Oban.Job.t()} | {:error, term()}
+  def schedule_sync(project_id, publication_id) do
+    Oban.insert(
+      Worker.new(%{
+        "project_id" => project_id,
+        "mode" => "sync",
+        "publication_id" => publication_id
+      })
+    )
+  end
+
+  @doc """
+  Derives the preview status from persisted state, without enqueuing anything:
+
+    * `{:updating, section_or_nil}`: while live preview work exists for the project
+      (available, scheduled, retryable, or recently started). Without a section, only
+      `ensure` work counts, because a `sync` job never creates one.
+    * `{:ready, section}`: otherwise, when the current preview section pins the latest
+      publication.
+    * `{:failed, section_or_nil}`: otherwise. `nil` means no section exists, either because
+      it was never requested or because its creation failed.
+    * `:unpublished`: the project has no publication.
+
+  All inputs are read in a single SQL statement, so they come from one consistent snapshot.
+  Publish commits a publication together with its preview job, and a job is marked
+  complete only after its update commits and the section caches are cleared, so the
+  result never reports a transient state as failed, nor as ready before Learn can read
+  the new content. It does not depend on retained job history.
+  """
+  @spec status(integer()) :: status()
+  def status(project_id) do
+    %{rows: [[latest_id, section_id, section_publication_id, live_job?]]} =
+      Repo.query!(
+        """
+        SELECT
+          (SELECT p.id FROM publications p
+             WHERE p.project_id = $1 AND p.published IS NOT NULL
+             ORDER BY p.published DESC, p.id DESC LIMIT 1),
+          s.id,
+          spp.publication_id,
+          EXISTS (
+            SELECT 1 FROM oban_jobs j
+            WHERE j.worker = $2
+              AND j.args @> jsonb_build_object('project_id', $1::bigint)
+              AND (s.id IS NOT NULL OR j.args @> '{"mode": "ensure"}')
+              AND (j.state IN ('available', 'scheduled', 'retryable')
+                   OR (j.state = 'executing'
+                       AND j.attempted_at > (now() AT TIME ZONE 'utc') - make_interval(mins => $3)))
+          )
+        FROM (SELECT 1) AS one
+        LEFT JOIN sections s
+          ON s.base_project_id = $1 AND s.type = 'preview' AND s.status = 'active'
+        LEFT JOIN sections_projects_publications spp
+          ON spp.section_id = s.id AND spp.project_id = $1
+        """,
+        [project_id, inspect(Worker), executing_cutoff_minutes()]
+      )
+
+    section = section_id && Repo.get(Section, section_id)
+
+    cond do
+      is_nil(latest_id) -> :unpublished
+      live_job? -> {:updating, section}
+      section_id && section_publication_id == latest_id -> {:ready, section}
+      true -> {:failed, section}
+    end
+  end
+
+  @doc """
+  Brings the project's preview section to the latest publication. Called by the worker.
+
+  `mode` is `:ensure` (create the section when missing) or `:sync` (only update an existing
+  section). Runs in one transaction under a per-project advisory lock, resolving the latest
+  publication and the current section after the lock is held. When another run holds the
+  lock it returns `{:error, :locked}` at once instead of waiting, so the worker can snooze
+  without occupying a queue slot. Any failure rolls back the whole transaction, leaving
+  the section unchanged.
+
+  Returns `{:ok, outcome}` where outcome is `{:created, section}`, `{:updated, section}`,
+  `:up_to_date`, `:no_section` or `:unpublished`; or `{:error, reason}`.
+  """
+  @spec bring_up_to_date(integer(), :ensure | :sync) :: {:ok, term()} | {:error, term()}
+  def bring_up_to_date(project_id, mode) when mode in [:ensure, :sync] do
+    result =
+      Repo.transaction(fn ->
+        case Repo.query!("SELECT pg_try_advisory_xact_lock($1, $2)", [@lock_namespace, project_id]) do
+          %{rows: [[true]]} -> bring_up_to_date_locked(project_id, mode)
+          %{rows: [[false]]} -> {:error, :locked}
+        end
+        |> case do
+          {:error, reason} -> Repo.rollback(reason)
+          outcome -> outcome
+        end
+      end)
+
+    case result do
+      {:ok, {:updated, section, publication}} ->
+        Updates.finish_update(section, publication, {:ok, section})
+        {:ok, {:updated, section}}
+
+      other ->
+        other
+    end
+  end
+
+  defp bring_up_to_date_locked(project_id, mode) do
+    case {latest_publication(project_id), current_section(project_id), mode} do
+      {nil, _section, _mode} -> :unpublished
+      {_latest, nil, :sync} -> :no_section
+      {latest, nil, :ensure} -> create_section(project_id, latest)
+      {latest, section, _mode} -> update_section(section, project_id, latest)
+    end
+  end
+
+  @doc """
+  Minutes after which an `executing` preview job is considered orphaned.
+  """
+  @spec executing_cutoff_minutes() :: pos_integer()
+  def executing_cutoff_minutes, do: Worker.timeout_minutes() + @executing_margin_minutes
+
+  # Mirrors `Oli.Publishing.get_latest_published_publication_by_slug/1` by project id.
+  defp latest_publication(project_id) do
+    from(p in Publication,
+      where: p.project_id == ^project_id and not is_nil(p.published),
+      order_by: [desc: p.published, desc: p.id],
+      limit: 1
+    )
+    |> Repo.one()
+  end
+
+  # Builds the preview section from the publication with the same projection steps used
+  # when creating a course section from a publication. Settings that do not apply to a
+  # preview (enrollment, payment, schedule, required survey, LMS) are left off.
+  defp create_section(project_id, publication) do
+    project = Repo.get!(Project, project_id)
+
+    attrs = %{
+      title: project.title,
+      description: project.description,
+      base_project_id: project.id,
+      context_id: UUID.uuid4(),
+      customizations: project.customizations && Map.from_struct(project.customizations),
+      analytics_version: :v2,
+      welcome_title: project.welcome_title,
+      encouraging_subtitle: project.encouraging_subtitle,
+      registration_open: false,
+      requires_enrollment: true
+    }
+
+    with {:ok, section} <-
+           Sections.create_section_from_source(attrs, project, %Section{type: :preview}),
+         {:ok, section} <- Sections.create_section_resources(section, publication),
+         {:ok, _} <- SectionResourceMigration.migrate(section.id),
+         {:ok, _} <-
+           PlatformExternalTools.initialize_section_deep_links(section.id, publication.id),
+         {:ok, _} <- Sections.rebuild_contained_pages(section),
+         {:ok, _} <- Sections.rebuild_contained_objectives(section) do
+      {:created, PostProcessing.apply(section, :all)}
+    end
+  end
+
+  # Updates the section only when it does not already pin the latest publication. The
+  # current publication is read after locking the section so it cannot change underneath.
+  defp update_section(section, project_id, latest) do
+    SectionResourceMigration.lock_section!(section.id)
+    current = Sections.get_current_publication(section.id, project_id)
+
+    if current.id == latest.id do
+      :up_to_date
+    else
+      case Updates.apply_update_in_transaction(section, current, latest) do
+        {:ok, updated} -> {:updated, updated, latest}
+        {:error, reason} -> {:error, reason}
+      end
+    end
+  end
+end

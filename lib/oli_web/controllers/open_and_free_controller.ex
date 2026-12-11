@@ -208,7 +208,7 @@ defmodule OliWeb.OpenAndFreeController do
 
   def show(conn, %{"id" => id}) do
     section =
-      Sections.get_section_preloaded!(id)
+      get_section!(id)
       |> Sections.localize_section_start_end_datetimes(conn.assigns.ctx)
 
     render(conn, "show.html",
@@ -219,7 +219,7 @@ defmodule OliWeb.OpenAndFreeController do
 
   def edit(conn, %{"id" => id}) do
     section =
-      Sections.get_section_preloaded!(id)
+      get_section!(id)
       |> Sections.localize_section_start_end_datetimes(conn.assigns.ctx)
 
     render(conn, "edit.html",
@@ -233,7 +233,7 @@ defmodule OliWeb.OpenAndFreeController do
         "id" => id,
         "section" => %{"start_date" => start_date, "end_date" => end_date} = section_params
       }) do
-    section = Sections.get_section_preloaded!(id)
+    section = get_section!(id)
 
     utc_start_date = FormatDateTime.datestring_to_utc_datetime(start_date, conn.assigns.ctx)
     utc_end_date = FormatDateTime.datestring_to_utc_datetime(end_date, conn.assigns.ctx)
@@ -261,6 +261,14 @@ defmodule OliWeb.OpenAndFreeController do
   ###
   ### Helpers
   ###
+
+  # A project's Full Course Preview section is managed by ProjectPreview, never here.
+  defp get_section!(id) do
+    case Sections.get_section_preloaded!(id) do
+      %Section{type: :preview} -> raise Ecto.NoResultsError, queryable: Section
+      section -> section
+    end
+  end
 
   defp to_atom_keys(map) do
     Map.keys(map)

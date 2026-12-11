@@ -1,0 +1,394 @@
+version: 1
+requirements:
+- id: FR-001
+  title: '[MER-6235] Each published project has at most one shared preview section,
+    created from its latest publication'
+  acceptance_criteria:
+  - id: AC-001
+    title: The first authorized creation request builds the preview section from the
+      project's latest publication
+    evidence:
+    - path: repo:test/oli/delivery/project_preview_test.exs
+      supports: '''creation'' builds the section from the latest publication; ''request/1''
+        enqueues one creation job and reports updating. Authorization of the request
+        belongs to the MER-6236 launch route.'
+      command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs
+        test/oli_web/live/products test/oli_web/live/workspaces/course_author
+      result: '2026-12-10: 2198 tests, 0 failures (2 excluded), after the final-review
+        fixes'
+  - id: AC-002
+    title: Repeated or concurrent creation requests reuse a single current preview
+      section and never create duplicates
+    evidence:
+    - path: repo:test/oli/delivery/project_preview_test.exs
+      supports: '''repeated creation reuses the current section''; ''the database
+        rejects a second active preview section for a project'' (partial unique index);
+        ''worker'' snoozes while another connection holds the project lock. Truly
+        concurrent creations cannot run in the sandbox and remain in the manual pass
+        (plan, final review).'
+      command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs
+        test/oli_web/live/products test/oli_web/live/workspaces/course_author
+      result: '2026-12-10: 2198 tests, 0 failures (2 excluded), after the final-review
+        fixes'
+  - id: AC-003
+    title: A project that has never been published is not allocated a preview section
+      and the request reports that it is unavailable
+    evidence:
+    - path: repo:test/oli/delivery/project_preview_test.exs
+      supports: '''returns :unpublished and enqueues nothing for a never-published
+        project''; ''is not performed for an unpublished project or in sync mode''.'
+      command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs
+        test/oli_web/live/products test/oli_web/live/workspaces/course_author
+      result: '2026-12-10: 2198 tests, 0 failures (2 excluded), after the final-review
+        fixes'
+  - id: AC-004
+    title: The preview section is created without a schedule, surveys, payment requirements,
+      open enrollment or LMS registration, and is not linked to any product
+    evidence:
+    - path: repo:test/oli/delivery/project_preview_test.exs
+      supports: '''builds the section from the latest publication with preview settings''
+        asserts no dates, registration closed, requires enrollment, no payment, no
+        blueprint/product link, not open and free. Per-resource scheduling is
+        covered by the PR review evidence below.'
+      command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs
+        test/oli_web/live/products test/oli_web/live/workspaces/course_author
+      result: '2026-12-10: 2198 tests, 0 failures (2 excluded), after the final-review
+        fixes'
+    - path: repo:test/oli/delivery/project_preview_test.exs
+      supports: Also asserts every section resource of the new preview has scheduling_type
+        :read_by and no start or end date.
+      command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs
+        test/oli_web/controllers/open_and_free_controller_test.exs test/oli_web/live/products
+        test/oli_web/live/workspaces/course_author test/oli/utils
+      result: '2026-12-11 (PR review follow-up): 2382 tests, 1 failure (CurriculumLiveImportTest, order-dependent; 7 tests, 0 failures when rerun in isolation)'
+- id: FR-002
+  title: '[MER-6235] Preview sections carry a durable preview marker'
+  acceptance_criteria:
+  - id: AC-005
+    title: Direct database queries identify current and retired preview sections by
+      their marker and distinguish them from ordinary sections and products
+    evidence:
+    - path: repo:test/oli/delivery/project_preview_test.exs
+      supports: '''a retired section is never modified and is not replaced by sync''
+        finds current and retired preview sections through preview_sections/0; ''section
+        type'' tests keep ordinary sections from becoming preview sections and vice
+        versa.'
+      command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs
+        test/oli_web/live/products test/oli_web/live/workspaces/course_author
+      result: '2026-12-10: 2198 tests, 0 failures (2 excluded), after the final-review
+        fixes'
+    - path: repo:test/oli/delivery/project_preview_exclusion_test.exs
+      supports: Ordinary sections of the same project are listed while the preview
+        section is not.
+      command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs
+        test/oli_web/live/products test/oli_web/live/workspaces/course_author
+      result: '2026-12-10: 2198 tests, 0 failures (2 excluded), after the final-review
+        fixes'
+    - path: repo:test/oli/delivery/project_preview_test.exs
+      supports: '''a section cannot be created as a preview section from attributes'':
+        the :preview type is only set through a trusted base struct.'
+      command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs
+        test/oli_web/controllers/open_and_free_controller_test.exs test/oli_web/live/products
+        test/oli_web/live/workspaces/course_author test/oli/utils
+      result: '2026-12-11 (PR review follow-up): 2382 tests, 1 failure (CurriculumLiveImportTest, order-dependent; 7 tests, 0 failures when rerun in isolation)'
+  - id: AC-006
+    title: At any time a project has at most one current preview section, and a retired
+      preview section keeps its marker
+    evidence:
+    - path: repo:test/oli/delivery/project_preview_test.exs
+      supports: '''the database rejects a second active preview section for a project'';
+        the retired section keeps type :preview with status :deleted; a preview section
+        cannot change its type.'
+      command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs
+        test/oli_web/live/products test/oli_web/live/workspaces/course_author
+      result: '2026-12-10: 2198 tests, 0 failures (2 excluded), after the final-review
+        fixes'
+- id: FR-003
+  title: '[MER-6235] Every successful Publish schedules an update of the project''s
+    preview section'
+  acceptance_criteria:
+  - id: AC-007
+    title: A successful Publish schedules the preview update even when pushing to
+      ordinary sections is off
+    evidence:
+    - path: repo:test/oli/delivery/project_preview_test.exs
+      supports: '''a successful publish enqueues a preview sync without pushing to
+        sections''; ''publishing brings an existing preview to the new publication''.'
+      command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs
+        test/oli_web/live/products test/oli_web/live/workspaces/course_author
+      result: '2026-12-10: 2198 tests, 0 failures (2 excluded), after the final-review
+        fixes'
+    - path: repo:test/oli/delivery/project_preview_test.exs
+      supports: '''each publish enqueues its own sync, even while an earlier one is
+        pending'': every Publish carries its publication id, so a pending earlier
+        sync never absorbs it.'
+      command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs
+        test/oli_web/controllers/open_and_free_controller_test.exs test/oli_web/live/products
+        test/oli_web/live/workspaces/course_author test/oli/utils
+      result: '2026-12-11 (PR review follow-up): 2382 tests, 1 failure (CurriculumLiveImportTest, order-dependent; 7 tests, 0 failures when rerun in isolation)'
+  - id: AC-008
+    title: A Publish that rolls back leaves no scheduled preview update
+    evidence:
+    - path: repo:test/oli/delivery/project_preview_test.exs
+      supports: '''a rolled-back publish leaves no preview job''.'
+      command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs
+        test/oli_web/live/products test/oli_web/live/workspaces/course_author
+      result: '2026-12-10: 2198 tests, 0 failures (2 excluded), after the final-review
+        fixes'
+  - id: AC-009
+    title: Optional pushes to ordinary sections never target the preview section or
+      schedule a competing outdated update for it
+    evidence:
+    - path: repo:test/oli/delivery/project_preview_test.exs
+      supports: '''pushes and Publish page section lists exclude the preview section''.'
+      command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs
+        test/oli_web/live/products test/oli_web/live/workspaces/course_author
+      result: '2026-12-10: 2198 tests, 0 failures (2 excluded), after the final-review
+        fixes'
+- id: FR-004
+  title: '[MER-6235] Preview updates apply the complete published content and hierarchy
+    safely'
+  acceptance_criteria:
+  - id: AC-010
+    title: After an update the preview section shows the latest publication's content
+      and full hierarchy, including added, removed and moved containers and pages,
+      with coherent caches
+    evidence:
+    - path: repo:test/oli/delivery/sections/preview_section_updates_test.exs
+      supports: Preview section updated across three publications (container and page
+        additions, moves, removals) matches a freshly created section and an ordinary
+        section.
+      command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs
+        test/oli_web/live/products test/oli_web/live/workspaces/course_author
+      result: '2026-12-10: 2198 tests, 0 failures (2 excluded), after the final-review
+        fixes'
+    - path: repo:test/oli/sections_test.exs
+      supports: '''apply_publication_update/2 applies a reorder published together
+        with a page deletion'' (regression for the update_container_children fix).'
+      command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs
+        test/oli_web/live/products test/oli_web/live/workspaces/course_author
+      result: '2026-12-10: 2198 tests, 0 failures (2 excluded), after the final-review
+        fixes'
+    - path: repo:test/oli/delivery/project_preview_test.exs
+      supports: '''sync applies the latest publication, including new pages'' through
+        the worker path, which calls Updates.finish_update/3 for cache clearing and
+        broadcast. Cache clearing is covered
+        by the PR review evidence below.'
+      command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs
+        test/oli_web/live/products test/oli_web/live/workspaces/course_author
+      result: '2026-12-10: 2198 tests, 0 failures (2 excluded), after the final-review
+        fixes'
+    - path: repo:test/oli/delivery/project_preview_test.exs
+      supports: '''after a sync, cached reads of the section return the new content'':
+        the SectionResourceDepot is primed, serves the old hierarchy until the job
+        runs, and returns the new page once the job completes.'
+      command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs
+        test/oli_web/controllers/open_and_free_controller_test.exs test/oli_web/live/products
+        test/oli_web/live/workspaces/course_author test/oli/utils
+      result: '2026-12-11 (PR review follow-up): 2382 tests, 1 failure (CurriculumLiveImportTest, order-dependent; 7 tests, 0 failures when rerun in isolation)'
+  - id: AC-011
+    title: A failed update leaves the section in its previous consistent state with
+      no partially completed update, and is retried automatically
+    evidence:
+    - path: repo:test/oli/delivery/project_preview_test.exs
+      supports: 'Rewritten through Oban: with an injected failure the drained job
+        ends retryable (attempt 1) and the section is unchanged; after removing it,
+        the retry completes (attempt 2) and the preview is ready at the latest publication.'
+      command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs
+        test/oli_web/controllers/open_and_free_controller_test.exs test/oli_web/live/products
+        test/oli_web/live/workspaces/course_author test/oli/utils
+      result: '2026-12-11 (PR review follow-up): 2382 tests, 1 failure (CurriculumLiveImportTest, order-dependent; 7 tests, 0 failures when rerun in isolation)'
+  - id: AC-012
+    title: Existing attempts and progress are preserved, including older revisions
+      kept by active graded attempts
+    evidence:
+    - path: repo:test/oli/delivery/project_preview_test.exs
+      supports: '''active graded attempts and progress are preserved across an update'':
+        graded page, active attempt on revision 1, access with progress 0.5 and score
+        3/10; after the update the section serves the new revision while the attempt
+        and access are unchanged.'
+      command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs
+        test/oli_web/controllers/open_and_free_controller_test.exs test/oli_web/live/products
+        test/oli_web/live/workspaces/course_author test/oli/utils
+      result: '2026-12-11 (PR review follow-up): 2382 tests, 1 failure (CurriculumLiveImportTest, order-dependent; 7 tests, 0 failures when rerun in isolation)'
+  - id: AC-013
+    title: Obsolete, duplicate or out-of-order update work cannot move the section
+      to an older publication or modify a retired or replacement section
+    evidence:
+    - path: repo:test/oli/delivery/project_preview_test.exs
+      supports: '''an obsolete job never moves the section to an older publication'';
+        ''a job for a section already at the latest publication changes nothing'';
+        ''a retired section is never modified and is not replaced by sync''. Replacement
+        sections arrive with reset in MER-6237.'
+      command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs
+        test/oli_web/live/products test/oli_web/live/workspaces/course_author
+      result: '2026-12-10: 2198 tests, 0 failures (2 excluded), after the final-review
+        fixes'
+- id: FR-005
+  title: '[MER-6235] Preview readiness can be derived from persisted state'
+  acceptance_criteria:
+  - id: AC-014
+    title: Ready, Updating and Failed can be determined from section, publication
+      and live-job state even after job history is pruned; only applicable live work
+      counts as Updating
+    evidence:
+    - path: repo:test/oli/delivery/project_preview_test.exs
+      supports: '''status/1'' tests: ready without job history; updating while available
+        or retryable; failed when discarded, cancelled or pruned; executing counts
+        until orphaned; failed with no section; without a section only ensure work
+        counts; jobs of other projects are ignored.'
+      command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs
+        test/oli_web/live/products test/oli_web/live/workspaces/course_author
+      result: '2026-12-10: 2198 tests, 0 failures (2 excluded), after the final-review
+        fixes'
+    - path: repo:test/oli/delivery/project_preview_test.exs
+      supports: '''stays updating while any job is live, even for an up-to-date section'':
+        ready requires no live job, so it is never reported before caches are cleared.'
+      command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs
+        test/oli_web/controllers/open_and_free_controller_test.exs test/oli_web/live/products
+        test/oli_web/live/workspaces/course_author test/oli/utils
+      result: '2026-12-11 (PR review follow-up): 2382 tests, 1 failure (CurriculumLiveImportTest, order-dependent; 7 tests, 0 failures when rerun in isolation)'
+- id: FR-006
+  title: '[MER-6235] Preview sections stay out of ordinary listings and section management'
+  acceptance_criteria:
+  - id: AC-015
+    title: Preview sections do not appear in admin, author, instructor or catalog
+      section listings, update-push targets, or insights and analytics selectors
+    evidence:
+    - path: repo:test/oli/delivery/project_preview_exclusion_test.exs
+      supports: 'Six tests: insights selectors, transfer targets, experiment eligibility,
+        admin course section versions, admin and author browse, open-and-free catalog
+        and my courses.'
+      command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs
+        test/oli_web/live/products test/oli_web/live/workspaces/course_author
+      result: '2026-12-10: 2198 tests, 0 failures (2 excluded), after the final-review
+        fixes'
+    - path: repo:test/oli/delivery/project_preview_test.exs
+      supports: '''pushes and Publish page section lists exclude the preview section''.'
+      command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs
+        test/oli_web/live/products test/oli_web/live/workspaces/course_author
+      result: '2026-12-10: 2198 tests, 0 failures (2 excluded), after the final-review
+        fixes'
+  - id: AC-016
+    title: Section-management surfaces such as edit, schedule, remix, payments and
+      the instructor dashboard reject preview sections
+    evidence:
+    - path: repo:test/oli_web/live/sections/preview_section_management_test.exs
+      supports: Mount.for/2 rejects a preview section for an admin and an enrolled
+        instructor; overview, edit, remix, schedule and instructor dashboard screens
+        redirect to not found; instructor dashboard downloads return 404; learner
+        delivery still resolves the section. Payments views only match blueprint sections
+        and are not tested separately.
+      command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs
+        test/oli_web/live/products test/oli_web/live/workspaces/course_author
+      result: '2026-12-10: 2198 tests, 0 failures (2 excluded), after the final-review
+        fixes'
+    - path: repo:test/oli_web/controllers/open_and_free_controller_test.exs
+      supports: Independent-section show, edit and update treat a preview section
+        as not found.
+      command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs
+        test/oli_web/controllers/open_and_free_controller_test.exs test/oli_web/live/products
+        test/oli_web/live/workspaces/course_author test/oli/utils
+      result: '2026-12-11 (PR review follow-up): 2382 tests, 1 failure (CurriculumLiveImportTest, order-dependent; 7 tests, 0 failures when rerun in isolation)'
+- id: FR-007
+  title: '[MER-6236] A shared launch view waits for readiness and opens Learn automatically'
+  acceptance_criteria:
+  - id: AC-017
+    title: Review and Publish open the same launch view in a new tab; a ready preview
+      enters Learn immediately and an updating preview redirects automatically in
+      the same tab when ready
+  - id: AC-018
+    title: Readiness stays correct across completion before mount, missed notifications,
+      reconnects, pruned jobs and concurrent Publish, update or reset, and never shows
+      partial or stale content
+  - id: AC-019
+    title: A failed preview shows the reason, Reset Preview with its shared-progress
+      explanation, and Exit Preview, which closes the tab
+  - id: AC-020
+    title: Status changes are announced without moving focus; temporary check failures
+      show feedback and retry without inventing a final state; duplicate reset submissions
+      are prevented
+  - id: AC-021
+    title: Unauthorized users and never-published projects are denied; readiness checks
+      never create tabs or update jobs
+- id: FR-008
+  title: '[MER-6237] Authorized authors can reset a failed preview'
+  acceptance_criteria:
+  - id: AC-022
+    title: Authorized authors and admins can replace a failed preview (failed, cancelled,
+      exhausted or pruned updates) with a fresh section from the latest publication
+  - id: AC-023
+    title: Reset is rejected for unauthorized users, other projects, ordinary sections
+      or products, ready previews and previews with applicable live updates, rechecking
+      state server-side
+  - id: AC-024
+    title: The replacement is switched in atomically; a failed reset keeps the previous
+      association recoverable, and retired sections are rejected even through admin
+      bypass paths
+- id: FR-009
+  title: '[MER-6241] Full Course Preview uses the author''s preview user without changing
+    real logins'
+  acceptance_criteria:
+  - id: AC-025
+    title: The author's current preview user is enrolled using the role rule (instructor
+      for admins, learner for regular authors) and always sees the student-only presentation
+  - id: AC-026
+    title: A real learner tab, several project previews and admin section previews
+      keep their own user and section context through navigation, refresh and reconnect,
+      without logging the preview user in
+  - id: AC-027
+    title: Attempts, progress, grading and activity effects belong only to the preview
+      user and section; invalid or stale contexts are rejected without falling back
+      to another identity
+- id: FR-010
+  title: '[MER-6238] Publish offers Preview published course and the preview shell'
+  acceptance_criteria:
+  - id: AC-028
+    title: Publish shows Preview published course beside the latest version, announces
+      the new tab, and keeps the existing table unchanged; unpublished or unauthorized
+      launches are denied
+  - id: AC-029
+    title: The preview banner with a primary Exit Preview stays available across course
+      navigation, with no draft content or instructor controls
+  - id: AC-030
+    title: Learner flows that do not apply to a project preview, such as surveys,
+      onboarding and schedule-dependent views, are bypassed or handled gracefully
+- id: FR-011
+  title: '[MER-6239] Review shows the Full Course Preview card'
+  acceptance_criteria:
+  - id: AC-031
+    title: The card shows the never-published, published-without-drafts and published-with-drafts
+      states with the matching text and actions, including the published version and
+      excluded draft-change count
+  - id: AC-032
+    title: Open full course preview opens the shared launch view in an announced new
+      tab, and existing Review checks, warnings and chart keep working
+  - id: AC-033
+    title: The card has a programmatic heading, descriptive action names, text-based
+      status and non-focus-stealing announcements

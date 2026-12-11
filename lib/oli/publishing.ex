@@ -1078,7 +1078,12 @@ defmodule Oli.Publishing do
                      major: major,
                      minor: minor
                    }
-                 ) do
+                 ),
+
+               # schedule the update of the project's Full Course Preview section in this same
+               # transaction, so it exists exactly when the publication does
+               {:ok, _job} <-
+                 Oli.Delivery.ProjectPreview.schedule_sync(project.id, publication.id) do
             Oli.Authoring.Broadcaster.broadcast_publication(publication, project.slug)
 
             publication
@@ -1204,6 +1209,8 @@ defmodule Oli.Publishing do
       s in Section,
       join: spp in SectionsProjectsPublications,
       on: s.id == spp.section_id,
+      # the project's preview section is updated by Oli.Delivery.ProjectPreview.Worker
+      where: s.type != :preview,
       where:
         s.status == :active and spp.project_id == ^project_id and
           (is_nil(s.end_date) or s.end_date >= ^today),
