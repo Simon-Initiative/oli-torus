@@ -51,56 +51,6 @@ defmodule Oli.Lti.PlatformExternalTools do
   end
 
   @doc """
-  Sets a deployment's availability to `:public` (any project can add the tool) or `:private` (only projects with a
-  grant can), changing nothing else. Grants are kept in both states.
-  """
-  @spec set_availability(LtiExternalToolActivityDeployment.t(), :public | :private) ::
-          {:ok, LtiExternalToolActivityDeployment.t()} | {:error, Ecto.Changeset.t()}
-  def set_availability(%LtiExternalToolActivityDeployment{} = deployment, availability) do
-    deployment
-    |> LtiExternalToolActivityDeployment.availability_changeset(%{availability: availability})
-    |> Repo.update()
-  end
-
-  @doc """
-  Grants an active project access to a deployment, so the project can add the tool while it is Private. The grant
-  neither adds nor enables the tool in the project, and granting an already granted project changes nothing; the
-  grant returned then is not the stored row (its id is nil), so callers read the grants again instead of using it.
-  Returns `{:error, :project_not_active}` for a deleted or unknown project.
-  """
-  @spec grant_project(LtiExternalToolActivityDeployment.t(), integer()) ::
-          {:ok, LtiExternalToolProjectGrant.t()}
-          | {:error, :project_not_active}
-          | {:error, Ecto.Changeset.t()}
-  def grant_project(%LtiExternalToolActivityDeployment{deployment_id: deployment_id}, project_id) do
-    case Repo.get(Project, project_id) do
-      %Project{status: :active} ->
-        %LtiExternalToolProjectGrant{}
-        |> LtiExternalToolProjectGrant.changeset(%{
-          deployment_id: deployment_id,
-          project_id: project_id
-        })
-        |> Repo.insert(on_conflict: :nothing, conflict_target: [:deployment_id, :project_id])
-
-      _ ->
-        {:error, :project_not_active}
-    end
-  end
-
-  @doc """
-  Removes a project's grant for a deployment. Tools the project already added stay added.
-  """
-  @spec revoke_project(LtiExternalToolActivityDeployment.t(), integer()) :: :ok
-  def revoke_project(%LtiExternalToolActivityDeployment{deployment_id: deployment_id}, project_id) do
-    from(g in LtiExternalToolProjectGrant,
-      where: g.deployment_id == ^deployment_id and g.project_id == ^project_id
-    )
-    |> Repo.delete_all()
-
-    :ok
-  end
-
-  @doc """
   Lists the projects granted access to a deployment, ordered by title.
   """
   @spec list_granted_projects(LtiExternalToolActivityDeployment.t()) :: [Project.t()]

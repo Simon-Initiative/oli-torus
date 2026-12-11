@@ -8,7 +8,12 @@ defmodule OliWeb.Admin.ExternalTools.DetailsViewTest do
 
   alias Oli.Accounts.SystemRole
   alias Oli.Lti.PlatformExternalTools
-  alias Oli.Lti.PlatformExternalTools.LtiExternalToolProjectGrant
+
+  alias Oli.Lti.PlatformExternalTools.{
+    LtiExternalToolActivityDeployment,
+    LtiExternalToolProjectGrant
+  }
+
   alias Oli.Repo
 
   def insert_lti_tool(_) do
@@ -400,9 +405,13 @@ defmodule OliWeb.Admin.ExternalTools.DetailsViewTest do
     setup [:admin_conn, :insert_lti_tool]
 
     test "Public saves at once, Private is confirmed first, and projects with access show only while Private",
-         %{conn: conn, platform_instance: pi, deployment: dep} do
+         %{conn: conn, admin: admin, platform_instance: pi, deployment: dep} do
       project = insert(:project, title: "Granted Chemistry")
-      {:ok, _} = PlatformExternalTools.grant_project(dep, project.id)
+
+      {:ok, _} =
+        Oli.Lti.Audited.grant_project(audit_context(), dep.deployment_id, project.id)
+
+      audit_filters = [actor: admin, source: :ui] ++ deployment_audit_filters(dep)
 
       {:ok, view, _html} = live(conn, ~p"/admin/external_tools/#{pi.id}/details")
 
@@ -427,6 +436,16 @@ defmodule OliWeb.Admin.ExternalTools.DetailsViewTest do
       assert has_element?(view, "#availability_help", "Any project can add this tool.")
       refute has_element?(view, "#tool_grants")
 
+      made_public = assert_audited(:external_tool_settings_changed, audit_filters)
+
+      assert made_public.changes == %{
+               "availability" => %{
+                 "operation" => "set",
+                 "before" => "private",
+                 "after" => "public"
+               }
+             }
+
       view |> form("#availability_form", %{availability: "private"}) |> render_change()
 
       assert has_element?(view, "#make_private_modal", "Make Original Tool private?")
@@ -439,16 +458,31 @@ defmodule OliWeb.Admin.ExternalTools.DetailsViewTest do
       assert has_element?(view, "#availability-0-public[checked]")
       assert reload(dep).availability == :public
 
+      assert audit_events(:external_tool_settings_changed, deployment_audit_filters(dep)) ==
+               [made_public]
+
       view |> form("#availability_form", %{availability: "private"}) |> render_change()
       view |> element("#make_private_modal-confirm") |> render_click()
 
       assert reload(dep).availability == :private
       assert has_element?(view, "#flash", "made the LTI 1.3 External Tool private")
       assert has_element?(view, "#tool_grants", "Granted Chemistry")
+
+      assert [^made_public, made_private] =
+               audit_events(:external_tool_settings_changed, audit_filters)
+
+      assert made_private.changes == %{
+               "availability" => %{
+                 "operation" => "set",
+                 "before" => "public",
+                 "after" => "private"
+               }
+             }
     end
 
     test "grants a project found by the search and removes it", %{
       conn: conn,
+      admin: admin,
       platform_instance: pi,
       deployment: dep
     } do
@@ -498,6 +532,24 @@ defmodule OliWeb.Admin.ExternalTools.DetailsViewTest do
       refute granted?(dep, chemistry)
       assert has_element?(view, "#no_grants")
       assert has_element?(view, "#search_results_table", "Chemistry Target")
+
+      prefix = "external_tool:#{pi.id}:deployment:#{dep.deployment_id}:project:#{chemistry.id}"
+
+      assert [
+               {prefix <> ":granted",
+                %{"deployment_id" => %{"operation" => "added", "after" => dep.deployment_id}}},
+               {prefix <> ":revoked",
+                %{"deployment_id" => %{"operation" => "removed", "before" => dep.deployment_id}}}
+             ] ==
+               :external_tool_settings_changed
+               |> audit_events(
+                 actor: admin,
+                 source: :ui,
+                 entity_type: :external_tool,
+                 entity_id: to_string(pi.id),
+                 project_id: chemistry.id
+               )
+               |> Enum.map(&{&1.event_key, &1.changes})
     end
 
     test "keeps row ids unique when a grant removed elsewhere shows one project in both lists", %{
@@ -506,10 +558,15 @@ defmodule OliWeb.Admin.ExternalTools.DetailsViewTest do
       deployment: dep
     } do
       project = insert(:project, title: "Chemistry Target")
-      {:ok, _} = PlatformExternalTools.grant_project(dep, project.id)
+
+      {:ok, _} =
+        Oli.Lti.Audited.grant_project(audit_context(), dep.deployment_id, project.id)
+
       {:ok, view, _html} = live(conn, ~p"/admin/external_tools/#{pi.id}/details")
 
-      :ok = PlatformExternalTools.revoke_project(dep, project.id)
+      {:ok, :revoked} =
+        Oli.Lti.Audited.revoke_project(audit_context(), dep.deployment_id, project.id)
+
       view |> form("#project_search_form", %{value: "chemistry"}) |> render_change()
 
       assert has_element?(view, "#granted_projects_table tr#granted-#{project.id}")
@@ -522,7 +579,10 @@ defmodule OliWeb.Admin.ExternalTools.DetailsViewTest do
       deployment: dep
     } do
       project = insert(:project, title: "Chemistry Target")
-      {:ok, _} = PlatformExternalTools.grant_project(dep, project.id)
+
+      {:ok, _} =
+        Oli.Lti.Audited.grant_project(audit_context(), dep.deployment_id, project.id)
+
       {:ok, view, _html} = live(conn, ~p"/admin/external_tools/#{pi.id}/details")
 
       view |> form("#granted_filter_form", %{value: "chemistry"}) |> render_change()
@@ -600,7 +660,9 @@ defmodule OliWeb.Admin.ExternalTools.DetailsViewTest do
       assert render(view) |> row_slugs("#search_results_table") |> length() == 10
       assert has_element?(view, "#more_results_notice", "Showing the first 10 matches.")
 
-      {:ok, _} = PlatformExternalTools.grant_project(dep, first.id)
+      {:ok, _} =
+        Oli.Lti.Audited.grant_project(audit_context(), dep.deployment_id, first.id)
+
       html = view |> form("#project_search_form", %{value: "zeta course"}) |> render_change()
       assert html |> row_slugs("#search_results_table") |> length() == 10
       assert has_element?(view, status, "10 matching projects.")
@@ -627,7 +689,9 @@ defmodule OliWeb.Admin.ExternalTools.DetailsViewTest do
       for n <- 21..1//-1 do
         number = String.pad_leading("#{n}", 2, "0")
         project = insert(:project, title: "Alpha #{number}", slug: "alpha_#{number}")
-        {:ok, _} = PlatformExternalTools.grant_project(dep, project.id)
+
+        {:ok, _} =
+          Oli.Lti.Audited.grant_project(audit_context(), dep.deployment_id, project.id)
       end
 
       {:ok, view, html} = live(conn, ~p"/admin/external_tools/#{pi.id}/details")
@@ -669,7 +733,7 @@ defmodule OliWeb.Admin.ExternalTools.DetailsViewTest do
         platform_instance: pi,
         deployment: dep
       } do
-        {:ok, _} = PlatformExternalTools.set_availability(dep, @availability)
+        set_availability_fixture!(dep, @availability)
         {:ok, view, _html} = live(conn, ~p"/admin/external_tools/#{pi.id}/details")
 
         assert_availability_description(view, "availability-0", @help)
@@ -685,7 +749,9 @@ defmodule OliWeb.Admin.ExternalTools.DetailsViewTest do
       for n <- 1..21 do
         number = String.pad_leading("#{n}", 2, "0")
         project = insert(:project, title: "Cached #{number}", slug: "cached_#{number}")
-        {:ok, _} = PlatformExternalTools.grant_project(dep, project.id)
+
+        {:ok, _} =
+          Oli.Lti.Audited.grant_project(audit_context(), dep.deployment_id, project.id)
       end
 
       searchable = insert(:project, title: "Searchable project")
@@ -860,6 +926,7 @@ defmodule OliWeb.Admin.ExternalTools.DetailsViewTest do
       view |> form("#availability_form", %{availability: "public"}) |> render_change()
 
       assert reload(dep).availability == :private
+      assert audit_events(:external_tool_settings_changed, deployment_audit_filters(dep)) == []
       refute has_element?(view, "#availability-0-private")
       assert has_element?(view, "#availability-1-private[checked]")
 
@@ -876,7 +943,7 @@ defmodule OliWeb.Admin.ExternalTools.DetailsViewTest do
       platform_instance: pi,
       deployment: dep
     } do
-      {:ok, _} = PlatformExternalTools.set_availability(dep, :public)
+      set_availability_fixture!(dep, :public)
       {:ok, view, _html} = live(conn, ~p"/admin/external_tools/#{pi.id}/details")
 
       set_role(account_admin, :author)
@@ -885,6 +952,7 @@ defmodule OliWeb.Admin.ExternalTools.DetailsViewTest do
       view |> element("#make_private_modal-confirm") |> render_click()
 
       assert reload(dep).availability == :public
+      assert audit_events(:external_tool_settings_changed, deployment_audit_filters(dep)) == []
 
       assert has_element?(
                view,
@@ -892,6 +960,21 @@ defmodule OliWeb.Admin.ExternalTools.DetailsViewTest do
                "Only account administrators can view or change who can use this tool."
              )
     end
+  end
+
+  defp deployment_audit_filters(deployment) do
+    [
+      entity_type: :external_tool,
+      entity_id: to_string(deployment.platform_instance_id),
+      event_key:
+        "external_tool:#{deployment.platform_instance_id}:deployment:#{deployment.deployment_id}:updated"
+    ]
+  end
+
+  defp set_availability_fixture!(deployment, availability) do
+    deployment
+    |> LtiExternalToolActivityDeployment.availability_changeset(%{availability: availability})
+    |> Repo.update!()
   end
 
   defp assert_availability_description(view, fieldset_id, help) do

@@ -7,9 +7,11 @@ defmodule OliWeb.Users.AuthorsDetailViewTest do
 
   alias Oli.Accounts
   alias Oli.Authoring.Authors.ProjectRole
-  alias Oli.Accounts.SystemRole
+  alias Oli.Accounts.{PreviewUsers, SystemRole}
   alias Oli.Auditing
   alias Oli.Auditing.Context
+  alias Oli.Delivery.Sections.Enrollment
+  alias Oli.Repo
 
   # The rows load in an async task; under a loaded suite, 100 ms is not always enough.
   @async_timeout 2_000
@@ -58,8 +60,8 @@ defmodule OliWeb.Users.AuthorsDetailViewTest do
       assert html =~ "Actions that can be taken for this author"
     end
 
-    test "admins can accept a pending project invitation", %{conn: conn} do
-      author = insert(:author)
+    test "admins can accept a pending project invitation", %{conn: conn, admin: admin} do
+      author = insert(:author, email_confirmed_at: nil, invitation_accepted_at: nil)
       project = insert(:project, title: "Pending Project")
 
       insert(:author_project,
@@ -94,12 +96,25 @@ defmodule OliWeb.Users.AuthorsDetailViewTest do
                project_id: project.id
              ).status == :accepted
 
+      assert_audited(:project_collaborator_changed,
+        actor: admin,
+        source: :ui,
+        project_id: project.id,
+        affected_author_id: author.id
+      )
+
+      assert_audited(:account_updated,
+        actor: admin,
+        source: :ui,
+        affected_author_id: author.id
+      )
+
       render_async(view)
       refute has_element?(view, "#author_pending_invitations")
     end
 
-    test "admins can decline a pending project invitation", %{conn: conn} do
-      author = insert(:author)
+    test "admins can decline a pending project invitation", %{conn: conn, admin: admin} do
+      author = insert(:author, email_confirmed_at: nil, invitation_accepted_at: nil)
       project = insert(:project, title: "Pending Project")
 
       insert(:author_project,
@@ -140,6 +155,15 @@ defmodule OliWeb.Users.AuthorsDetailViewTest do
                author_id: author.id,
                project_id: project.id
              ).status == :rejected
+
+      assert_audited(:project_collaborator_changed,
+        actor: admin,
+        source: :ui,
+        project_id: project.id,
+        affected_author_id: author.id
+      )
+
+      assert audit_events(:account_updated, affected_author_id: author.id) == []
     end
   end
 
@@ -604,6 +628,36 @@ defmodule OliWeb.Users.AuthorsDetailViewTest do
       end
 
       assert length(Auditing.list_events(event_type: :author_role_changed)) == 5
+    end
+
+    test "records the preview enrollment upgraded by a promotion", %{conn: conn, admin: admin} do
+      author = insert(:author)
+      section = insert(:section)
+      {:ok, preview_user} = PreviewUsers.enroll_preview_user(author, section)
+      enrollment = Repo.get_by!(Enrollment, user_id: preview_user.id, section_id: section.id)
+      preview_user_id = preview_user.id
+      enrollment_id = enrollment.id
+
+      {:ok, view, _} = live(conn, authors_detail_view(author.id))
+      view |> element("button", "Edit") |> render_click()
+
+      view
+      |> element("form#edit_author")
+      |> render_submit(%{
+        "author" => %{"system_role_id" => to_string(SystemRole.role_id().content_admin)}
+      })
+
+      assert %{
+               details: %{
+                 "preview_user_id" => ^preview_user_id,
+                 "preview_enrollment_ids" => [^enrollment_id]
+               }
+             } =
+               assert_audited(:author_role_changed,
+                 actor: admin,
+                 affected_author_id: author.id,
+                 source: :ui
+               )
     end
 
     test "unchanged roles and failed updates produce no role audit", %{admin: admin} do

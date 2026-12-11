@@ -35,6 +35,7 @@ instructor_ai_recommendation_changed
 section_remix_saved
 authoring_content_removed
 authoring_content_replaced
+authoring_activity_restored
 bank_question_deleted
 media_deleted
 google_doc_imported

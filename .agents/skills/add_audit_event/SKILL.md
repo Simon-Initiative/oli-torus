@@ -82,10 +82,14 @@ Choose the family, actor, affected, and scope with these rules:
   2. If the entity type is already in a family's `entity_types`, a new event goes in that family
      (for example, `:community` belongs to `organizations`).
   3. Otherwise choose the family of the domain: access and enrollments go to `enrollment`,
-     irreversible removal of content goes to `destructive_content`, and administrative operations
-     on the system go to `administrative_operations`.
+     removal, replacement, import, or restoration of authoring content goes to `authoring_content`,
+     and administrative operations on the system go to `administrative_operations`.
   4. Add a new family only when none fits, and call it out separately in the proposal: it adds a
      filter to the Audit Log UI and changes the family count in the catalog test.
+  5. A family is only a grouping in the catalog: stored events keep their event name, not their
+     family, so a family can be renamed or an event moved later at little cost (only saved Audit
+     Log links filtered by the old family break). Event names are stored and permanent, so spend
+     the care on the name.
 - **Actor**: the person who triggered the action at the caller (`current_author` or
   `current_user`), not the owner of the data: `Context.for_actor(user_or_author, source: ...)`.
   Jobs, teardowns, and other automatic processes use `Context.for_system(key, source: ...)`. The

@@ -7,8 +7,8 @@ defmodule Oli.Delivery.Sections.Audited do
 
   Enrollment events name the enrolled person as the affected user; the actor is the
   instructor or admin who made the change, the invitee for an acceptance or rejection, the
-  learner for a self-enrollment, and the system actor `provider_provisioning` for an LTI
-  launch. A launch or visit that changes nothing records nothing.
+  learner for a self-enrollment, the author for a preview enrollment, and the system actor
+  `provider_provisioning` for an LTI launch. A launch or visit that changes nothing records nothing.
 
   Enrollment commands that a person uses to give a role (`invite_to_section/4`,
   `change_enrollment_role/4`, `enroll_users/4`) take `:student` or `:instructor` and map it
@@ -586,6 +586,31 @@ defmodule Oli.Delivery.Sections.Audited do
     do: Enrollments.self_enroll(context, section, user)
 
   def self_enroll(_context, _section, _user), do: {:error, :invalid_request}
+
+  @doc """
+  Creates or reactivates the author's preview enrollment and records `enrollment_changed`.
+  Existing enrollments keep their roles. An already active enrollment records nothing.
+
+  `Oli.Accounts.PreviewUsers` calls this command inside its transaction after locking the
+  author and section and resolving the author's current preview user.
+  """
+  @spec ensure_preview_enrollment(
+          Context.t(),
+          Section.t(),
+          User.t(),
+          :context_learner | :context_instructor
+        ) :: {:ok, Enrollment.t()} | {:error, command_error()}
+  def ensure_preview_enrollment(
+        %Context{actor_type: :author, author_id: author_id} = context,
+        %Section{} = section,
+        %User{is_preview: true, preview_owner_author_id: author_id, preview_superseded_at: nil} =
+          user,
+        role
+      )
+      when is_integer(author_id) and role in [:context_learner, :context_instructor],
+      do: Enrollments.ensure_preview_enrollment(context, section, user, role)
+
+  def ensure_preview_enrollment(_context, _section, _user, _role), do: {:error, :invalid_request}
 
   @doc """
   Adds `role` (`:student` or `:instructor`) to the enrollments of `user_ids` in `section`,

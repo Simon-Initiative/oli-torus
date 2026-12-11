@@ -380,6 +380,11 @@ defmodule Oli.CloneTest do
 
       assert copied_statuses[disabled_activity.id] == :disabled
       assert copied_statuses[enabled_activity.id] == :enabled
+
+      event = assert_audited(:project_duplicated, project_id: copy.id)
+
+      assert event.details["copied_activity_registration_statuses"] ==
+               Map.new(copied_statuses, fn {id, status} -> {to_string(id), to_string(status)} end)
     end
 
     test "clone_project/2 gives the copy the original's tool grants only when the author can access the original",
@@ -410,16 +415,16 @@ defmodule Oli.CloneTest do
       end
 
       for tool <- [added_and_granted, granted_only] do
-        Repo.insert!(%LtiExternalToolProjectGrant{
-          deployment_id: tool.deployment_id,
-          project_id: project.id
-        })
+        {:ok, :granted} =
+          Oli.Lti.Audited.grant_project(audit_context(), tool.deployment_id, project.id)
       end
 
-      Repo.insert!(%LtiExternalToolProjectGrant{
-        deployment_id: granted_elsewhere.deployment_id,
-        project_id: other_project.id
-      })
+      {:ok, :granted} =
+        Oli.Lti.Audited.grant_project(
+          audit_context(),
+          granted_elsewhere.deployment_id,
+          other_project.id
+        )
 
       {:ok, collaborator_copy} =
         Oli.TestHelpers.duplicate_project_fixture(project.slug, collaborator)
@@ -450,6 +455,30 @@ defmodule Oli.CloneTest do
                MapSet.new([added_and_granted.deployment_id, granted_only.deployment_id])
 
       assert granted_deployments(other_project) == MapSet.new([granted_elsewhere.deployment_id])
+
+      copies = [collaborator_copy, non_collaborator_copy, content_admin_copy]
+
+      audited_settings =
+        Enum.map(copies, fn copy ->
+          event = assert_audited(:project_duplicated, project_id: copy.id)
+
+          {event.details["copied_lti_deployment_ids"],
+           event.details["copied_activity_registration_statuses"]}
+        end)
+
+      copied_deployment_ids =
+        Enum.sort([added_and_granted.deployment_id, granted_only.deployment_id])
+
+      copied_statuses = %{
+        to_string(added_and_granted.activity_registration_id) => "enabled",
+        to_string(added_without_grant.activity_registration_id) => "enabled"
+      }
+
+      assert audited_settings == [
+               {copied_deployment_ids, copied_statuses},
+               {[], copied_statuses},
+               {copied_deployment_ids, copied_statuses}
+             ]
     end
 
     test "editing a cloned project revision -> in base project", %{

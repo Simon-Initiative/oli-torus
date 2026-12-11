@@ -705,7 +705,12 @@ defmodule OliWeb.ActivityControllerTest do
                   activity_registration_id: tool.id
                 )
 
-              {:ok, _} = Oli.Lti.PlatformExternalTools.grant_project(deployment, project.id)
+              {:ok, _} =
+                Oli.Lti.Audited.grant_project(
+                  audit_context(),
+                  deployment.deployment_id,
+                  project.id
+                )
 
             :associated ->
               insert(:activity_registration_project,

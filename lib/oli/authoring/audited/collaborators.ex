@@ -73,6 +73,33 @@ defmodule Oli.Authoring.Audited.Collaborators do
     end
   end
 
+  @doc false
+  def admin_respond_to_invitation(context, author_id, project_id, status, now) do
+    query =
+      from([author_project: ap, project: p] in Accounts.pending_author_invitations_query(),
+        where: ap.author_id == ^author_id and ap.project_id == ^project_id,
+        select: {ap, p},
+        lock: fragment("FOR UPDATE OF ?", ap)
+      )
+
+    case Repo.one(query) do
+      {author_project, project} ->
+        changeset =
+          author_project
+          |> Ecto.Changeset.change(status: status)
+          |> Ecto.Changeset.force_change(:updated_at, now)
+
+        with {:ok, updated} <- Repo.update(changeset),
+             changes <- Changes.diff(author_project, updated, %{status: :value}),
+             :ok <- record_collaborator_change(context, project, author_id, changes) do
+          {:ok, updated}
+        end
+
+      nil ->
+        {:error, :invalid_pending_invitation}
+    end
+  end
+
   def remove_collaborator(context, author_email, project_slug) do
     with {:ok, author} <-
            author_email
@@ -138,6 +165,10 @@ defmodule Oli.Authoring.Audited.Collaborators do
         @collaborator_fields
       )
 
+    record_collaborator_change(context, project, author_id, changes)
+  end
+
+  defp record_collaborator_change(context, project, author_id, changes) do
     record(context, %{
       event_type: :project_collaborator_changed,
       entity: {:project, project.id, project},

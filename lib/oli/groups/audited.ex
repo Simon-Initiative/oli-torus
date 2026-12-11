@@ -58,6 +58,27 @@ defmodule Oli.Groups.Audited do
   def delete_community(context, id), do: update_community(context, id, %{status: :deleted})
 
   @doc """
+  Permanently deletes the community with ID `id` and records the deletion. The database
+  cascade removes its member accounts, visibilities, and institution associations in the same
+  transaction; the event records only the community's settings. Returns `:not_found` when the
+  row is missing or its locked name no longer equals `expected_name` (a concurrent rename).
+  """
+  @spec hard_delete_community(Context.t(), pos_integer(), String.t()) ::
+          {:ok, %Community{}} | {:error, term()}
+  def hard_delete_community(%Context{} = context, id, expected_name)
+      when is_binary(expected_name) do
+    spec =
+      Map.put(community(), :delete, fn
+        %Community{name: ^expected_name} = community -> community
+        %Community{} -> {:error, :not_found}
+      end)
+
+    Command.run(:community, fn multi ->
+      Command.delete(multi, :community, context, {Community, id}, spec)
+    end)
+  end
+
+  @doc """
   Adds to `multi` a community association: a member account (`:account`, with `user_id` or
   `author_id` and `is_admin`), a visible project or section (`:visibility`), or an institution
   (`:institution`). Records the community's `members` change. The result under `name` is the

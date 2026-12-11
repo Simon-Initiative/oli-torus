@@ -54,7 +54,7 @@ columns an event sets; omitted columns are `NULL`, `{}`, or `[]`.
 | Student exceptions | `student_exception_created`, `student_exception_updated`, `student_exception_deleted` |
 | DOT and activation points | `dot_settings_changed`, `activation_settings_changed`, `instructor_ai_recommendation_changed` |
 | Remix | `section_remix_saved` |
-| Destructive content | `authoring_content_removed`, `authoring_content_replaced`, `bank_question_deleted`, `media_deleted`, `google_doc_imported` |
+| Authoring content | `authoring_content_removed`, `authoring_content_replaced`, `authoring_activity_restored`, `bank_question_deleted`, `media_deleted`, `google_doc_imported` |
 | Post | `post_deleted`, `thread_deleted`, `post_moderated` |
 | Learner intervention | `resource_attempt_deleted`, `learner_progress_merged`, `enrollment_transferred`, `learner_score_overridden`, `manual_scoring_applied`, `stale_attempt_resolved`, `attempt_submitted_for_learner` |
 | Project settings | `project_settings_changed` |
@@ -343,7 +343,7 @@ Example:
 | Affected person | `user`, `author` (required; equals the entity) |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `age_verified`, `author_id`, `can_create_sections`, `email`, `email_confirmation` (secret), `email_confirmed_at`, `family_name`, `given_name`, `guest`, `hidden`, `independent_learner`, `invitation_accepted_at`, `is_internal`, `locale`, `locked_at`, `lti_institution_id`, `middle_name`, `name`, `nickname`, `password` (secret), `picture`, `platform_roles`, `preferred_username`, `research_opt_out`, `system_role_id` |
+| Change fields | `age_verified`, `author_id`, `can_create_sections`, `email`, `email_confirmation` (secret), `email_confirmed_at`, `email_verified`, `family_name`, `given_name`, `guest`, `hidden`, `independent_learner`, `invitation_accepted_at`, `is_internal`, `locale`, `locked_at`, `lti_institution_id`, `middle_name`, `name`, `nickname`, `password` (secret), `picture`, `platform_roles`, `preferred_username`, `research_opt_out`, `system_role_id` |
 | Detail keys | none |
 | Reference roles | none |
 | Status | active |
@@ -837,7 +837,7 @@ Example:
 
 ### `author_role_changed`
 
-**Author role changed.** The system role of an author account (for example, admin) was changed.
+**Author role changed.** The system role of an author account was changed, including any resulting preview enrollment upgrades.
 
 | Rule | Value |
 | --- | --- |
@@ -849,7 +849,7 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
 | Change fields | `system_role_id` |
-| Detail keys | `actor_name`, `actor_email`, `author_id`, `author_name`, `author_email`, `previous_role_id`, `new_role_id`, `previous_role`, `new_role` |
+| Detail keys | `actor_name`, `actor_email`, `author_id`, `author_name`, `author_email`, `previous_role_id`, `new_role_id`, `previous_role`, `new_role`, `preview_user_id`, `preview_enrollment_ids` |
 | Reference roles | none |
 | Status | active |
 
@@ -968,7 +968,7 @@ Example:
 
 ### `project_duplicated`
 
-**Project duplicated.** A project was created as a copy of another project; the author who copied it is the owner.
+**Project duplicated.** An author created and took ownership of a project copy, with inherited tool grants and activity registration statuses recorded.
 
 | Rule | Value |
 | --- | --- |
@@ -980,7 +980,7 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `lifecycle` (written without changes) |
 | Change fields | none |
-| Detail keys | `project_title`, `publication_id`, `version`, `description`, `source_project_id` |
+| Detail keys | `project_title`, `publication_id`, `version`, `description`, `source_project_id`, `copied_lti_deployment_ids`, `copied_activity_registration_statuses` |
 | Reference roles | `source` |
 | Status | active |
 
@@ -999,10 +999,10 @@ Example:
   "entity_type": "project",
   "entity_id": "93",
   "entity_snapshot": {"id":93,"slug":"copy_intro_biology","title":"Copy of Intro Biology"},
-  "affected_author_id": 31,
+  "affected_author_id": 12,
   "project_id": 93,
   "refs": [{"id":88,"label":"Intro Biology","role":"source","type":"project"}],
-  "details": {"source_project_id":88},
+  "details": {"copied_activity_registration_statuses":{"41":"enabled","52":"disabled"},"copied_lti_deployment_ids":["d4a76322-55d6-4f9a-a99c-baa35cbaa201"],"project_title":"Copy of Intro Biology","source_project_id":88},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "project:93:duplicated",
@@ -1573,7 +1573,7 @@ Example:
 }
 ```
 
-## Destructive content
+## Authoring content
 
 ### `authoring_content_removed`
 
@@ -1661,6 +1661,51 @@ Example:
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "resource:4512:replaced",
   "search_text": "Katherine Author katherine.author@example.edu Unit 1 Quiz"
+}
+```
+
+### `authoring_activity_restored`
+
+**Activity restored by project repair.** A system administrator restored a deleted activity still referenced by a page in the project's working publication.
+
+| Rule | Value |
+| --- | --- |
+| Actors | `author` |
+| Entity types | `resource` |
+| Required columns | `project_id`, `resource_id` |
+| At least one of | none |
+| Affected person | none |
+| Outcomes | `succeeded` |
+| No-op policy | `skip` (an event with no changes is not written) |
+| Change fields | `deleted` |
+| Detail keys | `reason` |
+| Reference roles | `previous`, `resulting` |
+| Status | active |
+
+Example:
+
+```json
+{
+  "inserted_at": "2026-10-29T14:05:08.123456Z",
+  "occurred_at": "2026-10-29T14:05:08.123456Z",
+  "schema_version": 2,
+  "event_type": "authoring_activity_restored",
+  "outcome": "succeeded",
+  "actor_type": "author",
+  "author_id": 5,
+  "actor_snapshot": {"email":"alan.admin@example.edu","id":5,"name":"Alan Admin"},
+  "entity_type": "resource",
+  "entity_id": "5120",
+  "entity_snapshot": {"id":5120,"title":"Cell membrane check"},
+  "project_id": 88,
+  "resource_id": 5120,
+  "refs": [{"id":90311,"label":"Cell membrane check","role":"previous","type":"revision"},{"id":90342,"label":"Cell membrane check","role":"resulting","type":"revision"}],
+  "changes": {"deleted":{"after":false,"before":true,"operation":"set"}},
+  "details": {"reason":"repair"},
+  "source": "ui",
+  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "event_key": "resource:5120:restored",
+  "search_text": "Alan Admin alan.admin@example.edu Cell membrane check"
 }
 ```
 
@@ -1753,7 +1798,7 @@ Example:
 
 ### `google_doc_imported`
 
-**Google Doc imported.** A Google Doc was imported into a page, replacing its content.
+**Google Doc imported.** A Google Doc was imported into a project as a new page.
 
 | Rule | Value |
 | --- | --- |
@@ -2878,7 +2923,7 @@ Example:
 
 ### `enrollment_changed`
 
-**Enrollment changed.** A learner's enrollment status or roles in a section were changed.
+**Enrollment changed.** An enrollment in a section was created or its status or roles changed.
 
 | Rule | Value |
 | --- | --- |
@@ -3660,7 +3705,7 @@ Example:
 
 ### `community_settings_changed`
 
-**Community settings changed.** Settings or membership of a community were changed.
+**Community settings changed.** A community was created or permanently deleted, or its settings or membership changed.
 
 | Rule | Value |
 | --- | --- |
@@ -3953,7 +3998,7 @@ Example:
 
 ### `external_tool_settings_changed`
 
-**External tool settings changed.** An external LTI tool was registered, enabled, disabled, or reconfigured.
+**External tool settings changed.** An external LTI tool was registered, enabled, disabled, or reconfigured, or its project access grants changed.
 
 | Rule | Value |
 | --- | --- |
@@ -4081,7 +4126,7 @@ Example:
 
 ### `ai_service_settings_changed`
 
-**AI service settings changed.** A registered AI model or service configuration was created, changed, or removed; API keys are never recorded.
+**AI service settings changed.** A GenAI Provider, registered model, or service configuration was created, changed, or removed. Provider endpoints mask literal Provider keys, and credential fields use redaction markers.
 
 | Rule | Value |
 | --- | --- |
@@ -4092,7 +4137,7 @@ Example:
 | Affected person | `author` (optional) |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `backup_model_id`, `backup_pool_capacity`, `feature`, `health_check`, `max_concurrent`, `model`, `name`, `primary_model_id`, `primary_pool_capacity`, `provider_id`, `recv_timeout`, `routing_breaker_429_threshold`, `routing_breaker_error_rate_threshold`, `routing_breaker_latency_p95_ms`, `routing_half_open_probe_count`, `routing_open_cooldown_ms`, `secondary_model_id`, `secondary_pool_capacity`, `service_config_id`, `timeout` |
+| Change fields | `adapter`, `api_key` (secret), `backup_model_id`, `backup_pool_capacity`, `base_url`, `enabled`, `failure_threshold`, `feature`, `health_check`, `max_concurrent`, `model`, `name`, `organization_key` (secret), `primary_model_id`, `primary_pool_capacity`, `probe_deadline_ms`, `probe_failure_interval_ms`, `probe_interval_ms`, `provider_id`, `recovery_threshold`, `recv_timeout`, `routing_breaker_429_threshold`, `routing_breaker_error_rate_threshold`, `routing_breaker_latency_p95_ms`, `routing_half_open_probe_count`, `routing_open_cooldown_ms`, `secondary_model_id`, `secondary_pool_capacity`, `service_config_id`, `timeout` |
 | Detail keys | `hint` |
 | Reference roles | none |
 | Status | active |
@@ -4110,13 +4155,13 @@ Example:
   "author_id": 5,
   "actor_snapshot": {"email":"alan.admin@example.edu","id":5,"name":"Alan Admin"},
   "entity_type": "ai_service",
-  "entity_id": "4",
-  "entity_snapshot": {"id":4,"name":"Default completion service"},
-  "changes": {"backup_model_id":{"after":7,"before":null,"operation":"set"},"backup_pool_capacity":{"after":50,"before":100,"operation":"set"}},
+  "entity_id": "provider:3",
+  "entity_snapshot": {"id":3,"label":"OpenAI main"},
+  "changes": {"api_key":{"changed":true,"operation":"set","redacted":true},"base_url":{"after":"https://new-gateway.example/v1?key=:api_key&org=:secondary_api_key","before":"https://old-gateway.example/v1?key=:api_key&org=:secondary_api_key","operation":"set"},"enabled":{"after":false,"before":true,"operation":"set"},"organization_key":{"changed":true,"operation":"set","redacted":true}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "ai_service:4:changed",
-  "search_text": "Alan Admin alan.admin@example.edu Default completion service"
+  "event_key": "ai_service:provider:3:updated",
+  "search_text": "Alan Admin alan.admin@example.edu OpenAI main"
 }
 ```
 

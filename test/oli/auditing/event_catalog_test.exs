@@ -22,9 +22,9 @@ defmodule Oli.Auditing.EventCatalogTest do
     dot_activation:
       ~w(dot_settings_changed activation_settings_changed instructor_ai_recommendation_changed)a,
     remix: ~w(section_remix_saved)a,
-    destructive_content:
-      ~w(authoring_content_removed authoring_content_replaced bank_question_deleted
-        media_deleted google_doc_imported)a,
+    authoring_content:
+      ~w(authoring_content_removed authoring_content_replaced authoring_activity_restored
+        bank_question_deleted media_deleted google_doc_imported)a,
     post: ~w(post_deleted thread_deleted post_moderated)a,
     learner_intervention:
       ~w(resource_attempt_deleted learner_progress_merged enrollment_transferred
@@ -82,7 +82,7 @@ defmodule Oli.Auditing.EventCatalogTest do
       end)
 
     assert actual == @expected
-    assert length(EventCatalog.names()) == 109
+    assert length(EventCatalog.names()) == 110
     assert length(EventCatalog.families()) == 25
   end
 

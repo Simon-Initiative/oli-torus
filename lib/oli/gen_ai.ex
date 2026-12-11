@@ -14,13 +14,13 @@ defmodule Oli.GenAI do
   @doc "Lists configured connection Providers."
   defdelegate providers(), to: Configuration
 
-  @doc "Creates a Provider and publishes its committed configuration."
+  @doc "Creates a Provider for test setup. Administrative writes use `Oli.GenAI.Audited`."
   def create_provider(attrs), do: Configuration.save_provider(%Provider{}, attrs)
 
-  @doc "Updates a Provider, invalidating stale probe results on every node."
+  @doc "Updates a Provider for configuration tests. Administrative writes use `Oli.GenAI.Audited`."
   def update_provider(provider, attrs), do: Configuration.save_provider(provider, attrs)
 
-  @doc "Deletes an unreferenced Provider."
+  @doc "Deletes an unreferenced Provider for configuration tests. Administrative writes use `Oli.GenAI.Audited`."
   defdelegate delete_provider(provider), to: Configuration
 
   @doc "Reconciles and returns the deterministic persisted probe model."

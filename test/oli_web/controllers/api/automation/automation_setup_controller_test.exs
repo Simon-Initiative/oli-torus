@@ -428,6 +428,7 @@ defmodule OliWeb.Api.AutomationSetupControllerTest do
       assert Map.has_key?(response, "author_deleted")
       refute Map.has_key?(response, "additional_authors_deleted")
       refute Map.has_key?(response, "community_deleted")
+      assert audit_events(:community_settings_changed) == []
     end
   end
 
@@ -437,7 +438,9 @@ defmodule OliWeb.Api.AutomationSetupControllerTest do
       api_key: api_key,
       project: project
     } do
-      community = insert(:community, name: "Automation test community 123")
+      community =
+        insert(:community, name: "Automation test community 123", key_contact: nil)
+
       insert(:community_project_visibility, community: community)
       insert(:community_product_visibility, community: community)
       insert(:community_user_account, community: community)
@@ -451,6 +454,35 @@ defmodule OliWeb.Api.AutomationSetupControllerTest do
       for schema <- [CommunityVisibility, CommunityAccount, CommunityInstitution] do
         refute Repo.exists?(from(r in schema, where: r.community_id == ^community.id))
       end
+
+      event =
+        assert_audited(:community_settings_changed,
+          entity_id: to_string(community.id),
+          actor: {:system, :playwright_teardown},
+          source: :api
+        )
+
+      assert event.entity_type == :community
+      assert event.event_key == "community:#{community.id}:deleted"
+      assert event.outcome == :succeeded
+      assert event.entity_snapshot == %{"id" => community.id, "name" => community.name}
+
+      assert event.changes == %{
+               "name" => %{"operation" => "set", "before" => community.name},
+               "description" => %{"operation" => "set", "before" => community.description},
+               "key_contact" => %{"operation" => "set", "before" => nil},
+               "global_access" => %{"operation" => "set", "before" => true},
+               "status" => %{"operation" => "set", "before" => "active"}
+             }
+
+      response = teardown_community(conn, api_key, project, community.name)
+
+      assert response["community_deleted"] == %{
+               "success" => false,
+               "message" => "Community not found"
+             }
+
+      assert [_event] = audit_events(:community_settings_changed)
     end
 
     test "refuses a community that was not created for automation", %{
@@ -464,6 +496,7 @@ defmodule OliWeb.Api.AutomationSetupControllerTest do
 
       assert %{"success" => false, "message" => _} = response["community_deleted"]
       assert Repo.get(Community, community.id)
+      assert audit_events(:community_settings_changed) == []
     end
 
     test "rejects a non-string community_name before deleting anything", %{
@@ -488,6 +521,7 @@ defmodule OliWeb.Api.AutomationSetupControllerTest do
       assert conn.status == 400
       assert Jason.decode!(conn.resp_body) == %{"error" => "community_name must be a string"}
       assert Accounts.get_author_by_email(author.email)
+      assert audit_events(:community_settings_changed) == []
     end
 
     test "reports a missing automation community", %{
@@ -501,6 +535,8 @@ defmodule OliWeb.Api.AutomationSetupControllerTest do
                "success" => false,
                "message" => "Community not found"
              }
+
+      assert audit_events(:community_settings_changed) == []
     end
   end
 

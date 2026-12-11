@@ -63,6 +63,10 @@ defmodule Oli.Auditing.EventCatalog.Fields do
     |> Map.merge(secrets(~w(password email_confirmation)a))
   end
 
+  @doc "Email verification explicitly granted when an administrator accepts a section invitation."
+  @spec admin_invitation_account() :: policy()
+  def admin_invitation_account, do: values([:email_verified])
+
   @doc "Author account fields (`Oli.Accounts.Author` changesets)."
   @spec author_account() :: policy()
   def author_account do
@@ -120,6 +124,13 @@ defmodule Oli.Auditing.EventCatalog.Fields do
     values(~w(deleted title revision_id objectives children graded max_attempts
       scoring_strategy_id duration_minutes)a)
   end
+
+  @doc """
+  Revision field changed when project repair restores a deleted activity: only `deleted`, never
+  its content, learning parameters, or author.
+  """
+  @spec activity_restoration() :: policy()
+  def activity_restoration, do: values([:deleted])
 
   @doc "Moderation state of a course discussion post or a page note."
   @spec post() :: policy()
@@ -243,16 +254,19 @@ defmodule Oli.Auditing.EventCatalog.Fields do
   end
 
   @doc """
-  AI service configuration (`RegisteredModel`, `ServiceConfig`, `FeatureConfig`). Provider
-  credentials live on `Oli.GenAI.Provider`, so no field here holds a secret.
+  AI service configuration (`Provider`, `RegisteredModel`, `ServiceConfig`, `FeatureConfig`).
+  Provider URLs record known credentials as placeholders, and credential fields use redaction markers.
   """
   @spec ai_service() :: policy()
   def ai_service do
     values(~w(name provider_id model health_check timeout recv_timeout max_concurrent
+      adapter base_url enabled probe_interval_ms probe_failure_interval_ms probe_deadline_ms failure_threshold
+      recovery_threshold
       routing_breaker_error_rate_threshold routing_breaker_429_threshold
       routing_breaker_latency_p95_ms routing_open_cooldown_ms routing_half_open_probe_count
       primary_model_id secondary_model_id backup_model_id primary_pool_capacity
       secondary_pool_capacity backup_pool_capacity feature service_config_id)a)
+    |> Map.merge(secrets(~w(api_key organization_key)a))
   end
 
   @doc "API key and MCP token lifecycle (no credential value or hash)."
@@ -280,7 +294,7 @@ defmodule Oli.Auditing.EventCatalog.Fields do
   @spec schema_sources() :: [schema_source()]
   def schema_sources do
     [
-      source(Oli.Accounts.User, [:user_account, :preferences],
+      source(Oli.Accounts.User, [:user_account, :admin_invitation_account, :preferences],
         excluded:
           row(:user)
           |> Map.merge(
@@ -293,8 +307,6 @@ defmodule Oli.Auditing.EventCatalog.Fields do
             password_hash:
               "credential hash; a password change is recorded as the password marker",
             sub: "identity-provider subject; set by provisioning and never edited",
-            email_verified:
-              "identity-provider claim; confirmation is recorded through email_confirmed_at",
             state: "LTI launch state maintained by the system",
             invited_by_id: "set once with the invitation; recorded by invitation_created",
             preferences: "recorded through its subfields (see Oli.Accounts.UserPreferences)"
@@ -458,7 +470,7 @@ defmodule Oli.Auditing.EventCatalog.Fields do
       ),
       source(
         Oli.Resources.Revision,
-        [:authoring_configuration, :authoring_content, :dot_activation],
+        [:authoring_configuration, :authoring_content, :activity_restoration, :dot_activation],
         excluded:
           row(:revision)
           |> Map.merge(
@@ -655,11 +667,25 @@ defmodule Oli.Auditing.EventCatalog.Fields do
             )
           )
       ),
+      source(Oli.Lti.PlatformExternalTools.LtiExternalToolProjectGrant, [:integration],
+        excluded:
+          timestamps()
+          |> Map.merge(scope([:project_id]))
+          |> Map.put(
+            :id,
+            "internal grant row identity; the event identifies the tool and project"
+          )
+      ),
       source(Oli.Lti.PlatformExternalTools.LtiSectionResourceDeepLink, [:integration],
         excluded:
           row(:deep_link)
           |> Map.merge(scope([:section_id, :resource_id]))
           |> Map.merge(%{type: "kind of link the tool returned; the url records the choice"})
+      ),
+      source(Oli.GenAI.Provider, [:ai_service],
+        excluded:
+          row(:ai_service)
+          |> Map.merge(excluded([:config_version], "internal generation for probe invalidation"))
       ),
       source(Oli.GenAI.Completions.RegisteredModel, [:ai_service], excluded: row(:ai_service)),
       source(Oli.GenAI.Completions.ServiceConfig, [:ai_service], excluded: row(:ai_service)),

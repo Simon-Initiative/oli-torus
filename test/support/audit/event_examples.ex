@@ -272,10 +272,15 @@ defmodule Oli.Auditing.EventExamples do
       actor: :author,
       entity: {:project, %{id: 93, title: "Copy of Intro Biology", slug: "copy_intro_biology"}},
       scope: [project_id: 93],
-      affected: {:author, 31},
+      affected: {:author, 12},
       key: "project:93:duplicated",
       refs: [ref(:source, :project, 88, "Intro Biology")],
-      details: %{"source_project_id" => 88}
+      details: %{
+        "project_title" => "Copy of Intro Biology",
+        "source_project_id" => 88,
+        "copied_lti_deployment_ids" => ["d4a76322-55d6-4f9a-a99c-baa35cbaa201"],
+        "copied_activity_registration_statuses" => %{"41" => "enabled", "52" => "disabled"}
+      }
     ]
 
   defp spec(:project_imported),
@@ -438,7 +443,7 @@ defmodule Oli.Auditing.EventExamples do
       }
     ]
 
-  # Destructive content
+  # Authoring content
 
   defp spec(:authoring_content_removed),
     do: [
@@ -465,6 +470,20 @@ defmodule Oli.Auditing.EventExamples do
         ref(:resulting, :revision, 99_101, "Unit 1 Quiz")
       ],
       details: %{"reason" => "repair", "remapped_activity_count" => 2}
+    ]
+
+  defp spec(:authoring_activity_restored),
+    do: [
+      actor: :admin,
+      entity: {:resource, %{id: 5120, title: "Cell membrane check"}},
+      scope: [project_id: 88, resource_id: 5120],
+      key: "resource:5120:restored",
+      refs: [
+        ref(:previous, :revision, 90311, "Cell membrane check"),
+        ref(:resulting, :revision, 90342, "Cell membrane check")
+      ],
+      changes: %{"deleted" => %{"operation" => "set", "before" => true, "after" => false}},
+      details: %{"reason" => "repair"}
     ]
 
   defp spec(:bank_question_deleted),
@@ -1216,11 +1235,17 @@ defmodule Oli.Auditing.EventExamples do
   defp spec(:ai_service_settings_changed),
     do: [
       actor: :admin,
-      entity: {:ai_service, %{id: 4, name: "Default completion service"}},
-      key: "ai_service:4:changed",
+      entity: {:ai_service, "provider:3", %{id: 3, label: "OpenAI main"}},
+      key: "ai_service:provider:3:updated",
       changes: %{
-        "backup_model_id" => %{"operation" => "set", "before" => nil, "after" => 7},
-        "backup_pool_capacity" => %{"operation" => "set", "before" => 100, "after" => 50}
+        "api_key" => Changes.secret_record(),
+        "organization_key" => Changes.secret_record(),
+        "base_url" => %{
+          "operation" => "set",
+          "before" => "https://old-gateway.example/v1?key=:api_key&org=:secondary_api_key",
+          "after" => "https://new-gateway.example/v1?key=:api_key&org=:secondary_api_key"
+        },
+        "enabled" => %{"operation" => "set", "before" => true, "after" => false}
       }
     ]
 

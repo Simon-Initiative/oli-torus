@@ -286,6 +286,7 @@ defmodule Oli.Authoring.ProjectRepairTest do
 
       assert storage_snapshot(seed) == before_repair
       assert audit_events(:authoring_content_replaced, project_id: seed.project.id) == []
+      assert audit_events(:authoring_activity_restored, project_id: seed.project.id) == []
     end
 
     test "repairs a shared activity deterministically and preserves missing references", seed do
@@ -1710,6 +1711,7 @@ defmodule Oli.Authoring.ProjectRepairTest do
       assert result.restored_activity_count == 0
       assert current_revision(seed, activity).id == deleted.id
       assert storage_snapshot(seed) == before
+      assert audit_events(:authoring_activity_restored, project_id: seed.project.id) == []
     end
 
     test "a deleted activity from another project remains unresolved and is never restored",
@@ -1760,6 +1762,7 @@ defmodule Oli.Authoring.ProjectRepairTest do
       assert result.restored_activity_count == 0
       assert [%{reason: :stale_project_state}] = result.failures
       assert current_revision(seed, activity).deleted
+      assert audit_events(:authoring_activity_restored, project_id: seed.project.id) == []
     end
 
     test "restoration followed by copy failure reports partial completion and retries safely",
@@ -1785,6 +1788,12 @@ defmodule Oli.Authoring.ProjectRepairTest do
       assert [%{state: :active}] = result.report_after_repair.shared_activity_references
       assert_locks_released(seed, [activity.resource.id, first.resource.id, second.resource.id])
 
+      # The committed restoration keeps its event although the page copy failed
+      assert [restored_event] =
+               audit_events(:authoring_activity_restored, project_id: seed.project.id)
+
+      assert restored_event.resource_id == activity.resource.id
+
       {:ok, _} =
         Oli.Publishing.ChangeTracker.track_revision(
           seed.project.slug,
@@ -1799,6 +1808,126 @@ defmodule Oli.Authoring.ProjectRepairTest do
       assert retry.restored_activity_count == 0
       assert retry.cloned_activity_count == 1
       assert retry.report_after_repair.shared_activity_references == []
+
+      # The retry does not restore the activity again
+      assert [%{id: id}] = audit_events(:authoring_activity_restored, project_id: seed.project.id)
+      assert id == restored_event.id
+    end
+  end
+
+  describe "activity restoration audit" do
+    test "a restore-only repair records one restoration and leaves the page unchanged", seed do
+      activity = activity_fixture(seed, "Restored check")
+
+      {:ok, deleted} =
+        ChangeTracker.track_revision(seed.project.slug, activity.revision, %{deleted: true})
+
+      page = page_fixture(seed, "Restore page", nested_reference_content(activity.resource.id))
+      context = Context.for_actor(seed.system_admin, source: :ui)
+
+      assert {:ok, %RepairResult{status: :completed, restored_activity_count: 1}} =
+               Audited.repair_project(context, seed.project, seed.system_admin)
+
+      restored = current_revision(seed, activity)
+      assert current_revision(seed, page).id == page.revision.id
+      assert audit_events(:authoring_content_replaced, project_id: seed.project.id) == []
+
+      event =
+        assert_audited(:authoring_activity_restored,
+          project_id: seed.project.id,
+          actor: seed.system_admin,
+          source: :ui
+        )
+
+      assert event.outcome == :succeeded
+      assert event.actor_type == :author
+      assert event.author_id == seed.system_admin.id
+      assert event.affected_user_id == nil
+      assert event.affected_author_id == nil
+      assert event.entity_type == :resource
+      assert event.entity_id == to_string(activity.resource.id)
+      assert event.entity_snapshot["title"] == "Restored check"
+      assert event.entity_snapshot["slug"] == deleted.slug
+      assert event.resource_id == activity.resource.id
+      assert event.operation_id == context.operation_id
+      assert event.event_key == "resource:#{activity.resource.id}:restored"
+
+      assert Enum.map(event.refs, &{&1["role"], &1["type"], &1["id"], &1["label"]}) == [
+               {"previous", "revision", deleted.id, "Restored check"},
+               {"resulting", "revision", restored.id, "Restored check"}
+             ]
+
+      assert event.changes == %{
+               "deleted" => %{"operation" => "set", "before" => true, "after" => false}
+             }
+
+      assert event.details == %{"reason" => "repair"}
+
+      # A rerun finds nothing to restore and records nothing
+      assert {:ok, %RepairResult{restored_activity_count: 0}} =
+               Audited.repair_project(context, seed.project, seed.system_admin)
+
+      assert [_event] = audit_events(:authoring_activity_restored, project_id: seed.project.id)
+    end
+
+    test "restorations and page rewrites of one repair share its operation", seed do
+      single = activity_fixture(seed, "Single restored")
+      shared = activity_fixture(seed, "Shared restored")
+
+      for activity <- [single, shared] do
+        {:ok, _} =
+          ChangeTracker.track_revision(seed.project.slug, activity.revision, %{deleted: true})
+      end
+
+      page_fixture(seed, "Single page", nested_reference_content(single.resource.id))
+      {_keeper, rewritten} = shared_page_fixtures(seed, shared.resource.id)
+      context = Context.for_actor(seed.system_admin, source: :ui)
+
+      assert {:ok, %RepairResult{status: :completed} = result} =
+               Audited.repair_project(context, seed.project, seed.system_admin)
+
+      assert result.restored_activity_count == 2
+      assert result.updated_page_count == 1
+
+      restored = audit_events(:authoring_activity_restored, project_id: seed.project.id)
+      replaced = audit_events(:authoring_content_replaced, project_id: seed.project.id)
+
+      assert restored |> Enum.map(& &1.resource_id) |> Enum.sort() ==
+               Enum.sort([single.resource.id, shared.resource.id])
+
+      assert Enum.map(replaced, & &1.resource_id) == [rewritten.resource.id]
+
+      assert (restored ++ replaced) |> Enum.map(& &1.operation_id) |> Enum.uniq() == [
+               context.operation_id
+             ]
+    end
+
+    test "a restoration whose event cannot be recorded is rolled back", seed do
+      activity = activity_fixture(seed, "Unrecorded restoration")
+
+      {:ok, deleted} =
+        ChangeTracker.track_revision(seed.project.slug, activity.revision, %{deleted: true})
+
+      page_fixture(seed, "Unrecorded page", nested_reference_content(activity.resource.id))
+      revision_count_before = Repo.aggregate(Revision, :count, :id)
+      reject_audit_inserts()
+
+      assert {:ok, %RepairResult{status: :failed} = result} =
+               Audited.repair_project(audit_context(), seed.project, seed.system_admin)
+
+      assert result.restored_activity_count == 0
+
+      assert [
+               %RepairFailure{
+                 stage: :activity_restore,
+                 reason: :activity_restore_failed,
+                 activity_resource_id: activity_resource_id
+               }
+             ] = result.failures
+
+      assert activity_resource_id == activity.resource.id
+      assert current_revision(seed, activity).id == deleted.id
+      assert Repo.aggregate(Revision, :count, :id) == revision_count_before
     end
   end
 
