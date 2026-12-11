@@ -187,17 +187,13 @@ defmodule OliWeb.Products.PaymentsView do
     %{scope: scope, batch_id: batch_id, code_params: code_params} = socket.assigns
 
     start_async(socket, {:detail, batch_id}, fn ->
-      with {:ok, batch} <- PaymentCodeBatches.get_batch(scope, batch_id),
-           {:ok, page} <-
-             PaymentCodeBatches.browse_codes(
-               scope,
-               batch_id,
-               %{},
-               %Paging{offset: code_params.offset, limit: @limit},
-               %Sorting{field: code_params.sort_by, direction: code_params.sort_order}
-             ) do
-        {:ok, Map.put(page, :batch, batch)}
-      end
+      PaymentCodeBatches.browse_codes(
+        scope,
+        batch_id,
+        %{},
+        %Paging{offset: code_params.offset, limit: @limit},
+        %Sorting{field: code_params.sort_by, direction: code_params.sort_order}
+      )
     end)
   end
 
@@ -461,7 +457,8 @@ defmodule OliWeb.Products.PaymentsView do
       pending: false,
       error: nil,
       focus_field: "quantity",
-      focus_nonce: System.unique_integer([:positive])
+      focus_nonce: System.unique_integer([:positive]),
+      instance: System.unique_integer([:positive])
     }
   end
 
@@ -663,6 +660,7 @@ defmodule OliWeb.Products.PaymentsView do
 
     <PaymentCodes.create_batch_modal
       :if={@create}
+      instance={@create.instance}
       form={@create.form}
       request_id={@create.request_id}
       show_errors={@create.show_errors}
@@ -674,10 +672,30 @@ defmodule OliWeb.Products.PaymentsView do
       submit="create_batch"
       cancel="cancel_create_batch"
     />
+    <%!-- While the modal is closed, a form with its id lets LiveView recover an open modal's
+    values, including its request id, after a reconnect (it only recovers forms that the new
+    render contains). Its own recovery sends no request id, which the server ignores. --%>
+    <form
+      :if={!@create}
+      id="create-batch-modal-form"
+      phx-change="validate_create_batch"
+      class="hidden"
+      aria-hidden="true"
+    >
+    </form>
     """
   end
 
   defp render_batch(assigns) do
+    assigns =
+      assign(assigns,
+        batch:
+          case assigns.detail do
+            %AsyncResult{ok?: true, result: %{batch: batch}} -> batch
+            _ -> nil
+          end
+      )
+
     ~H"""
     <div>
       <.link
@@ -691,49 +709,47 @@ defmodule OliWeb.Products.PaymentsView do
 
     <.notice notice={@notice} />
 
-    <%= case @detail do %>
-      <% %AsyncResult{ok?: true, result: %{batch: batch}} -> %>
-        <header class="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-          <div class="flex flex-col gap-2">
-            <h1
-              id="batch-heading"
-              tabindex="-1"
-              phx-mounted={JS.focus()}
-              class="text-2xl font-bold text-Text-text-high focus:outline-none"
-            >
-              Batch: {batch.name}
-            </h1>
-            <dl class="flex flex-wrap gap-x-6 gap-y-1 text-Text-text-medium">
-              <div class="flex gap-1">
-                <dt class="font-semibold">Template:</dt>
-                <dd>{PaymentCodeBatches.template_label(batch)}</dd>
-              </div>
-              <div class="flex gap-1">
-                <dt class="font-semibold">Cost:</dt>
-                <dd>{PaymentCodes.template_cost(batch)}</dd>
-              </div>
-              <div class="flex gap-1">
-                <dt class="font-semibold">Total codes:</dt>
-                <dd>{PaymentCodes.format_count(batch.total_codes)}</dd>
-              </div>
-            </dl>
+    <header class="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+      <div class="flex min-w-0 flex-col gap-2">
+        <h1
+          id="batch-heading"
+          tabindex="-1"
+          phx-mounted={JS.focus()}
+          class="min-w-0 text-2xl font-bold text-Text-text-high [overflow-wrap:anywhere] focus:outline-none"
+        >
+          {if @batch, do: "Batch: #{@batch.name}", else: "Payment Code Batch"}
+        </h1>
+        <dl :if={@batch} class="flex flex-wrap gap-x-6 gap-y-1 text-Text-text-medium">
+          <div class="flex min-w-0 gap-1">
+            <dt class="font-semibold">Template:</dt>
+            <dd class="min-w-0 [overflow-wrap:anywhere]">
+              {PaymentCodeBatches.template_label(@batch)}
+            </dd>
           </div>
-          <div>
-            <PaymentCodes.download_button
-              id="download-batch"
-              href={
-                download_path(
-                  @product,
-                  batch.id,
-                  batch_path(@product, batch.id, @code_params, @list_params)
-                )
-              }
-              batch_name={batch.name}
-            />
+          <div class="flex gap-1">
+            <dt class="font-semibold">Cost:</dt>
+            <dd>{PaymentCodes.template_cost(@batch)}</dd>
           </div>
-        </header>
-      <% _ -> %>
-    <% end %>
+          <div class="flex gap-1">
+            <dt class="font-semibold">Total codes:</dt>
+            <dd>{PaymentCodes.format_count(@batch.total_codes)}</dd>
+          </div>
+        </dl>
+      </div>
+      <div :if={@batch} class="shrink-0">
+        <PaymentCodes.download_button
+          id="download-batch"
+          href={
+            download_path(
+              @product,
+              @batch.id,
+              batch_path(@product, @batch.id, @code_params, @list_params)
+            )
+          }
+          batch_name={@batch.name}
+        />
+      </div>
+    </header>
 
     <PaymentCodes.code_table
       codes={@detail}
@@ -758,7 +774,7 @@ defmodule OliWeb.Products.PaymentsView do
               else: "border-Border-border-default bg-Background-bg-secondary text-Text-text-high"
             )
           ]}>
-            <p>
+            <p class="min-w-0 [overflow-wrap:anywhere]">
               <i
                 class={[
                   "fa-solid mr-2",
@@ -770,7 +786,7 @@ defmodule OliWeb.Products.PaymentsView do
             <button
               type="button"
               phx-click="dismiss_notice"
-              class="text-Text-text-medium hover:text-Text-text-high"
+              class="-my-2.5 -mr-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded text-Text-text-medium hover:text-Text-text-high"
               aria-label="Dismiss message"
             >
               <i class="fa-solid fa-xmark" aria-hidden="true"></i>

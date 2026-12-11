@@ -107,13 +107,23 @@ defmodule OliWeb.Products.Payments.ExistingPaymentsView do
     offset = Params.get_int_param(params, "offset", 0)
     text_search = Params.get_param(params, "text_search", "")
 
-    payments =
-      browse_payments(
+    sorting = %Sorting{direction: table_model.sort_order, field: table_model.sort_by_spec.name}
+
+    browse =
+      &browse_payments(
         socket.assigns.product_slug,
-        %Paging{offset: offset, limit: @limit},
-        %Sorting{direction: table_model.sort_order, field: table_model.sort_by_spec.name},
+        %Paging{offset: &1, limit: @limit},
+        sorting,
         text_search
       )
+
+    # The total comes from the page's rows, so a page past the last one would read as "none
+    # exist": show the first page instead.
+    {offset, payments} =
+      case browse.(offset) do
+        [] when offset > 0 -> {0, browse.(0)}
+        payments -> {offset, payments}
+      end
 
     {:noreply,
      assign(socket,

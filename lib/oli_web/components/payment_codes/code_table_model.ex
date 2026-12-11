@@ -111,10 +111,14 @@ defmodule OliWeb.Components.PaymentCodes.CodeTableModel do
 
     ~H"""
     <div class="flex flex-col">
-      <.link :if={@path} href={@path} class="text-Text-text-link underline hover:no-underline">
+      <.link
+        :if={@path}
+        href={@path}
+        class="text-Text-text-link underline [overflow-wrap:anywhere] hover:no-underline"
+      >
         {@code.student.name}
       </.link>
-      <span :if={!@path}>{@code.student.name}</span>
+      <span :if={!@path} class="[overflow-wrap:anywhere]">{@code.student.name}</span>
       <span :if={@redeemed_on} class="text-sm text-Text-text-medium">{@redeemed_on}</span>
     </div>
     """
@@ -127,10 +131,14 @@ defmodule OliWeb.Components.PaymentCodes.CodeTableModel do
     assigns = Map.merge(assigns, %{code: code, path: assigns.section_path.(code)})
 
     ~H"""
-    <.link :if={@path} href={@path} class="text-Text-text-link underline hover:no-underline">
+    <.link
+      :if={@path}
+      href={@path}
+      class="text-Text-text-link underline [overflow-wrap:anywhere] hover:no-underline"
+    >
       {@code.section.title}
     </.link>
-    <span :if={!@path}>{@code.section.title}</span>
+    <span :if={!@path} class="[overflow-wrap:anywhere]">{@code.section.title}</span>
     """
   end
 end

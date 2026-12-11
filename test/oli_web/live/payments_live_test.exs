@@ -63,9 +63,13 @@ defmodule OliWeb.PaymentsLiveTest do
     |> Repo.update!()
   end
 
+  defp dialog_attribute(view, attribute) do
+    view |> render() |> Floki.parse_document!() |> Floki.attribute("[role=dialog]", attribute)
+  end
+
   defp open_modal(view) do
     view |> element("#create-batch-button") |> render_click()
-    assert has_element?(view, "#create-batch-modal")
+    assert has_element?(view, "#create-batch-modal-quantity")
   end
 
   defp submit_batch(view, params) do
@@ -285,7 +289,7 @@ defmodule OliWeb.PaymentsLiveTest do
       assert has_element?(view, "#create-batch-button[disabled]")
 
       render_click(view, "open_create_batch", %{})
-      refute has_element?(view, "#create-batch-modal")
+      refute has_element?(view, "#create-batch-modal-quantity")
     end
 
     test "sorting sends away an admin who has lost the admin role", %{
@@ -307,6 +311,37 @@ defmodule OliWeb.PaymentsLiveTest do
   describe "creating a batch" do
     setup [:admin_conn, :create_product]
 
+    test "keeps a form LiveView can recover the modal into after a reconnect", %{
+      conn: conn,
+      product: product
+    } do
+      view = open_list(conn, product)
+
+      # LiveView recovers only forms that the new render contains, so the remounted page, where
+      # the modal is closed, must still contain a form with the modal form's id and phx-change.
+      assert has_element?(
+               view,
+               ~s(form#create-batch-modal-form.hidden[phx-change="validate_create_batch"])
+             )
+
+      refute has_element?(view, "#create-batch-modal-quantity")
+
+      open_modal(view)
+
+      assert view
+             |> render()
+             |> Floki.parse_document!()
+             |> Floki.find("#create-batch-modal-form")
+             |> length() == 1
+
+      refute has_element?(view, "form#create-batch-modal-form.hidden")
+
+      # A recovered stub carries no request id and does not open the modal.
+      render_hook(view, "cancel_create_batch", %{})
+      render_change(view, "validate_create_batch", %{"_target" => ["batch", "name"]})
+      refute has_element?(view, "#create-batch-modal-quantity")
+    end
+
     test "opens a labeled modal whose primary action reflects the quantity", %{
       conn: conn,
       product: product
@@ -314,20 +349,18 @@ defmodule OliWeb.PaymentsLiveTest do
       view = open_list(conn, product)
       open_modal(view)
 
-      assert has_element?(view, "#create-batch-modal-title", "Create New Batch of Payment Codes")
+      [labelledby] = dialog_attribute(view, "aria-labelledby")
+      [describedby] = dialog_attribute(view, "aria-describedby")
 
-      assert has_element?(
-               view,
-               "#create-batch-modal-description",
-               "Create up to 2,500 codes in one batch."
-             )
+      assert has_element?(view, "h2##{labelledby}", "Create New Batch of Payment Codes")
+      assert has_element?(view, "##{describedby}", "Create up to 2,500 codes in one batch.")
 
       assert has_element?(view, ~s(label[for="create-batch-modal-quantity"]), "Number of codes")
       assert has_element?(view, ~s(label[for="create-batch-modal-name"]), "Batch name")
 
       assert has_element?(
                view,
-               ~s(#create-batch-modal-quantity[aria-describedby="create-batch-modal-description"])
+               ~s(#create-batch-modal-quantity[aria-describedby="#{describedby}"])
              )
 
       assert has_element?(view, ~s(input[type="hidden"][name="batch[request_id]"]))
@@ -361,9 +394,11 @@ defmodule OliWeb.PaymentsLiveTest do
       assert has_element?(view, "#create-batch-modal-name-error", "Enter a batch name.")
       assert has_element?(view, ~s(#create-batch-modal-quantity[aria-invalid="true"]))
 
+      [describedby] = dialog_attribute(view, "aria-describedby")
+
       assert has_element?(
                view,
-               ~s(#create-batch-modal-quantity[aria-describedby="create-batch-modal-description create-batch-modal-quantity-error"])
+               ~s(#create-batch-modal-quantity[aria-describedby="#{describedby} create-batch-modal-quantity-error"])
              )
 
       assert view |> element("#create-batch-modal-form span[phx-mounted]") |> render() =~
@@ -407,7 +442,7 @@ defmodule OliWeb.PaymentsLiveTest do
       render_async(view, @async_timeout)
       render_async(view, @async_timeout)
 
-      refute has_element?(view, "#create-batch-modal")
+      refute has_element?(view, "#create-batch-modal-quantity")
 
       assert has_element?(
                view,
@@ -517,13 +552,13 @@ defmodule OliWeb.PaymentsLiveTest do
 
       view |> element("#create-batch-modal-form button", "Cancel") |> render_click()
 
-      refute has_element?(view, "#create-batch-modal")
+      refute has_element?(view, "#create-batch-modal-quantity")
       assert batches_of(product) == []
 
       open_modal(view)
-      assert view |> element("#create-batch-modal") |> render() =~ "phx-window-keydown"
+      assert view |> element("[role=dialog]") |> render() =~ "phx-window-keydown"
       render_hook(view, "cancel_create_batch", %{})
-      refute has_element?(view, "#create-batch-modal")
+      refute has_element?(view, "#create-batch-modal-quantity")
     end
 
     test "submitting after losing the admin role creates nothing and sends the admin away", %{
@@ -697,6 +732,27 @@ defmodule OliWeb.PaymentsLiveTest do
       refute render(view) =~ "Foreign"
     end
 
+    test "keeps the page heading while the batch loads", %{
+      conn: conn,
+      product: product,
+      batch: batch
+    } do
+      html = conn |> get(batch_path(product, batch.id)) |> html_response(200)
+
+      assert html =~ "Payment Code Batch"
+      assert html =~ ~s(id="batch-heading")
+      assert html =~ "Loading codes…"
+    end
+
+    test "a long unbroken batch name can wrap", %{conn: conn, admin: admin, product: product} do
+      long = named_batch(product, admin, 1, String.duplicate("A", 255))
+
+      {:ok, view, _html} = live(conn, batch_path(product, long.id))
+      render_async(view, @async_timeout)
+
+      assert has_element?(view, "h1#batch-heading[class*=\"overflow-wrap:anywhere\"]")
+    end
+
     test "a malformed batch id is not found", %{conn: conn, product: product} do
       assert {:error, {kind, %{to: to}}} =
                live(conn, ~p"/authoring/products/#{product.slug}/payments/batches/abc")
@@ -776,6 +832,19 @@ defmodule OliWeb.PaymentsLiveTest do
 
       assert has_element?(view, "div", "Invalidated")
       assert has_element?(view, "div", "Bypass")
+    end
+
+    test "a page past the last one shows the first page instead of no payments", %{
+      conn: conn,
+      product: product
+    } do
+      {_user, payment} = create_redeemed_code(product, [])
+
+      {:ok, view, _html} =
+        live(conn, ~p"/authoring/products/#{product.slug}/payments/existing?offset=40")
+
+      assert has_element?(view, "div", Payment.to_human_readable(payment.code))
+      refute render(view) =~ "None exist"
     end
 
     test "searches payments by code", %{conn: conn, product: product} do

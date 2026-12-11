@@ -38,7 +38,8 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   @type scope :: {:template, integer()} | :global
 
   @maximum_bigint 9_223_372_036_854_775_807
-  @export_page_size 1_000
+  @export_rows_per_fetch 1_000
+  @export_timeout :timer.minutes(5)
   @not_available "Not available"
 
   @batch_sort_fields [
@@ -79,6 +80,29 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
         unquote(payment).enrollment_id,
         unquote(payment).application_date,
         unquote(payment).code_enabled
+      )
+    end
+  end
+
+  # The name shown for an author or a user: "Given Family" when both are known, otherwise the
+  # full name, otherwise whichever part is known. Display and sorting both use this expression.
+  defmacrop display_name(name, given_name, family_name) do
+    quote do
+      fragment(
+        """
+        CASE
+          WHEN NULLIF(btrim(?), '') IS NOT NULL AND NULLIF(btrim(?), '') IS NOT NULL
+            THEN btrim(?) || ' ' || btrim(?)
+          ELSE COALESCE(NULLIF(btrim(?), ''), NULLIF(btrim(?), ''), NULLIF(btrim(?), ''))
+        END
+        """,
+        unquote(given_name),
+        unquote(family_name),
+        unquote(given_name),
+        unquote(family_name),
+        unquote(name),
+        unquote(given_name),
+        unquote(family_name)
       )
     end
   end
@@ -152,15 +176,18 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   def get_batch(_scope, _batch_id), do: {:error, :not_found}
 
   @doc """
-  Returns one page of the codes of batch `batch_id` that match `criteria`, and how many match.
+  Returns the summary of batch `batch_id` (see `get_batch/2`) with one page of its codes that
+  match `criteria`, and how many match.
 
-  Returns `{:ok, %{rows: [map()], total_count: count}}`, or `{:error, :not_found}` when the batch
-  does not belong to `scope`. Each row is a code as described in `stream_export/4`'s rows.
-  Rows are sorted by `sorting.field` (one of `code_sort_fields/0`; any other field sorts by the
-  formatted code) with the payment id as the tie-breaker.
+  Returns `{:ok, %{batch: summary, rows: [map()], total_count: count}}`, or
+  `{:error, :not_found}` when the batch does not belong to `scope`. Each row is a code as
+  described in `stream_export/4`'s rows. Rows are sorted by `sorting.field` (one of
+  `code_sort_fields/0`; any other field sorts by the formatted code) with the payment id as the
+  tie-breaker. Without criteria, the count is the summary's total, so no separate count runs.
   """
   @spec browse_codes(scope(), term(), map(), Paging.t(), Sorting.t()) ::
-          {:ok, %{rows: [map()], total_count: non_neg_integer()}} | {:error, :not_found}
+          {:ok, %{batch: map(), rows: [map()], total_count: non_neg_integer()}}
+          | {:error, :not_found}
   def browse_codes(
         scope,
         batch_id,
@@ -168,8 +195,8 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
         %Paging{limit: limit, offset: offset},
         %Sorting{} = sorting
       ) do
-    with {:ok, _batch} <- get_batch(scope, batch_id) do
-      query = codes_query(scope, batch_id, criteria)
+    with {:ok, batch} <- get_batch(scope, batch_id) do
+      query = codes_query(scope, batch.id, criteria)
 
       rows =
         query
@@ -179,7 +206,10 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
         |> Repo.all()
         |> Enum.map(&finalize_code/1)
 
-      {:ok, %{rows: rows, total_count: Repo.aggregate(query, :count)}}
+      total_count =
+        if criteria == %{}, do: batch.total_codes, else: Repo.aggregate(query, :count)
+
+      {:ok, %{batch: batch, rows: rows, total_count: total_count}}
     end
   end
 
@@ -187,11 +217,12 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   Calls `consume` with the summary of batch `batch_id` and a lazy stream of every code of that
   batch that matches `criteria`, in creation order, and returns `{:ok, result}` with the value
   `consume` returns. Returns `{:error, :not_found}`, without calling `consume`, when the batch does
-  not belong to `scope`.
+  not belong to `scope`. Database errors raise.
 
-  The stream reads the codes in pages of #{@export_page_size}, each page checked again against the
-  scope, so it can export batches of any size without holding them in memory; `consume` must
-  enumerate it before returning.
+  The codes come from a single scoped query read through a cursor, #{@export_rows_per_fetch} rows at
+  a time, inside a transaction: the stream sees one consistent snapshot of the batch (a transfer
+  that commits meanwhile changes nothing in it) and exports batches of any size without holding
+  them in memory. `consume` must enumerate the stream before returning.
 
   Each code is a map with `:id`, `:code` (the formatted payment code), `:status` (see the module
   documentation), `:amount` (the code's original value, a `Money`), `:redeemed_on` (the
@@ -203,18 +234,24 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
           {:ok, result} | {:error, :not_found}
         when result: term()
   def stream_export(scope, batch_id, criteria, consume) do
-    with {:ok, batch} <- get_batch(scope, batch_id) do
-      codes =
-        Stream.unfold(0, fn after_id ->
-          case export_page(scope, batch.id, criteria, after_id) do
-            [] -> nil
-            page -> {page, List.last(page).id}
-          end
-        end)
-        |> Stream.flat_map(& &1)
+    Repo.transaction(
+      fn ->
+        case get_batch(scope, batch_id) do
+          {:ok, batch} ->
+            codes =
+              codes_query(scope, batch.id, criteria)
+              |> order_by([payment: p], asc: p.id)
+              |> Repo.stream(max_rows: @export_rows_per_fetch)
+              |> Stream.map(&finalize_code/1)
 
-      {:ok, consume.(batch, codes)}
-    end
+            consume.(batch, codes)
+
+          {:error, :not_found} ->
+            Repo.rollback(:not_found)
+        end
+      end,
+      timeout: @export_timeout
+    )
   end
 
   @doc """
@@ -325,9 +362,7 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
       name: b.name,
       source: b.source,
       created_at: b.created_at,
-      creator_name: a.name,
-      creator_given_name: a.given_name,
-      creator_family_name: a.family_name,
+      created_by_name: display_name(a.name, a.given_name, a.family_name),
       template_id: s.id,
       template_title: s.title,
       template_slug: s.slug,
@@ -359,7 +394,8 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
 
       :created_by ->
         order_by(query, [batch: b, creator: a], [
-          {^nulls_last(direction), fragment("lower(?)", a.name)},
+          {^nulls_last(direction),
+           fragment("lower(?)", display_name(a.name, a.given_name, a.family_name))},
           {^direction, b.id}
         ])
 
@@ -397,9 +433,7 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
         amount: p.amount,
         redeemed_on: p.application_date,
         student_id: u.id,
-        student_name: u.name,
-        student_given_name: u.given_name,
-        student_family_name: u.family_name,
+        student_name: display_name(u.name, u.given_name, u.family_name),
         section_id: s.id,
         section_slug: s.slug,
         section_title: s.title,
@@ -439,12 +473,7 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
       :redeemed_by ->
         order_by(query, [payment: p, student: u], [
           {^nulls_last(direction),
-           fragment(
-             "lower(COALESCE(NULLIF(trim(concat_ws(' ', ?, ?)), ''), ?))",
-             u.given_name,
-             u.family_name,
-             u.name
-           )},
+           fragment("lower(?)", display_name(u.name, u.given_name, u.family_name))},
           {^direction, p.id}
         ])
 
@@ -460,15 +489,6 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
           {^direction, p.id}
         ])
     end
-  end
-
-  defp export_page(scope, batch_id, criteria, after_id) do
-    codes_query(scope, batch_id, criteria)
-    |> where([payment: p], p.id > ^after_id)
-    |> order_by([payment: p], asc: p.id)
-    |> limit(@export_page_size)
-    |> Repo.all()
-    |> Enum.map(&finalize_code/1)
   end
 
   # ------------------------------------------------------------------
@@ -494,8 +514,7 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
       name: row.name,
       source: row.source,
       created_at: row.created_at,
-      created_by_name:
-        person_name(row.creator_name, row.creator_given_name, row.creator_family_name),
+      created_by_name: row.created_by_name,
       template: template,
       total_codes: row.total_codes,
       redeemed_count: row.redeemed_count,
@@ -510,12 +529,7 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
           nil
 
         id ->
-          %{
-            id: id,
-            name:
-              person_name(row.student_name, row.student_given_name, row.student_family_name) ||
-                @not_available
-          }
+          %{id: id, name: row.student_name || @not_available}
       end
 
     section =
@@ -537,24 +551,6 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
       section: section
     }
   end
-
-  # "Given Family" when both are known, otherwise the full name, otherwise either part.
-  defp person_name(name, given_name, family_name) do
-    case {present(given_name), present(family_name), present(name)} do
-      {given, family, _} when is_binary(given) and is_binary(family) -> "#{given} #{family}"
-      {_, _, name} when is_binary(name) -> name
-      {given, family, _} -> given || family
-    end
-  end
-
-  defp present(value) when is_binary(value) do
-    case String.trim(value) do
-      "" -> nil
-      value -> value
-    end
-  end
-
-  defp present(_value), do: nil
 
   # ------------------------------------------------------------------
   # CSV cells
