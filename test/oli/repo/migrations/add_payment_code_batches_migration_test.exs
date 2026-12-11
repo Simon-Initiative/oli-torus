@@ -23,6 +23,8 @@ defmodule Oli.Repo.Migrations.AddPaymentCodeBatchesTest do
       Oli.Repo.config()
       |> Keyword.put(:pool, DBConnection.ConnectionPool)
       |> Keyword.put(:pool_size, 2)
+      # A non-UTC session, so a timestamp written in the wrong zone shows on any server.
+      |> Keyword.put(:parameters, timezone: "America/Mexico_City")
 
     start_supervised!({MigrationRepo, config})
     schema = "payment_code_batches_migration_#{System.unique_integer([:positive])}"
@@ -82,7 +84,7 @@ defmodule Oli.Repo.Migrations.AddPaymentCodeBatchesTest do
       project_id integer,
       resource_id integer,
       details jsonb DEFAULT '{}'::jsonb,
-      inserted_at timestamp(0) NOT NULL
+      inserted_at timestamptz NOT NULL
     )
     """)
 
@@ -719,7 +721,7 @@ defmodule Oli.Repo.Migrations.AddPaymentCodeBatchesTest do
   defp audit_records(schema) do
     schema
     |> query!(
-      "SELECT user_id, author_id, inserted_at IS NOT NULL, details FROM :s.audit_log_events WHERE event_type = 'payment_code_owner_inferred' AND details->>'migration' = '20261201193540' ORDER BY (details->>'payment_id')::bigint, id"
+      "SELECT user_id, author_id, inserted_at BETWEEN clock_timestamp() - interval '1 minute' AND clock_timestamp(), details FROM :s.audit_log_events WHERE event_type = 'payment_code_owner_inferred' AND details->>'migration' = '20261201193540' ORDER BY (details->>'payment_id')::bigint, id"
     )
     |> Enum.map(fn [user_id, author_id, stamped, details] ->
       {details["payment_id"], {user_id, author_id, stamped, details}}

@@ -140,7 +140,7 @@ defmodule Oli.Repo.Migrations.AddPaymentCodeBatches do
                                 'generation_date', generation_date,
                                 'template_id', template_id,
                                 'rule', rule),
-             now() AT TIME ZONE 'UTC'
+             now()
         FROM payment_code_owners
        WHERE rule IS NOT NULL;
 
