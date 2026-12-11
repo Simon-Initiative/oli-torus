@@ -412,9 +412,9 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
       %{batch: batch, code: code}
     end
 
-    @tag :tmp_dir
-    test "writes the header row and one row per code", %{batch: batch, code: code, tmp_dir: dir} do
-      path = Path.join(dir, "codes.csv")
+    test "writes the header row and one row per code", %{batch: batch, code: code} do
+      path = Path.join(System.tmp_dir!(), "codes-#{System.unique_integer([:positive])}.csv")
+      on_exit(fn -> File.rm(path) end)
 
       assert {:ok, 2} = PaymentCodeBatches.write_csv(path, batch, [code, code])
       assert [_header, _first, _second] = path |> File.read!() |> String.split("\r\n", trim: true)
