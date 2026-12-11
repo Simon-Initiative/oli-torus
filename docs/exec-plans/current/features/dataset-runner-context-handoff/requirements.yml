@@ -7,12 +7,16 @@ requirements:
     title: Unset Runner settings preserve the AWS EMR default and its existing bucket
       for context writes, results, and reads.
   - id: AC-002
-    title: A Runner job uses its recorded MinIO endpoint and the runner-approved results
+    title: A Runner job uses the configured MinIO endpoint and the runner-approved results
       bucket. Missing or mismatched storage settings prevent submission without redirecting
       the job to AWS.
   - id: AC-003
     title: The Torus identity can stage and verify context in the approved prefix,
       the exporter can read it, and anonymous access is denied.
+  - id: AC-009
+    title: The xAPI inputs from the configured Torus environment reach the selected
+      Runner source bucket with IDs and event categories that match the lookup. AWS
+      jobs retain their original source and storage routing.
 - id: FR-002
   title: Stage matching lookup JSON before submitting a Runner job
   acceptance_criteria:
@@ -38,3 +42,66 @@ requirements:
     title: The Runner reports success and writes a private manifest and a CSV chunk
       with the expected fixture row. Evidence correlates both job IDs, output ID,
       object location, and lookup digest without recording sensitive contents.
+  - id: AC-010
+    title: An authorized staging author downloads the matching CSV and lookup from
+      the Torus job details page.
+- id: FR-004
+  title: Preserve Torus export options and selection rules
+  acceptance_criteria:
+  - id: AC-011
+    title: Standard and extended attempt CSVs include evaluated part, activity, and
+      page attempts. Only the extended preset includes response, feedback, and hints.
+  - id: AC-012
+    title: Video and page view presets export their respective event types. The required
+      survey preset selects part attempts by the configured survey resource IDs and
+      keeps responses while excluding feedback and hints. A selection with no survey
+      cannot submit.
+  - id: AC-013
+    title: The Datashop preset produces downloadable XML with the expected fixture
+      data. All six presets succeed through Torus within the qualified Runner limits,
+      using a chunk size accepted by that backend.
+  - id: AC-014
+    title: Both providers enforce project and section authorization, existing submission
+      limits and admin exceptions, research opt-outs, and non-learner exclusion. Authorized
+      non-anonymized exports resolve user data and anonymized exports preserve the
+      existing anonymization behavior.
+- id: FR-005
+  title: Track jobs and notify users through the existing Torus workflow
+  acceptance_criteria:
+  - id: AC-015
+    title: Pre-existing EMR jobs retain their history and continue using the
+      existing AWS integration on deployments that stay on EMR.
+  - id: AC-016
+    title: After the operator follows the documented switch procedure, new exports use the
+      newly configured provider. Previously active jobs end in a visible failed
+      state with a finish time, without submitting or polling them on
+      the new provider.
+  - id: AC-017
+    title: Torus maps Runner statuses into its existing job lifecycle and displays
+      queued, running, and terminal jobs in the existing history, filters, and details.
+      A polling outage preserves state for later reconciliation.
+  - id: AC-018
+    title: Application-managed terminal changes persist the finish time and notify the initiator and permitted
+      additional recipients through the existing job-details link. The create flow
+      records valid admin-selected recipients, and repeated terminal observations
+      send no duplicate notifications.
+  - id: AC-019
+    title: Failed intent persistence sends no remote request. For both providers,
+      tests cover timeouts, lost responses, and a crash or write failure after remote
+      acceptance. Recovery reuses the stored request identity without duplicating
+      the export. A deliberate new export uses fresh identities.
+- id: FR-006
+  title: Deliver private results and lookup JSON through Torus
+  acceptance_criteria:
+  - id: AC-020
+    title: An authorized browser can retrieve each successful CSV or XML result file
+      and its lookup JSON through the job details page. A successful export with no
+      files shows the empty state, and an unavailable result shows a retriable error.
+  - id: AC-021
+    title: Runner download links expire and can be renewed through an authorized visit.
+      Requests outside the job's project or the allowed bucket and output prefix cannot
+      obtain a link. Context, credentials, and signed URLs stay out of logs and notification
+      messages.
+  - id: AC-022
+    title: Completed jobs remain visible after a provider change. Their earlier
+      results and lookup links may be unavailable or return 404.
