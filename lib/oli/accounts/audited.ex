@@ -327,9 +327,8 @@ defmodule Oli.Accounts.Audited do
     |> Multi.run(:invitation, fn repo, _ ->
       with {:ok, %Enrollment{user_id: ^user_id, status: :pending_confirmation}} <-
              Command.lock(repo, Enrollment, enrollment_id),
-           %Enrollment{} = enrollment <-
-             Accounts.get_pending_user_invitation(user_id, enrollment_id),
-           %Section{} = section <- repo.get(Section, enrollment.section_id) do
+           %Enrollment{section: %Section{} = section} = enrollment <-
+             Accounts.get_pending_user_invitation(user_id, enrollment_id) do
         scope = %{
           section_id: section.id,
           project_id: section.base_project_id,

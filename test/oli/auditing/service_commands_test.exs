@@ -92,6 +92,32 @@ defmodule Oli.Auditing.ServiceCommandsTest do
              ]
     end
 
+    test "a Provider URL that still holds a rotated key never stores it", %{context: context} do
+      {:ok, provider} =
+        Audited.create(context, :provider, %{
+          name: "Rotated Provider",
+          adapter: :open_ai,
+          base_url: "https://old.example/?key=MARKER-ROTATED-KEY",
+          api_key: "MARKER-ROTATED-KEY"
+        })
+
+      assert {:ok, _} =
+               Audited.update(context, :provider, provider.id, %{
+                 base_url: "https://new.example/?key=MARKER-ROTATED-KEY",
+                 api_key: "MARKER-CURRENT-KEY"
+               })
+
+      assert [_created, updated] = events(:ai_service_settings_changed)
+
+      assert updated.changes["base_url"] == %{
+               "operation" => "set",
+               "before" => "https://old.example/?key=:api_key",
+               "after" => "https://new.example/?key=:api_key"
+             }
+
+      refute inspect(stored_audit_fields([updated]), limit: :infinity) =~ "MARKER-"
+    end
+
     test "a failing Provider audit insert rolls back the settings and probe generation", %{
       context: context
     } do

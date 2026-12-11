@@ -164,8 +164,8 @@ defmodule Oli.GenAI.Audited do
       %{"base_url" => url_change} = changes ->
         safe_change =
           url_change
-          |> Map.replace_lazy("before", &safe_provider_url(&1, before))
-          |> Map.replace_lazy("after", &safe_provider_url(&1, written))
+          |> Map.replace_lazy("before", &Provider.safe_url(&1, keys(before), keys(written)))
+          |> Map.replace_lazy("after", &Provider.safe_url(&1, keys(written), keys(before)))
 
         %{changes | "base_url" => safe_change}
 
@@ -174,8 +174,12 @@ defmodule Oli.GenAI.Audited do
     end
   end
 
-  defp safe_provider_url(url, %Provider{api_key: api_key, organization_key: organization_key}),
-    do: Provider.safe_url(url, [api_key, organization_key])
+  # Both states are masked with both key sets, so a URL that still holds a rotated key never
+  # stores it.
+  defp keys(%Provider{api_key: api_key, organization_key: organization_key}),
+    do: [api_key, organization_key]
+
+  defp keys(nil), do: []
 
   defp spec(kind) do
     %{
