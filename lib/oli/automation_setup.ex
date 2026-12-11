@@ -249,13 +249,24 @@ defmodule Oli.AutomationSetup do
   end
 
   @doc """
-  Hard deletes the named community and, by cascade, its associations. Only names
-  starting with "#{@automation_community_prefix}" are accepted.
+  Hard deletes the named community (in any status) and, by cascade, its associations, and
+  records the deletion. Only names starting with "#{@automation_community_prefix}" are accepted.
   """
   def teardown_community(@automation_community_prefix <> _ = name) do
-    case Repo.delete_all(from(c in Community, where: c.name == ^name)) do
-      {0, _} -> %{success: false, message: "Community not found"}
-      {_count, _} -> %{success: true}
+    with id when not is_nil(id) <-
+           Repo.one(from(c in Community, where: c.name == ^name, select: c.id)),
+         {:ok, _} <-
+           Oli.Groups.Audited.hard_delete_community(
+             Oli.Auditing.Context.for_system(:playwright_teardown, source: :api),
+             id,
+             name
+           ) do
+      %{success: true}
+    else
+      nil -> %{success: false, message: "Community not found"}
+      {:error, :not_found} -> %{success: false, message: "Community not found"}
+      # The deletion or its audit event failed; nothing was removed
+      {:error, _reason} -> %{success: false, message: "Could not delete community"}
     end
   end
 

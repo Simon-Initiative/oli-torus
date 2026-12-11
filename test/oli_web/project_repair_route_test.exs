@@ -76,12 +76,26 @@ defmodule OliWeb.ProjectRepairRouteTest do
       assert has_element?(view, "#project-repair-show-confirmation")
       view |> element("#project-repair-show-confirmation") |> render_click()
       assert render(view) =~ "This will restore 1 deleted activity"
+
+      # The analysis and the confirmation record nothing
+      assert audit_events(:authoring_activity_restored, project_id: seed.project.id) == []
+
       view |> element("#project-repair-confirm-make-changes") |> render_click()
       html = render_async(view, 5_000)
       assert html =~ "Repair completed"
       assert html =~ "Restored 1 deleted activity"
       assert has_element?(view, "[aria-labelledby='deleted-activity-heading'] .alert-success")
       refute AuthoringResolver.from_resource_id(seed.project.slug, activity.resource.id).deleted
+
+      event =
+        assert_audited(:authoring_activity_restored,
+          project_id: seed.project.id,
+          actor: seed.system_admin,
+          source: :ui
+        )
+
+      assert event.resource_id == activity.resource.id
+      assert event.details == %{"reason" => "repair"}
     end
 
     test "requires confirmation before invoking repair and renders the async result", %{

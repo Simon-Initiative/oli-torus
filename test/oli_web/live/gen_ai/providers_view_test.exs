@@ -8,7 +8,7 @@ defmodule OliWeb.GenAI.ProvidersViewTest do
   describe "Provider administration (AC-001, AC-018)" do
     setup [:admin_conn]
 
-    test "saves credentials without echoing stored or submitted keys", %{conn: conn} do
+    test "saves credentials without echoing stored or submitted keys", %{conn: conn, admin: admin} do
       {:ok, provider} =
         GenAI.create_provider(%{
           name: "Secret Provider",
@@ -40,6 +40,17 @@ defmodule OliWeb.GenAI.ProvidersViewTest do
       refute html =~ "private-org"
       updated = Enum.find(GenAI.providers(), &(&1.id == provider.id))
       assert updated.api_key == "rotated-private-key" and updated.failure_threshold == 4
+
+      audit =
+        assert_audited(:ai_service_settings_changed,
+          actor: admin,
+          source: :ui,
+          event_key: "ai_service:provider:#{provider.id}:updated"
+        )
+
+      assert audit.changes["api_key"] == Oli.Auditing.Changes.secret_record()
+      assert audit.changes["organization_key"] == Oli.Auditing.Changes.secret_record()
+
       view |> element("form#toggle_editing") |> render_change(%{"toggle_editing" => "on"})
 
       view
@@ -50,6 +61,34 @@ defmodule OliWeb.GenAI.ProvidersViewTest do
 
       assert Enum.find(GenAI.providers(), &(&1.id == provider.id)).api_key ==
                "rotated-private-key"
+    end
+
+    test "masks the stored key in a re-rendered URL after the key is rotated", %{conn: conn} do
+      {:ok, provider} =
+        GenAI.create_provider(%{
+          name: "Rotating Provider",
+          adapter: :open_ai,
+          base_url: "https://provider.example",
+          api_key: "stored-private-key"
+        })
+
+      {:ok, view, _} = live(conn, @route)
+      render_click(view, "select", %{"id" => to_string(provider.id)})
+      view |> element("form#toggle_editing") |> render_change(%{"toggle_editing" => "on"})
+
+      html =
+        view
+        |> form("#provider-form",
+          provider: %{
+            name: "",
+            base_url: "https://provider.example/?key=stored-private-key",
+            api_key: "rotated-private-key"
+          }
+        )
+        |> render_submit()
+
+      refute html =~ "stored-private-key"
+      refute html =~ "rotated-private-key"
     end
 
     test "renders disabled, unknown, stale and missing-model diagnostics accessibly", _ do
@@ -122,7 +161,10 @@ defmodule OliWeb.GenAI.ProvidersViewTest do
       assert html =~ "must be an HTTP"
     end
 
-    test "creates, disables and deletes an unused Provider", %{conn: conn} do
+    test "creates and deletes a disabled Provider with audit attribution", %{
+      conn: conn,
+      admin: admin
+    } do
       {:ok, view, _} = live(conn, @route)
       view |> element("form#toggle_editing") |> render_change(%{"toggle_editing" => "on"})
       render_click(view, "new")
@@ -138,6 +180,23 @@ defmodule OliWeb.GenAI.ProvidersViewTest do
       view |> element("form#toggle_editing") |> render_change(%{"toggle_editing" => "on"})
       render_click(view, "delete")
       refute Enum.any?(GenAI.providers(), &(&1.id == provider.id))
+
+      created =
+        assert_audited(:ai_service_settings_changed,
+          actor: admin,
+          source: :ui,
+          event_key: "ai_service:provider:#{provider.id}:created"
+        )
+
+      deleted =
+        assert_audited(:ai_service_settings_changed,
+          actor: admin,
+          source: :ui,
+          event_key: "ai_service:provider:#{provider.id}:deleted"
+        )
+
+      assert created.changes["enabled"] == %{"operation" => "set", "after" => false}
+      assert deleted.changes["enabled"] == %{"operation" => "set", "before" => false}
     end
   end
 

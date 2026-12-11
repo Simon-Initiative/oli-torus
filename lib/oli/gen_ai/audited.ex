@@ -1,16 +1,16 @@
 defmodule Oli.GenAI.Audited do
   @moduledoc """
-  Application boundary for audited AI service configuration: registered models, service
+  Application boundary for audited AI service configuration: Providers, registered models, service
   configurations, and feature configurations (including per-section overrides).
 
   Each command records `ai_service_settings_changed` in the same transaction as the change.
-  Provider API keys are recorded only as redaction markers. Commands do not authorize the
-  actor; callers keep their existing authorization.
+  Provider endpoint values mask literal Provider keys, and credential fields use redaction markers.
+  Callers authorize the actor.
 
-  Registered models and service configurations are written through `Oli.GenAI.Configuration`,
+  Providers, registered models, and service configurations are written through `Oli.GenAI.Configuration`,
   which serializes configuration changes, validates Provider membership, and designates probe
   models; the command holds that serialization before it reads the before-state and publishes
-  the configuration change after commit. Providers are not audited here.
+  the configuration change after commit.
   """
 
   # This configuration makes CI fail when code outside this boundary references its private
@@ -25,11 +25,11 @@ defmodule Oli.GenAI.Audited do
   alias Oli.Auditing.{Changes, Command, Context}
   alias Oli.Auditing.EventCatalog.Fields
   alias Oli.GenAI.Completions.{RegisteredModel, ServiceConfig}
-  alias Oli.GenAI.{Configuration, FeatureConfig}
+  alias Oli.GenAI.{Configuration, FeatureConfig, Provider}
 
-  @configured [:registered_model, :service_config]
+  @configured [:provider, :registered_model, :service_config]
 
-  @type kind :: :registered_model | :service_config | :feature_config
+  @type kind :: :provider | :registered_model | :service_config | :feature_config
 
   @doc "Creates a configuration of `kind` and records its settings."
   @spec create(Context.t(), kind(), map()) :: {:ok, struct()} | {:error, term()}
@@ -39,7 +39,7 @@ defmodule Oli.GenAI.Audited do
   def create(context, kind, attrs),
     do: Command.run(:config, &create_multi(&1, :config, context, {kind, attrs}))
 
-  @doc "Adds the steps of `create/3` to `multi`, for callers that own the transaction."
+  @doc "Adds a feature configuration creation to `multi`, for callers that own the transaction."
   @spec create_multi(Multi.t(), Multi.name(), Context.t(), {kind(), map()}) :: Multi.t()
   def create_multi(multi, name, _context, {kind, _attrs}) when kind in @configured,
     do: Multi.error(multi, name, :invalid_request)
@@ -127,6 +127,10 @@ defmodule Oli.GenAI.Audited do
 
   defp save(:registered_model, model, attrs), do: Configuration.save_model(model, attrs)
   defp save(:service_config, config, attrs), do: Configuration.save_service_config(config, attrs)
+  defp save(:provider, provider, attrs), do: Configuration.save_provider(provider, attrs)
+
+  defp remove(:provider, provider),
+    do: provider |> Configuration.delete_provider() |> delete_result()
 
   defp remove(:registered_model, model),
     do: model |> Configuration.delete_model() |> delete_result()
@@ -154,7 +158,28 @@ defmodule Oli.GenAI.Audited do
     end
   end
 
-  defp diff(before, written), do: Changes.diff(before, written, Fields.ai_service())
+  defp diff(before, written) do
+    # Compare the stored URLs so edits that replace a literal key with a placeholder still register.
+    case Changes.diff(before, written, Fields.ai_service()) do
+      %{"base_url" => url_change} = changes ->
+        safe_change =
+          url_change
+          |> Map.replace_lazy("before", &Provider.safe_url(&1, keys(before), keys(written)))
+          |> Map.replace_lazy("after", &Provider.safe_url(&1, keys(written), keys(before)))
+
+        %{changes | "base_url" => safe_change}
+
+      changes ->
+        changes
+    end
+  end
+
+  # Both states are masked with both key sets, so a URL that still holds a rotated key never
+  # stores it.
+  defp keys(%Provider{api_key: api_key, organization_key: organization_key}),
+    do: [api_key, organization_key]
+
+  defp keys(nil), do: []
 
   defp spec(kind) do
     %{
@@ -179,6 +204,7 @@ defmodule Oli.GenAI.Audited do
   defp label(:feature_config, config), do: "Feature #{config.feature}"
   defp label(_kind, config), do: config.name
 
+  defp schema(:provider), do: Provider
   defp schema(:registered_model), do: RegisteredModel
   defp schema(:service_config), do: ServiceConfig
   defp schema(:feature_config), do: FeatureConfig

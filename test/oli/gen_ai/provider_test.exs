@@ -27,5 +27,31 @@ defmodule Oli.GenAI.ProviderTest do
     end
   end
 
+  describe "safe_url/3" do
+    test "masks a key that contains the other key whole" do
+      url = "https://provider.example/abcdef?short=abc"
+
+      assert Provider.safe_url(url, ["abc", "abcdef"]) ==
+               "https://provider.example/:secondary_api_key?short=:api_key"
+
+      assert Provider.safe_url(url, ["abcdef", "abc"]) ==
+               "https://provider.example/:api_key?short=:secondary_api_key"
+    end
+
+    test "masks the keys being replaced as well as the current ones" do
+      url = "https://provider.example/old-key?organization=new-organization"
+
+      assert Provider.safe_url(url, ["new-key", "new-organization"], ["old-key", nil]) ==
+               "https://provider.example/:api_key?organization=:secondary_api_key"
+    end
+
+    test "ignores empty keys and a missing URL" do
+      assert Provider.safe_url("https://provider.example/", ["", nil]) ==
+               "https://provider.example/"
+
+      assert Provider.safe_url(nil, ["key"]) == nil
+    end
+  end
+
   defp provider(url), do: %Provider{base_url: url, api_key: "key", organization_key: nil}
 end

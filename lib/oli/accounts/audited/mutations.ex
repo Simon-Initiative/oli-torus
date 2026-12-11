@@ -6,7 +6,9 @@ defmodule Oli.Accounts.Audited.Mutations do
 
   import Ecto.Query, only: [from: 2]
 
+  alias Lti_1p3.Roles.ContextRoles
   alias Oli.Accounts.{Author, AuthorToken, User, UserToken}
+  alias Oli.Delivery.Sections.{Enrollment, EnrollmentContextRole}
   alias Oli.Repo
 
   # A row that still references the account through a restrictive foreign key blocks the
@@ -28,6 +30,66 @@ defmodule Oli.Accounts.Audited.Mutations do
           {:ok, %User{} | %Author{}} | {:error, Ecto.Changeset.t()}
   def update_account(%Ecto.Changeset{data: %schema{}} = changeset) when schema in [User, Author],
     do: Repo.update(changeset)
+
+  @spec update_invitation_enrollment(Enrollment.t(), :enrolled | :rejected, DateTime.t()) ::
+          {:ok, Enrollment.t()} | {:error, Ecto.Changeset.t()}
+  def update_invitation_enrollment(%Enrollment{} = enrollment, status, now) do
+    enrollment
+    |> Ecto.Changeset.change(status: status, updated_at: now)
+    |> Repo.update()
+  end
+
+  @doc """
+  Replaces the roles of a preview user's enrollments with instructor and returns the IDs whose
+  roles changed, in order. The caller holds the author lock and owns the audit transaction.
+  """
+  @spec upgrade_preview_enrollments(pos_integer()) :: [pos_integer()]
+  def upgrade_preview_enrollments(user_id) do
+    instructor_role_id = ContextRoles.get_role(:context_instructor).id
+
+    locked_ids =
+      from(e in Enrollment,
+        where: e.user_id == ^user_id,
+        order_by: e.id,
+        lock: "FOR NO KEY UPDATE",
+        select: e.id
+      )
+      |> Repo.all()
+
+    # Postgres refuses a row lock with GROUP BY, so the roles are compared in a second query
+    # that returns only the IDs whose roles are not exactly instructor.
+    changed_ids =
+      from(e in Enrollment,
+        left_join: r in EnrollmentContextRole,
+        on: r.enrollment_id == e.id,
+        where: e.id in ^locked_ids,
+        group_by: e.id,
+        having:
+          count(r.context_role_id) != 1 or
+            coalesce(max(r.context_role_id), 0) != ^instructor_role_id,
+        order_by: e.id,
+        select: e.id
+      )
+      |> Repo.all()
+
+    case changed_ids do
+      [] ->
+        []
+
+      ids ->
+        Repo.delete_all(from r in EnrollmentContextRole, where: r.enrollment_id in ^ids)
+
+        Repo.insert_all(
+          EnrollmentContextRole,
+          from(e in Enrollment,
+            where: e.id in ^ids,
+            select: %{enrollment_id: e.id, context_role_id: ^instructor_role_id}
+          )
+        )
+
+        ids
+    end
+  end
 
   @spec insert_account(Ecto.Changeset.t()) ::
           {:ok, %User{} | %Author{}} | {:error, Ecto.Changeset.t()}

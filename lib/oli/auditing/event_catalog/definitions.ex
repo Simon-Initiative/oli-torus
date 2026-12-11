@@ -18,6 +18,7 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
   @job_outcomes [:succeeded, :partial, :failed]
   # Ownership is assigned once, to the author who creates, copies, or imports the project.
   @project_owner [affected_kinds: [:author], affected_required: true]
+  @project_details ~w(project_title publication_id version description source_project_id)
 
   @doc "Returns `[{family, label, defaults, [{name, label, description, overrides}]}]`."
   @spec families() :: [{atom(), String.t(), keyword(), [tuple()]}]
@@ -61,7 +62,9 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
           actor_kinds: [:user, :author, :system], detail_keys: ~w(creation_source)},
          {:account_updated, "Account updated",
           "Profile or access fields of an account were changed.",
-          actor_kinds: [:user, :author, :system], no_op: :skip},
+          actor_kinds: [:user, :author, :system],
+          no_op: :skip,
+          change_fields: Map.merge(Fields.account(), Fields.admin_invitation_account())},
          {:account_locked, "Account locked",
           "An account was locked and can no longer sign in until unlocked.",
           change_fields: %{locked_at: :value}},
@@ -103,13 +106,13 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
           "An author account was permanently deleted; the snapshot keeps its identity.",
           detail_keys: ~w(email name deleted_by), change_fields: %{}},
          {:author_role_changed, "Author role changed",
-          "The system role of an author account (for example, admin) was changed.",
+          "The system role of an author account was changed, including any resulting preview enrollment upgrades.",
           entity_types: [:author],
           affected_kinds: [:author],
           no_op: :skip,
           change_fields: %{system_role_id: :value},
           detail_keys:
-            ~w(actor_name actor_email author_id author_name author_email previous_role_id new_role_id previous_role new_role)},
+            ~w(actor_name actor_email author_id author_name author_email previous_role_id new_role_id previous_role new_role preview_user_id preview_enrollment_ids)},
          {:account_internal_flag_changed, "Internal account flag changed",
           "An account was marked or unmarked as internal staff.",
           no_op: :skip,
@@ -123,14 +126,20 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
          # and publishes projects.
          actor_kinds: [:user, :author, :system],
          required: [:project_id],
-         detail_keys: ~w(project_title publication_id version description source_project_id)
+         detail_keys: @project_details
        ],
        [
          {:project_created, "Project created",
           "A new authoring project was created; its creator is the owner.", @project_owner},
          {:project_duplicated, "Project duplicated",
-          "A project was created as a copy of another project; the author who copied it is the owner.",
-          [ref_roles: [:source]] ++ @project_owner},
+          "An author created and took ownership of a project copy, with inherited tool grants " <>
+            "and activity registration statuses recorded.",
+          [
+            ref_roles: [:source],
+            detail_keys:
+              @project_details ++
+                ~w(copied_lti_deployment_ids copied_activity_registration_statuses)
+          ] ++ @project_owner},
          {:project_imported, "Project imported",
           "A project was created from an imported course archive; the importing author is the owner.",
           @project_owner},
@@ -208,7 +217,7 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
          {:section_remix_saved, "Remix saved",
           "A saved remix added, removed, moved, or hid one curriculum entry of a section.", []}
        ]},
-      {:destructive_content, "Destructive content",
+      {:authoring_content, "Authoring content",
        [
          entity_types: [:resource, :revision, :media_item],
          required: [:project_id],
@@ -223,12 +232,22 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
          {:authoring_content_replaced, "Content replaced",
           "The content of a resource was replaced wholesale, for example by a repair or import.",
           detail_keys: ~w(reason remapped_activity_count)},
+         {:authoring_activity_restored, "Activity restored by project repair",
+          "A system administrator restored a deleted activity still referenced by a page in " <>
+            "the project's working publication.",
+          actor_kinds: [:author],
+          entity_types: [:resource],
+          required: [:project_id, :resource_id],
+          outcomes: @lifecycle_outcomes,
+          no_op: :skip,
+          change_fields: Fields.activity_restoration(),
+          detail_keys: ~w(reason)},
          {:bank_question_deleted, "Bank question deleted",
           "A question was deleted from a project's activity bank.", []},
          {:media_deleted, "Media deleted", "A media library item was deleted from a project.",
           detail_keys: ~w(file_name mime_type)},
          {:google_doc_imported, "Google Doc imported",
-          "A Google Doc was imported into a page, replacing its content.",
+          "A Google Doc was imported into a project as a new page.",
           entity_types: [:project],
           detail_keys:
             ~w(file_id_hash page_revision_id page_resource_id page_title warning_codes warning_count duration_ms duration_bucket download_bytes uploaded_media_count reused_media_count failed_media_count skipped_media_count media_bytes_uploaded)}
@@ -347,7 +366,7 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
          {:invitation_accepted, "Invitation accepted", "A pending invitation was accepted.",
           actor_kinds: [:user, :author]},
          {:enrollment_changed, "Enrollment changed",
-          "A learner's enrollment status or roles in a section were changed.", no_op: :skip},
+          "An enrollment in a section was created or its status or roles changed.", no_op: :skip},
          {:instructor_access_changed, "Instructor access changed",
           "Instructor access to a section was granted, changed, or removed.", no_op: :skip}
        ]},
@@ -461,7 +480,8 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
          {:institution_settings_changed, "Institution settings changed",
           "Settings of an institution were created or changed.", required: [:institution_id]},
          {:community_settings_changed, "Community settings changed",
-          "Settings or membership of a community were changed.", ref_roles: [:scope]},
+          "A community was created or permanently deleted, or its settings or membership changed.",
+          ref_roles: [:scope]},
          {:publisher_settings_changed, "Publisher settings changed",
           "Settings of a publisher were created or changed.", ref_roles: [:scope]},
          {:research_consent_settings_changed, "Research consent settings changed",
@@ -490,7 +510,8 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
          {:lti_settings_changed, "LTI settings changed", "LTI 1.3 tool settings were changed.",
           []},
          {:external_tool_settings_changed, "External tool settings changed",
-          "An external LTI tool was registered, enabled, disabled, or reconfigured.", []},
+          "An external LTI tool was registered, enabled, disabled, or reconfigured, or its " <>
+            "project access grants changed.", []},
          {:roster_settings_changed, "Roster settings changed",
           "Roster synchronization (NRPS) settings of a section were changed.",
           required: [:section_id]},
@@ -504,8 +525,9 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
        ],
        [
          {:ai_service_settings_changed, "AI service settings changed",
-          "A registered AI model or service configuration was created, changed, or removed; " <>
-            "API keys are never recorded.",
+          "A GenAI Provider, registered model, or service configuration was created, changed, " <>
+            "or removed. Provider endpoints mask literal Provider keys, and credential fields " <>
+            "use redaction markers.",
           entity_types: [:ai_service],
           actor_kinds: [:user, :author, :system],
           no_op: :skip,

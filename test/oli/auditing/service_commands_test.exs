@@ -5,7 +5,8 @@ defmodule Oli.Auditing.ServiceCommandsTest do
   import ExUnit.CaptureLog
   import Oli.Factory
 
-  alias Oli.Auditing.{Context, Error, LogEvent}
+  alias Oli.Auditing.{Changes, Context, Error, LogEvent}
+  alias Oli.GenAI.{Audited, Configuration, Provider}
   alias Oli.ScopedFeatureFlags
 
   setup do
@@ -14,6 +15,125 @@ defmodule Oli.Auditing.ServiceCommandsTest do
   end
 
   describe "AI services" do
+    test "Provider creation, updates, and deletion record settings and redact credentials", %{
+      admin: admin,
+      context: context
+    } do
+      {:ok, provider} =
+        Audited.create(context, :provider, %{
+          name: "Audited Provider",
+          adapter: :open_ai,
+          base_url:
+            "https://old.example/MARKER-OLD-API-KEY?organization=MARKER-OLD-ORGANIZATION-KEY",
+          api_key: "MARKER-OLD-API-KEY",
+          organization_key: "MARKER-OLD-ORGANIZATION-KEY"
+        })
+
+      attrs = %{
+        base_url:
+          "https://new.example/MARKER-NEW-API-KEY?organization=MARKER-NEW-ORGANIZATION-KEY",
+        api_key: "MARKER-NEW-API-KEY",
+        organization_key: "MARKER-NEW-ORGANIZATION-KEY",
+        enabled: false,
+        probe_interval_ms: 60_000,
+        probe_failure_interval_ms: 10_000,
+        probe_deadline_ms: 5_000,
+        failure_threshold: 4,
+        recovery_threshold: 3
+      }
+
+      assert {:ok, _} = Audited.update(context, :provider, provider.id, attrs)
+
+      unchanged_context = Context.for_actor(admin, source: :ui)
+      assert {:ok, _} = Audited.update(unchanged_context, :provider, provider.id, attrs)
+      assert {:ok, _} = Audited.delete(context, :provider, provider.id)
+
+      assert [created, updated, deleted] = events(:ai_service_settings_changed)
+
+      for {event, operation} <- [{created, :created}, {updated, :updated}, {deleted, :deleted}] do
+        assert event.entity_id == "provider:#{provider.id}"
+        assert event.entity_snapshot == %{"id" => provider.id, "label" => provider.name}
+        assert event.event_key == "ai_service:provider:#{provider.id}:#{operation}"
+        assert event.author_id == admin.id and event.source == :ui
+        assert event.changes["api_key"] == Changes.secret_record()
+        assert event.changes["organization_key"] == Changes.secret_record()
+      end
+
+      assert created.changes["adapter"] == %{"operation" => "set", "after" => "open_ai"}
+
+      assert updated.changes["enabled"] == %{
+               "operation" => "set",
+               "before" => true,
+               "after" => false
+             }
+
+      for field <- ~w(probe_interval_ms probe_failure_interval_ms probe_deadline_ms
+                         failure_threshold recovery_threshold)a do
+        assert updated.changes[to_string(field)] == %{
+                 "operation" => "set",
+                 "before" => nil,
+                 "after" => Map.fetch!(attrs, field)
+               }
+      end
+
+      assert deleted.changes["enabled"] == %{"operation" => "set", "before" => false}
+      refute Map.has_key?(updated.changes, "config_version")
+
+      refute inspect(stored_audit_fields([created, updated, deleted]), limit: :infinity) =~
+               "MARKER-"
+
+      old_url = "https://old.example/:api_key?organization=:secondary_api_key"
+      new_url = "https://new.example/:api_key?organization=:secondary_api_key"
+
+      assert Enum.map([created, updated, deleted], & &1.changes["base_url"]) == [
+               %{"operation" => "set", "after" => old_url},
+               %{"operation" => "set", "before" => old_url, "after" => new_url},
+               %{"operation" => "set", "before" => new_url}
+             ]
+    end
+
+    test "a Provider URL that still holds a rotated key never stores it", %{context: context} do
+      {:ok, provider} =
+        Audited.create(context, :provider, %{
+          name: "Rotated Provider",
+          adapter: :open_ai,
+          base_url: "https://old.example/?key=MARKER-ROTATED-KEY",
+          api_key: "MARKER-ROTATED-KEY"
+        })
+
+      assert {:ok, _} =
+               Audited.update(context, :provider, provider.id, %{
+                 base_url: "https://new.example/?key=MARKER-ROTATED-KEY",
+                 api_key: "MARKER-CURRENT-KEY"
+               })
+
+      assert [_created, updated] = events(:ai_service_settings_changed)
+
+      assert updated.changes["base_url"] == %{
+               "operation" => "set",
+               "before" => "https://old.example/?key=:api_key",
+               "after" => "https://new.example/?key=:api_key"
+             }
+
+      refute inspect(stored_audit_fields([updated]), limit: :infinity) =~ "MARKER-"
+    end
+
+    test "a failing Provider audit insert rolls back the settings and probe generation", %{
+      context: context
+    } do
+      {:ok, provider} = Oli.GenAI.create_provider(%{name: "Rollback Provider", adapter: :null})
+      Phoenix.PubSub.subscribe(Oli.PubSub, Configuration.topic())
+      reject_audit_inserts()
+
+      capture_log(fn ->
+        assert {:error, %Error{code: :insert_failed}} =
+                 Audited.update(context, :provider, provider.id, %{enabled: false})
+      end)
+
+      assert Repo.get!(Provider, provider.id) == provider
+      refute_received :genai_configuration_changed
+    end
+
     test "model settings are recorded and provider credentials never are", %{context: context} do
       {:ok, provider} =
         Oli.GenAI.create_provider(%{

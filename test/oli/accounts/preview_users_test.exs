@@ -2,14 +2,15 @@ defmodule Oli.Accounts.PreviewUsersTest do
   use Oli.DataCase
 
   import Ecto.Query, warn: false
+  import ExUnit.CaptureLog
   import Oli.Factory
 
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Accounts
   alias Oli.Accounts.{PreviewUsers, SystemRole, User, UserToken}
-  alias Oli.Auditing.Context
+  alias Oli.Auditing.{Context, Error}
   alias Oli.Delivery.Sections
-  alias Oli.Delivery.Sections.{Enrollment, EnrollmentContextRole}
+  alias Oli.Delivery.Sections.{Enrollment, EnrollmentContextRole, Section}
   alias Oli.Repo
 
   describe "resolve_preview_user/1" do
@@ -205,6 +206,7 @@ defmodule Oli.Accounts.PreviewUsersTest do
       assert user.preview_owner_author_id == author.id
       assert enrollment_roles(user, section) == [:context_learner]
       assert Repo.preload(user, :platform_roles).platform_roles == []
+      assert_enrollment_created(author, user, section, "learner")
     end
 
     test "enrolls an admin's preview user as instructor" do
@@ -214,6 +216,7 @@ defmodule Oli.Accounts.PreviewUsersTest do
       assert {:ok, user} = PreviewUsers.enroll_preview_user(author, section)
 
       assert enrollment_roles(user, section) == [:context_instructor]
+      assert_enrollment_created(author, user, section, "instructor")
     end
 
     test "is idempotent" do
@@ -225,6 +228,7 @@ defmodule Oli.Accounts.PreviewUsersTest do
 
       assert user.id == same_user.id
       assert Repo.aggregate(where(Enrollment, user_id: ^user.id), :count) == 1
+      assert_enrollment_created(author, user, section, "learner")
     end
 
     test "uses the stored author role rather than a stale struct" do
@@ -260,17 +264,72 @@ defmodule Oli.Accounts.PreviewUsersTest do
       assert enrollment_roles(new_user, section) == [:context_learner]
     end
 
-    test "reactivates an inactive enrollment and keeps its roles" do
-      author = insert(:author, system_role_id: SystemRole.role_id().content_admin)
+    for status <- [:suspended, :pending_confirmation, :rejected] do
+      test "reactivates a #{status} enrollment and records only the status change" do
+        prior_status = unquote(status)
+        author = insert(:author)
+        section = insert(:section)
+        {:ok, user} = PreviewUsers.resolve_preview_user(author)
+
+        {:ok, enrollment} =
+          Sections.enroll(
+            user.id,
+            section.id,
+            [ContextRoles.get_role(:context_instructor)],
+            prior_status
+          )
+
+        assert {:ok, ^user} = PreviewUsers.enroll_preview_user(author, section)
+
+        assert Repo.reload!(enrollment).status == :enrolled
+        assert enrollment_roles(user, section) == [:context_instructor]
+
+        assert_preview_enrollment_audited(author, user, section, %{
+          "status" => %{
+            "operation" => "set",
+            "before" => Atom.to_string(prior_status),
+            "after" => "enrolled"
+          }
+        })
+      end
+    end
+
+    test "rolls back the preview user and its first enrollment when the audit insert fails" do
+      author = insert(:author)
       section = insert(:section)
-      {:ok, user} = PreviewUsers.enroll_preview_user(author, section)
-      enrollment = Repo.get_by!(Enrollment, user_id: user.id, section_id: section.id)
-      enrollment |> Ecto.Changeset.change(status: :suspended) |> Repo.update!()
+      reject_audit_inserts()
 
-      {:ok, ^user} = PreviewUsers.enroll_preview_user(author, section)
+      capture_log(fn ->
+        assert {:error, %Error{code: :insert_failed, event_type: :enrollment_changed}} =
+                 PreviewUsers.enroll_preview_user(author, section)
+      end)
 
-      assert Repo.reload!(enrollment).status == :enrolled
-      assert enrollment_roles(user, section) == [:context_instructor]
+      assert preview_user_count(author) == 0
+      refute Repo.exists?(from e in Enrollment, where: e.section_id == ^section.id)
+    end
+
+    test "rolls back enrollment reactivation when the audit insert fails" do
+      author = insert(:author)
+      section = insert(:section)
+      {:ok, user} = PreviewUsers.resolve_preview_user(author)
+
+      {:ok, enrollment} =
+        Sections.enroll(
+          user.id,
+          section.id,
+          [ContextRoles.get_role(:context_learner)],
+          :suspended
+        )
+
+      reject_audit_inserts()
+
+      capture_log(fn ->
+        assert {:error, %Error{code: :insert_failed, event_type: :enrollment_changed}} =
+                 PreviewUsers.enroll_preview_user(author, section)
+      end)
+
+      assert Repo.reload!(enrollment).status == :suspended
+      assert enrollment_roles(user, section) == [:context_learner]
     end
 
     test "returns an error when the author does not exist" do
@@ -300,21 +359,74 @@ defmodule Oli.Accounts.PreviewUsersTest do
       admin: admin
     } do
       author = insert(:author)
-      [section, other_section] = insert_pair(:section)
+
+      [section, other_section, instructor_section, roleless_section, developer_section] =
+        insert_list(5, :section)
+
       {:ok, superseded} = PreviewUsers.enroll_preview_user(author, section)
       {:ok, _} = PreviewUsers.reset_preview_user(author)
       {:ok, user} = PreviewUsers.enroll_preview_user(author, section)
-      {:ok, ^user} = PreviewUsers.enroll_preview_user(author, other_section)
+
+      {:ok, suspended_enrollment} =
+        Sections.enroll(
+          user.id,
+          other_section.id,
+          [ContextRoles.get_role(:context_learner), ContextRoles.get_role(:context_instructor)],
+          :suspended
+        )
+
+      {:ok, _} =
+        Sections.enroll(user.id, instructor_section.id, [
+          ContextRoles.get_role(:context_instructor)
+        ])
+
+      roleless_enrollment = insert(:enrollment, user: user, section: roleless_section)
+
+      {:ok, developer_enrollment} =
+        Sections.enroll(user.id, developer_section.id, [
+          ContextRoles.get_role(:context_content_developer),
+          ContextRoles.get_role(:context_instructor)
+        ])
+
       resource_access = insert(:resource_access, user: user, section: section)
+      enrollments_before = audit_events(:enrollment_changed, affected_user_id: user.id)
 
       assert {:ok, _} =
                update_role(author, %{system_role_id: SystemRole.role_id().content_admin}, admin)
 
       assert enrollment_roles(user, section) == [:context_instructor]
       assert enrollment_roles(user, other_section) == [:context_instructor]
+      assert enrollment_roles(user, roleless_section) == [:context_instructor]
+      assert enrollment_roles(user, developer_section) == [:context_instructor]
+      assert Repo.reload!(suspended_enrollment).status == :suspended
       assert enrollment_roles(superseded, section) == [:context_learner]
       assert Repo.reload!(resource_access).access_count == resource_access.access_count
-      assert [_event] = audit_events(:author_role_changed)
+
+      enrollment = Repo.get_by!(Enrollment, user_id: user.id, section_id: section.id)
+
+      upgraded_ids =
+        Enum.sort([
+          enrollment.id,
+          suspended_enrollment.id,
+          roleless_enrollment.id,
+          developer_enrollment.id
+        ])
+
+      preview_user_id = user.id
+
+      assert %{
+               details: %{
+                 "preview_user_id" => ^preview_user_id,
+                 "preview_enrollment_ids" => ^upgraded_ids
+               }
+             } =
+               assert_audited(:author_role_changed,
+                 actor: admin,
+                 affected_author_id: author.id,
+                 source: :ui
+               )
+
+      assert audit_events(:enrollment_changed, affected_user_id: user.id) == enrollments_before
     end
 
     test "does not create a preview user when the author has none", %{admin: admin} do
@@ -324,6 +436,9 @@ defmodule Oli.Accounts.PreviewUsersTest do
                update_role(author, %{system_role_id: SystemRole.role_id().system_admin}, admin)
 
       refute Repo.exists?(from u in User, where: u.preview_owner_author_id == ^author.id)
+
+      event = assert_audited(:author_role_changed, affected_author_id: author.id)
+      assert Map.take(event.details, ["preview_user_id", "preview_enrollment_ids"]) == %{}
     end
 
     test "after a reset, new sections are enrolled as instructor", %{admin: admin} do
@@ -350,6 +465,7 @@ defmodule Oli.Accounts.PreviewUsersTest do
       {:ok, _} = update_role(author, %{given_name: "Renamed"}, account_admin)
 
       assert enrollment_roles(user, section) == [:context_learner]
+      assert audit_events(:author_role_changed, affected_author_id: author.id) == []
     end
 
     test "role changes that are not a promotion leave enrollments unchanged", %{admin: admin} do
@@ -362,6 +478,75 @@ defmodule Oli.Accounts.PreviewUsersTest do
       {:ok, _} =
         update_role(author, %{system_role_id: SystemRole.role_id().account_admin}, admin)
 
+      assert enrollment_roles(user, section) == [:context_learner]
+
+      event = assert_audited(:author_role_changed, affected_author_id: author.id)
+      assert Map.take(event.details, ["preview_user_id", "preview_enrollment_ids"]) == %{}
+    end
+
+    test "fails and rolls back the promotion when all IDs cannot fit in the single event", %{
+      admin: admin
+    } do
+      author = insert(:author)
+      section = insert(:section)
+      {:ok, user} = PreviewUsers.resolve_preview_user(author)
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+      # Each of these 10-digit IDs takes 11 JSON bytes with its separator. The list alone
+      # exceeds the 16 KiB detail limit.
+      ids = 2_000_000_001..2_000_001_600
+
+      {_, sections} =
+        Repo.insert_all(
+          Section,
+          Enum.map(ids, fn id ->
+            %{
+              title: "Preview section #{id}",
+              slug: "preview-section-#{id}",
+              institution_id: section.institution_id,
+              base_project_id: section.base_project_id,
+              inserted_at: now,
+              updated_at: now
+            }
+          end),
+          returning: [:id]
+        )
+
+      Repo.insert_all(
+        Enrollment,
+        Enum.zip_with(sections, ids, fn section, id ->
+          %{id: id, user_id: user.id, section_id: section.id, inserted_at: now, updated_at: now}
+        end)
+      )
+
+      capture_log(fn ->
+        assert {:error, %Error{code: :invalid_event, event_type: :author_role_changed}} =
+                 update_role(author, %{system_role_id: SystemRole.role_id().content_admin}, admin)
+      end)
+
+      assert Repo.reload!(author).system_role_id == SystemRole.role_id().author
+
+      refute Repo.exists?(
+               from r in EnrollmentContextRole, where: r.enrollment_id in ^Enum.to_list(ids)
+             )
+
+      assert audit_events(:author_role_changed, affected_author_id: author.id) == []
+    end
+
+    test "rolls back the role and the enrollment upgrade when the audit insert fails", %{
+      admin: admin
+    } do
+      author = insert(:author)
+      section = insert(:section)
+      {:ok, user} = PreviewUsers.enroll_preview_user(author, section)
+      reject_audit_inserts()
+
+      capture_log(fn ->
+        assert {:error, %Error{code: :insert_failed, event_type: :author_role_changed}} =
+                 update_role(author, %{system_role_id: SystemRole.role_id().content_admin}, admin)
+      end)
+
+      assert Repo.reload!(author).system_role_id == SystemRole.role_id().author
       assert enrollment_roles(user, section) == [:context_learner]
     end
   end
@@ -450,6 +635,28 @@ defmodule Oli.Accounts.PreviewUsersTest do
       assert user.is_preview
       assert is_nil(user.preview_owner_author_id)
     end
+  end
+
+  defp assert_enrollment_created(author, user, section, role) do
+    assert_preview_enrollment_audited(author, user, section, %{
+      "status" => %{"operation" => "set", "after" => "enrolled"},
+      "context_roles" => %{"operation" => "set", "after" => [role]}
+    })
+  end
+
+  defp assert_preview_enrollment_audited(author, user, section, changes) do
+    enrollment = Repo.get_by!(Enrollment, user_id: user.id, section_id: section.id)
+    entity_id = to_string(enrollment.id)
+
+    assert %{entity_type: :enrollment, entity_id: ^entity_id, changes: ^changes} =
+             assert_audited(:enrollment_changed,
+               actor: author,
+               affected_user_id: user.id,
+               section_id: section.id,
+               project_id: section.base_project_id,
+               institution_id: section.institution_id,
+               source: :ui
+             )
   end
 
   defp enrollment_roles(user, section) do
