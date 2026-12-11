@@ -50,7 +50,7 @@ Everything in this section was verified in code on 2026-12-10.
   - `down`: drop the index. Rows already typed `preview` would fail to load if the enum value were reverted, but the code rollback is the concern of a deploy revert, not of this migration.
 - **Current preview section** = the active `:preview` section whose `base_project_id` is the project. **Retired preview sections** = `:preview` sections with `status: :deleted`. This satisfies AC-005 and AC-006 through plain queries, without a project-side association to keep in sync.
 - **Attributes at creation** (AC-004):
-  - Identity: `type: :preview`, `base_project_id`, `title` from the project, the project's `learning_model_version` (via `create_section_from_source/2`).
+  - Identity: `type: :preview`, `base_project_id`, `title` from the project, the project's `learning_model_version` (via `create_section_from_source/3`). The type comes from a `%Section{type: :preview}` base struct, because `Section.changeset/2` never accepts `:preview` from attributes (PR review).
   - Turned off: `registration_open: false`, `open_and_free: false`, `requires_payment: false`, `certificate_enabled: false`, `grade_passback_enabled: false`.
   - Left unset: start and end dates, `required_survey_resource_id`, institution, LTI deployment, `blueprint_id`.
   - Section resources get no scheduling dates by default, so there is no schedule.
@@ -65,7 +65,7 @@ A new context module, `lib/oli/delivery/project_preview.ex`, and a worker, `lib/
 - Args: `%{"project_id" => id, "mode" => "ensure" | "sync"}`, plus `"reset"` from MER-6237.
   - `ensure` is enqueued on launch: create the section if it is missing, otherwise bring it up to date.
   - `sync` is enqueued on Publish: bring an existing section up to date, and never create one.
-- Unique: `keys: [:project_id, :mode]`, `states: [:available, :scheduled, :retryable]`, `period: :infinity`. A second Publish while a sync job waits or retries is deduplicated, which is correct because the job resolves the latest publication when it runs. `executing` is excluded, so a Publish during a running update still enqueues a follow-up.
+- Unique: `keys: [:project_id, :mode, :publication_id]`, `states: [:available, :scheduled, :retryable]`, `period: :infinity`. A `sync` carries the publication whose Publish enqueued it, so each Publish gets its own job (PR review). Deduplicating against a waiting job from an earlier Publish was unsafe: that job could start before the new publication committed, apply the previous one, and leave the new publication with no job. Redundant syncs find the section up to date. `ensure` jobs carry no publication and stay deduplicated per project.
 - `perform/1` runs one `Repo.transaction`:
   1. `pg_try_advisory_xact_lock(<preview namespace>, project_id)` serializes all preview work for the project: ensure, sync and reset. When another run holds the lock, the job snoozes for 30 seconds instead of waiting (changed in final review). An unknown mode is cancelled, not retried.
   2. Resolve `latest` (the latest published publication) and `section` (the current preview section).
@@ -101,7 +101,7 @@ In `do_update/4`, case 1 also accepts `type == :preview` (base project, no bluep
 
 ### 4.4 Publish hook
 
-- Inside the `publish_project/3` transaction, after `update_publication/2` succeeds, call `ProjectPreview.schedule_sync(project.id)`, which runs `Oban.insert/1` on the same repo and transaction. It is unconditional:
+- Inside the `publish_project/3` transaction, after `update_publication/2` succeeds, call `ProjectPreview.schedule_sync(project.id, publication.id)`, which runs `Oban.insert/1` on the same repo and transaction. It is unconditional:
   - A rollback discards the job (AC-008), and it runs whether or not auto-push is on (AC-007).
   - When no preview section exists, the job is a cheap no-op.
   - Enqueueing unconditionally, rather than only when a section exists, closes a race. A launch-time `ensure` could build the section from publication N while Publish N+1 commits without seeing a section. The `sync` job then runs after N+1 is committed; while the `ensure` holds the advisory lock it snoozes, then updates the new section.
@@ -113,14 +113,14 @@ In `do_update/4`, case 1 also accepts `type == :preview` (base project, no bluep
 
 It reads three things in a single SQL statement, so they share one snapshot: the latest publication, the current preview section with its pinned publication, and whether a live worker job exists for the project. (A `REPEATABLE READ` transaction was the original design; one statement gives the same guarantee more simply and also works inside the test sandbox.)
 
-- **Ready:** a section exists and its pinned publication is the latest.
-- **Updating:** otherwise, if a live job exists. Live means `available`, `scheduled`, `retryable`, or `executing` with `attempted_at` within the worker timeout plus a margin. Without a section only `ensure` jobs count, because a `sync` job never creates one (found in final review).
+- **Updating:** if a live job exists. Live means `available`, `scheduled`, `retryable`, or `executing` with `attempted_at` within the worker timeout plus a margin. Without a section only `ensure` jobs count, because a `sync` job never creates one (found in final review).
+- **Ready:** otherwise, if a section exists and its pinned publication is the latest. Any live job keeps the preview updating, even for an up-to-date section, because the worker clears the section caches after its transaction commits and only then completes the job (PR review).
 - **Failed:** otherwise. This covers a stale section with no live job, and a missing section whose `ensure` job was discarded or pruned.
 
 Why one snapshot is enough:
 
 - Publish commits the new publication and its job together, so any snapshot that sees publication N also sees a job that will bring the section to N.
-- Oban marks a job completed in a transaction after `perform/1` commits. A snapshot that no longer sees the job therefore already sees the updated section.
+- Oban marks a job completed after `perform/1` returns, which is after the update commits and the caches are cleared. A snapshot that no longer sees the job therefore already sees the updated section, and Learn reads fresh content. A failed distributed cache clear is ignored, as for ordinary sections (known risk).
 - Neither depends on retained job history (pruned after 60 seconds) or on broadcasts.
 - The `executing` age cutoff covers orphaned jobs, given that there is no Lifeline (AC-014).
 
@@ -159,7 +159,8 @@ Inventory from 2026-12-10. Line numbers are approximate.
   - Remix: `RemixSection` falls through to `Mount.for`, so it is covered by the gate. Confirm with a test.
   - Publish view: `Publishing.fetch_products_and_sections_eligible_for_update/3`. `Sections.get_active_sections_by_project/1` (`publish_view.ex:85`, `publish_live.ex:50`) and `Sections.get_push_force_affected_sections/2` turned out safe through existing filters (an end date, which a preview never has; raw SQL that counts only blueprint and enrollable), pinned by a test.
   - Instructor dashboard downloads (`DeliveryController.ensure_instructor_access/1`), which do not go through `Mount.for/2` (added in final review).
-  - `Section.changeset/2` casts `type`, so form input could turn a section into a preview section or back. A changeset validation rejects any type change to or from `:preview` on an existing section (added in final review).
+  - Independent-section `show`, `edit` and `update` in `OpenAndFreeController`, which load sections by id outside `Mount.for/2` (PR review). The controller has no per-section ownership check for any section; that existing gap is outside this feature.
+  - `Section.changeset/2` casts `type`, so form input could turn a section into a preview section or back. A changeset validation rejects any type change to or from `:preview`, when creating or updating (final review, extended to creation in PR review).
   - Insights selectors: `Sections.get_sections_containing_resources_of_given_project/1`, used by `insights.ex:36` and `insights_live.ex:33`.
   - Instructor "transfer enrollment" targets: `Oli.Delivery.Transfer.get_sections_to_transfer_data/1`.
   - Experiments: `Oli.Experiments.eligible_sections_query/1` (`experiments.ex:2728`).

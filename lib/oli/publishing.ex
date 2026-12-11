@@ -1082,7 +1082,8 @@ defmodule Oli.Publishing do
 
                # schedule the update of the project's Full Course Preview section in this same
                # transaction, so it exists exactly when the publication does
-               {:ok, _job} <- Oli.Delivery.ProjectPreview.schedule_sync(project.id) do
+               {:ok, _job} <-
+                 Oli.Delivery.ProjectPreview.schedule_sync(project.id, publication.id) do
             Oli.Authoring.Broadcaster.broadcast_publication(publication, project.slug)
 
             publication

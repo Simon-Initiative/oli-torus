@@ -89,31 +89,43 @@ defmodule Oli.Delivery.ProjectPreview do
   end
 
   @doc """
-  Enqueues a `sync` of the project's preview section. Publishing calls it inside the
-  publish transaction, so a rolled-back publish leaves no job. It is enqueued even when the
-  project has no preview section (the job is then a no-op), which closes the race between
-  a first creation in progress and a concurrent publish.
+  Enqueues a `sync` of the project's preview section for `publication_id`. Publishing
+  calls it inside the publish transaction, so a rolled-back publish leaves no job. It is
+  enqueued even when the project has no preview section (the job is then a no-op), which
+  closes the race between a first creation in progress and a concurrent publish.
+
+  Each publication gets its own job: a `sync` is never deduplicated against one enqueued
+  by an earlier Publish, which could start before this publication commits and miss it.
+  The job still applies whatever publication is latest when it runs.
   """
-  @spec schedule_sync(integer()) :: {:ok, Oban.Job.t()} | {:error, term()}
-  def schedule_sync(project_id) do
-    Oban.insert(Worker.new(%{"project_id" => project_id, "mode" => "sync"}))
+  @spec schedule_sync(integer(), integer()) :: {:ok, Oban.Job.t()} | {:error, term()}
+  def schedule_sync(project_id, publication_id) do
+    Oban.insert(
+      Worker.new(%{
+        "project_id" => project_id,
+        "mode" => "sync",
+        "publication_id" => publication_id
+      })
+    )
   end
 
   @doc """
   Derives the preview status from persisted state, without enqueuing anything:
 
-    * `{:ready, section}`: the current preview section pins the latest publication.
-    * `{:updating, section_or_nil}`: otherwise, while live preview work exists for the
-      project (available, scheduled, retryable, or recently started). Without a section,
-      only `ensure` work counts, because a `sync` job never creates one.
+    * `{:updating, section_or_nil}`: while live preview work exists for the project
+      (available, scheduled, retryable, or recently started). Without a section, only
+      `ensure` work counts, because a `sync` job never creates one.
+    * `{:ready, section}`: otherwise, when the current preview section pins the latest
+      publication.
     * `{:failed, section_or_nil}`: otherwise. `nil` means no section exists, either because
       it was never requested or because its creation failed.
     * `:unpublished`: the project has no publication.
 
   All inputs are read in a single SQL statement, so they come from one consistent snapshot.
   Publish commits a publication together with its preview job, and a job is marked
-  complete only after its update commits, so the result never reports a transient state
-  as failed. It does not depend on retained job history.
+  complete only after its update commits and the section caches are cleared, so the
+  result never reports a transient state as failed, nor as ready before Learn can read
+  the new content. It does not depend on retained job history.
   """
   @spec status(integer()) :: status()
   def status(project_id) do
@@ -148,8 +160,8 @@ defmodule Oli.Delivery.ProjectPreview do
 
     cond do
       is_nil(latest_id) -> :unpublished
-      section_id && section_publication_id == latest_id -> {:ready, section}
       live_job? -> {:updating, section}
+      section_id && section_publication_id == latest_id -> {:ready, section}
       true -> {:failed, section}
     end
   end
@@ -223,7 +235,6 @@ defmodule Oli.Delivery.ProjectPreview do
     project = Repo.get!(Project, project_id)
 
     attrs = %{
-      type: :preview,
       title: project.title,
       description: project.description,
       base_project_id: project.id,
@@ -236,7 +247,8 @@ defmodule Oli.Delivery.ProjectPreview do
       requires_enrollment: true
     }
 
-    with {:ok, section} <- Sections.create_section_from_source(attrs, project),
+    with {:ok, section} <-
+           Sections.create_section_from_source(attrs, project, %Section{type: :preview}),
          {:ok, section} <- Sections.create_section_resources(section, publication),
          {:ok, _} <- SectionResourceMigration.migrate(section.id),
          {:ok, _} <-

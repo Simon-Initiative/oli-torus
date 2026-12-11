@@ -102,13 +102,13 @@ defmodule Oli.Delivery.Sections.PreviewSectionUpdatesTest do
     {:ok, section} =
       Sections.create_section_from_source(
         %{
-          type: type,
           title: project.title,
           registration_open: false,
           base_project_id: project.id,
           context_id: UUID.uuid4()
         },
-        project
+        project,
+        %Section{type: type}
       )
 
     # Same projection steps used when creating sections from a publication.

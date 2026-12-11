@@ -9,10 +9,11 @@ defmodule Oli.Delivery.ProjectPreviewTest do
   alias Oli.Delivery.ProjectPreview
   alias Oli.Delivery.ProjectPreview.Worker
   alias Oli.Delivery.Sections
-  alias Oli.Delivery.Sections.{Section, SectionResource}
+  alias Oli.Delivery.Sections.{Section, SectionResource, SectionResourceDepot}
   alias Oli.Publishing
   alias Oli.Publishing.DeliveryResolver
   alias Oli.Repo
+  alias Oli.Resources.Revision
   alias Oli.Seeder
 
   setup do
@@ -46,6 +47,8 @@ defmodule Oli.Delivery.ProjectPreviewTest do
     } do
       {:ok, _} = Publishing.publish_project(project, "initial", author.id)
       {:ok, {:created, section}} = ProjectPreview.bring_up_to_date(project.id, :ensure)
+      # The sync job enqueued by Publish finds the section up to date.
+      drain_preview_jobs()
 
       assert {:ready, %Section{id: id}} = ProjectPreview.request(project)
       assert id == section.id
@@ -88,8 +91,17 @@ defmodule Oli.Delivery.ProjectPreviewTest do
       assert section.title == project.title
       assert Sections.get_current_publication(section.id, project.id).id == latest.id
 
+      # No resource carries a schedule.
+      assert section
+             |> section_resource_schedules()
+             |> Enum.all?(&(&1 == {:read_by, nil, nil}))
+
       hierarchy = DeliveryResolver.full_hierarchy(section.slug)
       assert Enum.map(hierarchy.children, & &1.resource_id) == [page1.id, page2.id]
+
+      # The sync jobs enqueued by both Publishes keep it updating until they run.
+      assert {:updating, _} = ProjectPreview.status(project.id)
+      drain_preview_jobs()
       assert {:ready, _} = ProjectPreview.status(project.id)
     end
 
@@ -111,14 +123,30 @@ defmodule Oli.Delivery.ProjectPreviewTest do
       {:ok, {:created, _section}} = ProjectPreview.bring_up_to_date(project.id, :ensure)
 
       assert {:error, changeset} =
-               Sections.create_section(%{
-                 type: :preview,
+               %Section{type: :preview}
+               |> Section.changeset(%{
                  title: "duplicate",
                  registration_open: false,
                  base_project_id: project.id
                })
+               |> Repo.insert()
 
       assert {"has already been taken", _} = changeset.errors[:base_project_id]
+    end
+
+    test "a section cannot be created as a preview section from attributes", %{
+      project: project
+    } do
+      assert {:error, changeset} =
+               Sections.create_section(%{
+                 type: :preview,
+                 title: "not a preview",
+                 registration_open: false,
+                 base_project_id: project.id
+               })
+
+      assert changeset.errors[:type]
+      assert ProjectPreview.current_section(project.id) == nil
     end
 
     test "is not performed for an unpublished project or in sync mode", %{
@@ -152,8 +180,8 @@ defmodule Oli.Delivery.ProjectPreviewTest do
       Seeder.attach_pages_to([new_page], root, root_rev, working)
       {:ok, latest} = Publishing.publish_project(project, "add page", author.id)
 
-      assert {:updating, _} = status_with_sync_job(project)
-      assert :ok = perform_job(Worker, %{"project_id" => project.id, "mode" => "sync"})
+      assert {:updating, _} = ProjectPreview.status(project.id)
+      drain_preview_jobs()
 
       assert Sections.get_current_publication(section.id, project.id).id == latest.id
       assert new_page.id in hierarchy_ids(section)
@@ -217,38 +245,80 @@ defmodule Oli.Delivery.ProjectPreviewTest do
       Seeder.attach_pages_to([new_page], root, root_rev, working)
       {:ok, latest} = Publishing.publish_project(project, "add page", author.id)
 
+      # Only the sync job enqueued by this Publish remains.
+      delete_preview_jobs(except_publication: latest)
       before = section_resources(section)
 
       # Fail late in the update (after section resources and the pinned publication have
       # been written) to prove that nothing from the attempt is kept.
       fail_contained_pages_inserts()
 
-      assert_raise Postgrex.Error, fn ->
-        ProjectPreview.bring_up_to_date(project.id, :sync)
-      end
+      assert %{failure: 1} = drain_preview_jobs()
+      assert [%Oban.Job{state: "retryable", attempt: 1}] = preview_jobs()
 
       assert Sections.get_current_publication(section.id, project.id).id == first.id
       assert section_resources(section) == before
-      # The job enqueued by Publish is still live, so the preview keeps updating.
+      # The retryable job is still live, so the preview keeps updating.
       assert {:updating, %Section{}} = ProjectPreview.status(project.id)
 
       allow_contained_pages_inserts()
 
-      assert {:ok, {:updated, _}} = ProjectPreview.bring_up_to_date(project.id, :sync)
+      assert %{success: 1} = drain_preview_jobs()
+      assert [%Oban.Job{state: "completed", attempt: 2}] = preview_jobs()
       assert Sections.get_current_publication(section.id, project.id).id == latest.id
+      assert {:ready, _} = ProjectPreview.status(project.id)
     end
 
-    test "existing attempts keep their content revisions", %{
+    test "after a sync, cached reads of the section return the new content", %{
+      project: project,
+      author: author,
+      container: %{resource: root, revision: root_rev},
+      section: section
+    } do
+      drain_preview_jobs()
+      # Load the section's resources into the depot.
+      _ = cached_hierarchy_ids(section)
+
+      working = Publishing.project_working_publication(project.slug)
+      %{resource: new_page} = Seeder.create_page("New page", working, project, author)
+      Seeder.attach_pages_to([new_page], root, root_rev, working)
+      {:ok, _} = Publishing.publish_project(project, "add page", author.id)
+
+      # Until the update runs, the depot still serves the previous hierarchy.
+      refute new_page.id in cached_hierarchy_ids(section)
+
+      drain_preview_jobs()
+
+      assert {:ready, _} = ProjectPreview.status(project.id)
+      assert new_page.id in cached_hierarchy_ids(section)
+    end
+
+    test "active graded attempts and progress are preserved across an update", %{
       project: project,
       author: author,
       page1: page1,
       revision1: revision1,
       section: section
     } do
-      access =
-        insert(:resource_access, section: section, resource: page1, user: insert(:user))
+      from(r in Revision, where: r.id == ^revision1.id) |> Repo.update_all(set: [graded: true])
 
-      attempt = insert(:resource_attempt, resource_access: access, revision: revision1)
+      access =
+        insert(:resource_access,
+          section: section,
+          resource: page1,
+          user: insert(:user),
+          progress: 0.5,
+          score: 3.0,
+          out_of: 10.0
+        )
+
+      attempt =
+        insert(:resource_attempt,
+          resource_access: access,
+          revision: revision1,
+          lifecycle_state: :active,
+          date_evaluated: nil
+        )
 
       working = Publishing.project_working_publication(project.slug)
 
@@ -262,8 +332,17 @@ defmodule Oli.Delivery.ProjectPreviewTest do
       {:ok, _} = Publishing.publish_project(project, "edit page", author.id)
       assert {:ok, {:updated, _}} = ProjectPreview.bring_up_to_date(project.id, :sync)
 
-      assert Repo.get(ResourceAccess, access.id)
-      assert Repo.get!(ResourceAttempt, attempt.id).revision_id == revision1.id
+      # The section now serves the new revision of the page...
+      refute DeliveryResolver.from_resource_id(section.slug, page1.id).id == revision1.id
+
+      # ...while the active attempt keeps its revision and the progress is unchanged.
+      assert %ResourceAttempt{lifecycle_state: :active, date_evaluated: nil, revision_id: rev_id} =
+               Repo.get!(ResourceAttempt, attempt.id)
+
+      assert rev_id == revision1.id
+
+      assert %ResourceAccess{progress: 0.5, score: 3.0, out_of: 10.0} =
+               Repo.get!(ResourceAccess, access.id)
     end
   end
 
@@ -276,6 +355,17 @@ defmodule Oli.Delivery.ProjectPreviewTest do
 
       assert_enqueued(worker: Worker, args: %{"project_id" => project.id, "mode" => "sync"})
       refute_enqueued(worker: Oli.Delivery.Updates.Worker)
+    end
+
+    test "each publish enqueues its own sync, even while an earlier one is pending", %{
+      project: project,
+      author: author
+    } do
+      {:ok, first} = Publishing.publish_project(project, "first", author.id)
+      {:ok, second} = Publishing.publish_project(project, "second", author.id)
+
+      assert [first.id, second.id] ==
+               preview_jobs() |> Enum.map(& &1.args["publication_id"]) |> Enum.sort()
     end
 
     test "a rolled-back publish leaves no preview job", %{project: project, author: author} do
@@ -361,8 +451,20 @@ defmodule Oli.Delivery.ProjectPreviewTest do
     test "is ready when the section pins the latest publication, without job history", %{
       project: project
     } do
-      {:ok, _} = ProjectPreview.bring_up_to_date(project.id, :sync)
+      drain_preview_jobs()
       assert {:ready, _} = ProjectPreview.status(project.id)
+    end
+
+    test "stays updating while any job is live, even for an up-to-date section", %{
+      project: project
+    } do
+      drain_preview_jobs()
+      assert {:ready, _} = ProjectPreview.status(project.id)
+
+      # e.g. a redundant sync, or one still clearing caches after committing the update.
+      job = insert_sync_job(project)
+      set_job_state(job, "executing", DateTime.utc_now())
+      assert {:updating, _} = ProjectPreview.status(project.id)
     end
 
     test "is updating while a job is available or retryable", %{project: project} do
@@ -423,9 +525,10 @@ defmodule Oli.Delivery.ProjectPreviewTest do
     end
 
     test "ignores live jobs of other projects", %{project: project, section: section} do
-      %{project: other} = Seeder.base_project_with_resource2()
+      %{project: other, author: other_author} = Seeder.base_project_with_resource2()
       delete_preview_jobs()
-      {:ok, _} = ProjectPreview.schedule_sync(other.id)
+      # Publishing the other project enqueues its own sync job.
+      {:ok, _} = Publishing.publish_project(other, "other", other_author.id)
 
       assert ProjectPreview.status(project.id) == {:failed, Repo.get(Section, section.id)}
     end
@@ -482,15 +585,21 @@ defmodule Oli.Delivery.ProjectPreviewTest do
     end
   end
 
-  defp status_with_sync_job(project) do
-    insert_sync_job(project)
-    ProjectPreview.status(project.id)
+  # Leaves a single live sync job for the project's latest publication.
+  defp insert_sync_job(project) do
+    delete_preview_jobs()
+    latest = Publishing.get_latest_published_publication_by_slug(project.slug)
+    {:ok, job} = ProjectPreview.schedule_sync(project.id, latest.id)
+    job
   end
 
-  # Returns the live sync job for the project (Publish already enqueues one).
-  defp insert_sync_job(project) do
-    {:ok, job} = ProjectPreview.schedule_sync(project.id)
-    job
+  # Runs every pending preview job as Oban would, including retries that are due.
+  defp drain_preview_jobs do
+    Oban.drain_queue(queue: :updates, with_safety: true, with_scheduled: true)
+  end
+
+  defp preview_jobs do
+    from(j in Oban.Job, where: j.worker == ^inspect(Worker), order_by: j.id) |> Repo.all()
   end
 
   # Holds the project's preview lock from a connection outside the test sandbox, as a
@@ -500,8 +609,23 @@ defmodule Oli.Delivery.ProjectPreviewTest do
     Postgrex.query!(conn, "SELECT pg_advisory_lock($1, $2)", [62_170, project_id])
   end
 
-  defp delete_preview_jobs do
-    from(j in Oban.Job, where: j.worker == ^inspect(Worker)) |> Repo.delete_all()
+  defp delete_preview_jobs(opts \\ []) do
+    query = from(j in Oban.Job, where: j.worker == ^inspect(Worker))
+
+    query =
+      case Keyword.get(opts, :except_publication) do
+        nil ->
+          query
+
+        publication ->
+          where(
+            query,
+            [j],
+            fragment("coalesce(?->>'publication_id', '')", j.args) != ^to_string(publication.id)
+          )
+      end
+
+    Repo.delete_all(query)
   end
 
   defp set_job_state(job, state, attempted_at \\ nil) do
@@ -516,6 +640,20 @@ defmodule Oli.Delivery.ProjectPreviewTest do
   end
 
   defp collect_ids(node), do: [node.resource_id | Enum.flat_map(node.children, &collect_ids/1)]
+
+  defp cached_hierarchy_ids(section) do
+    section
+    |> SectionResourceDepot.get_delivery_resolver_full_hierarchy()
+    |> collect_ids()
+  end
+
+  defp section_resource_schedules(section) do
+    from(sr in SectionResource,
+      where: sr.section_id == ^section.id,
+      select: {sr.scheduling_type, sr.start_date, sr.end_date}
+    )
+    |> Repo.all()
+  end
 
   defp section_resources(section) do
     from(sr in SectionResource,

@@ -2,10 +2,11 @@ defmodule Oli.Delivery.ProjectPreview.Worker do
   @moduledoc """
   Brings a project's Full Course Preview section to the project's latest publication.
 
-  Jobs identify only the project and a mode (`"ensure"` creates a missing section,
-  `"sync"` only updates an existing one); the publication to apply is resolved when the
-  job runs, so retries and out-of-order jobs are harmless. Jobs waiting or retrying for the
-  same project and mode are deduplicated. A job that finds another run for the project in
+  Jobs identify the project and a mode (`"ensure"` creates a missing section, `"sync"`
+  only updates an existing one); the publication to apply is resolved when the job runs,
+  so retries and out-of-order jobs are harmless. Waiting or retrying `ensure` jobs for the
+  same project are deduplicated. A `sync` also carries the publication that enqueued it,
+  so each Publish gets its own job. A job that finds another run for the project in
   progress snoozes instead of waiting, so it does not hold a slot in the shared queue.
   """
 
@@ -13,7 +14,7 @@ defmodule Oli.Delivery.ProjectPreview.Worker do
     queue: :updates,
     max_attempts: 3,
     unique: [
-      keys: [:project_id, :mode],
+      keys: [:project_id, :mode, :publication_id],
       states: [:available, :scheduled, :retryable],
       period: :infinity
     ]

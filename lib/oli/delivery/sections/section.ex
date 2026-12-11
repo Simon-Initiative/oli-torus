@@ -324,16 +324,14 @@ defmodule Oli.Delivery.Sections.Section do
   defp has_grace_period?(changeset),
     do: get_field(changeset, :has_grace_period) and get_field(changeset, :requires_payment)
 
-  # The :preview type is assigned only when ProjectPreview creates the section; an existing
-  # section can never become, or stop being, a preview section through form input.
-  defp validate_preview_type_unchanged(%Ecto.Changeset{data: %{id: nil}} = changeset),
-    do: changeset
-
+  # The :preview type is never accepted from attributes, whether creating or updating:
+  # ProjectPreview creates preview sections from a `%Section{type: :preview}` base struct,
+  # and no section can become, or stop being, a preview section through input.
   defp validate_preview_type_unchanged(changeset) do
     case {changeset.data.type, get_change(changeset, :type)} do
       {_type, nil} -> changeset
       {:preview, _new} -> add_error(changeset, :type, "cannot change for a preview section")
-      {_type, :preview} -> add_error(changeset, :type, "cannot change to preview")
+      {_type, :preview} -> add_error(changeset, :type, "cannot be set to preview")
       _ -> changeset
     end
   end

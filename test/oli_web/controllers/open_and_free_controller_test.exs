@@ -107,4 +107,32 @@ defmodule OliWeb.OpenAndFreeControllerTest do
       assert html_response(conn, 200) =~ "Create Section"
     end
   end
+
+  describe "preview sections" do
+    setup [:instructor_conn]
+
+    setup do
+      %{preview: Oli.Factory.insert(:section, type: :preview)}
+    end
+
+    test "show, edit and update treat a project's preview section as not found", %{
+      conn: conn,
+      preview: preview
+    } do
+      assert_error_sent :not_found, fn -> get(conn, ~p"/sections/independent/#{preview.id}") end
+
+      assert_error_sent :not_found, fn ->
+        get(conn, ~p"/sections/independent/#{preview.id}/edit")
+      end
+
+      assert_error_sent :not_found, fn ->
+        put(conn, ~p"/sections/independent/#{preview.id}",
+          section: %{start_date: "", end_date: "", registration_open: "true"}
+        )
+      end
+
+      assert Repo.get!(Sections.Section, preview.id).registration_open ==
+               preview.registration_open
+    end
+  end
 end
