@@ -5,8 +5,11 @@ defmodule Oli.Accounts.PreviewUsersConcurrencyTest do
 
   import Ecto.Query
   import Oli.Factory
+  import Oli.TestHelpers, only: [assert_audited: 2]
 
   alias Oli.Accounts.{Author, PreviewUsers, User}
+  alias Oli.Auditing.LogEvent
+  alias Oli.Delivery.Sections.Section
   alias Oli.Repo
 
   setup do
@@ -36,6 +39,57 @@ defmodule Oli.Accounts.PreviewUsersConcurrencyTest do
     assert Enum.all?(results, &match?({:ok, _}, &1))
     assert [_single_id] = user_ids
     assert unboxed(fn -> current_count(author) end) == 1
+  end
+
+  test "concurrent first enrollments create one enrollment event", %{author: author} do
+    {section, project, institution} =
+      unboxed(fn ->
+        institution = insert(:institution)
+        project = insert(:project, authors: [], family: nil, attributes: nil)
+
+        section =
+          Repo.insert!(%Section{
+            title: "Concurrent preview",
+            slug: "concurrent-preview-#{author.id}",
+            base_project_id: project.id,
+            institution_id: institution.id
+          })
+
+        {section, project, institution}
+      end)
+
+    on_exit(fn ->
+      unboxed(fn ->
+        Repo.transaction(fn ->
+          Repo.query!("SET LOCAL oli.audit_log_allow_mutation = 'on'")
+          Repo.delete_all(from e in LogEvent, where: e.section_id == ^section.id)
+        end)
+
+        Repo.delete!(section)
+        Repo.delete!(project)
+        Repo.delete!(project.publisher)
+        Repo.delete!(institution)
+      end)
+    end)
+
+    results =
+      1..10
+      |> Enum.map(fn _ ->
+        Task.async(fn -> unboxed(fn -> PreviewUsers.enroll_preview_user(author, section) end) end)
+      end)
+      |> Task.await_many(10_000)
+
+    [{:ok, user} | _] = results
+    assert Enum.all?(results, &match?({:ok, %{id: id}} when id == user.id, &1))
+
+    unboxed(fn ->
+      assert_audited(:enrollment_changed,
+        actor: author,
+        section_id: section.id,
+        affected_user_id: user.id,
+        source: :ui
+      )
+    end)
   end
 
   test "concurrent resolves and resets leave exactly one current preview user", %{

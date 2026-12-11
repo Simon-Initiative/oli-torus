@@ -263,7 +263,10 @@ defmodule OliWeb.Api.LtiControllerIntegrationTest do
     seeds = Oli.Seeder.base_project_with_resource2()
 
     project = Map.get(seeds, :project)
-    {:ok, _grant} = PlatformExternalTools.grant_project(deployment, project.id)
+
+    {:ok, _grant} =
+      Oli.Lti.Audited.grant_project(audit_context(), deployment.deployment_id, project.id)
+
     revision = Map.get(seeds, :revision1)
     author = Map.get(seeds, :author)
 
@@ -281,7 +284,8 @@ defmodule OliWeb.Api.LtiControllerIntegrationTest do
       ActivityEditor.create(project.slug, activity_registration.slug, author, content, [])
 
     # Existing activities must still launch after the Private tool grant is removed.
-    :ok = PlatformExternalTools.revoke_project(deployment, project.id)
+    {:ok, :revoked} =
+      Oli.Lti.Audited.revoke_project(audit_context(), deployment.deployment_id, project.id)
 
     seeds = Map.put(seeds, :activity_id, activity_id) |> Map.put(:activity_id2, activity_id2)
 

@@ -670,7 +670,11 @@ defmodule OliWeb.Admin.ExternalTools.DetailsView do
   defp redraw_if_unsaved(result), do: result
 
   defp save_availability(socket, availability) do
-    case PlatformExternalTools.set_availability(socket.assigns.deployment, availability) do
+    case Oli.Lti.Audited.set_external_tool_availability(
+           Oli.Auditing.Context.for_actor(socket.assigns.current_author, source: :ui),
+           socket.assigns.deployment.deployment_id,
+           availability
+         ) do
       {:ok, deployment} ->
         {:noreply,
          socket
@@ -692,8 +696,12 @@ defmodule OliWeb.Admin.ExternalTools.DetailsView do
   defp grant_project(socket, project_id) do
     title = project_title(socket.assigns.search_results, project_id)
 
-    case PlatformExternalTools.grant_project(socket.assigns.deployment, project_id) do
-      {:ok, _grant} ->
+    case Oli.Lti.Audited.grant_project(
+           Oli.Auditing.Context.for_actor(socket.assigns.current_author, source: :ui),
+           socket.assigns.deployment.deployment_id,
+           project_id
+         ) do
+      {:ok, _result} ->
         {:noreply,
          socket
          |> load_granted_projects()
@@ -723,16 +731,29 @@ defmodule OliWeb.Admin.ExternalTools.DetailsView do
 
   defp revoke_project(socket, project_id) do
     title = project_title(socket.assigns.granted_projects, project_id)
-    :ok = PlatformExternalTools.revoke_project(socket.assigns.deployment, project_id)
 
-    {:noreply,
-     socket
-     |> load_granted_projects()
-     |> assign_search_results()
-     |> assign(:custom_flash, %{
-       type: :success,
-       message: "You have successfully removed access for #{title}."
-     })}
+    case Oli.Lti.Audited.revoke_project(
+           Oli.Auditing.Context.for_actor(socket.assigns.current_author, source: :ui),
+           socket.assigns.deployment.deployment_id,
+           project_id
+         ) do
+      {:ok, _result} ->
+        {:noreply,
+         socket
+         |> load_granted_projects()
+         |> assign_search_results()
+         |> assign(:custom_flash, %{
+           type: :success,
+           message: "You have successfully removed access for #{title}."
+         })}
+
+      {:error, _} ->
+        {:noreply,
+         assign(socket, :custom_flash, %{
+           type: :failed,
+           message: "There was an error removing access for #{title}."
+         })}
+    end
   end
 
   defp project_title(projects, project_id) do

@@ -363,7 +363,13 @@ defmodule OliWeb.Users.UsersDetailView do
   def handle_event("accept_invitation", %{"id" => id}, socket) do
     case parse_id(id) do
       {enrollment_id, ""} ->
-        case Accounts.admin_accept_user_invitation(socket.assigns.user, enrollment_id) do
+        context = Context.for_actor(socket.assigns.current_author, source: :ui)
+
+        case Accounts.Audited.admin_accept_user_invitation(
+               context,
+               socket.assigns.user.id,
+               enrollment_id
+             ) do
           {:ok, _enrollment} ->
             {:noreply,
              socket
@@ -393,7 +399,13 @@ defmodule OliWeb.Users.UsersDetailView do
   def handle_event("decline_invitation", %{"id" => id}, socket) do
     case parse_id(id) do
       {enrollment_id, ""} ->
-        case Accounts.admin_decline_user_invitation(socket.assigns.user, enrollment_id) do
+        context = Context.for_actor(socket.assigns.current_author, source: :ui)
+
+        case Accounts.Audited.admin_decline_user_invitation(
+               context,
+               socket.assigns.user.id,
+               enrollment_id
+             ) do
           {:ok, _enrollment} ->
             {:noreply,
              socket

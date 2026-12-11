@@ -125,7 +125,8 @@ defmodule Oli.Authoring.Audited do
 
   @doc """
   Copies the project with `project_slug` for `author`, who becomes the owner of the copy, and
-  records `project_duplicated` with the source project.
+  records `project_duplicated` with the source project, copied LTI grants, and copied activity
+  registration statuses.
 
   Options: `:author_in_project_title` appends the author's email to the title instead of
   " Copy", as before.
@@ -890,10 +891,13 @@ defmodule Oli.Authoring.Audited do
   @doc """
   Repairs every cross-page shared activity of the project (a `Project` or its slug), as
   `Oli.Authoring.ProjectRepair` did: `actor` must be a system administrator, the plan comes
-  from a fresh analysis under durable locks, and each changed page commits on its own. Each
-  committed page records `authoring_content_replaced` with the previous and resulting
-  revisions, `reason` `"repair"`, and the number of activities copied for it; pages that roll
-  back record nothing. See `Oli.Authoring.ProjectRepair.analyze_project/3` for `opts`.
+  from a fresh analysis under durable locks, and each restored activity and each changed page
+  commits on its own. Each committed restoration of a deleted activity still referenced by a
+  page records `authoring_activity_restored` with the previous and resulting revisions,
+  `deleted` changed to `false`, and `reason` `"repair"`. Each committed page records
+  `authoring_content_replaced` with the previous and resulting revisions, `reason` `"repair"`,
+  and the number of activities copied for it. Restorations and pages that roll back record
+  nothing. See `Oli.Authoring.ProjectRepair.analyze_project/3` for `opts`.
   """
   @spec repair_project(Context.t(), Project.t() | String.t(), Author.t(), keyword()) ::
           {:ok, Oli.Authoring.ProjectRepair.RepairResult.t()} | {:error, term()}
@@ -1016,6 +1020,33 @@ defmodule Oli.Authoring.Audited do
   end
 
   def respond_to_invitation_multi(%Multi{} = multi, name, _context, _args),
+    do: Multi.error(multi, name, :invalid_request)
+
+  @doc """
+  Adds an administrator's response to a pending project invitation with a current token to
+  `multi`. Records `project_collaborator_changed` with the administrator as actor and returns
+  the updated collaboration under `name`. Missing or resolved invitations fail the transaction.
+  """
+  @spec admin_respond_to_invitation_multi(
+          Multi.t(),
+          Multi.name(),
+          Context.t(),
+          {pos_integer(), integer(), :accepted | :rejected, DateTime.t()}
+        ) :: Multi.t()
+  def admin_respond_to_invitation_multi(
+        %Multi{} = multi,
+        name,
+        %Context{actor_type: :author} = context,
+        {author_id, project_id, status, %DateTime{} = now}
+      )
+      when is_integer(author_id) and author_id > 0 and is_integer(project_id) and
+             status in [:accepted, :rejected] do
+    Multi.run(multi, name, fn _repo, _changes ->
+      Collaborators.admin_respond_to_invitation(context, author_id, project_id, status, now)
+    end)
+  end
+
+  def admin_respond_to_invitation_multi(%Multi{} = multi, name, _context, _args),
     do: Multi.error(multi, name, :invalid_request)
 
   @doc "Runs `respond_to_invitation_multi/4` in its own transaction."

@@ -791,10 +791,8 @@ defmodule OliWeb.CognitoControllerTest do
           activity_registration: build(:activity_registration, globally_available: false)
         )
 
-      Oli.Repo.insert!(%LtiExternalToolProjectGrant{
-        deployment_id: tool.deployment_id,
-        project_id: project.id
-      })
+      {:ok, :granted} =
+        Oli.Lti.Audited.grant_project(audit_context(), tool.deployment_id, project.id)
 
       conn =
         conn

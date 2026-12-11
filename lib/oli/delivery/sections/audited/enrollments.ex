@@ -15,8 +15,8 @@ defmodule Oli.Delivery.Sections.Audited.Enrollments do
   #   * `OliWeb.Sections.InviteView`'s invitation link insert and delete.
   #
   # `Oli.Delivery.Sections.enroll/4` stays public: seeders and many tests use it for setup. The
-  # commands here call it as the raw write of LTI launches, self-enrollment, invitations, and
-  # Scenarios.
+  # commands here call it as the raw write of LTI launches, self-enrollment, invitations,
+  # author preview, and Scenarios.
   #
   # Every command locks the existing enrollments it changes (`FOR NO KEY UPDATE`, in ID order)
   # and reads their status and roles as the before-state, writes, reads them again, and records
@@ -387,6 +387,37 @@ defmodule Oli.Delivery.Sections.Audited.Enrollments do
       end
     end)
   end
+
+  def ensure_preview_enrollment(context, section, user, role) do
+    transaction(
+      fn ->
+        user_ids = [user.id]
+        before = states(section.id, user_ids, :lock)
+
+        case Map.get(before, user.id) do
+          %{status: :enrolled, enrollment_id: id} ->
+            {:ok, Repo.get!(Enrollment, id)}
+
+          previous ->
+            with {:ok, enrollment} <-
+                   activate_preview_enrollment(previous, section.id, user.id, role),
+                 :ok <-
+                   record(context, section, user_ids, before, states(section.id, user_ids),
+                     event: :enrollment_changed
+                   ) do
+              {:ok, enrollment}
+            end
+        end
+      end,
+      :join
+    )
+  end
+
+  defp activate_preview_enrollment(nil, section_id, user_id, role),
+    do: Sections.enroll(user_id, section_id, [ContextRoles.get_role(role)])
+
+  defp activate_preview_enrollment(%{enrollment_id: id}, _section_id, _user_id, _role),
+    do: write_status(id, :enrolled)
 
   @doc """
   Adds `role` to the enrollments of `user_ids` in `section`, creating the missing ones as

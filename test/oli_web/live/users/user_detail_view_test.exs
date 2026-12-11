@@ -49,11 +49,18 @@ defmodule OliWeb.Users.UsersDetailViewTest do
       assert html =~ "#{independent_student.family_name}, #{independent_student.given_name}"
     end
 
-    test "admins can accept a pending section invitation", %{
+    test "admins can accept a pending section invitation and audit the enrollment and account", %{
       conn: conn,
-      admin: admin,
-      independent_student: user
+      admin: admin
     } do
+      user =
+        insert(:user,
+          independent_learner: false,
+          email_verified: false,
+          email_confirmed_at: nil,
+          invitation_accepted_at: nil
+        )
+
       project = insert(:project, title: "Pending Course")
       section = insert(:section, base_project: project, title: "Pending Section")
 
@@ -87,6 +94,75 @@ defmodule OliWeb.Users.UsersDetailViewTest do
       |> render_click()
 
       assert Oli.Repo.get!(Oli.Delivery.Sections.Enrollment, enrollment.id).status == :enrolled
+
+      filters = [actor: admin, source: :ui, affected_user_id: user.id, section_id: section.id]
+      event = assert_audited(:invitation_accepted, filters)
+
+      assert event.entity_id == to_string(enrollment.id)
+
+      assert event.changes == %{
+               "status" => %{
+                 "operation" => "set",
+                 "before" => "pending_confirmation",
+                 "after" => "enrolled"
+               }
+             }
+
+      account = assert_audited(:account_updated, filters)
+      permissions = assert_audited(:account_permissions_changed, filters)
+      assert account.operation_id == event.operation_id
+      assert permissions.operation_id == event.operation_id
+
+      render_async(view)
+      refute has_element?(view, "#user_pending_invitations")
+    end
+
+    test "admins can decline a pending section invitation and audit the enrollment", %{
+      conn: conn,
+      admin: admin,
+      independent_student: user
+    } do
+      section = insert(:section)
+
+      enrollment =
+        insert(:enrollment, user: user, section: section, status: :pending_confirmation)
+
+      insert(:user_token, user: user, context: "enrollment_invitation:#{section.slug}")
+
+      conn =
+        Plug.Test.init_test_session(conn, %{})
+        |> log_in_author(admin)
+        |> get(~p"/admin/users/#{user.id}")
+
+      {:ok, view, _html} = live(conn)
+      render_async(view)
+
+      view
+      |> element("#user_pending_invitations button", "Decline")
+      |> render_click()
+
+      view
+      |> element("#decline_invitation_modal button", "Decline")
+      |> render_click()
+
+      assert Oli.Repo.get!(Oli.Delivery.Sections.Enrollment, enrollment.id).status == :rejected
+
+      filters = [actor: admin, source: :ui, affected_user_id: user.id, section_id: section.id]
+      event = assert_audited(:enrollment_changed, filters)
+
+      assert event.entity_id == to_string(enrollment.id)
+
+      assert event.changes == %{
+               "status" => %{
+                 "operation" => "set",
+                 "before" => "pending_confirmation",
+                 "after" => "rejected"
+               }
+             }
+
+      assert audit_events(:account_updated, filters) == []
+      assert audit_events(:account_permissions_changed, filters) == []
+
       render_async(view)
       refute has_element?(view, "#user_pending_invitations")
     end

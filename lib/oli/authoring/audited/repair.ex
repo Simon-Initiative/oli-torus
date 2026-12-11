@@ -15,16 +15,19 @@ defmodule Oli.Authoring.Audited.Repair do
   # event.
   #
   # Original activity restorations and page transactions are sequential and fail-fast.
-  # Restorations preserve the original resource id and do not rewrite keeper pages; like the
-  # undo of a removed activity reference, a restoration records no event of its own. Earlier
-  # commits remain valid after a later failure, while the failed page rolls back all clones,
-  # its page revision, and its event. A final analysis report makes partial completion
-  # safely retryable because already-isolated relationships no longer appear as shared.
+  # Restorations preserve the original resource id and do not rewrite keeper pages; each one is
+  # its own transaction with its `authoring_activity_restored` event (the undo of a removed
+  # activity reference in the page editor stays unaudited). Earlier commits remain valid after a
+  # later failure, while a failed restoration rolls back its revision and its event, and a failed
+  # page rolls back all clones, its page revision, and its event. A final analysis report makes
+  # partial completion safely retryable because already-isolated relationships no longer appear
+  # as shared.
 
   import Oli.Authoring.Audited.Support, only: [record: 2]
 
   alias Oli.Accounts.Author
-  alias Oli.Auditing.Context
+  alias Oli.Auditing.{Changes, Context}
+  alias Oli.Auditing.EventCatalog.Fields
   alias Oli.Authoring.Broadcaster
   alias Oli.Authoring.Course.Project
   alias Oli.Authoring.Editing.{ContainerEditor, Utils}
@@ -372,7 +375,15 @@ defmodule Oli.Authoring.Audited.Repair do
   end
 
   defp repair_pages(context, project, publication, actor, plan, acquired_locks) do
-    outcome = restore_activities(project, publication, actor, plan.restorations, acquired_locks)
+    outcome =
+      restore_activities(
+        context,
+        project,
+        publication,
+        actor,
+        plan.restorations,
+        acquired_locks
+      )
 
     case outcome.failures do
       [] -> repair_shared_pages(context, project, publication, actor, plan, outcome)
@@ -380,7 +391,7 @@ defmodule Oli.Authoring.Audited.Repair do
     end
   end
 
-  defp restore_activities(project, publication, actor, groups, acquired_locks) do
+  defp restore_activities(context, project, publication, actor, groups, acquired_locks) do
     Enum.reduce_while(groups, empty_outcome(acquired_locks), fn group, outcome ->
       id = group.activity_resource_id
 
@@ -388,7 +399,7 @@ defmodule Oli.Authoring.Audited.Repair do
         {:ok, locks} ->
           outcome = %{outcome | acquired_locks: locks}
 
-          case restore_activity(project, actor, group) do
+          case restore_activity(context, project, actor, group) do
             {:ok, revision} ->
               Broadcaster.broadcast_revision(revision, project.slug)
               {:cont, %{outcome | restored_activity_count: outcome.restored_activity_count + 1}}
@@ -403,33 +414,47 @@ defmodule Oli.Authoring.Audited.Repair do
     end)
   end
 
-  defp restore_activity(project, actor, group) do
+  # Restores one deleted activity and records its restoration, in one transaction. A failed
+  # event insert rolls the restoration back and reports an activity restore failure.
+  defp restore_activity(context, project, actor, group) do
     Repo.transaction(fn ->
       case AuthoringResolver.from_resource_id(project.slug, group.activity_resource_id) do
         %Revision{id: id, deleted: true} = source when id == group.revision_id ->
           # Pass the inherited learning parameters explicitly so restoration does
           # not reconcile or otherwise change authored metadata as a side effect.
-          {:ok, restored} =
-            ChangeTracker.track_revision(project.slug, source, %{
-              deleted: false,
-              author_id: actor.id,
-              learning_model_parameters: source.learning_model_parameters
-            })
-
-          restored
+          with {:ok, restored} <-
+                 ChangeTracker.track_revision(project.slug, source, %{
+                   deleted: false,
+                   author_id: actor.id,
+                   learning_model_parameters: source.learning_model_parameters
+                 }),
+               :ok <- record_restoration(context, project, source, restored) do
+            restored
+          else
+            _error -> Repo.rollback(activity_restore_failure(group.activity_resource_id))
+          end
 
         _ ->
           Repo.rollback(stale_failure())
       end
     end)
   rescue
-    _ ->
-      {:error,
-       %RepairFailure{
-         stage: :activity_restore,
-         reason: :activity_restore_failed,
-         activity_resource_id: group.activity_resource_id
-       }}
+    _ -> {:error, activity_restore_failure(group.activity_resource_id)}
+  end
+
+  defp record_restoration(context, project, previous, restored) do
+    record(context, %{
+      event_type: :authoring_activity_restored,
+      entity: {:resource, previous.resource_id, %{title: previous.title, slug: previous.slug}},
+      scope: %{project_id: project.id, resource_id: previous.resource_id},
+      refs: [
+        %{role: :previous, type: :revision, id: previous.id, label: previous.title},
+        %{role: :resulting, type: :revision, id: restored.id, label: restored.title}
+      ],
+      changes: Changes.diff(previous, restored, Fields.activity_restoration()),
+      details: %{reason: "repair"},
+      event_key: "resource:#{previous.resource_id}:restored"
+    })
   end
 
   defp repair_shared_pages(context, project, publication, actor, plan, initial_outcome) do
@@ -804,6 +829,14 @@ defmodule Oli.Authoring.Audited.Repair do
       stage: :activity_copy,
       reason: :activity_copy_failed,
       page_resource_id: page_resource_id,
+      activity_resource_id: activity_resource_id
+    }
+  end
+
+  defp activity_restore_failure(activity_resource_id) do
+    %RepairFailure{
+      stage: :activity_restore,
+      reason: :activity_restore_failed,
       activity_resource_id: activity_resource_id
     }
   end
