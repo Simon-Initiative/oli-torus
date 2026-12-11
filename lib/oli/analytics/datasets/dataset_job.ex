@@ -27,18 +27,6 @@ defmodule Oli.Analytics.Datasets.DatasetJob do
     field(:output_type, Ecto.Enum, values: [:csv, :parquet], default: :csv)
     field(:notify_emails, {:array, :string}, default: [])
 
-    # Historical jobs have no durable submission inputs. Retain the digest after clearing the bytes.
-    field(:request_id, :string)
-    field(:submission_inputs, :map, redact: true)
-    field(:lookup_snapshot, :binary, redact: true, load_in_query: false)
-    field(:lookup_digest, :string)
-    field(:context_staged_at, :utc_datetime)
-    field(:submission_attempts, :integer, default: 0)
-    field(:first_submission_attempt_at, :utc_datetime)
-    field(:next_submission_attempt_at, :utc_datetime)
-    field(:reconciliation_required_at, :utc_datetime)
-    field(:submission_error, :string)
-
     # Runtime status information
     field(:status, Ecto.Enum, values: @emr_statuses, default: :pending)
     field(:finished_on, :utc_datetime)
@@ -63,16 +51,6 @@ defmodule Oli.Analytics.Datasets.DatasetJob do
       :application_id,
       :job_id,
       :job_run_id,
-      :request_id,
-      :submission_inputs,
-      :lookup_snapshot,
-      :lookup_digest,
-      :context_staged_at,
-      :submission_attempts,
-      :first_submission_attempt_at,
-      :next_submission_attempt_at,
-      :reconciliation_required_at,
-      :submission_error,
       :job_type,
       :output_type,
       :notify_emails,

@@ -70,9 +70,8 @@ defmodule Oli.Analytics.Datasets.Utils do
     |> MapSet.to_list()
   end
 
-  def context_sql(section_ids, include_users? \\ true) do
-    section_ids = Enum.join(section_ids, ", ")
-
+  @doc "Returns lookup SQL bound to the project, selected sections, and excluded user IDs."
+  def context_sql(include_users?) do
     users_fragment =
       if include_users? do
         """
@@ -84,7 +83,10 @@ defmodule Oli.Analytics.Datasets.Utils do
                       SELECT DISTINCT ON (u.id) u.id, u.email
                       FROM users u
                       JOIN enrollments e ON e.user_id = u.id
-                      WHERE e.section_id in (#{section_ids})
+                      JOIN sections s ON s.id = e.section_id
+                      WHERE e.section_id = ANY($2::bigint[])
+                        AND s.base_project_id = $1
+                        AND u.id <> ALL($3::bigint[])
                 ) AS subquery
            ),
         """
@@ -102,7 +104,7 @@ defmodule Oli.Analytics.Datasets.Utils do
                           'slug', s.slug
                       ))
                FROM sections s
-               WHERE s.id in (#{section_ids})
+               WHERE s.id = ANY($2::bigint[]) AND s.base_project_id = $1
            ),
            'skill_titles', (
                SELECT jsonb_object_agg(r.resource_id::text, r.title)
@@ -110,7 +112,7 @@ defmodule Oli.Analytics.Datasets.Utils do
                JOIN publications pub ON pub.id = pr.publication_id
                JOIN projects p ON p.id = pub.project_id
                JOIN revisions r ON r.id = pr.revision_id
-               WHERE p.id = $2 AND pub.published IS NULL AND r.resource_type_id = 4
+               WHERE p.id = $1 AND pub.published IS NULL AND r.resource_type_id = 4
            ),
            'hierarchy', (
                SELECT jsonb_object_agg(r.resource_id::text, jsonb_build_object(
@@ -122,7 +124,7 @@ defmodule Oli.Analytics.Datasets.Utils do
                JOIN publications pub ON pub.id = pr.publication_id
                JOIN projects p ON p.id = pub.project_id
                JOIN revisions r ON r.id = pr.revision_id
-               WHERE p.id = $3 AND pub.published IS NULL AND (r.resource_type_id = 1 OR r.resource_type_id = 2)
+               WHERE p.id = $1 AND pub.published IS NULL AND (r.resource_type_id = 1 OR r.resource_type_id = 2)
            ),
            'activities', (
                SELECT jsonb_object_agg(r.resource_id::text, jsonb_build_object(
@@ -145,7 +147,7 @@ defmodule Oli.Analytics.Datasets.Utils do
                JOIN projects p ON p.id = pub.project_id
                JOIN revisions r ON r.id = pr.revision_id
                JOIN activity_registrations a ON a.id = r.activity_type_id
-               WHERE p.id = $4 AND pub.published IS NULL AND r.resource_type_id = 3
+               WHERE p.id = $1 AND pub.published IS NULL AND r.resource_type_id = 3
            )
        ) AS result;
     """

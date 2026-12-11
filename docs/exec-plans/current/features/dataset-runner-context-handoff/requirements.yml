@@ -21,13 +21,11 @@ requirements:
   title: Stage matching lookup JSON before submitting a Runner job
   acceptance_criteria:
   - id: AC-004
-    title: Torus persists the export intent and uses its recorded output ID in both
-      the context key and the typed Runner request. A failed context write prevents
-      submission.
+    title: Torus uses the same generated output ID in the lookup key and typed Runner
+      request. A failed context write prevents submission.
   - id: AC-005
-    title: An uncertain submission retries with the recorded request ID, output ID,
-      and identical lookup bytes. A conflicting existing object blocks submission
-      and is preserved.
+    title: Torus stages the lookup and validates the provider response before saving
+      a job with a remote run ID. A new submission uses fresh identities.
   - id: AC-006
     title: The staged lookup matches the export project and section, and an anonymized
       export omits the user map.
@@ -79,17 +77,16 @@ requirements:
   - id: AC-017
     title: Torus maps Runner statuses into its existing job lifecycle and displays
       queued, running, and terminal jobs in the existing history, filters, and details.
-      A polling outage preserves state for later reconciliation.
+      A polling outage preserves state for a later poll.
   - id: AC-018
     title: Application-managed terminal changes persist the finish time and notify the initiator and permitted
       additional recipients through the existing job-details link. The create flow
       records valid admin-selected recipients, and repeated terminal observations
       send no duplicate notifications.
   - id: AC-019
-    title: Failed intent persistence sends no remote request. For both providers,
-      tests cover timeouts, lost responses, and a crash or write failure after remote
-      acceptance. Recovery reuses the stored request identity without duplicating
-      the export. A deliberate new export uses fresh identities.
+    title: Torus reports a submission error when it cannot confirm acceptance or save
+      the job record. An interrupted submission follows existing EMR behavior and is
+      not automatically replayed.
 - id: FR-006
   title: Deliver private results and lookup JSON through Torus
   acceptance_criteria:

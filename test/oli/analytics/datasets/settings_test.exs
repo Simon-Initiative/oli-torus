@@ -53,15 +53,6 @@ defmodule Oli.Analytics.Datasets.SettingsTest do
     end
   end
 
-  test "Runner selection cannot fall through to the legacy EMR submit path", %{previous: defaults} do
-    configure(Map.put(@runner_env, "DATASET_ENABLED", "true"), defaults)
-
-    assert Settings.provider() == :oli_dataset_runner
-
-    assert Datasets.create_job(:custom, 1, 1, %JobConfig{}) ==
-             {:error, "Dataset Runner submission is unavailable in this release"}
-  end
-
   test "rejects missing Runner settings even while admission is disabled" do
     for key <- Map.keys(@runner_env) -- ["DATASET_PROVIDER"] do
       assert_raise ArgumentError, ~r/#{key}/, fn ->
