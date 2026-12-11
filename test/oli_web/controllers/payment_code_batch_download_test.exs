@@ -149,6 +149,41 @@ defmodule OliWeb.PaymentCodeBatchDownloadTest do
       assert redirected_to(response) == "#{base}/batches/7?offset=0"
     end
 
+    test "an export that fails while writing the file sends the admin back to retry", %{
+      conn: conn,
+      admin: admin,
+      template: template
+    } do
+      batch = create_batch(template, admin, 2, "Broken")
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+      # A member without a code cannot be written, so the export fails after it has started.
+      Repo.insert!(%Payment{
+        type: :deferred,
+        generation_date: now,
+        amount: Money.new(10, "USD"),
+        section_id: template.id,
+        payment_code_batch_id: batch.id
+      })
+
+      return = "/authoring/products/#{template.slug}/payments/batches/#{batch.id}?offset=0"
+
+      response =
+        ExUnit.CaptureLog.with_log(fn ->
+          get(conn, download_path(template, batch.id, %{return: return}))
+        end)
+        |> then(fn {response, log} ->
+          assert log =~ "Payment code batch export failed"
+          response
+        end)
+
+      assert redirected_to(response) == return
+      assert get_resp_header(response, "content-disposition") == []
+
+      assert Phoenix.Flash.get(response.assigns.flash, :error) ==
+               "The batch could not be downloaded. Try again."
+    end
+
     test "a section that is not a template is not found", %{conn: conn, admin: admin} do
       course = insert(:section, type: :enrollable)
       template = insert(:section, type: :blueprint, amount: Money.new(1, "USD"))

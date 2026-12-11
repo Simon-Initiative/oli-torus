@@ -255,6 +255,35 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   end
 
   @doc """
+  Writes `codes`, codes of `batch` as streamed by `stream_export/4`, to a new CSV file at `path`:
+  the `csv_headers/0` row, then one `csv_row/2` per code.
+
+  Returns `{:ok, rows}`, the number of codes written, or `{:error, reason}` when the file cannot
+  be created or written; writing stops at the first failure.
+  """
+  @spec write_csv(Path.t(), map(), Enumerable.t()) :: {:ok, non_neg_integer()} | {:error, term()}
+  def write_csv(path, batch, codes) do
+    result =
+      File.open(path, [:write, :binary], fn file ->
+        [csv_headers()]
+        |> Stream.concat(Stream.map(codes, &csv_row(batch, &1)))
+        |> CSV.encode()
+        |> Enum.reduce_while({:ok, -1}, fn line, {:ok, rows} ->
+          # IO.binwrite/2 raises on a failed write; :file.write/2 returns the error.
+          case :file.write(file, line) do
+            :ok -> {:cont, {:ok, rows + 1}}
+            {:error, reason} -> {:halt, {:error, reason}}
+          end
+        end)
+      end)
+
+    case result do
+      {:ok, written} -> written
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  @doc """
   Returns the CSV header row of `csv_row/2`.
   """
   @spec csv_headers() :: [String.t()]
