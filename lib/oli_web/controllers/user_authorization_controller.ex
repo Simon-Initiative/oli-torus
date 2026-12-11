@@ -207,8 +207,9 @@ defmodule OliWeb.UserAuthorizationController do
 
     case {from_invitation, email} do
       {true, email} when is_binary(email) ->
-        # Coming from invitation, try to link SSO to existing invited user
-        case Accounts.get_user_by(email: email) do
+        # Coming from invitation, try to link SSO to existing invited user.
+        # Author preview users never enter SSO linking flows.
+        case Accounts.get_user_by(email: email, is_preview: false) do
           nil ->
             # User doesn't exist, show standard error
             conn

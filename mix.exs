@@ -9,7 +9,7 @@ defmodule Oli.MixProject do
   def project do
     [
       app: @app,
-      version: "0.35.0",
+      version: "0.36.0",
       elixir: "~> 1.19",
       elixirc_paths: elixirc_paths(Mix.env()),
       elixirc_options: elixirc_options(Mix.env()),
@@ -85,7 +85,7 @@ defmodule Oli.MixProject do
       "guides/process/server-coding.md",
       "guides/process/pr-template.md",
       "guides/process/changelog-pr.md",
-      "guides/process/claude-code.md",
+      "guides/process/coding-agents.md",
       "guides/process/development.md",
       "guides/process/deployment.md",
       "guides/process/building.md",
@@ -150,7 +150,7 @@ defmodule Oli.MixProject do
   defp deps do
     [
       {:anthropix, "~> 0.6"},
-      {:anubis_mcp, "~> 0.13.1"},
+      {:anubis_mcp, "~> 0.14.1"},
       {:appsignal_phoenix, "~> 2.7"},
       {:assent, "~> 0.2.9"},
       {:base32_crockford, "~> 1.0.0"},
@@ -178,7 +178,7 @@ defmodule Oli.MixProject do
       {:ex_cldr_plugs, "~> 1.3"},
       {:ex_cldr_calendars, "~> 1.26"},
       {:ex_cldr_dates_times, "~> 2.20"},
-      {:ex_json_schema, "~> 0.11.0"},
+      {:jsv, "~> 0.27.0"},
       {:ex_machina, "~> 2.7.0", only: [:test]},
       {:ex_money, "~> 5.17"},
       {:ex_money_sql, "~> 1.7"},

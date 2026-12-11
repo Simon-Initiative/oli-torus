@@ -5,10 +5,26 @@ defmodule Oli.GenAI do
   """
 
   alias Oli.GenAI.Completions.{RegisteredModel, ServiceConfig}
+  alias Oli.GenAI.{Configuration, Provider}
   alias Oli.GenAI.FeatureConfig
   alias Oli.Repo
 
   import Ecto.Query, warn: false
+
+  @doc "Lists configured connection Providers."
+  defdelegate providers(), to: Configuration
+
+  @doc "Creates a Provider and publishes its committed configuration."
+  def create_provider(attrs), do: Configuration.save_provider(%Provider{}, attrs)
+
+  @doc "Updates a Provider, invalidating stale probe results on every node."
+  def update_provider(provider, attrs), do: Configuration.save_provider(provider, attrs)
+
+  @doc "Deletes an unreferenced Provider."
+  defdelegate delete_provider(provider), to: Configuration
+
+  @doc "Reconciles and returns the deterministic persisted probe model."
+  defdelegate reconcile_probe_model(provider_id), to: Configuration
 
   @doc """
   Returns a list of all registered GenAI models.

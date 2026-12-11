@@ -36,8 +36,8 @@ defmodule OliWeb.PageDeliveryView do
     url_from_desc(conn, conn.assigns.previous_page)
   end
 
-  def previous_url(conn, %{"slug" => slug} = previous_page, preview_mode, section_slug) do
-    page_path(conn, preview_mode, previous_page, section_slug, slug)
+  def previous_url(conn, %{"slug" => slug} = previous_page, instructor_view, section_slug) do
+    page_path(conn, instructor_view, previous_page, section_slug, slug)
   end
 
   def previous_title(%{"title" => title}) do
@@ -48,8 +48,8 @@ defmodule OliWeb.PageDeliveryView do
     url_from_desc(conn, conn.assigns.next_page)
   end
 
-  def next_url(conn, %{"slug" => slug} = next_page, preview_mode, section_slug) do
-    page_path(conn, preview_mode, next_page, section_slug, slug)
+  def next_url(conn, %{"slug" => slug} = next_page, instructor_view, section_slug) do
+    page_path(conn, instructor_view, next_page, section_slug, slug)
   end
 
   def next_title(%{"title" => title}) do
@@ -88,13 +88,13 @@ defmodule OliWeb.PageDeliveryView do
     """
   end
 
-  def action(preview_mode, %{resource_type_id: _resource_type_id} = revision),
-    do: action(preview_mode, container?(revision))
+  def action(instructor_view, %{resource_type_id: _resource_type_id} = revision),
+    do: action(instructor_view, container?(revision))
 
-  def action(preview_mode, %{"type" => type}), do: action(preview_mode, type == "container")
+  def action(instructor_view, %{"type" => type}), do: action(instructor_view, type == "container")
 
-  def action(preview_mode, is_container) when is_boolean(is_container) do
-    case {preview_mode, is_container} do
+  def action(instructor_view, is_container) when is_boolean(is_container) do
+    case {instructor_view, is_container} do
       {true, true} ->
         :container_preview
 
@@ -115,11 +115,11 @@ defmodule OliWeb.PageDeliveryView do
   def page_path(_conn, true, %{"type" => "page"}, section_slug, slug),
     do: PreviewRoutes.lesson_path(section_slug, slug)
 
-  def page_path(conn, preview_mode, revision_or_is_container, section_slug, slug),
+  def page_path(conn, instructor_view, revision_or_is_container, section_slug, slug),
     do:
       Routes.page_delivery_path(
         conn,
-        action(preview_mode, revision_or_is_container),
+        action(instructor_view, revision_or_is_container),
         section_slug,
         slug
       )

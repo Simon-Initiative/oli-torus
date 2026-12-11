@@ -305,7 +305,7 @@ defmodule Oli.Authoring.AuditedPagesTest do
     %{
       "type" => "activity-reference",
       "id" => "ref-#{activity.resource_id}",
-      "activitySlug" => activity.slug,
+      "activity_id" => activity.resource_id,
       "purpose" => "none",
       "children" => []
     }

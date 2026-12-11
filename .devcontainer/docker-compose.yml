@@ -6,9 +6,9 @@ services:
       context: ../
       dockerfile: .devcontainer/Dockerfile
       args:
-        - ELIXIR_VERSION=1.19.2
-        - OTP_VERSION=28.1.1
-        - DEBIAN_VERSION=bullseye-20251103-slim
+        - ELIXIR_VERSION=1.19.7
+        - OTP_VERSION=28.5.0.9
+        - DEBIAN_VERSION=bookworm-20261123-slim
     depends_on:
       - postgres
     env_file: ../oli.env

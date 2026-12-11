@@ -194,7 +194,8 @@ defmodule OliWeb.PaymentProviders.CashnetControllerTest do
           "result" => "0",
           "respmessage" => "SUCCESS",
           "lname" => System.get_env("CASHNET_NAME", "none"),
-          "ref1val1" => payment_ref
+          "ref1val1" => payment_ref,
+          "tx" => "452313"
         })
 
       assert response(conn, 200) =~
@@ -209,6 +210,7 @@ defmodule OliWeb.PaymentProviders.CashnetControllerTest do
       assert finalized.section_id == section.id
       assert finalized.provider_type == :cashnet
       assert finalized.provider_id == payment_ref
+      assert finalized.provider_payload["tx"] == "452313"
     end
 
     test "stale payment refs still finalize when the form is reopened before checkout", %{

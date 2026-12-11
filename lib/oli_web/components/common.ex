@@ -219,7 +219,8 @@ defmodule OliWeb.Components.Common do
   attr(:class, :string, default: nil)
 
   attr(:rest, :global,
-    include: ~w(disabled form name value target rel method download xphx-mouseover)
+    include:
+      ~w(disabled form name value target rel method download phx-disable-with xphx-mouseover)
   )
 
   slot(:inner_block, required: true)
@@ -1444,14 +1445,14 @@ defmodule OliWeb.Components.Common do
     <button
       id={@id}
       phx-click={JS.push_focus() |> JS.dispatch("click", to: "#trigger-tech-support-modal")}
-      aria-label="support"
+      aria-label={if !@show_text, do: "Support"}
       class={[
         "w-auto mr-auto h-11 px-3 py-3 flex-col justify-center items-start inline-flex text-black/70 hover:text-black/90 dark:text-gray-400 hover:dark:text-white stroke-black/70 hover:stroke-black/90 dark:stroke-[#B8B4BF] hover:dark:stroke-white",
         @class
       ]}
     >
       <div class="justify-start items-end gap-3 inline-flex">
-        <div class="w-5 h-5 flex items-center justify-center">
+        <div class="w-5 h-5 flex items-center justify-center" aria-hidden="true">
           <OliWeb.Icons.support class="" />
         </div>
         <div :if={@show_text} class="text-sm font-medium tracking-tight">
@@ -1462,19 +1463,35 @@ defmodule OliWeb.Components.Common do
     """
   end
 
+  @doc """
+  Renders a native button that opens Tech Support and saves focus for dismissal.
+
+  Set `inline` for a text-style button within prose. Both variants retain native
+  Enter and Space activation. On narrow screens, the button may reflow as a single
+  control rather than wrapping across lines with the surrounding sentence.
+  Set `aria_label` when the slot contains only an icon.
+  """
   attr :id, :string, required: true
   attr :class, :string, default: ""
+  attr :aria_label, :string, default: nil
+  attr :inline, :boolean, default: false
   slot :inner_block, required: true
 
   def tech_support_link(assigns) do
     ~H"""
-    <span
+    <button
       id={@id}
+      type="button"
+      aria-label={@aria_label}
       phx-click={JS.push_focus() |> JS.dispatch("click", to: "#trigger-tech-support-modal")}
-      class={@class}
+      class={[
+        "text-start",
+        @inline && "p-0 border-0 bg-transparent align-baseline max-w-full whitespace-normal",
+        @class
+      ]}
     >
       {render_slot(@inner_block)}
-    </span>
+    </button>
     """
   end
 

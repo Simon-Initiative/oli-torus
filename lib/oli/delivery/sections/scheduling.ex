@@ -7,7 +7,10 @@ defmodule Oli.Delivery.Sections.Scheduling do
   import Ecto.Query, warn: false
 
   alias Oli.Delivery.Sections.Section
+  alias Oli.Delivery.Sections.SectionResource
   alias Oli.Delivery.Sections.SectionResourceDepot
+
+  @container_type_id Oli.Resources.ResourceType.id_for_container()
 
   @doc """
   For a given course section, return a list of all soft schedulable
@@ -16,6 +19,37 @@ defmodule Oli.Delivery.Sections.Scheduling do
   def retrieve(%Section{id: section_id}, filter_resource_type \\ false) do
     SectionResourceDepot.retrieve_schedule(section_id, filter_resource_type)
   end
+
+  @doc """
+  Projects resource dates or combined settings for student schedule display.
+
+  Removal hides advisory container ranges and page completion dates. Assignment
+  deadlines, in-class dates that disallow late starts, page availability dates,
+  and student-specific date exceptions remain visible. Stored dates and effective
+  settings used for attempt availability and submission policy are not changed.
+  """
+  @spec for_display(map()) :: map()
+  def for_display(
+        %SectionResource{removed_from_schedule: true, resource_type_id: @container_type_id} =
+          settings
+      ) do
+    %{settings | start_date: nil, end_date: nil}
+  end
+
+  def for_display(%{end_date_is_exception: true} = settings), do: settings
+
+  def for_display(%{removed_from_schedule: true, scheduling_type: :read_by} = settings) do
+    %{settings | end_date: nil}
+  end
+
+  def for_display(
+        %{removed_from_schedule: true, scheduling_type: :inclass_activity, late_start: :allow} =
+          settings
+      ) do
+    %{settings | end_date: nil}
+  end
+
+  def for_display(settings), do: settings
 
   @doc false
   # Validates and prepares the schedule `updates` of `Oli.Delivery.Sections.Audited.update_schedule/4`:

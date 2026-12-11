@@ -12,6 +12,7 @@ defmodule Oli.Activities do
   alias Oli.Activities.ActivityRegistrationProject
   alias Oli.Activities.ActivityMapEntry
   alias Oli.Lti.PlatformExternalTools.LtiExternalToolActivityDeployment
+  alias Oli.Lti.PlatformExternalTools.LtiExternalToolProjectGrant
   import Oli.Utils
   require Logger
 
@@ -345,6 +346,14 @@ defmodule Oli.Activities do
   end
 
   @doc """
+  Returns the activity registrations whose slugs are in `slugs`, in one query.
+  """
+  @spec get_registrations_by_slugs([String.t()]) :: [%ActivityRegistration{}]
+  def get_registrations_by_slugs(slugs) do
+    Repo.all(from p in ActivityRegistration, where: p.slug in ^slugs)
+  end
+
+  @doc """
   Returns the list of activity_registrations.
 
   ## Examples
@@ -484,7 +493,8 @@ defmodule Oli.Activities do
 
   @doc """
   Returns all advanced activities and LTI tools that can be selected for a given project.
-  - For LTI tools, it only returns the ones that are enabled in the platform (by an admin).
+  - For LTI tools, it only returns the ones that are enabled in the platform (by an admin) and that the project can add
+  (Public, or Private with a grant for the project), plus the ones already added to the project, so they can be removed.
   - Each result includes the ActivityRegistration record with its project-specific status (enabled/disabled when already selected, or nil if not yet selected)
   and the deployment_id for LTI tools (for advanced activities this value is nil).
   - If the is_admin? argument is true, then the list will also include not globally visible activities/tools.
@@ -493,19 +503,95 @@ defmodule Oli.Activities do
           %{activity: ActivityRegistration.t(), project_status: atom() | nil}
         ]
   def selectable_activities_for_project(project_id, is_admin? \\ false) do
+    project_id
+    |> selectable_project_registrations(is_admin?)
+    |> order_by([registration: ar, deployment: d], desc: d.deployment_id, asc: ar.title)
+    |> select([registration: ar], ar)
+    |> select_merge([association: arp, deployment: d], %{
+      project_status: arp.status,
+      deployment_id: d.deployment_id
+    })
+    |> Repo.all()
+  end
+
+  @doc """
+  Returns whether a new activity of this registration can be created in the project, by the rule
+  of `creatable_registration_ids/3`.
+  """
+  @spec can_create_activity?(%ActivityRegistration{}, integer(), boolean()) :: boolean()
+  def can_create_activity?(%ActivityRegistration{id: id} = registration, project_id, is_admin?) do
+    [registration]
+    |> creatable_registration_ids(project_id, is_admin?)
+    |> MapSet.member?(id)
+  end
+
+  @doc """
+  Returns the ids of the given registrations whose new activities can be created in the project.
+
+  Global registrations and non-LTI activities retain their existing creation behavior.
+  Other LTI tools must pass the modal's eligibility rule, including its allowance for
+  tools already associated with the project. Checks every registration in at most one query.
+  """
+  @spec creatable_registration_ids([%ActivityRegistration{}], integer(), boolean()) ::
+          MapSet.t(integer())
+  def creatable_registration_ids(registrations, project_id, is_admin?) do
+    {global, others} = Enum.split_with(registrations, & &1.globally_available)
+    global_ids = MapSet.new(global, & &1.id)
+
+    case Enum.map(others, & &1.id) do
+      [] ->
+        global_ids
+
+      ids ->
+        selectable_ids =
+          project_id
+          |> selectable_project_registrations(is_admin?)
+          |> where([registration: ar], ar.id in ^ids)
+          |> select([registration: ar], ar.id)
+
+        from(ar in ActivityRegistration,
+          left_join: d in LtiExternalToolActivityDeployment,
+          on: d.activity_registration_id == ar.id,
+          where:
+            ar.id in ^ids and
+              (is_nil(d.deployment_id) or ar.id in subquery(selectable_ids)),
+          select: ar.id
+        )
+        |> Repo.all()
+        |> MapSet.new()
+        |> MapSet.union(global_ids)
+    end
+  end
+
+  defp selectable_project_registrations(project_id, is_admin?) do
+    project_id
+    |> project_registrations(is_admin?)
+    |> where(^dynamic([association: arp], ^addable() or not is_nil(arp.project_id)))
+  end
+
+  defp project_registrations(project_id, is_admin?) do
     from(ar in ActivityRegistration,
+      as: :registration,
       left_join: arp in ActivityRegistrationProject,
+      as: :association,
       on: arp.activity_registration_id == ar.id and arp.project_id == ^project_id,
       left_join: d in LtiExternalToolActivityDeployment,
+      as: :deployment,
       on: d.activity_registration_id == ar.id,
+      left_join: g in LtiExternalToolProjectGrant,
+      as: :grant,
+      on: g.deployment_id == d.deployment_id and g.project_id == ^project_id,
       where:
         (ar.globally_visible or ^is_admin?) and (is_nil(d.status) or d.status == :enabled) and
-          not ar.globally_available,
-      order_by: [desc: d.deployment_id, asc: ar.title],
-      select: ar,
-      select_merge: %{project_status: arp.status, deployment_id: d.deployment_id}
+          not ar.globally_available
     )
-    |> Repo.all()
+  end
+
+  defp addable do
+    dynamic(
+      [deployment: d, grant: g],
+      is_nil(d.deployment_id) or d.availability == :public or not is_nil(g.id)
+    )
   end
 
   @doc """
@@ -533,5 +619,37 @@ defmodule Oli.Activities do
       select_merge: %{project_status: arp.status, deployment_id: d.deployment_id}
     )
     |> Repo.all()
+  end
+
+  @doc """
+  Returns the titles of the activities in `activity_ids` that the project cannot add for an actor
+  with `is_admin?`, ordered by title. An activity can be added when it passes the rule of
+  `selectable_activities_for_project/2` without counting the activities the project already
+  lists. Returns `[]` when every activity can be added.
+  """
+  @spec not_addable_titles(integer(), [integer()], boolean()) :: [String.t()]
+  def not_addable_titles(_project_id, [], _is_admin?), do: []
+
+  def not_addable_titles(project_id, activity_ids, is_admin?) do
+    addable_ids =
+      project_id
+      |> project_registrations(is_admin?)
+      |> where([registration: ar], ar.id in ^activity_ids)
+      |> where(^addable())
+      |> select([registration: ar], ar.id)
+      |> Repo.all()
+
+    case activity_ids -- addable_ids do
+      [] ->
+        []
+
+      refused_ids ->
+        from(ar in ActivityRegistration,
+          where: ar.id in ^refused_ids,
+          order_by: ar.title,
+          select: ar.title
+        )
+        |> Repo.all()
+    end
   end
 end

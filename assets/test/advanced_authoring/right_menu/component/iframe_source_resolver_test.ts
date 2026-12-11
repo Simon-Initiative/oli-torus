@@ -34,10 +34,10 @@ describe('resolveAdaptiveIframeSource', () => {
   it('rewrites internal course links for instructor preview routes', () => {
     const resolved = resolveAdaptiveIframeSource(
       '/course/link/page_two',
-      '/sections/demo-section/preview/page/page-one',
+      '/sections/demo-section/instructor/page/page-one',
     );
 
-    expect(resolved).toBe('/sections/demo-section/preview/page/page_two');
+    expect(resolved).toBe('/sections/demo-section/instructor/page/page_two');
   });
 
   it('rewrites internal course links for delivery lesson routes', () => {

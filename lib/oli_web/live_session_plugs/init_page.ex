@@ -174,7 +174,8 @@ defmodule OliWeb.LiveSessionPlugs.InitPage do
         :adaptive_chromeless
       end
 
-    screen_idle_timeout_enabled? = view != :adaptive_with_chrome
+    # Disable idle timeout for all adaptive pages to match basic Torus page behavior
+    screen_idle_timeout_enabled? = false
 
     section = socket.assigns.section
     activity_types = Oli.Activities.activities_for_section()
@@ -300,7 +301,7 @@ defmodule OliWeb.LiveSessionPlugs.InitPage do
   defp url_from_desc(_, nil), do: nil
 
   defp url_from_desc(section_slug, %{"type" => "container", "slug" => slug}),
-    do: ~p"/sections/#{section_slug}/preview/container/#{slug}"
+    do: ~p"/sections/#{section_slug}/instructor/container/#{slug}"
 
   defp url_from_desc(section_slug, %{"type" => "page", "slug" => slug}),
     do: PreviewRoutes.lesson_path(section_slug, slug)

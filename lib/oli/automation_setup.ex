@@ -15,6 +15,7 @@ defmodule Oli.AutomationSetup do
   alias Oli.Authoring.MediaLibrary.MediaItem
   alias Oli.Delivery.Sections.Section
   alias Oli.Delivery.Sections.SectionsProjectsPublications
+  alias Oli.Groups.Community
   alias Oli.Repo
   alias Oli.Resources.Resource
 
@@ -22,6 +23,8 @@ defmodule Oli.AutomationSetup do
 
   import Ecto.Query, warn: false
   require Logger
+
+  @automation_community_prefix "Automation test community"
 
   def setup_data(
         project_archive,
@@ -245,6 +248,24 @@ defmodule Oli.AutomationSetup do
       %{success: false, message: "Could not delete section"}
   end
 
+  @doc """
+  Hard deletes the named community and, by cascade, its associations. Only names
+  starting with "#{@automation_community_prefix}" are accepted.
+  """
+  def teardown_community(@automation_community_prefix <> _ = name) do
+    case Repo.delete_all(from(c in Community, where: c.name == ^name)) do
+      {0, _} -> %{success: false, message: "Community not found"}
+      {_count, _} -> %{success: true}
+    end
+  end
+
+  def teardown_community(_name) do
+    %{
+      success: false,
+      message: "Can only delete communities named '#{@automation_community_prefix}...'"
+    }
+  end
+
   def teardown_educator(email, password) do
     teardown_user(email, password, :user, "Test Educator")
   end
@@ -319,7 +340,7 @@ defmodule Oli.AutomationSetup do
   end
 
   defp create_learner(false, _section) do
-    {:ok, nil, nil}
+    {:ok, {nil, nil}}
   end
 
   defp create_learner(true, section) do

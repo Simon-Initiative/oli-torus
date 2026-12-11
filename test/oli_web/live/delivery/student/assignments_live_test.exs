@@ -413,10 +413,12 @@ defmodule OliWeb.Delivery.Student.AssignmentsLiveTest do
 
     test "preview assignments keep links in preview mode", %{
       conn: conn,
+      user: user,
       section: section,
       page_1: page_1
     } do
-      {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}/preview/assignments")
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}/instructor/assignments")
 
       {:error, {:live_redirect, %{kind: :push, to: path}}} =
         view
@@ -431,12 +433,40 @@ defmodule OliWeb.Delivery.Student.AssignmentsLiveTest do
         StudentUtils.lesson_live_path(section.slug, page_1.slug,
           request_path:
             StudentUtils.assignments_live_path(section.slug,
-              preview_mode: true,
+              instructor_view: true,
               sidebar_expanded: true
             ),
-          preview_mode: true
+          instructor_view: true
         )
       )
+    end
+
+    test "Student Preview keeps the Return in assignment links", %{
+      conn: conn,
+      user: user,
+      section: section,
+      page_1: page_1
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      return_to = "/sections/#{section.slug}/manage"
+
+      {:ok, view, _html} =
+        live(conn, ~p"/sections/#{section.slug}/assignments?#{[return_to: return_to]}")
+
+      {:error, {:live_redirect, %{kind: :push, to: path}}} =
+        view
+        |> element(
+          "div[data-role='assignment-detail'][id='assignment_#{page_1.resource_id}'] a",
+          "Start here"
+        )
+        |> render_click()
+
+      %URI{path: lesson_path, query: query} = URI.parse(path)
+      params = URI.decode_query(query)
+
+      assert lesson_path == "/sections/#{section.slug}/lesson/#{page_1.slug}"
+      assert params["return_to"] == return_to
+      assert params["request_path"] =~ URI.encode_query(%{"return_to" => return_to})
     end
 
     test "page icons correspond to the resource purpose and completed state", %{
@@ -588,6 +618,39 @@ defmodule OliWeb.Delivery.Student.AssignmentsLiveTest do
                view,
                "div[data-role='assignment-detail'][id='assignment_#{page_1.resource_id}']"
              )
+    end
+
+    test "removed assignments retain deadlines and student exceptions", %{
+      conn: conn,
+      section: section,
+      user: user,
+      page_1: page
+    } do
+      resource = Sections.get_section_resource(section.id, page.resource_id)
+
+      assert {:ok, _} =
+               resource
+               |> Oli.Delivery.Sections.SectionResource.changeset(%{removed_from_schedule: true})
+               |> Oli.Repo.update()
+
+      insert(:student_exception,
+        section: section,
+        user: user,
+        resource: Oli.Repo.get!(Oli.Resources.Resource, page.resource_id),
+        end_date: ~U[2027-06-01 00:00:00Z]
+      )
+
+      {:ok, view, _html} = live(conn, live_view_assignments_live_route(section.slug))
+
+      html =
+        view
+        |> element("#assignment_#{page.resource_id} [data-role=assignment-schedule-details]")
+        |> render()
+
+      assert html =~ "2023"
+      assert html =~ "Jun 1, 2027"
+      refute html =~ "None"
+      assert has_element?(view, "#assignment_#{page.resource_id}", page.title)
     end
 
     test "can see schedule details when course has scheduled resources", %{

@@ -18,7 +18,6 @@ defmodule OliWeb.Sections.OverviewView do
   alias OliWeb.Live.Components.Sections.NotesComponent
   alias OliWeb.Live.Components.Sections.CourseDiscussionsComponent
   alias OliWeb.Live.Components.Sections.SectionDefaultsHelpers
-  alias OliWeb.Delivery.Student.Utils, as: StudentUtils
   alias Oli.Repo
   alias OliWeb.Icons
 
@@ -150,7 +149,12 @@ defmodule OliWeb.Sections.OverviewView do
         <ReadOnly.render label="Course Section ID" value={@section.slug} />
         <ReadOnly.render label="Title" value={@section.title} />
         <ReadOnly.render label="Course Section Type" value={type_to_string(@section)} />
-        <ReadOnly.render label="URL" show_copy_btn={true} value={url(~p"/sections/#{@section.slug}")} />
+        <ReadOnly.render
+          :if={@is_admin}
+          label="URL"
+          show_copy_btn={true}
+          value={url(~p"/sections/#{@section.slug}")}
+        />
         <%= unless is_nil(@deployment) do %>
           <ReadOnly.render
             label="Institution"
@@ -198,7 +202,9 @@ defmodule OliWeb.Sections.OverviewView do
           <li>
             <a
               target="_blank"
-              href={StudentUtils.section_home_path(@section.slug)}
+              href={
+                ~p"/sections/#{@section.slug}?#{%{return_to: ~p"/sections/#{@section.slug}/manage"}}"
+              }
               class="text-[#006CD9] hover:text-[#1B67B2] dark:text-[#4CA6FF] dark:hover:text-[#99CCFF] hover:underline"
             >
               <span>Preview Course as Student</span>

@@ -618,24 +618,24 @@ defmodule OliWeb.Delivery.Instructor.BankSelectionManagerLive do
     ~H"""
     <div
       id="bank-selection-manager"
-      data-preview-mode={@preview_mode}
+      data-preview-mode={@instructor_view}
       class="bg-Surface-surface-primary"
     >
       <script>
         window.userToken = "<%= @user_token %>";
       </script>
 
-      <Layouts.instructor_preview_header return_context={@instructor_preview_return} />
       <Layouts.header
         ctx={@ctx}
         is_admin={@is_admin}
         section={@section}
-        preview_mode={@preview_mode}
+        instructor_view={@instructor_view}
+        preview_header={false}
         sidebar_expanded={@sidebar_expanded}
         instructor_preview_return={@instructor_preview_return}
         include_logo
       />
-      <div id="flash_container" class="container mx-auto sticky top-[8.5rem] z-[55] px-4">
+      <div id="flash_container" class="container mx-auto sticky top-14 z-[55] px-4">
         <.preview_flash_group flash={@flash} />
       </div>
 

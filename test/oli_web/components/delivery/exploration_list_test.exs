@@ -15,7 +15,7 @@ defmodule OliWeb.Components.Delivery.ExplorationListTest do
       assigns = %{
         explorations: explorations,
         section_slug: "test-section",
-        preview_mode: false
+        instructor_view: false
       }
 
       html = render_component(&ExplorationList.render/1, assigns)
@@ -29,7 +29,7 @@ defmodule OliWeb.Components.Delivery.ExplorationListTest do
       assigns = %{
         explorations: [],
         section_slug: "test-section",
-        preview_mode: false
+        instructor_view: false
       }
 
       html = render_component(&ExplorationList.render/1, assigns)
@@ -46,7 +46,7 @@ defmodule OliWeb.Components.Delivery.ExplorationListTest do
       assigns = %{
         explorations: explorations,
         section_slug: "test-section",
-        preview_mode: false
+        instructor_view: false
       }
 
       html = render_component(&ExplorationList.render/1, assigns)
@@ -60,7 +60,7 @@ defmodule OliWeb.Components.Delivery.ExplorationListTest do
       assigns = %{
         explorations: [],
         section_slug: "test-section",
-        preview_mode: false
+        instructor_view: false
       }
 
       html = render_component(&ExplorationList.render/1, assigns)
@@ -82,7 +82,7 @@ defmodule OliWeb.Components.Delivery.ExplorationListTest do
       assigns = %{
         explorations: explorations,
         section_slug: "test-section",
-        preview_mode: true
+        instructor_view: true
       }
 
       html = render_component(&ExplorationList.render/1, assigns)

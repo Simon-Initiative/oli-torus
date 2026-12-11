@@ -5,9 +5,11 @@ defmodule OliWeb.Delivery.Student.LearnLive do
   alias OliWeb.Common.FormatDateTime
   alias Oli.Delivery.{Hierarchy, Metrics, Sections}
   alias OliWeb.Delivery.Instructor.PreviewRoutes
+  alias OliWeb.Delivery.Instructor.PreviewReturn
   alias Phoenix.LiveView.JS
   alias Oli.Delivery.Sections.SectionCache
   alias Oli.Delivery.Sections.SectionResourceDepot
+  alias Oli.Delivery.Sections.Scheduling
   alias OliWeb.Components.Delivery.Student
   alias OliWeb.Delivery.ScheduleDisplay
   alias OliWeb.Delivery.Student.Utils
@@ -659,6 +661,7 @@ defmodule OliWeb.Delivery.Student.LearnLive do
       else
         params
       end
+      |> Map.merge(PreviewReturn.return_to_params(socket.assigns[:instructor_preview_return]))
 
     socket =
       socket
@@ -685,8 +688,8 @@ defmodule OliWeb.Delivery.Student.LearnLive do
       |> Map.drop(["target_resource_id"])
 
     path =
-      if socket.assigns[:preview_mode] do
-        ~p"/sections/#{section.slug}/preview/learn?#{params}"
+      if socket.assigns[:instructor_view] do
+        ~p"/sections/#{section.slug}/instructor/learn?#{params}"
       else
         ~p"/sections/#{section.slug}/learn?#{params}"
       end
@@ -708,8 +711,8 @@ defmodule OliWeb.Delivery.Student.LearnLive do
     params = Map.drop(socket.assigns.params, ["search_term", "target_resource_id"])
 
     path =
-      if socket.assigns[:preview_mode] do
-        ~p"/sections/#{socket.assigns.section.slug}/preview/learn?#{params}"
+      if socket.assigns[:instructor_view] do
+        ~p"/sections/#{socket.assigns.section.slug}/instructor/learn?#{params}"
       else
         ~p"/sections/#{socket.assigns.section.slug}/learn?#{params}"
       end
@@ -779,16 +782,25 @@ defmodule OliWeb.Delivery.Student.LearnLive do
 
   def handle_event("change_selected_view", %{"selected_view" => selected_view}, socket) do
     path =
-      if socket.assigns[:preview_mode] do
+      if socket.assigns[:instructor_view] do
         PreviewRoutes.learn_path(
           socket.assigns.section.slug,
-          maybe_put_return_to(socket.assigns[:instructor_preview_return], %{
-            "selected_view" => selected_view,
-            "sidebar_expanded" => socket.assigns.sidebar_expanded
-          })
+          Map.merge(
+            %{
+              "selected_view" => selected_view,
+              "sidebar_expanded" => socket.assigns.sidebar_expanded
+            },
+            PreviewReturn.return_to_params(socket.assigns[:instructor_preview_return])
+          )
         )
       else
-        ~p"/sections/#{socket.assigns.section.slug}/learn?#{%{selected_view: selected_view, sidebar_expanded: socket.assigns.sidebar_expanded}}"
+        params =
+          PreviewReturn.put_return_to(
+            %{selected_view: selected_view, sidebar_expanded: socket.assigns.sidebar_expanded},
+            socket.assigns[:instructor_preview_return]
+          )
+
+        ~p"/sections/#{socket.assigns.section.slug}/learn?#{params}"
       end
 
     {:noreply, push_patch(socket, to: path)}
@@ -1100,7 +1112,7 @@ defmodule OliWeb.Delivery.Student.LearnLive do
            section_slug,
            resource_id,
            selected_view,
-           socket.assigns[:preview_mode] || false,
+           socket.assigns[:instructor_view] || false,
            socket.assigns.params,
            socket.assigns[:instructor_preview_return]
          )
@@ -1524,7 +1536,7 @@ defmodule OliWeb.Delivery.Student.LearnLive do
       </div>
       <div class={[
         "flex flex-col gap-2 sm:flex-row sm:justify-between sm:items-center sm:h-16 py-1 px-4 sm:py-3 md:p-[25px] sticky z-40 bg-delivery-body dark:bg-delivery-body-dark",
-        if(assigns[:preview_mode] == true,
+        if(assigns[:preview_view] in [:instructor, :student],
           do: "top-[136px]",
           else: "top-14"
         )
@@ -1609,7 +1621,7 @@ defmodule OliWeb.Delivery.Student.LearnLive do
       </div>
       <div class={[
         "flex flex-col gap-2 sm:flex-row sm:justify-between sm:items-center sm:h-16 py-1 px-4 sm:py-3 md:p-[25px] sticky z-40 bg-delivery-body dark:bg-delivery-body-dark",
-        if(assigns[:preview_mode] == true,
+        if(assigns[:preview_view] in [:instructor, :student],
           do: "top-[136px]",
           else: "top-14"
         )
@@ -3799,11 +3811,14 @@ defmodule OliWeb.Delivery.Student.LearnLive do
          instructor_preview_return
        ) do
     request_params =
-      maybe_put_return_to(instructor_preview_return, %{
-        "target_resource_id" => resource_id,
-        "selected_view" => selected_view,
-        "sidebar_expanded" => Map.get(params, "sidebar_expanded", true)
-      })
+      Map.merge(
+        %{
+          "target_resource_id" => resource_id,
+          "selected_view" => selected_view,
+          "sidebar_expanded" => Map.get(params, "sidebar_expanded", true)
+        },
+        PreviewReturn.return_to_params(instructor_preview_return)
+      )
 
     request_path =
       PreviewRoutes.learn_path(
@@ -3812,9 +3827,8 @@ defmodule OliWeb.Delivery.Student.LearnLive do
       )
 
     preview_navigation_params =
-      instructor_preview_return
-      |> maybe_put_return_to(%{"request_path" => request_path})
-      |> Map.put("preview_mode", true)
+      %{"request_path" => request_path, "instructor_view" => true}
+      |> Map.merge(PreviewReturn.return_to_params(instructor_preview_return))
 
     Utils.lesson_live_path(section_slug, resource_slug, preview_navigation_params)
   end
@@ -3826,33 +3840,26 @@ defmodule OliWeb.Delivery.Student.LearnLive do
          selected_view,
          false,
          _params,
-         _instructor_preview_return
+         instructor_preview_return
        ) do
+    request_path =
+      Utils.learn_live_path(
+        section_slug,
+        Map.merge(
+          %{"target_resource_id" => resource_id, "selected_view" => selected_view},
+          PreviewReturn.return_to_params(instructor_preview_return)
+        )
+      )
+
     Utils.lesson_live_path(
       section_slug,
       resource_slug,
-      request_path:
-        Utils.learn_live_path(section_slug,
-          target_resource_id: resource_id,
-          selected_view: selected_view
-        ),
-      selected_view: selected_view
+      Map.merge(
+        %{"request_path" => request_path, "selected_view" => selected_view},
+        PreviewReturn.return_to_params(instructor_preview_return)
+      )
     )
   end
-
-  # Preview navigation needs to preserve the global instructor return context separately from
-  # request_path, so switching views or opening pages does not fall back to Customize Content.
-  defp maybe_put_return_to(%{path: return_to}, request_params) do
-    case return_to do
-      return_to when is_binary(return_to) and return_to != "" ->
-        Map.put(request_params, "return_to", return_to)
-
-      _ ->
-        request_params
-    end
-  end
-
-  defp maybe_put_return_to(_instructor_preview_return, request_params), do: request_params
 
   defp get_student_metrics(section, current_user_id) do
     {student_available_date_exceptions_per_resource_id,
@@ -4240,7 +4247,10 @@ defmodule OliWeb.Delivery.Student.LearnLive do
   defp unit_scroll_offset(socket),
     do: @unit_scroll_offset + preview_scroll_offset(socket)
 
-  defp preview_scroll_offset(%{assigns: %{preview_mode: true}}), do: @preview_scroll_offset
+  defp preview_scroll_offset(%{assigns: %{preview_view: preview_view}})
+       when preview_view in [:instructor, :student],
+       do: @preview_scroll_offset
+
   defp preview_scroll_offset(_socket), do: 0
 
   _docp = """
@@ -4406,20 +4416,19 @@ defmodule OliWeb.Delivery.Student.LearnLive do
     )
   end
 
-  _docp = """
-  This function returns the full hierarchy for a section.
-  If the hierarchy is not in the cache, it computes it and stores it in the cache.
-
-  For the outline view, it also filters the hierarchy by the search term (if any)
+  @doc """
+  Returns the visible Learn hierarchy with removed advisory dates suppressed.
+  Assignment deadlines and page availability remain visible.
+  Outline results are also filtered by the search term.
   """
+  def get_full_hierarchy(section, selected_view, search_term) do
+    hierarchy =
+      SectionResourceDepot.get_full_hierarchy(section, [hidden: false], &Scheduling.for_display/1)
 
-  def get_full_hierarchy(section, :outline, search_term) do
-    SectionResourceDepot.get_full_hierarchy(section, hidden: false)
-    |> Hierarchy.filter_hierarchy_by_search_term(search_term)
-  end
-
-  def get_full_hierarchy(section, _seleted_view, _search_term) do
-    SectionResourceDepot.get_full_hierarchy(section, hidden: false)
+    case selected_view do
+      :outline -> Hierarchy.filter_hierarchy_by_search_term(hierarchy, search_term)
+      _ -> hierarchy
+    end
   end
 
   def get_or_compute_contained_scheduling_types(section_slug, full_hierarchy) do

@@ -7,7 +7,7 @@ defmodule OliWeb.Components.Delivery.DeliberatePractice do
   attr :dark, :boolean, default: false
   attr :practice, :map
   attr :section_slug, :string
-  attr :preview_mode, :boolean, default: false
+  attr :instructor_view, :boolean, default: false
   attr :instructor_preview_return, :map, default: nil
 
   def practice_card(assigns) do
@@ -28,7 +28,9 @@ defmodule OliWeb.Components.Delivery.DeliberatePractice do
         <div class="flex flex-row justify-end items-center space-x-6">
           <.button
             class="rounded bg-Fill-Buttons-fill-primary hover:bg-Fill-Buttons-fill-primary-hover text-Text-text-white hover:text-Text-text-white hover:no-underline"
-            href={practice_link(@section_slug, @practice, @preview_mode, @instructor_preview_return)}
+            href={
+              practice_link(@section_slug, @practice, @instructor_view, @instructor_preview_return)
+            }
           >
             Open
           </.button>
@@ -38,20 +40,24 @@ defmodule OliWeb.Components.Delivery.DeliberatePractice do
     """
   end
 
-  defp practice_link(section_slug, practice, true, %{path: return_to})
+  # Instructor View and Student Preview keep the Return; learners never have a preview return.
+  defp practice_link(section_slug, practice, instructor_view, %{path: return_to})
        when is_binary(return_to) and return_to != "" do
     Utils.lesson_live_path(section_slug, practice.slug,
       request_path:
-        Utils.practice_live_path(section_slug, preview_mode: true, return_to: return_to),
-      preview_mode: true,
+        Utils.practice_live_path(section_slug,
+          instructor_view: instructor_view,
+          return_to: return_to
+        ),
+      instructor_view: instructor_view,
       return_to: return_to
     )
   end
 
-  defp practice_link(section_slug, practice, preview_mode, _instructor_preview_return) do
+  defp practice_link(section_slug, practice, instructor_view, _instructor_preview_return) do
     Utils.lesson_live_path(section_slug, practice.slug,
-      request_path: Utils.practice_live_path(section_slug, preview_mode: preview_mode),
-      preview_mode: preview_mode
+      request_path: Utils.practice_live_path(section_slug, instructor_view: instructor_view),
+      instructor_view: instructor_view
     )
   end
 

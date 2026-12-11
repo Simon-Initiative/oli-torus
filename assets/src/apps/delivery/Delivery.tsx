@@ -56,6 +56,7 @@ export interface DeliveryProps {
   lateSubmit?: 'allow' | 'disallow';
   isAdmin?: boolean;
   isAuthor?: boolean;
+  reviewingOwnAttempt?: boolean;
   debuggerURL?: string;
 }
 
@@ -63,6 +64,25 @@ export const shouldHideLessonFinishedCloseButton = (
   previewMode: boolean,
   displayApplicationChrome: boolean | undefined,
 ) => !!displayApplicationChrome && !previewMode;
+
+// Instructor tools appear in preview, or when a privileged viewer reviews someone else's
+// attempt. Reviewing one's own attempt (as in Student Preview) keeps the learner presentation.
+export const shouldShowPreviewTools = ({
+  previewMode,
+  reviewMode,
+  reviewingOwnAttempt,
+  isInstructor,
+  isAdmin,
+  isAuthor,
+}: {
+  previewMode: boolean;
+  reviewMode: boolean;
+  reviewingOwnAttempt: boolean;
+  isInstructor: boolean;
+  isAdmin?: boolean;
+  isAuthor?: boolean;
+}) =>
+  previewMode || (reviewMode && !reviewingOwnAttempt && (isInstructor || !!isAdmin || !!isAuthor));
 
 const adaptiveIframeHeightMessageType = 'oli:adaptive-content-height';
 const adaptiveIframeHeightRequestType = 'oli:request-adaptive-content-height';
@@ -254,6 +274,7 @@ const Delivery: React.FC<DeliveryProps> = ({
   lateSubmit = 'allow',
   isAdmin,
   isAuthor,
+  reviewingOwnAttempt = false,
   debuggerURL,
 }) => {
   const dispatch = useDispatch();
@@ -463,7 +484,7 @@ const Delivery: React.FC<DeliveryProps> = ({
       data-adaptive-delivery-root
       data-adaptive-responsive-layout={String(!!content?.custom?.responsiveLayout)}
       className={`${parentDivClasses.join(' ')} ${currentTheme} ${
-        reviewMode && isInstructor ? 'instructor-preview' : ''
+        reviewMode && isInstructor && !reviewingOwnAttempt ? 'instructor-preview' : ''
       }`}
     >
       <AdaptiveDialogueBridge
@@ -471,7 +492,14 @@ const Delivery: React.FC<DeliveryProps> = ({
         enabled={adaptiveDialogueBridgeEnabled}
       />
       {!insightsStageOnlyPreview &&
-        (previewMode || (reviewMode && (isInstructor || isAdmin || isAuthor))) && (
+        shouldShowPreviewTools({
+          previewMode,
+          reviewMode,
+          reviewingOwnAttempt,
+          isInstructor,
+          isAdmin,
+          isAuthor,
+        }) && (
           <PreviewTools
             reviewMode={reviewMode}
             isInstructor={isInstructor}

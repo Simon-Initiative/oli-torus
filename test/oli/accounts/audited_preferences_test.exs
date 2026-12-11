@@ -180,20 +180,20 @@ defmodule Oli.Accounts.AuditedPreferencesTest do
     end
   end
 
-  describe "update_cookie_consent/3" do
+  describe "update_cookie_consent/4" do
     @expiration ~U[2027-04-26 18:17:21Z]
 
     test "writes the consent cookies and records the accepted categories before and after" do
       user = insert(:user)
       context = Context.for_actor(user, source: :ui)
 
-      assert {:ok, 2} =
+      assert {:ok, :persisted} =
                Audited.update_cookie_consent(context, user, [
                  choices(~s({"necessary":true,"analytics":true,"targeting":false})),
                  cookie("_cky_opt_in", "true")
                ])
 
-      assert {:ok, 1} =
+      assert {:ok, :persisted} =
                Audited.update_cookie_consent(context, user, [
                  choices(~s({"necessary":true,"analytics":false,"personalization":true}))
                ])
@@ -217,7 +217,7 @@ defmodule Oli.Accounts.AuditedPreferencesTest do
       user = insert(:user)
       context = Context.for_actor(user, source: :ui)
 
-      assert {:ok, 1} =
+      assert {:ok, :persisted} =
                Audited.update_cookie_consent(context, user, [
                  cookie("_cky_opt_in", "true"),
                  cookie("anything_else", "value")
@@ -231,7 +231,7 @@ defmodule Oli.Accounts.AuditedPreferencesTest do
       user = insert(:user)
       context = Context.for_actor(user, source: :ui)
 
-      assert {:ok, 1} =
+      assert {:ok, :persisted} =
                Audited.update_cookie_consent(context, user, [
                  choices(~s({"necessary":true,"analytics":true})),
                  choices(~s({"necessary":true,"analytics":false}))
@@ -249,14 +249,15 @@ defmodule Oli.Accounts.AuditedPreferencesTest do
       context = Context.for_actor(user, source: :ui)
       many = Enum.map_join(1..12, ",", &~s("c#{<<?a + &1>>}":true))
 
-      assert {:ok, 1} =
+      assert {:ok, :persisted} =
                Audited.update_cookie_consent(context, user, [
                  choices(
                    ~s({"analytics":true,"<b>x</b>":true,"#{String.duplicate("a", 33)}":true})
                  )
                ])
 
-      assert {:ok, 1} = Audited.update_cookie_consent(context, user, [choices("{#{many}}")])
+      assert {:ok, :persisted} =
+               Audited.update_cookie_consent(context, user, [choices("{#{many}}")])
 
       assert [first, second] = audit_events(:preferences_changed, actor: user)
       assert first.changes["cookie_consent"]["after"] == ["analytics"]
@@ -268,9 +269,9 @@ defmodule Oli.Accounts.AuditedPreferencesTest do
       context = Context.for_actor(user, source: :ui)
       value = ~s({"necessary":true,"analytics":true})
 
-      assert {:ok, 1} = Audited.update_cookie_consent(context, user, [choices(value)])
+      assert {:ok, :persisted} = Audited.update_cookie_consent(context, user, [choices(value)])
 
-      assert {:ok, 1} =
+      assert {:ok, :persisted} =
                Audited.update_cookie_consent(context, user, [
                  %{
                    choices(~s({"analytics":true,"necessary":true}))

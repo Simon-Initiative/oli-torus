@@ -38,11 +38,22 @@ defmodule Oli.Accounts.Audited do
 
   alias Ecto.Multi
   alias Lti_1p3.DataProviders.EctoProvider.Marshaler
-  alias Oli.Accounts.{Author, AuthorPreferences, ProtectedKeys, SystemRole, User, UserPreferences}
+
+  alias Oli.Accounts.{
+    Author,
+    AuthorPreferences,
+    PreviewUsers,
+    ProtectedKeys,
+    SystemRole,
+    User,
+    UserPreferences
+  }
+
   alias Oli.Accounts.Audited.Mutations
   alias Oli.Auditing
   alias Oli.Auditing.{Changes, Command, Context}
   alias Oli.Auditing.EventCatalog.Fields
+  alias Oli.Consent
   alias Oli.Repo
 
   @type kind :: :user | :author
@@ -293,7 +304,7 @@ defmodule Oli.Accounts.Audited do
   Links the user with ID `user_id` to the author with ID `author_id` and records
   `author_account_link_changed` with the previous and resulting `author_id`. `context` is the person who
   links (the signed-in user or author) or the provisioning actor. Linking to the same author
-  again writes nothing.
+  again writes nothing. Author preview users cannot be linked: returns `{:error, :preview_user}`.
   """
   @spec link_accounts(Context.t(), pos_integer(), pos_integer()) ::
           {:ok, %User{}} | {:error, command_error()}
@@ -315,13 +326,27 @@ defmodule Oli.Accounts.Audited do
           Multi.t()
   def link_accounts_multi(%Multi{} = multi, name, %Context{} = context, {user_id, author_id})
       when is_integer(user_id) and (is_integer(author_id) or is_nil(author_id)) do
-    update_multi(multi, name, context, :user, user_id, fn user ->
+    multi
+    |> Multi.run({name, :preview_check}, fn repo, _changes ->
+      preview_link_check(repo, user_id, author_id)
+    end)
+    |> update_multi(name, context, :user, user_id, fn user ->
       Ecto.Changeset.change(user, author_id: author_id)
     end)
   end
 
   def link_accounts_multi(%Multi{} = multi, name, _context, _args),
     do: Multi.error(multi, name, :invalid_request)
+
+  # Author preview users must never be linked to an author account. Unlinking is always allowed.
+  defp preview_link_check(_repo, _user_id, nil), do: {:ok, nil}
+
+  defp preview_link_check(repo, user_id, _author_id) do
+    case repo.one(from u in User, where: u.id == ^user_id, select: u.is_preview) do
+      true -> {:error, :preview_user}
+      _ -> {:ok, nil}
+    end
+  end
 
   ## Login-provider identities
 
@@ -644,6 +669,9 @@ defmodule Oli.Accounts.Audited do
   `author_role_changed`, and `account_internal_flag_changed` for the fields that changed.
   `context` must belong to an author; callers authorize the action and decide which fields the
   administrator may submit (only system administrators change roles or the internal flag).
+  When the author is promoted to an admin role, their current preview user's enrollments are
+  upgraded to instructor in the same transaction (see
+  `Oli.Accounts.PreviewUsers.upgrade_on_admin_promotion/2`).
   """
   @spec admin_update_author(Context.t(), pos_integer(), map()) ::
           {:ok, %Author{}} | {:error, command_error()}
@@ -655,11 +683,19 @@ defmodule Oli.Accounts.Audited do
           Multi.t()
   def admin_update_author_multi(multi, name, %Context{actor_type: :author} = context, {id, attrs})
       when is_map(attrs) do
-    update_multi(multi, name, context, :author, id, fn author ->
+    multi
+    |> update_multi(name, context, :author, id, fn author ->
       author
       |> Author.noauth_changeset(Map.take(attrs, keys(@admin_author_fields)))
       |> Ecto.Changeset.validate_inclusion(:system_role_id, Map.values(SystemRole.role_id()))
       |> restrict(attrs, @admin_author_fields)
+    end)
+    |> Multi.run({name, :preview_users}, fn _repo, changes ->
+      previous = Map.fetch!(changes, {name, :before})
+      updated = Map.fetch!(changes, name)
+
+      :ok = PreviewUsers.upgrade_on_admin_promotion(previous, updated)
+      {:ok, nil}
     end)
   end
 
@@ -758,20 +794,29 @@ defmodule Oli.Accounts.Audited do
 
   @doc """
   Saves the cookie consent the signed-in user submitted from the consent banner or the cookie
-  preferences page, and returns how many consent cookies were written.
+  preferences page through `Oli.Consent.persist_preferences/3`, and returns `:persisted`, or
+  `:superseded` when `decision` (the browser's decision `group` and `sequence`) is older than
+  the stored one and nothing was written.
 
   `cookies` are maps with `:name`, `:value`, and `:expiration`. Only the consent cookies
   (`_cky_opt_in`, `_cky_opt_choices`, `_cky_opt_in_dismiss`) are written; any other name is
-  ignored, and a repeated name keeps only its last entry. When the categories accepted in `_cky_opt_choices` change, `preferences_changed`
-  records them before and after as `cookie_consent`, read from the JSON without a fixed list,
-  so a new category needs no code change. A renewed expiration or the same choices record
-  nothing. `context` must belong to `user` itself. The sign-in sync in `OliWeb.UserAuth`
-  writes the browser's choices directly and records nothing.
+  ignored, and a repeated name keeps only its last entry. When the categories accepted in the
+  stored `_cky_opt_choices` change, `preferences_changed` records them before and after as
+  `cookie_consent`, read from the JSON without a fixed list, so a new category needs no code
+  change. A renewed expiration, the same choices, or a superseded decision record nothing.
+  `context` must belong to `user` itself. The sign-in sync in `OliWeb.UserAuth` writes the
+  browser's choices directly and records nothing.
   """
-  @spec update_cookie_consent(Context.t(), %User{}, [map()]) ::
-          {:ok, non_neg_integer()} | {:error, command_error()}
-  def update_cookie_consent(%Context{} = context, %User{} = user, cookies)
-      when is_list(cookies) do
+  @spec update_cookie_consent(
+          Context.t(),
+          %User{},
+          [map()],
+          %{group: String.t(), sequence: pos_integer()} | nil
+        ) :: {:ok, :persisted | :superseded} | {:error, command_error()}
+  def update_cookie_consent(context, user, cookies, decision \\ nil)
+
+  def update_cookie_consent(%Context{} = context, %User{} = user, cookies, decision)
+      when is_list(cookies) and (is_map(decision) or is_nil(decision)) do
     own(context, user, fn :user ->
       # The last entry of a repeated name is the one the upserts keep, so the event records it
       cookies =
@@ -788,14 +833,16 @@ defmodule Oli.Accounts.Audited do
           {:ok, Mutations.consent_choices(user.id)}
         end)
         |> Multi.run(:consent, fn _repo, _changes ->
-          Mutations.upsert_consent_cookies(user.id, cookies)
+          Consent.persist_preferences(cookies, user.id, decision)
+        end)
+        |> Multi.run({:consent, :after}, fn _repo, _changes ->
+          {:ok, Mutations.consent_choices(user.id)}
         end)
         |> Auditing.append({:consent, :preferences_changed}, fn changes ->
-          case Enum.find(cookies, &(&1.name == "_cky_opt_choices")) do
-            nil ->
-              :skip
-
-            %{value: value} ->
+          case {Map.fetch!(changes, :consent),
+                Enum.any?(cookies, &(&1.name == "_cky_opt_choices"))} do
+            {:persisted, true} ->
+              value = Map.fetch!(changes, {:consent, :after})
               account = Map.fetch!(changes, {:consent, :user})
               before = accepted_categories(Map.fetch!(changes, {:consent, :before}))
 
@@ -810,13 +857,16 @@ defmodule Oli.Accounts.Audited do
                   %{cookie_consent: :value}
                 )
               )
+
+            _superseded_or_no_choices ->
+              :skip
           end
         end)
       end)
     end)
   end
 
-  def update_cookie_consent(_context, _user, _cookies), do: {:error, :invalid_request}
+  def update_cookie_consent(_context, _user, _cookies, _decision), do: {:error, :invalid_request}
 
   # The categories set to true in the consent choices JSON, sorted; nil when there are none
   # stored or the value is not a JSON object. The client writes this JSON, so only short
@@ -1118,9 +1168,11 @@ defmodule Oli.Accounts.Audited do
       when schema in [User, Author] and is_binary(token) do
     kind = kind(schema)
     token_context = "change:#{account.email}"
+    account_id = account.id
 
     with {:ok, query} <- token_module(kind).verify_change_email_token_query(token, token_context),
-         %{sent_to: email} <- Repo.one(query),
+         %{sent_to: email} = email_token <- Repo.one(query),
+         ^account_id <- token_owner_id(kind, email_token),
          {:ok, _account} <-
            own(context, account, fn kind ->
              run(:account, fn multi ->
@@ -1140,6 +1192,9 @@ defmodule Oli.Accounts.Audited do
   end
 
   def confirm_email_change(_context, _account, _token), do: :error
+
+  defp token_owner_id(:user, %{user_id: id}), do: id
+  defp token_owner_id(:author, %{author_id: id}), do: id
 
   ## Platform roles
 
