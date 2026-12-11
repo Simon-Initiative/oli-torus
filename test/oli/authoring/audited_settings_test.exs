@@ -71,6 +71,35 @@ defmodule Oli.Authoring.AuditedSettingsTest do
              }
     end
 
+    test "saving the default license of a project without one records no license change", %{
+      context: context,
+      project: project
+    } do
+      {:ok, _} =
+        Audited.update_project_settings(
+          context,
+          project.id,
+          %{attributes: %{learning_language: "es"}},
+          [:attributes]
+        )
+
+      assert is_nil(Repo.get!(Project, project.id).attributes.license)
+
+      assert {:ok, _} =
+               Audited.update_project_settings(
+                 context,
+                 project.id,
+                 %{
+                   description: "A new description",
+                   attributes: %{license: %{license_type: :none, custom_license_details: ""}}
+                 },
+                 [:description, :attributes]
+               )
+
+      assert [_language, saved] = audit_events(:project_settings_changed, project_id: project.id)
+      assert Map.keys(saved.changes) == ["description"]
+    end
+
     test "an update that changes nothing records nothing", %{context: context, project: project} do
       assert {:ok, _} =
                Audited.update_project_settings(

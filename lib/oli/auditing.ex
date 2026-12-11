@@ -15,6 +15,8 @@ defmodule Oli.Auditing do
   alias Ecto.{Changeset, Multi}
   alias Oli.Repo
 
+  alias Oli.Auditing.Browse.Identities
+
   alias Oli.Auditing.{
     BrowseOptions,
     Context,
@@ -27,7 +29,7 @@ defmodule Oli.Auditing do
   alias Oli.Accounts.{User, Author}
   alias Oli.Authoring.Course.Project
   alias Oli.Delivery.Sections.Section
-  alias Oli.Repo.{Paging, Sorting}
+  alias Oli.Repo.Paging
 
   @scope_columns [:project_id, :section_id, :resource_id, :institution_id]
 
@@ -355,118 +357,37 @@ defmodule Oli.Auditing do
     [event] |> preload_associations() |> List.first()
   end
 
-  @chars_to_replace_on_search [" ", "&", ":", ";", "(", ")", "|", "!", "'", "<", ">"]
+  @doc """
+  Returns the accounts, projects, and sections an Audit Log search names, or `nil` when the
+  text has nothing to search. `browse_events/3` and `count_events/3` take the result, so one
+  search resolves them once.
+  """
+  @spec search_identities(String.t() | nil) :: Identities.t() | nil
+  defdelegate search_identities(text_search), to: Oli.Auditing.Browse
 
   @doc """
-  Paged, sorted, filterable queries for audit log events.
+  Returns the page of events matching `options` for the Audit Log, newest first unless
+  `options.direction` is `:asc`. A text search uses `identities` from `search_identities/1`,
+  or resolves them when `nil`. See `Oli.Auditing.Browse` for the query strategy.
   """
-  @spec browse_events_query(Paging.t(), Sorting.t(), BrowseOptions.t()) :: Ecto.Query.t()
-  def browse_events_query(
-        %Paging{limit: limit, offset: offset},
-        %Sorting{direction: direction, field: field},
-        %BrowseOptions{} = options
-      ) do
-    # Text search across user name, author name, project slug, section slug
-    filter_by_text =
-      if options.text_search == "" or is_nil(options.text_search) do
-        true
-      else
-        # Allow to search by prefix
-        search_term =
-          options.text_search
-          |> String.split(@chars_to_replace_on_search, trim: true)
-          |> Enum.map(fn x -> x <> ":*" end)
-          |> Enum.join(" & ")
-
-        # Current account and record names, plus the identities stored with the event.
-        dynamic(
-          [e, u, a, p, s],
-          fragment(
-            "to_tsvector('simple', coalesce(?, '') || ' ' || coalesce(?, '') || ' ' || coalesce(?, '') || ' ' || coalesce(?, '') || ' ' || coalesce(?, '') || ' ' || coalesce(?, '')) @@ to_tsquery('simple', ?)",
-            u.name,
-            u.email,
-            a.name,
-            a.email,
-            p.slug,
-            s.slug,
-            ^search_term
-          ) or
-            fragment("? @@ to_tsquery('simple', ?)", e.search_vector, ^search_term)
-        )
-      end
-
-    # Event type filter
-    filter_by_event_type =
-      if options.event_type,
-        do: dynamic([e], e.event_type == ^options.event_type),
-        else: true
-
-    # Actor type filter
-    filter_by_actor_type =
-      case options.actor_type do
-        :user -> dynamic([e], not is_nil(e.user_id))
-        :author -> dynamic([e], not is_nil(e.author_id))
-        _ -> true
-      end
-
-    query =
-      LogEvent
-      |> join(:left, [e], u in User, on: e.user_id == u.id)
-      |> join(:left, [e], a in Author, on: e.author_id == a.id)
-      |> join(:left, [e], p in Project, on: e.project_id == p.id)
-      |> join(:left, [e], s in Section, on: e.section_id == s.id)
-      |> where(^filter_by_text)
-      |> where(^filter_by_event_type)
-      |> where(^filter_by_actor_type)
-      |> limit(^limit)
-      |> offset(^offset)
-      |> select_merge([e], %{
-        total_count: fragment("count(*) OVER()")
-      })
-
-    # Sorting
-    query =
-      case field do
-        :event_type ->
-          order_by(query, [e], {^direction, e.event_type})
-
-        :actor ->
-          order_by(query, [e, u, a], {^direction, fragment("coalesce(?, ?)", u.name, a.name)})
-
-        :resource ->
-          order_by(
-            query,
-            [e, _, _, p, s],
-            {^direction, fragment("coalesce(?, ?)", p.title, s.title)}
-          )
-
-        :inserted_at ->
-          order_by(query, [e], {^direction, e.inserted_at})
-
-        _ ->
-          order_by(query, [e], {^direction, field(e, ^field)})
-      end
-
-    # Stable order for rows that tie on the sorted field, in the same direction so an index on
-    # (inserted_at, id) can serve it.
-    order_by(query, [e], [{^direction, e.inserted_at}, {^direction, e.id}])
-  end
+  @spec browse_events(BrowseOptions.t(), Paging.t(), Identities.t() | nil) ::
+          [LogEvent.t()]
+  defdelegate browse_events(options, paging, identities \\ nil),
+    to: Oli.Auditing.Browse,
+    as: :events
 
   @doc """
-  Browse audit events with paging, sorting, and filtering.
-
-  ## Examples
-
-      iex> browse_events(%Paging{}, %Sorting{}, %BrowseOptions{})
-      [%LogEvent{}, ...]
+  Counts the events matching `options`, stopping at `cap`: `{:exact, n}` up to the cap and
+  `{:at_least, cap}` past it. A text search uses `identities` as `browse_events/3` does.
   """
-  def browse_events(
-        %Paging{} = paging,
-        %Sorting{} = sorting,
-        %BrowseOptions{} = options
-      ) do
-    browse_events_query(paging, sorting, options)
-    |> Repo.all()
-    |> preload_associations()
-  end
+  @spec count_events(BrowseOptions.t(), pos_integer(), Identities.t() | nil) ::
+          {:exact, non_neg_integer()} | {:at_least, pos_integer()}
+  defdelegate count_events(options, cap, identities \\ nil), to: Oli.Auditing.Browse, as: :count
+
+  @doc """
+  Returns how many events each of `operation_ids` recorded, only for those that recorded more
+  than one.
+  """
+  @spec operation_sizes([Ecto.UUID.t()]) :: %{optional(Ecto.UUID.t()) => pos_integer()}
+  defdelegate operation_sizes(operation_ids), to: Oli.Auditing.Browse
 end

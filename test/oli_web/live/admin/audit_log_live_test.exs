@@ -9,6 +9,9 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
   alias Oli.Auditing.{EventCatalog, EventExamples, LogEvent}
   alias Oli.Repo
 
+  # The rows load in an async task; under a loaded suite, 100 ms is not always enough.
+  @async_timeout 2_000
+
   describe "mount/3" do
     test "redirects if user is not authenticated", %{conn: conn} do
       conn = get(conn, ~p"/admin/audit_log")
@@ -28,6 +31,22 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
       assert flash["error"] =~ "You are not authorized"
     end
 
+    test "redirects an account admin who navigates live from another admin page", %{conn: conn} do
+      account_admin =
+        insert(:author, system_role_id: Oli.Accounts.SystemRole.role_id().account_admin)
+
+      conn = log_in_author(conn, account_admin)
+      {:ok, view, _html} = live(conn, ~p"/admin/products")
+
+      assert {:error, {:redirect, %{to: "/workspaces/course_author"}}} =
+               result = live_redirect(view, to: ~p"/admin/audit_log")
+
+      {:ok, conn} = follow_redirect(result, conn)
+
+      assert Phoenix.Flash.get(conn.assigns.flash, :error) ==
+               "You must be a system admin to access this page."
+    end
+
     test "renders audit log page for system admin", %{conn: conn} do
       admin = insert(:author, system_role_id: Oli.Accounts.SystemRole.role_id().system_admin)
 
@@ -37,9 +56,10 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
         |> live(~p"/admin/audit_log")
 
       assert html =~ "Audit Log"
-      assert html =~ "Filters"
-      assert html =~ "Event Type"
-      assert html =~ "Actor Type"
+      assert html =~ "Search audit log"
+      assert html =~ "Event families"
+      assert html =~ "All events"
+      assert html =~ "All actors"
 
       assert view.module == OliWeb.Admin.AuditLogLive
 
@@ -48,6 +68,7 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
       assert log =~ "unknown_event"
       assert log =~ "OliWeb.Admin.AuditLogLive"
       assert render(view) =~ "Audit Log"
+      render_loaded(view)
     end
   end
 
@@ -55,7 +76,6 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
     setup %{conn: conn} do
       admin = insert(:author, system_role_id: Oli.Accounts.SystemRole.role_id().system_admin)
 
-      # Create some test audit events
       user1 = insert(:user, name: "Test User 1")
       user2 = insert(:user, name: "Test User 2")
       author1 = insert(:author, name: "Test Author 1")
@@ -63,148 +83,453 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
       section = insert(:section, title: "Test Section")
 
       {:ok, event1} = user_deleted_event(user1, insert(:user))
-
-      {:ok, event2} =
-        section_created_event(user2, section)
-
-      {:ok, event3} =
-        published_event(author1, project, "1.0")
-
+      {:ok, event2} = section_created_event(user2, section)
+      {:ok, event3} = published_event(author1, project, "1.0")
       {:ok, event4} = user_deleted_event(user1, insert(:user))
-
-      conn = log_in_author(conn, admin)
 
       {:ok,
        %{
-         conn: conn,
-         admin: admin,
+         conn: log_in_author(conn, admin),
          events: [event1, event2, event3, event4],
          user1: user1,
-         user2: user2,
          author1: author1,
          project: project,
          section: section
        }}
     end
 
-    test "displays all events by default", %{conn: conn, events: _events} do
-      {:ok, _view, html} = live(conn, ~p"/admin/audit_log")
+    test "loads rows after mount and shows the count", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log")
+      html = render_loaded(view)
 
-      # Check that events are displayed
-      assert html =~ "user_deleted"
-      assert html =~ "section_created"
-      assert html =~ "project_published"
+      assert html =~ "Showing 1–4 of 4 events"
+      assert has_element?(view, ~s([id^="event-help-"][id$="-content"][class*="w-[30rem]"]))
+      assert rows_include?(view, "User deleted")
+      assert rows_include?(view, "Section created")
+      assert rows_include?(view, "Project published")
     end
 
-    test "filters by event type", %{conn: conn, author1: author1} do
-      # Create a unique event that we can filter for
-      project2 =
-        insert(:project,
-          title: "Another Test Project",
-          slug: "unique-project-#{System.unique_integer()}"
+    test "the URL holds the filters, so loading it again shows the same page", %{
+      conn: conn,
+      user1: user1
+    } do
+      path = ~p"/admin/audit_log?event=user_deleted&actor=user:#{user1.id}&sort=asc"
+
+      for _load <- 1..2 do
+        {:ok, view, _html} = live(conn, path)
+        html = render_loaded(view)
+
+        assert rows_include?(view, "User deleted")
+        refute rows_include?(view, "Section created")
+        refute rows_include?(view, "Project published")
+        assert html =~ "Event: User deleted"
+        assert html =~ "Actor: Test User 1"
+        assert html =~ "Showing 1–2 of 2 events"
+      end
+    end
+
+    test "drops invalid URL values instead of failing", %{conn: conn} do
+      {:ok, view, _html} =
+        live(
+          conn,
+          ~p"/admin/audit_log?event=nope&actor=robot:1&offset=-5&limit=7&from=2027-13-01"
         )
 
-      {:ok, _event} =
-        published_event(author1, project2, "2.0")
+      html = render_loaded(view)
 
-      # Navigate directly to the filtered URL to trigger handle_params
+      assert html =~ "Showing 1–4 of 4 events"
+      refute has_element?(view, "#applied-filters")
+    end
+
+    test "a search marks its words in the rows", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log?q=proj")
+      render_loaded(view)
+
+      assert has_element?(view, "mark.search-highlight", "Proj")
+
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log")
+      render_loaded(view)
+
+      refute has_element?(view, "mark")
+    end
+
+    test "a search value that is not text clears the search", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log?q=Test")
+      render_loaded(view)
+
+      render_hook(view, "search", %{"q" => %{"x" => "y"}})
+      assert_patch_loaded(view, ~p"/admin/audit_log")
+    end
+
+    test "each control patches the URL", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/admin/audit_log")
 
-      # Simulate selecting event type filter - match the actual form field name
-      html =
-        view
-        |> render_change("change_event_type", %{
-          "event_type" => "project_published"
+      render_change(view, "search", %{"q" => "Test Project"})
+      assert_patch_loaded(view, audit_path(%{q: "Test Project"}))
+
+      render_change(view, "select_event", %{"event" => "project_published"})
+      assert_patch_loaded(view, audit_path(%{event: "project_published", q: "Test Project"}))
+
+      view
+      |> element("#actor-type-form")
+      |> render_change(%{"actor_type" => "system"})
+
+      assert_patch_loaded(
+        view,
+        audit_path(%{actor_type: "system", event: "project_published", q: "Test Project"})
+      )
+
+      render_change(view, "change_dates", %{"from" => "2027-01-01", "to" => ""})
+
+      assert_patch_loaded(
+        view,
+        audit_path(%{
+          actor_type: "system",
+          event: "project_published",
+          from: "2027-01-01",
+          q: "Test Project"
         })
+      )
 
-      # Should see project_published events
-      assert html =~ "project_published"
-      # The table should still be present
-      assert html =~ "Event Type"
+      render_click(view, "clear_all_filters")
+      assert_patch_loaded(view, ~p"/admin/audit_log")
+      render_loaded(view)
     end
 
-    test "filters by actor type", %{conn: conn} do
-      # Navigate to the audit log page
-      {:ok, view, _html} = live(conn, ~p"/admin/audit_log")
+    test "the date pickers keep From before To, and a reversed range says so", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log?from=2026-12-01&to=2026-12-09")
+      render_loaded(view)
 
-      # Simulate selecting actor type filter to show only user events - match the actual form field name
-      html =
+      assert has_element?(view, ~s(#date_from[max="2026-12-09"]))
+      assert has_element?(view, ~s(#date_to[min="2026-12-01"]))
+      refute has_element?(view, "#date-range-notice")
+
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log?from=2026-12-09&to=2026-12-01")
+      render_loaded(view)
+
+      assert has_element?(view, ~s(#date-range-notice[role="status"]), "From is after To")
+      assert has_element?(view, ~s(#date_from[aria-describedby="date-range-notice"]))
+    end
+
+    test "families and the events of each family are listed alphabetically", %{conn: conn} do
+      {:ok, view, html} = live(conn, ~p"/admin/audit_log")
+      render_loaded(view)
+      document = LazyHTML.from_fragment(html)
+
+      families =
+        document
+        |> LazyHTML.query("#family-filter label")
+        |> Enum.map(&String.trim(LazyHTML.text(&1)))
+
+      assert families == Enum.sort_by(families, &String.downcase/1)
+
+      for group <- LazyHTML.query(document, "#select_event optgroup") do
+        events = group |> LazyHTML.query("option") |> Enum.map(&String.trim(LazyHTML.text(&1)))
+        assert events == Enum.sort_by(events, &String.downcase/1)
+      end
+    end
+
+    test "the family filter shows the applied families, and applying none clears it", %{
+      conn: conn
+    } do
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log?family=account,project")
+      render_loaded(view)
+
+      assert has_element?(view, "#family-filter summary", "Family: Account, Project")
+      assert has_element?(view, ~s(#family-filter input[value="account"][checked]))
+
+      # Opening the panel resets the form to the applied families; a click outside it or
+      # Escape only closes it.
+      assert has_element?(
+               view,
+               ~s(#family-filter[phx-click-away][phx-window-keydown][phx-key="Escape"])
+             )
+
+      assert has_element?(view, ~s(#family-filter button[type="reset"]), "Cancel")
+      assert has_element?(view, ~s(#family-filter summary[phx-click]))
+
+      # Those close actions run on every click on the page, so they must not dispatch a click:
+      # one landing outside the open detail modal would close it.
+      [filter] =
         view
-        |> render_change("change_actor_type", %{"actor_type" => "user"})
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("#family-filter")
+        |> Enum.to_list()
 
-      # These events should show (done by users)
-      assert html =~ "user_deleted"
-      # The table should still be present
-      assert html =~ "Actor Type"
-    end
-
-    test "text search filters events", %{conn: conn, admin: admin} do
-      # Create a unique project to search for
-      unique_project = insert(:project, slug: "unique-search-#{System.unique_integer()}")
-      {:ok, _event} = published_event(admin, unique_project, "1.0")
-
-      # Navigate to the page
-      {:ok, view, _html} = live(conn, ~p"/admin/audit_log")
-
-      # Simulate text search - match the actual form field name
-      html =
-        view
-        |> render_change("text_search_change", %{"audit_search" => unique_project.slug})
-
-      # Should show the unique project we searched for
-      assert html =~ unique_project.slug
-    end
-
-    test "pagination works correctly", %{conn: conn} do
-      # Create many events to trigger pagination
-      for i <- 1..30 do
-        user = insert(:user, name: "User #{i}")
-        user_deleted_event(user, insert(:user))
+      for attribute <- ["phx-click-away", "phx-window-keydown"] do
+        [close] = LazyHTML.attribute(filter, attribute)
+        refute close =~ "dispatch"
       end
 
-      {:ok, _view, html} = live(conn, ~p"/admin/audit_log")
-
-      # Check that pagination controls are present when we have more than 25 items
-      # The PagedTable component should show navigation when total_count > limit
-      assert html =~ "paged_table_page_change"
-
-      # Navigate to next page with offset param
-      {:ok, _view, html} = live(conn, ~p"/admin/audit_log?offset=25")
-
-      # Should be on page 2 now, check we still have pagination controls
-      assert html =~ "paged_table_page_change"
+      # Unchecking every box submits no `families` key, as a browser does.
+      render_submit(view, "apply_families", %{})
+      assert_patch_loaded(view, ~p"/admin/audit_log")
+      assert has_element?(view, "#family-filter summary", "Family")
     end
 
-    test "sorting works correctly", %{conn: conn} do
-      # Navigate directly with sort params
-      {:ok, _view, html} = live(conn, ~p"/admin/audit_log?sort_by=event_type&sort_order=asc")
+    test "families apply together and narrow the event list", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log?event=section_created")
 
-      # Events should be sorted by event type
-      assert html =~ "Event Type"
+      view
+      |> element("#family-filter form")
+      |> render_submit(%{"families" => ["account", "project", "not_a_family"]})
+
+      # The selected event is not in these families, so it is cleared.
+      assert_patch_loaded(view, audit_path(%{family: "account,project"}))
+
+      render_loaded(view)
+
+      assert rows_include?(view, "User deleted")
+      assert rows_include?(view, "Project published")
+      refute rows_include?(view, "Section created")
+      assert has_element?(view, ~s(#select_event optgroup[label="Account"]))
+
+      refute has_element?(
+               view,
+               ~s(#select_event optgroup[label="Section lifecycle and settings"])
+             )
     end
 
-    test "shows details modal when clicked", %{conn: conn, user1: user1} do
+    test "a chip removes only its own filter", %{conn: conn} do
+      {:ok, view, _html} =
+        live(conn, ~p"/admin/audit_log?family=account,project&event=user_deleted&q=test")
+
+      view
+      |> element(~s(button[aria-label="Remove filter Family: Account"]))
+      |> render_click()
+
+      # The selected event is an Account event, so it goes with its family.
+      assert_patch_loaded(view, audit_path(%{family: "project", q: "test"}))
+
+      view
+      |> element(~s(button[aria-label="Remove filter Search: test"]))
+      |> render_click()
+
+      assert_patch_loaded(view, audit_path(%{family: "project"}))
+      render_loaded(view)
+    end
+
+    test "chips name the project, section, and accounts of their filters", %{
+      conn: conn,
+      author1: author1,
+      project: project,
+      section: section
+    } do
+      {:ok, view, _html} =
+        live(
+          conn,
+          ~p"/admin/audit_log?project=#{project.id}&section=#{section.id}&actor=author:#{author1.id}&affected=user:999999"
+        )
+
+      assert has_element?(view, "#applied-filters", "Project: Test Project")
+      assert has_element?(view, "#applied-filters", "Section: Test Section")
+      assert has_element?(view, "#applied-filters", "Actor: Test Author 1")
+      assert has_element?(view, "#applied-filters", "Affected: User #999999")
+      render_loaded(view)
+    end
+
+    test "rows keep the database order, newest first by default", %{conn: conn} do
+      # A later day of an earlier month: comparing the timestamps as structs would put it first.
+      for at <- [~U[2026-11-24 13:23:00.000000Z], ~U[2026-12-07 17:45:00.000000Z]] do
+        %LogEvent{}
+        |> LogEvent.v2_changeset(EventExamples.example(:account_created))
+        |> Ecto.Changeset.put_change(:inserted_at, at)
+        |> Repo.insert!()
+      end
+
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log?event=account_created")
+      render_loaded(view)
+      html = view |> element(".audit-log-table tbody") |> render()
+
+      assert position(html, "Dec 7, 2026") < position(html, "Nov 24, 2026")
+
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log?event=account_created&sort=asc")
+      render_loaded(view)
+      html = view |> element(".audit-log-table tbody") |> render()
+
+      assert position(html, "Nov 24, 2026") < position(html, "Dec 7, 2026")
+    end
+
+    test "the timestamp header is a sort button and the pager shows no second total", %{
+      conn: conn
+    } do
+      for _ <- 1..21, do: user_deleted_event(insert(:user), insert(:user))
+
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log?event=user_deleted")
+      html = render_loaded(view)
+
+      assert html =~ "Showing 1–20 of 23 events"
+      refute html =~ "Showing result"
+      assert has_element?(view, ~s(th[aria-sort="descending"] button), "Timestamp")
+    end
+
+    test "paging keeps the chip names; changing a named filter looks them up again", %{
+      conn: conn,
+      author1: author1,
+      project: project
+    } do
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log?actor=author:#{author1.id}")
+      render_loaded(view)
+
+      author1 |> Ecto.Changeset.change(name: "Renamed Author") |> Repo.update!()
+
+      render_click(view, "paged_table_page_change", %{"limit" => "20", "offset" => "20"})
+      assert_patch_loaded(view, audit_path(%{actor: "author:#{author1.id}", offset: "20"}))
+      assert has_element?(view, "#applied-filters", "Actor: Test Author 1")
+
+      render_click(view, "add_filter", %{"filter" => "project", "item" => to_string(project.id)})
+      render_loaded(view)
+      assert has_element?(view, "#applied-filters", "Actor: Renamed Author")
+    end
+
+    test "a search resolves the names it matches once; sorting reuses them", %{
+      conn: conn,
+      project: project
+    } do
+      project |> Ecto.Changeset.change(title: "Zanzibar Primer") |> Repo.update!()
+
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log?q=zanzibar")
+      assert render_loaded(view) =~ "Showing 1–1 of 1 events"
+
+      project |> Ecto.Changeset.change(title: "Other Title") |> Repo.update!()
+
+      render_click(view, "paged_table_sort", %{"sort_by" => "inserted_at"})
+      assert_patch_loaded(view, audit_path(%{q: "zanzibar", sort: "asc"}))
+      assert rows_include?(view, "Project published")
+
+      render_click(view, "paged_table_sort", %{"sort_by" => "inserted_at"})
+      assert_patch_loaded(view, audit_path(%{q: "zanzibar"}))
+      assert rows_include?(view, "Project published")
+
+      render_change(view, "search", %{"q" => "zanzib"})
+      assert_patch_loaded(view, audit_path(%{q: "zanzib"}))
+      refute rows_include?(view, "Project published")
+    end
+
+    test "sorting toggles the direction and paging keeps the filters", %{conn: conn} do
+      for _ <- 1..21, do: user_deleted_event(insert(:user), insert(:user))
+
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log?event=user_deleted")
+      assert render_loaded(view) =~ "Showing 1–20 of 23 events"
+
+      render_click(view, "paged_table_sort", %{"sort_by" => "inserted_at"})
+      assert_patch_loaded(view, audit_path(%{event: "user_deleted", sort: "asc"}))
+
+      render_click(view, "paged_table_page_change", %{"limit" => "20", "offset" => "20"})
+
+      assert_patch_loaded(
+        view,
+        audit_path(%{event: "user_deleted", offset: "20", sort: "asc"})
+      )
+
+      assert render_loaded(view) =~ "Showing 21–23 of 23 events"
+
+      render_change(view, "paged_table_limit_change", %{"limit" => "50"})
+
+      assert_patch_loaded(
+        view,
+        audit_path(%{event: "user_deleted", limit: "50", sort: "asc"})
+      )
+
+      render_loaded(view)
+    end
+
+    test "no button sends a value key, which the browser would overwrite", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log?family=account&event=user_deleted")
+      render_loaded(view)
+
+      assert has_element?(view, "#applied-filters button[phx-value-item]")
+      assert has_element?(view, ".audit-log-table button[phx-value-item]")
+      refute has_element?(view, "button[phx-value-value]")
+    end
+
+    test "a name in a row adds its filter", %{conn: conn, user1: user1} do
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log?event=user_deleted")
+      render_loaded(view)
+
+      assert has_element?(
+               view,
+               ~s(button[phx-click="add_filter"][phx-value-filter="actor"][phx-value-item="user:#{user1.id}"]),
+               "Test User 1"
+             )
+
+      render_click(view, "add_filter", %{"filter" => "actor", "item" => "user:#{user1.id}"})
+
+      assert_patch_loaded(view, audit_path(%{actor: "user:#{user1.id}", event: "user_deleted"}))
+
+      # Only the four row filters are accepted.
+      log =
+        capture_log(fn ->
+          render_click(view, "add_filter", %{"filter" => "q", "item" => "x"})
+        end)
+
+      assert log =~ "add_filter"
+    end
+
+    test "rows of a bulk operation say so once loaded, and filter to that operation", %{
+      conn: conn,
+      user1: user1
+    } do
+      [first | _] = bulk_user_deletions(user1, 3)
+
       {:ok, view, _html} = live(conn, ~p"/admin/audit_log")
+      html = render_loaded(view)
 
-      # Create details JSON that matches what would be in the button
-      details = %{"email" => user1.email}
+      # Only the three rows of the bulk operation; the four single events say nothing.
+      assert length(:binary.matches(html, "Part of 3 changes made together")) == 3
 
-      # Directly call the show_details event handler
+      view
+      |> element(~s(#view-details-#{first.id}))
+      |> render_click()
+
+      assert has_element?(
+               view,
+               ~s(#audit-event-details button[phx-value-item="#{first.operation_id}"]),
+               "Part of 3 changes made together"
+             )
+
+      render_click(view, "add_filter", %{"filter" => "operation", "item" => first.operation_id})
+      assert_patch_loaded(view, audit_path(%{operation: first.operation_id}))
+
+      assert render(view) =~ "Showing 1–3 of 3 events"
+
+      assert has_element?(
+               view,
+               ~s(#applied-filters span[title="Operation: #{first.operation_id}"])
+             )
+    end
+
+    test "View details opens the row's event from the loaded page", %{conn: conn, events: events} do
+      [_, _, published, _] = events
+
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log")
+      render_loaded(view)
+
       html =
         view
-        |> render_click("show_details", %{"details" => Jason.encode!(details)})
+        |> element("#view-details-#{published.id}")
+        |> render_click()
 
-      # Modal should be shown
-      assert html =~ "Event Details"
-      assert html =~ user1.email
+      assert html =~ "Event details"
+      assert html =~ "Test Author 1"
+      assert html =~ "Technical details"
+      assert html =~ published.event_key
+      refute html =~ "schema_version"
 
-      # Close modal
-      html =
-        view
-        |> render_click("close_details_modal")
+      # The event's own data comes first; the generic help of its type closes the modal.
+      modal = view |> element("#audit-event-details") |> render()
 
-      # Modal should be hidden
-      refute html =~ "Event Details"
+      assert position(modal, "Recorded") < position(modal, "Technical details")
+      assert position(modal, "Technical details") < position(modal, "About this event type")
+
+      assert position(modal, "About this event type") <
+               position(modal, "A new publication of a project was created")
+
+      refute render_click(view, "close_details") =~ "Event details"
+
+      html = render_click(view, "show_details", %{"id" => "999999999"})
+      assert html =~ "This event is no longer on the page."
     end
   end
 
@@ -214,17 +539,42 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
       {:ok, %{conn: log_in_author(conn, admin)}}
     end
 
-    test "renders one event of every catalog family, a system actor, and a migrated row", %{
+    test "renders every catalog event with its label, family, and help, page by family", %{
       conn: conn
     } do
-      # Reversed so the account family, whose example has a system actor, is on the first page.
-      for family <- Enum.reverse(EventCatalog.families()) do
-        [name | _] = EventCatalog.family_events(family)
-
+      for name <- EventCatalog.names(), name != :assessment_setting_changed do
         %LogEvent{}
         |> LogEvent.v2_changeset(EventExamples.example(name))
         |> Repo.insert!()
       end
+
+      for family <- EventCatalog.families() do
+        {:ok, view, _html} = live(conn, ~p"/admin/audit_log?family=#{family}&limit=100")
+        html = render_loaded(view)
+
+        refute html =~ "Could not load audit events."
+        refute html =~ "schema_version"
+
+        for name <- EventCatalog.family_events(family), name != :assessment_setting_changed do
+          contract = EventCatalog.contract!(name)
+
+          assert rows_include?(view, contract.label), "#{name}: label missing"
+
+          assert html =~
+                   Phoenix.HTML.html_escape(contract.description) |> Phoenix.HTML.safe_to_string(),
+                 "#{name}: help missing"
+        end
+
+        assert rows_include?(view, EventCatalog.family_label(family))
+      end
+    end
+
+    test "names a system actor by its label and a migrated row without an actor as Unknown", %{
+      conn: conn
+    } do
+      %LogEvent{}
+      |> LogEvent.v2_changeset(EventExamples.example(:account_created))
+      |> Repo.insert!()
 
       Repo.insert_all(LogEvent, [
         %{
@@ -238,63 +588,70 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
         }
       ])
 
-      {:ok, view, html} =
-        live(conn, ~p"/admin/audit_log?sort_by=inserted_at&sort_order=desc")
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log")
+      render_loaded(view)
 
-      assert html =~ "Unknown"
-      assert html =~ "System"
-      refute html =~ "schema_version"
+      %{actor_key: key} = EventExamples.example(:account_created)
+      label = Oli.Auditing.Context.system_label(String.to_existing_atom(key))
 
-      html = render_change(view, "change_event_type", %{"event_type" => "account_created"})
-      assert html =~ "account_created"
-
-      {:ok, _view, html} = live(conn, ~p"/admin/audit_log?offset=25")
-      refute html =~ "schema_version"
+      assert rows_include?(view, label)
+      assert rows_include?(view, "System")
+      assert rows_include?(view, "Unknown")
     end
 
     test "renders converted assessment settings history, with passwords redacted", %{
       conn: conn
     } do
-      Repo.insert_all(LogEvent, [
-        %{
-          inserted_at: DateTime.utc_now(),
-          schema_version: 1,
-          event_type: :assessment_setting_changed,
-          actor_type: :author,
-          author_id: 1,
-          entity_type: :resource,
-          entity_id: "4512",
-          section_id: 301,
-          resource_id: 4512,
-          legacy_source: :settings_changes,
-          legacy_id: 3,
-          changes: %{
-            "password" => %{"operation" => "set", "redacted" => true, "changed" => true}
-          }
-        },
-        %{
-          inserted_at: DateTime.utc_now(),
-          schema_version: 1,
-          event_type: :assessment_setting_changed,
-          actor_type: :unknown,
-          section_id: 301,
-          resource_id: 4512,
-          legacy_source: :settings_changes,
-          legacy_id: 4,
-          changes: %{"max_attempts" => %{"operation" => "set", "before" => "1", "after" => "3"}},
-          details: %{"legacy_user_id" => 55, "legacy_user_type" => nil}
-        }
-      ])
+      {2, [_, %{id: max_attempts_id}]} =
+        Repo.insert_all(
+          LogEvent,
+          [
+            %{
+              inserted_at: DateTime.utc_now(),
+              schema_version: 1,
+              event_type: :assessment_setting_changed,
+              actor_type: :author,
+              author_id: 1,
+              entity_type: :resource,
+              entity_id: "4512",
+              section_id: 301,
+              resource_id: 4512,
+              legacy_source: :settings_changes,
+              legacy_id: 3,
+              changes: %{
+                "password" => %{"operation" => "set", "redacted" => true, "changed" => true}
+              }
+            },
+            %{
+              inserted_at: DateTime.utc_now(),
+              schema_version: 1,
+              event_type: :assessment_setting_changed,
+              actor_type: :unknown,
+              section_id: 301,
+              resource_id: 4512,
+              legacy_source: :settings_changes,
+              legacy_id: 4,
+              changes: %{
+                "max_attempts" => %{"operation" => "set", "before" => "1", "after" => "3"}
+              },
+              details: %{"legacy_user_id" => 55, "legacy_user_type" => nil}
+            }
+          ],
+          returning: [:id]
+        )
 
-      {:ok, view, html} = live(conn, ~p"/admin/audit_log")
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log?event=assessment_setting_changed")
+      html = render_loaded(view)
 
-      assert html =~ "assessment_setting_changed"
-
-      html =
-        render_change(view, "change_event_type", %{"event_type" => "assessment_setting_changed"})
-
-      assert html =~ "assessment_setting_changed"
+      assert rows_include?(view, Oli.Auditing.EventCatalog.label(:assessment_setting_changed))
+      assert rows_include?(view, "Password changed (hidden)")
+      assert rows_include?(view, "Max attempts (# Attempts) 1 → 3")
+      assert rows_include?(view, "Section #301")
+      assert rows_include?(view, "Resource #4512")
       refute html =~ "schema_version"
+
+      render_click(view, "show_details", %{"id" => to_string(max_attempts_id)})
+      assert has_element?(view, ~s(table[aria-labelledby="audit-event-changes"] th[scope="col"]))
     end
 
     test "renders a migrated role change without an affected author as plain text", %{
@@ -312,7 +669,8 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
         }
       ])
 
-      {:ok, _view, html} = live(conn, ~p"/admin/audit_log")
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log")
+      html = render_loaded(view)
 
       assert html =~ "Former Author"
       refute html =~ ~s(href="/admin/authors/")
@@ -331,7 +689,8 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
       project = insert(:project, title: "My Project", authors: [admin])
       {:ok, _event} = published_event(admin, project, "1.0")
 
-      {:ok, _view, html} = live(conn, ~p"/admin/audit_log")
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log")
+      html = render_loaded(view)
 
       # Check for project link
       assert html =~ project.slug
@@ -342,7 +701,8 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
       section = insert(:section, title: "My Section")
       {:ok, _event} = section_created_event(admin, section)
 
-      {:ok, _view, html} = live(conn, ~p"/admin/audit_log")
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log")
+      html = render_loaded(view)
 
       # Check for section link
       assert html =~ section.slug
@@ -353,7 +713,8 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
       user = insert(:user, name: "John Doe")
       {:ok, _event} = user_deleted_event(user, insert(:user))
 
-      {:ok, _view, html} = live(conn, ~p"/admin/audit_log")
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log")
+      html = render_loaded(view)
 
       # Check for user link and name
       assert html =~ user.name
@@ -364,13 +725,61 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
       author = insert(:author, name: "Jane Author")
       {:ok, _event} = deleted_event(author, :author, insert(:author))
 
-      {:ok, _view, html} = live(conn, ~p"/admin/audit_log")
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log")
+      html = render_loaded(view)
 
       # Check for author link and name
       assert html =~ author.name
       assert html =~ ~p"/admin/authors/#{author.id}"
     end
   end
+
+  # Builds an Audit Log path the way the page does: string keys, in a stable order.
+  # Events one operation records share its context, so they share its operation ID.
+  defp bulk_user_deletions(actor, count) do
+    context = Oli.Auditing.Context.for_actor(actor, source: :ui)
+
+    for _ <- 1..count do
+      deleted = insert(:user)
+
+      {:ok, changeset} =
+        Auditing.build(context, %{
+          event_type: :user_deleted,
+          entity: {:user, deleted.id, deleted},
+          affected: {:user, deleted.id},
+          event_key: "account:#{deleted.id}:deleted",
+          details: %{"email" => deleted.email, "name" => deleted.name}
+        })
+
+      {:ok, event} = Auditing.insert(changeset)
+      event
+    end
+  end
+
+  defp audit_path(params),
+    do: ~p"/admin/audit_log?#{Map.new(params, fn {key, value} -> {to_string(key), value} end)}"
+
+  # A search first resolves the names it matches, then loads the rows, which, once they arrive,
+  # start the count of their operations; so this waits three times: no query outlives the
+  # test, and rows show their operations.
+  defp render_loaded(view) do
+    render_async(view, @async_timeout)
+    render_async(view, @async_timeout)
+    render_async(view, @async_timeout)
+  end
+
+  # Waits for the loads the patch started, so no query outlives the test.
+  defp assert_patch_loaded(view, path) do
+    assert_patch(view, path)
+    render_loaded(view)
+  end
+
+  defp position(html, text) do
+    {index, _length} = :binary.match(html, text)
+    index
+  end
+
+  defp rows_include?(view, text), do: has_element?(view, ".audit-log-table tbody", text)
 
   # Account deletions are recorded by `Oli.Accounts.Audited`; these build the same event rows.
   defp published_event(actor, project, version) do

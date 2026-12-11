@@ -155,7 +155,6 @@ defmodule Oli.Auditing.LogEvent do
     # Display-only values loaded by the readers.
     field :actor, :any, virtual: true
     field :resource, :any, virtual: true
-    field :total_count, :integer, virtual: true
   end
 
   @doc """
@@ -203,112 +202,6 @@ defmodule Oli.Auditing.LogEvent do
         |> Enum.reduce(changeset, fn {column, message}, acc ->
           add_error(acc, column, message, validation: :contract)
         end)
-    end
-  end
-
-  @doc """
-  Returns the display name of the actor: the loaded account, then the stored snapshot, then
-  the account ID. System actors show their label; migrated rows without an actor show
-  "Unknown".
-  """
-  @spec actor_name(t()) :: String.t()
-  def actor_name(%__MODULE__{actor_type: :system, actor_snapshot: snapshot, actor_key: key}),
-    do: Map.get(snapshot || %{}, "label") || key || "System"
-
-  def actor_name(%__MODULE__{} = event) do
-    with nil <- display_name(event.actor),
-         nil <- display_name(event.actor_snapshot) do
-      account_label(event)
-    end
-  end
-
-  defp display_name(%{name: name}) when is_binary(name) and name != "", do: name
-  defp display_name(%{email: email}) when is_binary(email) and email != "", do: email
-  defp display_name(%{"name" => name}) when is_binary(name) and name != "", do: name
-  defp display_name(%{"email" => email}) when is_binary(email) and email != "", do: email
-  defp display_name(_), do: nil
-
-  defp account_label(%{user_id: id}) when is_integer(id), do: "User ##{id}"
-  defp account_label(%{author_id: id}) when is_integer(id), do: "Author ##{id}"
-  defp account_label(_event), do: "Unknown"
-
-  @doc """
-  Returns a one-line description of the event for the admin list. Events captured before the
-  catalog keep their detail-based descriptions; every other event uses its catalog label.
-  """
-  @spec event_description(t()) :: String.t()
-  def event_description(%__MODULE__{} = event) do
-    case event.event_type do
-      :user_deleted ->
-        "Deleted user account"
-
-      :author_deleted ->
-        "Deleted author account"
-
-      :author_role_changed ->
-        "#{event.details["previous_role"]} → #{event.details["new_role"]}"
-
-      :project_published ->
-        "Published project #{get_in(event.details, ["project_title"]) || ""}"
-
-      :section_created ->
-        "Created section #{get_in(event.details, ["section_title"]) || ""}"
-
-      :feature_flag_enabled ->
-        feature_name = get_in(event.details, ["feature_name"]) || "unknown"
-        resource_type = get_in(event.details, ["resource_type"]) || "resource"
-        "Enabled feature flag '#{feature_name}' for #{resource_type}"
-
-      :feature_flag_disabled ->
-        feature_name = get_in(event.details, ["feature_name"]) || "unknown"
-        resource_type = get_in(event.details, ["resource_type"]) || "resource"
-        "Disabled feature flag '#{feature_name}' for #{resource_type}"
-
-      :feature_flag_removed ->
-        feature_name = get_in(event.details, ["feature_name"]) || "unknown"
-        resource_type = get_in(event.details, ["resource_type"]) || "resource"
-        "Removed feature flag '#{feature_name}' from #{resource_type}"
-
-      :google_doc_imported ->
-        page_title = get_in(event.details, ["page_title"]) || ""
-        "Imported Google Doc into page #{page_title}"
-
-      :feature_rollout_stage_changed ->
-        feature = get_in(event.details, ["feature_name"]) || "unknown feature"
-        scope_type = get_in(event.details, ["scope_type"]) || "scope"
-
-        to_stage =
-          get_in(event.details, ["stage"]) || get_in(event.details, ["to_stage"]) || "stage"
-
-        "Updated rollout for #{feature} (#{scope_type}) to #{to_stage}"
-
-      :feature_rollout_stage_deleted ->
-        feature = get_in(event.details, ["feature_name"]) || "unknown feature"
-        scope_type = get_in(event.details, ["scope_type"]) || "scope"
-        "Removed rollout for #{feature} (#{scope_type})"
-
-      :feature_rollout_exemption_upserted ->
-        feature = get_in(event.details, ["feature_name"]) || "unknown feature"
-        effect = get_in(event.details, ["effect"]) || "effect"
-        "Updated exemption for #{feature} (#{effect})"
-
-      :feature_rollout_exemption_deleted ->
-        feature = get_in(event.details, ["feature_name"]) || "unknown feature"
-        "Removed exemption for #{feature}"
-
-      :account_internal_flag_changed ->
-        account_type = get_in(event.details, ["account_type"]) || "account"
-
-        status =
-          case get_in(event.details, ["is_internal"]) do
-            true -> "internal"
-            _ -> "external"
-          end
-
-        "Updated internal flag for #{account_type} (#{status})"
-
-      event_type ->
-        EventCatalog.label(event_type)
     end
   end
 

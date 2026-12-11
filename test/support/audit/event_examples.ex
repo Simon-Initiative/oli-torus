@@ -140,12 +140,12 @@ defmodule Oli.Auditing.EventExamples do
       }
     ]
 
-  defp spec(:account_linked),
+  defp spec(:author_account_link_changed),
     do: [
       actor: :instructor,
       entity: {:user, @instructor},
       affected: {:user, 41},
-      key: "account:primary:linked",
+      key: "account:primary:author_link_changed",
       refs: [ref(:linked, :author, 12, "katherine.author@example.edu")],
       changes: %{"author_id" => %{"operation" => "set", "before" => nil, "after" => 12}}
     ]
@@ -179,12 +179,12 @@ defmodule Oli.Auditing.EventExamples do
       }
     ]
 
-  defp spec(:account_creation_rights_changed),
+  defp spec(:section_creation_rights_changed),
     do: [
       actor: :admin,
       entity: {:user, @instructor},
       affected: {:user, 41},
-      key: "account:primary:creation_rights_changed",
+      key: "account:primary:section_creation_rights_changed",
       changes: %{
         "can_create_sections" => %{"operation" => "set", "before" => false, "after" => true}
       }

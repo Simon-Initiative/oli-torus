@@ -262,7 +262,7 @@ defmodule Oli.Accounts.AuditedIdentityTest do
       assert updated.changes["given_name"]["after"] == "Renamed"
     end
 
-    test "linking and unlinking record account_linked" do
+    test "linking and unlinking record author_account_link_changed" do
       user = insert(:user, author: nil)
       author = insert(:author)
       context = Context.for_actor(user, source: :ui)
@@ -272,8 +272,8 @@ defmodule Oli.Accounts.AuditedIdentityTest do
       {:ok, unlinked} = Audited.unlink_accounts(context, user.id)
 
       assert is_nil(unlinked.author_id)
-      assert [linked, removed] = events(:account_linked)
-      assert linked.event_key == "account:primary:linked"
+      assert [linked, removed] = events(:author_account_link_changed)
+      assert linked.event_key == "account:primary:author_link_changed"
 
       assert linked.changes == %{
                "author_id" => %{"operation" => "set", "before" => nil, "after" => author.id}
@@ -298,7 +298,7 @@ defmodule Oli.Accounts.AuditedIdentityTest do
       assert Enum.all?(created, &(&1.actor_key == "provider_provisioning"))
       assert Enum.any?(created, &(&1.affected_user_id == user.id))
       assert Enum.any?(created, &(&1.affected_author_id == author.id))
-      assert [link] = events(:account_linked)
+      assert [link] = events(:author_account_link_changed)
       assert link.affected_user_id == user.id
     end
   end

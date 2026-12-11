@@ -397,8 +397,9 @@ All Mix commands require scoped escalated permissions on the first attempt under
 ### Tasks
 
 - [ ] Implement the approved investigation filters and safe snapshot-based text search with current-identity compatibility, UTC bounds, parameter validation and stable paging.
-- [ ] Render actor/affected subject, multi-field changes, settings history, deleted/system/unknown identities and confirmed async outcomes. Keep admin-only authorization and avoid exposing schema plumbing.
-- [ ] Benchmark actual predicates/indexes over representative multi-partition history; fix measured query costs and validate keyboard/labels/details behavior.
+- [ ] Render actor/affected subject, multi-field changes, settings history, deleted/system/unknown identities and confirmed async outcomes, loading event details on the server. Avoid exposing schema plumbing.
+- [ ] Enforce the system-administrator check when the Audit Log LiveView mounts, so live navigation from other admin pages cannot bypass the router pipeline.
+- [ ] Benchmark the admin list and search predicates/indexes over representative multi-partition history; fix measured query costs and validate keyboard/labels/details behavior.
 
 Carried over from PR-01 (measured or found during PR-01; see `evidence/pr-01-storage.md`):
 
@@ -411,8 +412,8 @@ Idea to explore (not a requirement or acceptance criterion): filtering by event 
 ### Testing Tasks
 
 - [ ] Test every event family rendering, deleted-name search, legacy data, empty/deep pages, equal timestamps, time boundaries and unauthorized requests.
-- [ ] Verify query plans/partition pruning, bounded page size and no secret search indexing; conduct manual administrator investigation on the integrated preview.
-- [ ] Apply the common actor/privacy/authorization/atomicity/cardinality and supported-entry tests throughout the PR; update actual proof references.
+- [ ] Verify query plans/partition pruning, bounded page size and no secret search indexing.
+- [ ] Apply the common actor/privacy/authorization tests throughout the PR.
 - Existing regression command (only after isolated DB verification): `mix test test/oli/auditing_test.exs test/oli_web/live/admin/audit_log_live_test.exs`. Add the new audit tests for each internal block.
 
 ### Definition of Done
