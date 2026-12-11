@@ -195,6 +195,42 @@ defmodule OliWeb.ResourceControllerTest do
       assert html_response(conn, 200) =~ "<div class=\"nav-title\">#{revision1.title}</div>"
     end
 
+    test "renders a collaborative space placeholder only when the page has one configured", %{
+      conn: conn,
+      project: project,
+      revision1: revision1
+    } do
+      html =
+        conn
+        |> get(Routes.resource_path(conn, :preview, project.slug, revision1.slug))
+        |> html_response(200)
+
+      refute html =~ "Collaborative spaces are not available in page preview."
+
+      for status <- [:disabled, :archived] do
+        {:ok, _revision} =
+          Oli.Resources.update_revision(revision1, %{collab_space_config: %{status: status}})
+
+        html =
+          conn
+          |> get(Routes.resource_path(conn, :preview, project.slug, revision1.slug))
+          |> html_response(200)
+
+        refute html =~ "Collaborative spaces are not available in page preview."
+      end
+
+      {:ok, _revision} =
+        Oli.Resources.update_revision(revision1, %{collab_space_config: %{status: :enabled}})
+
+      html =
+        conn
+        |> get(Routes.resource_path(conn, :preview, project.slug, revision1.slug))
+        |> html_response(200)
+
+      assert html =~ ~s|aria-label="Collaborative space"|
+      assert html =~ "Collaborative spaces are not available in page preview."
+    end
+
     test "renders page preview with hyperlink to another page", %{
       conn: conn,
       project: project,

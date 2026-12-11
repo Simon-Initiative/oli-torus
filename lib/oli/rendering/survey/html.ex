@@ -6,12 +6,16 @@ defmodule Oli.Rendering.Survey.Html do
   alias Oli.Rendering.Context
   alias Oli.Rendering.Elements
   alias Oli.Rendering.Error
+  alias OliWeb.Components.Delivery.PreviewLimitation
 
   @behaviour Oli.Rendering.Survey
 
   def survey(
-        %Context{submitted_surveys: submitted_surveys, resettable_surveys: resettable_surveys} =
-          context,
+        %Context{
+          submitted_surveys: submitted_surveys,
+          resettable_surveys: resettable_surveys,
+          mode: mode
+        } = context,
         next,
         %{"id" => id}
       ) do
@@ -28,13 +32,29 @@ defmodule Oli.Rendering.Survey.Html do
       )
 
     [
-      ~s|<div id="#{id}" class="survey"><div class="survey-label">Survey</div><div class="survey-content">|,
+      ~s|<div id="#{id}" class="survey">|,
+      survey_label(mode, id),
+      ~s|<div class="survey-content">|,
       next.(),
       "</div>\n",
       survey_controls,
       "</div>\n"
     ]
   end
+
+  defp survey_label(:author_preview, id) do
+    [
+      ~s|<div class="survey-label flex items-center !pr-2"><span class="flex-1">Survey</span>|,
+      PreviewLimitation.info_html(
+        "preview-limitation-survey-#{id}",
+        "Survey",
+        "After submitting this survey in page preview, you cannot reset it here."
+      ),
+      "</div>"
+    ]
+  end
+
+  defp survey_label(_mode, _id), do: ~s|<div class="survey-label">Survey</div>|
 
   def elements(%Context{} = context, elements) do
     Elements.render(context, elements, Elements.Html)

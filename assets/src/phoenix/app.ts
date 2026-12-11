@@ -25,6 +25,8 @@ import { selectCookieConsent } from 'components/cookies/CookieConsent';
 import { selectCookiePreferences } from 'components/cookies/CookiePreferences';
 import { retrieveCookies } from 'components/cookies/utils';
 import { CreateAccountPopup } from 'components/messages/CreateAccountPopup';
+import { HtmlTooltip } from 'hooks/html_tooltip';
+import { PreviewAlternativesTabs } from 'hooks/preview_alternatives_tabs';
 import { initializeStaticPreviewViewSelectors } from 'hooks/preview_view_selector';
 import { initializeStaticScoreAsYouGoSavedWorkNotice } from 'hooks/score_as_you_go_saved_work_notice';
 import { commandButtonClicked } from '../components/editing/elements/command_button/commandButtonClicked';
@@ -266,6 +268,19 @@ document.addEventListener('DOMContentLoaded', () => {
     initBankQuestionPreview();
     initPreviewActivityBridge('eventIntercept');
   }
+
+  // initialize server-rendered preview limitation tooltips on controller-rendered pages,
+  // where their Popover hook cannot mount
+  document
+    .querySelectorAll<HTMLElement>('[data-preview-limitation="server"] [data-tooltip-mode]')
+    .forEach((el) => {
+      if (!el.closest('[data-phx-session]')) HtmlTooltip.mounted.call({ el });
+    });
+
+  // initialize author page preview alternatives tabs, which are also controller-rendered
+  document.querySelectorAll<HTMLElement>('[phx-hook="PreviewAlternativesTabs"]').forEach((el) => {
+    if (!el.closest('[data-phx-session]')) PreviewAlternativesTabs.mounted.call({ el });
+  });
 
   // initialize popover elements
   [].slice
