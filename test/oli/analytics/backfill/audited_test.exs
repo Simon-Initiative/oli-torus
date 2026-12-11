@@ -319,6 +319,30 @@ defmodule Oli.Analytics.Backfill.AuditedTest do
       assert {:ok, %InventoryRun{status: :running}} = Inventory.recompute_run_aggregates(run)
       assert audit_events(:clickhouse_backfill_finished) == []
     end
+
+    test "a failed batch whose job is still executing with attempts left keeps the run running",
+         %{context: context} do
+      run = insert_inventory_run(:running, context)
+      retrying = insert_batch(run, :failed)
+      exhausted = insert_batch(run, :failed)
+
+      insert_batch_job(retrying, state: "executing", attempt: 1, max_attempts: 3)
+      insert_batch_job(exhausted, state: "executing", attempt: 3, max_attempts: 3)
+
+      assert {:ok, %InventoryRun{status: :running}} = Inventory.recompute_run_aggregates(run)
+      assert audit_events(:clickhouse_backfill_finished) == []
+    end
+
+    test "a failed batch whose job is executing its last attempt records failed", %{
+      context: context
+    } do
+      run = insert_inventory_run(:running, context)
+      batch = insert_batch(run, :failed)
+      insert_batch_job(batch, state: "executing", attempt: 3, max_attempts: 3)
+
+      assert {:ok, %InventoryRun{status: :failed}} = Inventory.recompute_run_aggregates(run)
+      assert [%{outcome: :failed}] = audit_events(:clickhouse_backfill_finished)
+    end
   end
 
   test "an inventory orchestration failure that will be retried records nothing", %{
@@ -419,11 +443,18 @@ defmodule Oli.Analytics.Backfill.AuditedTest do
     %InventoryBatch{}
     |> InventoryBatch.creation_changeset(%{
       run_id: run.id,
-      sequence: 1,
+      sequence: System.unique_integer([:positive]),
       parquet_key: "inventory/2025-10-05/batch.parquet",
       status: status,
       object_count: 3
     })
     |> Repo.insert!()
+  end
+
+  defp insert_batch_job(batch, fields) do
+    {:ok, job} = %{"batch_id" => batch.id} |> Inventory.BatchWorker.new() |> Oban.insert()
+
+    from(j in Oban.Job, where: j.id == ^job.id)
+    |> Repo.update_all(set: fields)
   end
 end

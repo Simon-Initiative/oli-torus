@@ -192,10 +192,13 @@ defmodule Oli.Analytics.Backfill.Inventory do
   defp retry_enqueued?(batch_ids) do
     worker = inspect(batch_worker_module())
 
+    # A job still executing with attempts left belongs to a batch whose failure was just written
+    # and that Oban will mark retryable once the attempt returns
     from(job in ObanJob,
       where:
-        job.worker == ^worker and job.state in ["available", "scheduled", "retryable"] and
-          fragment("?->>'batch_id'", job.args) in ^batch_ids
+        job.worker == ^worker and fragment("?->>'batch_id'", job.args) in ^batch_ids and
+          (job.state in ["available", "scheduled", "retryable"] or
+             (job.state == "executing" and job.attempt < job.max_attempts))
     )
     |> Repo.exists?()
   end
