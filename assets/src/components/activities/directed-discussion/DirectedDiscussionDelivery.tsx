@@ -14,6 +14,7 @@ import { initialPartInputs } from 'data/activities/utils';
 import { configureStore } from 'state/store';
 import { DeliveryElement, DeliveryElementProps } from '../DeliveryElement';
 import { DeliveryElementProvider, useDeliveryElementContext } from '../DeliveryElementProvider';
+import { PreviewLimitationNotice } from '../common/delivery/PreviewLimitationNotice';
 import * as ActivityTypes from '../types';
 import { DirectedDiscussion } from './discussion/DirectedDiscussion';
 import { DirectedDiscussionActivitySchema } from './schema';
@@ -25,6 +26,7 @@ export const InternalDirectedDiscussion: React.FC = () => {
     onSubmitActivity,
     onResetActivity,
     model,
+    mode,
   } = useDeliveryElementContext<DirectedDiscussionActivitySchema>();
 
   const uiState = useSelector((state: ActivityDeliveryState) => state);
@@ -54,12 +56,23 @@ export const InternalDirectedDiscussion: React.FC = () => {
     return <div>Discussion Activity Loading</div>;
   }
 
-  return (
+  const discussion = (
     <DirectedDiscussion
       model={model}
       resourceId={activityState.activityId}
       sectionSlug={writerContext.sectionSlug}
     />
+  );
+
+  return mode === 'author_preview' ? (
+    <PreviewLimitationNotice
+      contentType="Directed discussion"
+      message="Posting to discussions is not available in page preview."
+    >
+      {discussion}
+    </PreviewLimitationNotice>
+  ) : (
+    discussion
   );
 };
 
