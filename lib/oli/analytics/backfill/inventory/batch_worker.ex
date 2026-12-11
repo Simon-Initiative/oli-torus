@@ -27,8 +27,9 @@ defmodule Oli.Analytics.Backfill.Inventory.BatchWorker do
   @interruption_check_every_entries 10
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"batch_id" => batch_id}}) when is_integer(batch_id) do
+  def perform(%Oban.Job{args: %{"batch_id" => batch_id}} = job) when is_integer(batch_id) do
     batch = load_batch(batch_id)
+    final_attempt = job.attempt >= job.max_attempts
 
     case ensure_batch_runnable(batch) do
       {:discard, reason} ->
@@ -36,53 +37,53 @@ defmodule Oli.Analytics.Backfill.Inventory.BatchWorker do
         {:discard, reason}
 
       :ok ->
-        execute(batch.run, batch)
+        execute(batch.run, batch, final_attempt)
     end
   end
 
-  def perform(%Oban.Job{args: %{"batch_id" => batch_id}}) do
+  def perform(%Oban.Job{args: %{"batch_id" => batch_id}} = job) do
     case Integer.parse(to_string(batch_id)) do
-      {int, _} -> perform(%Oban.Job{args: %{"batch_id" => int}})
+      {int, _} -> perform(%{job | args: %{"batch_id" => int}})
       :error -> {:discard, "invalid batch id"}
     end
   end
 
-  defp execute(%InventoryRun{} = run, %InventoryBatch{} = batch) do
+  defp execute(%InventoryRun{} = run, %InventoryBatch{} = batch, final_attempt) do
     with {:ok, batch} <- Inventory.transition_batch(batch, :running, %{error: nil}),
          {:ok, creds} <- inventory_credentials(run),
          {:ok, total_objects} <- manifest_entry_count(run, batch, creds),
          {:ok, batch} <- annotate_batch(batch, total_objects) do
       case ingest_entries(run, batch, creds) do
         {:ok, summary, batch} ->
-          finalize_completed(run, batch, summary)
+          finalize_completed(run, batch, summary, final_attempt)
 
         {:paused, summary, batch} ->
-          finalize_paused(run, batch, summary)
+          finalize_paused(run, batch, summary, final_attempt)
 
         {:cancelled, _summary, batch} ->
-          finalize_cancelled(run, batch)
+          finalize_cancelled(run, batch, final_attempt)
 
         {:error, reason} ->
-          handle_failure(run, batch, reason)
+          handle_failure(run, batch, reason, final_attempt)
       end
     else
       {:error, reason} ->
-        handle_failure(run, batch, reason)
+        handle_failure(run, batch, reason, final_attempt)
     end
   end
 
-  defp finalize_completed(run, batch, summary) do
+  defp finalize_completed(run, batch, summary, final_attempt) do
     with {:ok, batch} <- Inventory.transition_batch(batch, :completed, summary),
          {:ok, run} <- Inventory.recompute_run_aggregates(run),
          :ok <- update_run_progress(run),
          :ok <- Inventory.maybe_enqueue_pending_batches(run) do
       {:ok, batch}
     else
-      {:error, reason} -> handle_failure(run, batch, reason)
+      {:error, reason} -> handle_failure(run, batch, reason, final_attempt)
     end
   end
 
-  defp finalize_paused(run, batch, summary) do
+  defp finalize_paused(run, batch, summary, final_attempt) do
     metadata =
       summary.metadata
       |> ensure_map()
@@ -101,11 +102,11 @@ defmodule Oli.Analytics.Backfill.Inventory.BatchWorker do
          :ok <- Inventory.maybe_enqueue_pending_batches(run) do
       {:ok, batch}
     else
-      {:error, reason} -> handle_failure(run, batch, reason)
+      {:error, reason} -> handle_failure(run, batch, reason, final_attempt)
     end
   end
 
-  defp finalize_cancelled(run, batch) do
+  defp finalize_cancelled(run, batch, final_attempt) do
     attrs = %{
       error: nil,
       metadata:
@@ -120,7 +121,7 @@ defmodule Oli.Analytics.Backfill.Inventory.BatchWorker do
          :ok <- Inventory.maybe_enqueue_pending_batches(run) do
       {:ok, batch}
     else
-      {:error, reason} -> handle_failure(run, batch, reason)
+      {:error, reason} -> handle_failure(run, batch, reason, final_attempt)
     end
   end
 
@@ -1300,7 +1301,9 @@ defmodule Oli.Analytics.Backfill.Inventory.BatchWorker do
 
   defp normalize_credential(_), do: nil
 
-  defp handle_failure(run, batch, reason) do
+  # A failed attempt that Oban will retry leaves the run without an outcome event. On the last
+  # attempt the recompute still checks whether another failed batch waits for a retry.
+  defp handle_failure(run, batch, reason, final_attempt) do
     message = format_error(reason)
 
     Logger.error("Inventory batch #{batch.id} for run #{run.id} failed: #{message}")
@@ -1315,7 +1318,13 @@ defmodule Oli.Analytics.Backfill.Inventory.BatchWorker do
         )
     end
 
-    with {:ok, run} <- Inventory.recompute_run_aggregates(run) do
+    recompute_opts =
+      case final_attempt do
+        true -> []
+        false -> [final_attempt: false]
+      end
+
+    with {:ok, run} <- Inventory.recompute_run_aggregates(run, recompute_opts) do
       _ = Inventory.maybe_enqueue_pending_batches(run)
       _ = update_run_progress(run)
     end

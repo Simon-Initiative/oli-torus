@@ -122,7 +122,8 @@ defmodule Oli.Analytics.Backfill.Inventory do
   Recalculate and persist aggregate counters for the provided run.
 
   A derived `completed` or `failed` status records `clickhouse_backfill_finished`, as in
-  `transition_run/4`, which documents the options.
+  `transition_run/4`, which documents the options. A run whose failed batches still have an
+  automatic retry pending, or `final_attempt: false`, stays `running` instead of `failed`.
   """
   @spec recompute_run_aggregates(InventoryRun.t(), keyword()) ::
           {:ok, InventoryRun.t()} | {:error, term()}
@@ -159,7 +160,7 @@ defmodule Oli.Analytics.Backfill.Inventory do
 
     attrs = Map.put(attrs, :metadata, metadata)
 
-    status = derive_run_status(run.status, counts, total)
+    status = derive_run_status(run.status, counts, total) |> retry_pending(run.batches, opts)
     attrs = maybe_put_status(attrs, status)
 
     attrs =
@@ -172,6 +173,31 @@ defmodule Oli.Analytics.Backfill.Inventory do
       end
 
     save_run(run, attrs, opts)
+  end
+
+  # A run whose failed batches wait for an automatic retry is still running, so it records no
+  # outcome until the retry ends. The batch worker passes `final_attempt: false` itself, since
+  # its own job is still executing.
+  defp retry_pending(:failed, batches, opts) do
+    failed_ids = for %{status: :failed, id: id} <- batches, do: to_string(id)
+
+    case Keyword.get(opts, :final_attempt) == false or retry_enqueued?(failed_ids) do
+      true -> :running
+      false -> :failed
+    end
+  end
+
+  defp retry_pending(status, _batches, _opts), do: status
+
+  defp retry_enqueued?(batch_ids) do
+    worker = inspect(batch_worker_module())
+
+    from(job in ObanJob,
+      where:
+        job.worker == ^worker and job.state in ["available", "scheduled", "retryable"] and
+          fragment("?->>'batch_id'", job.args) in ^batch_ids
+    )
+    |> Repo.exists?()
   end
 
   @doc """

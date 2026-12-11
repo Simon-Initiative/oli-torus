@@ -90,8 +90,8 @@ defmodule Oli.Resources.Collaboration.Audited.Moderation do
   defp not_deleted(%Post{}), do: :ok
 
   # Whether the post itself changes, and the IDs of its replies (and, for a root post, the
-  # rest of its thread) that are not deleted yet, locked in ID order. A single-post deletion
-  # changes no reply.
+  # rest of its thread) that are not deleted yet, locked in ID order. Only replies of the post's
+  # section are deleted, since the event is scoped to it. A single-post deletion changes no reply.
   defp lock_targets(post, false), do: {post.status != :deleted, []}
 
   defp lock_targets(post, true) do
@@ -99,7 +99,7 @@ defmodule Oli.Resources.Collaboration.Audited.Moderation do
       from(p in Post,
         where:
           (p.parent_post_id == ^post.id or p.thread_root_id == ^post.id) and p.id != ^post.id and
-            p.status != :deleted,
+            p.section_id == ^post.section_id and p.status != :deleted,
         order_by: p.id,
         lock: "FOR NO KEY UPDATE",
         select: p.id

@@ -304,6 +304,21 @@ defmodule Oli.Analytics.Backfill.AuditedTest do
       event = assert_audited(:clickhouse_backfill_finished, actor: admin, outcome: :failed)
       assert event.details["error_code"] == "batch_failed"
     end
+
+    test "a failed batch with an automatic retry pending keeps the run running", %{
+      context: context
+    } do
+      run = insert_inventory_run(:running, context)
+      batch = insert_batch(run, :failed)
+
+      {:ok, _job} =
+        %{"batch_id" => batch.id}
+        |> Inventory.BatchWorker.new(scheduled_at: DateTime.add(DateTime.utc_now(), 60))
+        |> Oban.insert()
+
+      assert {:ok, %InventoryRun{status: :running}} = Inventory.recompute_run_aggregates(run)
+      assert audit_events(:clickhouse_backfill_finished) == []
+    end
   end
 
   test "an inventory orchestration failure that will be retried records nothing", %{
@@ -322,6 +337,42 @@ defmodule Oli.Analytics.Backfill.AuditedTest do
 
     event = assert_audited(:clickhouse_backfill_finished, actor: admin, outcome: :failed)
     assert event.details["error_code"] == "orchestration_failed"
+  end
+
+  defmodule EmptyManifestClient do
+    @behaviour ExAws.Request.HttpClient
+
+    @impl true
+    def request(_method, _url, _body, _headers, _opts),
+      do: {:ok, %{status_code: 200, headers: [], body: ~s({"files": []})}}
+  end
+
+  test "an empty inventory whose outcome cannot be recorded is retried", %{
+    admin: admin,
+    context: context
+  } do
+    original = Application.get_env(:ex_aws, :http_client)
+    Application.put_env(:ex_aws, :http_client, EmptyManifestClient)
+
+    on_exit(fn ->
+      case original do
+        nil -> Application.delete_env(:ex_aws, :http_client)
+        client -> Application.put_env(:ex_aws, :http_client, client)
+      end
+    end)
+
+    run = insert_inventory_run(:pending, context)
+    job = %Oban.Job{args: %{"run_id" => run.id}, attempt: 1, max_attempts: 5}
+    reject_audit_inserts()
+
+    assert {:error, _reason} = Inventory.OrchestratorWorker.perform(job)
+    refute Repo.get!(InventoryRun, run.id).status == :completed
+
+    Repo.query!("DROP TRIGGER reject_audit_insert ON audit_log_events")
+
+    assert :ok = Inventory.OrchestratorWorker.perform(%{job | attempt: 2})
+    assert Repo.get!(InventoryRun, run.id).status == :completed
+    assert_audited(:clickhouse_backfill_finished, actor: admin, outcome: :succeeded)
   end
 
   defp inventory_attrs do

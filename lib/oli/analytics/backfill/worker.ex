@@ -21,6 +21,7 @@ defmodule Oli.Analytics.Backfill.Worker do
   @impl true
   def timeout(_job), do: :timer.hours(12)
 
+  @inserted_key "insert_completed_at"
   @status_poll_attempts 24
   @status_poll_interval_ms 5_000
 
@@ -41,15 +42,26 @@ defmodule Oli.Analytics.Backfill.Worker do
   end
 
   defp execute_run(run, opts) do
-    case run.status do
-      :optimizing ->
+    case {run.status, inserted?(run)} do
+      {:optimizing, _} ->
         resume_optimization(run, opts)
+
+      # The insert already reached ClickHouse and only its finalization failed: a retry
+      # finalizes again without repeating the insert
+      {_, true} ->
+        with {:ok, run} <- Backfill.transition_to(run, :running, %{error: nil}),
+             :ok <- finalize_success(run, %{mode: :insert, response: %{}}, opts) do
+          :ok
+        else
+          {:error, reason} -> handle_failure(run, reason, opts)
+        end
 
       _ ->
         with {:ok, run} <- Backfill.ensure_query_id(run),
              {:ok, run} <- Backfill.transition_to(run, :running, %{error: nil}),
              {:ok, creds} <- Backfill.aws_credentials(),
              {:ok, outcome} <- dispatch(run, creds),
+             {:ok, run} <- mark_inserted(run, outcome),
              :ok <- finalize_success(run, outcome, opts) do
           :ok
         else
@@ -58,6 +70,17 @@ defmodule Oli.Analytics.Backfill.Worker do
         end
     end
   end
+
+  defp inserted?(%BackfillRun{metadata: %{@inserted_key => _}}), do: true
+  defp inserted?(%BackfillRun{}), do: false
+
+  # Written before the run's finalization, which records its outcome and may fail on its own
+  defp mark_inserted(run, %{mode: :insert}) do
+    metadata = merge_metadata(run.metadata, %{@inserted_key => DateTime.utc_now()})
+    Backfill.transition_to(run, :running, %{metadata: metadata})
+  end
+
+  defp mark_inserted(run, _outcome), do: {:ok, run}
 
   defp ensure_runnable(%BackfillRun{status: status}) when status in [:pending, :failed], do: :ok
 
