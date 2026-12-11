@@ -138,6 +138,12 @@ defmodule OliWeb.PaymentCodeBatchDownloadTest do
             "/authoring/products/other/payments",
             "#{base}/../../../admin",
             "#{base}/batches/1/..",
+            "#{base}/%2e%2e/%2e%2e/admin",
+            "#{base}/batches/%2e%2e",
+            "#{base}/existing",
+            "#{base}x/batches/1",
+            "/batches/1",
+            "/authoring/products/other/payments/batches/1",
             "javascript:alert(1)",
             "/\\evil.example"
           ] do
