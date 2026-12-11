@@ -14,7 +14,7 @@ defmodule OliWeb.InviteControllerTest do
 
   describe "`create_bulk` action" do
     test "for a new instructor: creates new user, enrolls user to the given section, creates invitation token and delivers email invitation",
-         %{conn: conn} do
+         %{conn: conn, author: author} do
       expect_recaptcha_success()
       stub_real_current_time()
       section = insert_direct_delivery_section()
@@ -46,6 +46,20 @@ defmodule OliWeb.InviteControllerTest do
 
       assert hd(enrollment.context_roles).uri ==
                "http://purl.imsglobal.org/vocab/lis/v2/membership#Instructor"
+
+      # the inviting author is the actor of the account and the invitation
+      assert_audited(:account_created, affected_user_id: new_user.id, actor: author, source: :ui)
+
+      invitation =
+        assert_audited(:invitation_created,
+          section_id: section.id,
+          affected_user_id: new_user.id,
+          actor: author,
+          source: :ui
+        )
+
+      assert invitation.entity_id == to_string(enrollment.id)
+      assert invitation.changes["context_roles"]["after"] == ["instructor"]
 
       # invitation user_token is created
       context = "enrollment_invitation:#{section.slug}"
@@ -258,7 +272,7 @@ defmodule OliWeb.InviteControllerTest do
     end
 
     test "a new invitation sent: updates the original enrollment to pending_confirmation, removes old invitation token, creates a new invitation token and delivers email invitation",
-         %{conn: conn} do
+         %{conn: conn, author: author} do
       expect_recaptcha_success()
       stub_real_current_time()
       section = insert_direct_delivery_section()
@@ -277,11 +291,7 @@ defmodule OliWeb.InviteControllerTest do
         )
       )
 
-      Oli.Delivery.Sections.bulk_update_enrollment_status(
-        section.slug,
-        [existing_student.email],
-        :rejected
-      )
+      put_enrollment_status_fixture(section.id, [existing_student.id], :rejected)
 
       context = "enrollment_invitation:#{section.slug}"
 
@@ -337,6 +347,21 @@ defmodule OliWeb.InviteControllerTest do
       refute Repo.one(
                from(ut in Oli.Accounts.UserToken, where: ut.id == ^original_invitation_token.id)
              )
+
+      # each invitation records its own event; the second returns the rejection to pending
+      assert [_first, second] =
+               audit_events(:invitation_created,
+                 affected_user_id: existing_student.id,
+                 actor: author
+               )
+
+      assert second.changes == %{
+               "status" => %{
+                 "operation" => "set",
+                 "before" => "rejected",
+                 "after" => "pending_confirmation"
+               }
+             }
 
       # and a new email is sent with correct reply_to header
       assert_email_sent(

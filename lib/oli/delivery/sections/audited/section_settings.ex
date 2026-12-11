@@ -12,9 +12,10 @@ defmodule Oli.Delivery.Sections.Audited.SectionSettings do
   #   * `<kind>_settings_changed` for the other section settings;
   #   * `publication_update_policy_changed` for `apply_major_updates`;
   #   * `dot_settings_changed`, `activation_settings_changed`, and
-  #     `instructor_ai_recommendation_changed` for the DOT settings.
-  # Payment, pricing, and certificate fields are written but not recorded until their own
-  # events exist.
+  #     `instructor_ai_recommendation_changed` for the DOT settings;
+  #   * `payment_settings_changed` for the payment requirements and grace period, and
+  #     `pricing_changed` for the price;
+  #   * `certificate_settings_changed` for `certificate_enabled`.
 
   alias Ecto.Multi
   alias Oli.Auditing.{Changes, Command, Context, DotPolicy}
@@ -41,9 +42,8 @@ defmodule Oli.Delivery.Sections.Audited.SectionSettings do
   @doc "The DOT and instructor AI recommendation fields of a section."
   def dot_fields, do: @dot_fields
 
-  @doc "The fields a settings form may write: audited settings other than DOT, and open ones."
-  def settings_fields,
-    do: (SectionFields.audited() -- @dot_fields) ++ SectionFields.open()
+  @doc "The fields a settings form may write: audited settings other than DOT."
+  def settings_fields, do: SectionFields.audited() -- @dot_fields
 
   @doc """
   Writes the keys of `attrs` named in `allowed` to `section` and records the families that
@@ -99,7 +99,16 @@ defmodule Oli.Delivery.Sections.Audited.SectionSettings do
     status_proposals(before, updated) ++
       [
         settings_proposal(before, updated),
-        publication_policy_proposal(before, updated)
+        publication_policy_proposal(before, updated),
+        entity_proposal(updated, :payment_settings_changed, %{
+          changes: Changes.diff(before, updated, Fields.payment_settings())
+        }),
+        entity_proposal(updated, :pricing_changed, %{
+          changes: Changes.diff_money(before, updated, :amount)
+        }),
+        entity_proposal(updated, :certificate_settings_changed, %{
+          changes: Changes.diff(before, updated, %{certificate_enabled: :value})
+        })
       ] ++ dot_proposals(before, updated)
   end
 

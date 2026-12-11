@@ -476,6 +476,7 @@ defmodule Oli.Delivery.Attempts.PageLifecycleTest do
         Repo.get!(Oli.Delivery.Attempts.Core.ResourceAccess, attempt1.resource_access_id).resource_id
 
       add_assessment_binding(project, section, assessment_page_resource_id)
+      audit_count = audit_event_count()
 
       {:ok, %FinalizationSummary{resource_access: resource_access1}} =
         PageLifecycle.finalize(section.slug, attempt1.attempt_guid, datashop_session_id_user1)
@@ -506,6 +507,9 @@ defmodule Oli.Delivery.Attempts.PageLifecycleTest do
       assert ra2.lifecycle_state == :submitted
       assert is_nil(ra2.date_evaluated)
       refute is_nil(ra2.date_submitted)
+
+      # A learner's submission and its automatic scoring are not interventions
+      assert audit_event_count() == audit_count
     end
   end
 

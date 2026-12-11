@@ -3,7 +3,9 @@ defmodule Oli.Scenarios.Directives.InstitutionDiscountHandler do
   Handles institution discount directives for products.
   """
 
-  alias Oli.Delivery.Paywall
+  alias Oli.Accounts.Author
+  alias Oli.Auditing.Context
+  alias Oli.Delivery.Paywall.Audited
   alias Oli.Scenarios.Directives.DirectiveAttrs
   alias Oli.Scenarios.DirectiveTypes.InstitutionDiscountDirective
   alias Oli.Scenarios.Engine
@@ -31,9 +33,9 @@ defmodule Oli.Scenarios.Directives.InstitutionDiscountHandler do
         attrs =
           %{type: type, percentage: percentage, amount: amount, bypass_paywall: bypass_paywall}
           |> DirectiveAttrs.discount_attrs()
-          |> Map.merge(%{institution_id: institution.id, section_id: product.id})
+          |> Map.put(:institution_id, institution.id)
 
-        case Paywall.create_or_update_discount(attrs) do
+        case Audited.save_discount(audit_context(state), {:product, product}, attrs) do
           {:ok, _discount} ->
             {:ok, state}
 
@@ -42,4 +44,9 @@ defmodule Oli.Scenarios.Directives.InstitutionDiscountHandler do
         end
     end
   end
+
+  defp audit_context(%{current_author: %Author{} = author}),
+    do: Context.for_actor(author, source: :scenario)
+
+  defp audit_context(_state), do: Context.for_system(:playwright_setup, source: :scenario)
 end

@@ -3,8 +3,9 @@ defmodule Oli.Scenarios.Directives.CertificateActionHandler do
   Applies instructor certificate approve or deny actions below the UI boundary.
   """
 
+  alias Oli.Auditing.Context
   alias Oli.Delivery.Certificates
-  alias Oli.Delivery.GrantedCertificates
+  alias Oli.Delivery.Certificates.Audited, as: CertificatesAudited
   alias Oli.Delivery.Sections.GrantedCertificate
   alias Oli.Scenarios.DirectiveTypes.{CertificateActionDirective, ExecutionState}
   alias Oli.Scenarios.Engine
@@ -23,8 +24,9 @@ defmodule Oli.Scenarios.Directives.CertificateActionHandler do
          {:ok, student} <- fetch_user(state, student_name),
          {:ok, section} <- fetch_section(state, section_name),
          certificate when not is_nil(certificate) <-
-           Certificates.get_certificate_by(%{section_id: section.id}) do
-      apply_action(certificate, student, instructor, action)
+           Certificates.get_certificate_by(%{section_id: section.id}),
+         {:ok, _granted_certificate} <-
+           apply_action(section, certificate, student, instructor, action) do
       {:ok, state}
     else
       nil ->
@@ -35,7 +37,7 @@ defmodule Oli.Scenarios.Directives.CertificateActionHandler do
     end
   end
 
-  defp apply_action(certificate, student, instructor, action) do
+  defp apply_action(section, certificate, student, instructor, action) do
     required_state = if action == :approve, do: :earned, else: :denied
 
     existing =
@@ -44,30 +46,27 @@ defmodule Oli.Scenarios.Directives.CertificateActionHandler do
         user_id: student.id
       )
 
+    context = Context.for_actor(instructor, source: :scenario)
+
     case existing do
       nil ->
-        GrantedCertificates.create_granted_certificate(
-          %{
-            user_id: student.id,
-            certificate_id: certificate.id,
-            state: required_state,
-            with_distinction: false,
-            guid: UUID.uuid4(),
-            issued_by: instructor.id,
-            issued_by_type: :user,
-            issued_at: DateTime.utc_now(),
-            url: nil
-          },
-          send_email?: false
+        CertificatesAudited.decide_certificate(
+          context,
+          section,
+          student.id,
+          :create,
+          required_state
         )
 
-      granted_certificate ->
-        GrantedCertificates.update_granted_certificate(granted_certificate.id, %{
-          state: required_state,
-          url: nil,
-          student_email_sent: false,
-          guid: UUID.uuid4()
-        })
+      _granted_certificate ->
+        CertificatesAudited.decide_certificate(
+          context,
+          section,
+          student.id,
+          :edit,
+          required_state,
+          generate_pdf?: false
+        )
     end
   end
 

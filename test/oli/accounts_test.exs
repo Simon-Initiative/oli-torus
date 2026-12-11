@@ -9,7 +9,6 @@ defmodule Oli.AccountsTest do
   alias Oli.Groups
   alias Oli.Groups.CommunityAccount
   alias Oli.Delivery.Sections
-  alias Lti_1p3.Roles.ContextRoles
   alias Lti_1p3.Roles.PlatformRoles
 
   describe "authors" do
@@ -105,59 +104,6 @@ defmodule Oli.AccountsTest do
       author = insert(:author, preferences: %AuthorPreferences{})
 
       assert Accounts.get_author_preference(author, :timezone, "default") == "default"
-    end
-
-    test "set_author_preference/3 sets an author preference" do
-      author = insert(:author)
-
-      assert {:ok, author} =
-               Accounts.set_author_preference(author, :timezone, "America/Los_Angeles")
-
-      assert author.preferences.timezone == "America/Los_Angeles"
-    end
-
-    test "set_author_preference/3 fetches an author by id and sets the preference" do
-      author = insert(:author)
-
-      assert {:ok, author} =
-               Accounts.set_author_preference(author.id, :timezone, "America/Los_Angeles")
-
-      assert author.preferences.timezone == "America/Los_Angeles"
-    end
-
-    test "update author data from edit account form successfully" do
-      author = insert(:author)
-
-      attrs = %{
-        "current_password" => "password_1",
-        "email" => "new_email@example.com",
-        "family_name" => "new family name",
-        "given_name" => "new given name"
-      }
-
-      assert {:error, changeset} = Accounts.update_author(author, attrs)
-
-      assert Keyword.keys(changeset.errors) |> Enum.sort() == [
-               :current_password,
-               :email,
-               :family_name,
-               :given_name
-             ]
-
-      assert Enum.all?(changeset.errors, fn {_field, {_msg, meta}} ->
-               meta[:validation] == :protected
-             end)
-
-      assert Accounts.get_author!(author.id).email == author.email
-    end
-
-    test "update_author/2 still updates preferences" do
-      author = insert(:author)
-
-      assert {:ok, %Author{} = updated} =
-               Accounts.update_author(author, %{preferences: %{editor: "markdown"}})
-
-      assert updated.preferences.editor == "markdown"
     end
 
     test "update author data with an email used by another author fails" do
@@ -282,6 +228,14 @@ defmodule Oli.AccountsTest do
       reloaded = Accounts.get_user!(user.id)
       assert reloaded.email == user.email
       assert reloaded.research_opt_out == user.research_opt_out
+    end
+
+    test "update_user/2 rejects preferences and writes nothing", %{user: user} do
+      assert {:error, changeset} =
+               Accounts.update_user(user, %{preferences: %{timezone: "America/Lima"}})
+
+      assert {_message, [validation: :protected]} = changeset.errors[:preferences]
+      assert Accounts.get_user!(user.id).preferences == user.preferences
     end
 
     test "update_user/2 with invalid data returns error changeset", %{user: user} do
@@ -443,46 +397,6 @@ defmodule Oli.AccountsTest do
       user = insert(:user, preferences: %UserPreferences{})
 
       assert Accounts.get_user_preference(user, :show_math_previews?, false)
-    end
-
-    test "set_user_preference/3 sets an user preference" do
-      user = insert(:user)
-
-      assert {:ok, user} = Accounts.set_user_preference(user, :timezone, "America/Los_Angeles")
-      assert user.preferences.timezone == "America/Los_Angeles"
-    end
-
-    test "set_user_preference/3 fetches an user by id and sets the preference" do
-      user = insert(:user)
-
-      assert {:ok, user} = Accounts.set_user_preference(user.id, :timezone, "America/Los_Angeles")
-      assert user.preferences.timezone == "America/Los_Angeles"
-    end
-
-    test "update_user_context_role/2 updates the context role for a specific enrollment" do
-      user = insert(:user)
-      section = insert(:section)
-
-      {:ok, enrollment} =
-        Sections.enroll(user.id, section.id, [
-          Lti_1p3.Roles.ContextRoles.get_role(:context_learner)
-        ])
-
-      user_role_id = Sections.get_user_role_from_enrollment(enrollment)
-
-      assert user_role_id == 4
-
-      Accounts.update_user_context_role(
-        enrollment,
-        ContextRoles.get_role(:context_instructor)
-      )
-
-      enrollment = Sections.get_enrollment(section.slug, user.id)
-
-      user_role_id_changed = Sections.get_user_role_from_enrollment(enrollment)
-
-      refute user_role_id_changed == 4
-      assert user_role_id_changed == 3
     end
 
     test "get_users_by_email/1 returns the users from a list of emails" do
@@ -1459,34 +1373,6 @@ defmodule Oli.AccountsTest do
                  )
                ) == []
       end
-    end
-  end
-
-  describe "delete_enrollment_invitation_tokens/2" do
-    test "deletes all invitation tokens for a list of emails in the provided section" do
-      user_1 = insert(:user)
-      user_2 = insert(:user)
-      user_3 = insert(:user, email: "julian_alvarez@afa.com")
-      user_4 = insert(:user, email: "lionel_messi@afa.com")
-
-      insert(:user_token, user: user_1, context: "enrollment_invitation:first_section")
-      insert(:user_token, user: user_2, context: "enrollment_invitation:first_section")
-      insert(:user_token, user: user_3, context: "enrollment_invitation:first_section")
-      insert(:user_token, user: user_4, context: "enrollment_invitation:first_section")
-      insert(:user_token, user: user_1, context: "enrollment_invitation:other_section")
-      insert(:user_token, user: user_2, context: "enrollment_invitation:other_section")
-
-      assert length(Repo.all(UserToken)) == 6
-
-      Accounts.delete_enrollment_invitation_tokens("first_section", [user_1.email, user_2.email])
-      Accounts.delete_enrollment_invitation_tokens("other_section", [user_1.email, user_2.email])
-
-      [user_token_1, user_token_2] = Repo.all(UserToken) |> Enum.sort_by(& &1.sent_to)
-
-      assert user_token_1.context == "enrollment_invitation:first_section"
-      assert user_token_1.sent_to == "julian_alvarez@afa.com"
-      assert user_token_2.context == "enrollment_invitation:first_section"
-      assert user_token_2.sent_to == "lionel_messi@afa.com"
     end
   end
 

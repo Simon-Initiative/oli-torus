@@ -29,7 +29,15 @@ export interface CreatePostResponseError {
   result: 'error';
 }
 
-export const deletePost = (sectionSlug: string, resourceId: string, postId: number) => {
+export interface DeletePostResponse {
+  result: 'success' | 'failure';
+}
+
+export const deletePost = (
+  sectionSlug: string,
+  resourceId: string,
+  postId: number,
+): Promise<DeletePostResponse> => {
   return fetch(`/api/v1/discussion/${sectionSlug}/${resourceId}/${postId}`, {
     method: 'DELETE',
   }).then((r) => r.json());

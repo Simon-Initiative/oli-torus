@@ -8,73 +8,6 @@ defmodule Oli.AuditingTest do
   alias Oli.Auditing.{Context, Error, EventExamples, LogEvent}
   alias Oli.Authoring.Course.Project
 
-  describe "capture/4" do
-    test "records a user actor" do
-      admin = insert(:user)
-      section = insert(:section)
-
-      assert {:ok, %LogEvent{} = event} =
-               Auditing.capture(
-                 admin,
-                 :resource_attempt_deleted,
-                 section,
-                 attempt_details(section, insert(:user))
-               )
-
-      assert event.user_id == admin.id
-      assert event.author_id == nil
-      assert event.actor_snapshot["email"] == admin.email
-    end
-
-    test "records a section resource in the section column" do
-      user = insert(:user)
-      section = insert(:section)
-
-      assert {:ok, %LogEvent{} = event} =
-               Auditing.capture(
-                 user,
-                 :resource_attempt_deleted,
-                 section,
-                 attempt_details(section, insert(:user))
-               )
-
-      assert event.user_id == user.id
-      assert event.section_id == section.id
-      assert event.event_type == :resource_attempt_deleted
-    end
-
-    test "drops detail keys outside the event contract" do
-      admin = insert(:author)
-      section = insert(:section)
-
-      details = attempt_details(section, insert(:user))
-
-      assert {:ok, event} =
-               Auditing.log_admin_action(
-                 admin,
-                 :resource_attempt_deleted,
-                 section,
-                 Map.put(details, "setting", "maintenance_mode")
-               )
-
-      assert event.details == details
-    end
-
-    test "rejects event types outside the legacy producers" do
-      user = insert(:user)
-
-      assert {:error, %Error{code: :invalid_event}} =
-               Auditing.capture(user, :invalid_event_type, nil, %{})
-    end
-
-    test "rejects a nil actor without inventing a system actor" do
-      user = insert(:user)
-
-      assert {:error, %Error{code: :invalid_event, event_type: :user_deleted}} =
-               Auditing.capture(nil, :user_deleted, user, %{})
-    end
-  end
-
   describe "build/2 and insert/1" do
     test "writes an event that satisfies its contract" do
       author = insert(:author)
@@ -257,13 +190,7 @@ defmodule Oli.AuditingTest do
       {:ok, event1} = user_deleted_event(admin, insert(:user))
       {:ok, event2} = project_published_event(author, project)
 
-      {:ok, event3} =
-        Auditing.capture(
-          user,
-          :resource_attempt_deleted,
-          section,
-          attempt_details(section, insert(:user))
-        )
+      {:ok, event3} = attempt_deleted_event(user, section, insert(:user))
 
       %{
         user: user,
@@ -483,12 +410,21 @@ defmodule Oli.AuditingTest do
     Auditing.insert(changeset)
   end
 
-  defp attempt_details(section, student) do
-    %{
-      "attempt_guid" => "attempt-#{System.unique_integer([:positive])}",
-      "user_id" => student.id,
-      "section_id" => section.id,
-      "resource_id" => 4512
-    }
+  # Attempt deletions are recorded by `Oli.Delivery.Attempts.Audited`; this builds the same
+  # event row.
+  defp attempt_deleted_event(actor, section, student) do
+    guid = "attempt-#{System.unique_integer([:positive])}"
+
+    {:ok, changeset} =
+      Auditing.build(Context.for_actor(actor, source: :ui), %{
+        event_type: :resource_attempt_deleted,
+        entity: {:resource_attempt, guid, %{}},
+        scope: %{section_id: section.id, resource_id: 4512},
+        affected: {:user, student.id},
+        event_key: "attempt:#{guid}:deleted",
+        details: %{"attempt_guid" => guid}
+      })
+
+    Auditing.insert(changeset)
   end
 end

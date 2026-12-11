@@ -9,8 +9,8 @@ defmodule Oli.Scenarios.Directives.EnrollmentHandler do
   alias Oli.Delivery.Sections
   alias Oli.Accounts
   alias Oli.Accounts.{User, Author}
+  alias Oli.Auditing.Context
   alias Oli.Repo
-  alias Lti_1p3.Roles.ContextRoles
 
   def handle(
         %EnrollDirective{
@@ -43,20 +43,15 @@ defmodule Oli.Scenarios.Directives.EnrollmentHandler do
           raise "Section '#{section_name}' not found"
 
       # Enroll user in section with appropriate role
-      context_role =
+      role =
         case role do
-          :instructor ->
-            ContextRoles.get_role(:context_instructor)
-
-          :student ->
-            ContextRoles.get_role(:context_learner)
-
-          _ ->
-            raise "Unknown enrollment role: #{role}"
+          :instructor -> :instructor
+          :student -> :student
+          _ -> raise "Unknown enrollment role: #{role}"
         end
 
-      # Perform actual enrollment
-      case normalize_enroll_response(Sections.enroll([user.id], section.id, [context_role])) do
+      # The represented author enrolls the user, as an instructor or admin would
+      case Sections.Audited.enroll_users(audit_context(state), section, [user.id], role) do
         {:ok, []} ->
           raise "Enrollment returned an empty list for section '#{section_name}' and user '#{user_name}'"
 
@@ -73,9 +68,8 @@ defmodule Oli.Scenarios.Directives.EnrollmentHandler do
     end
   end
 
-  # Normalize the variety of shapes Sections.enroll/4 can return
-  defp normalize_enroll_response({:ok, {:ok, enrollments}}), do: {:ok, enrollments}
-  defp normalize_enroll_response({:ok, enrollments}), do: {:ok, enrollments}
-  defp normalize_enroll_response({:error, reason}), do: {:error, reason}
-  defp normalize_enroll_response(other), do: {:error, {:unexpected_response, other}}
+  defp audit_context(%{current_author: %Author{} = author}),
+    do: Context.for_actor(author, source: :scenario)
+
+  defp audit_context(_state), do: Context.for_system(:playwright_setup, source: :scenario)
 end

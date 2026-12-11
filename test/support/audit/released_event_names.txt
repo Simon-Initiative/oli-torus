@@ -38,14 +38,16 @@ authoring_content_replaced
 bank_question_deleted
 media_deleted
 google_doc_imported
-discussion_post_deleted
-discussion_thread_deleted
-discussion_moderated
+post_deleted
+thread_deleted
+post_moderated
 resource_attempt_deleted
-learner_attempt_reset
-learner_progress_restored
-manual_grade_changed
-learner_regraded
+learner_progress_merged
+enrollment_transferred
+learner_score_overridden
+manual_scoring_applied
+stale_attempt_resolved
+attempt_submitted_for_learner
 project_settings_changed
 authoring_settings_changed
 learning_objectives_changed
@@ -59,6 +61,7 @@ product_deleted
 product_archived
 product_settings_changed
 invitation_created
+invitation_revoked
 invitation_accepted
 enrollment_changed
 instructor_access_changed
@@ -72,11 +75,11 @@ notes_settings_changed
 payment_settings_changed
 pricing_changed
 discount_changed
-payment_code_administered
-entitlement_changed
+payment_codes_generated
+payment_codes_transferred
+payment_status_changed
 certificate_settings_changed
-certificate_granted
-certificate_revoked
+certificate_decision_changed
 institution_settings_changed
 community_settings_changed
 publisher_settings_changed
@@ -97,7 +100,13 @@ feature_rollout_stage_changed
 feature_rollout_stage_deleted
 feature_rollout_exemption_upserted
 feature_rollout_exemption_deleted
-administrative_operation
-clickhouse_admin_operation_initiated
-clickhouse_admin_operation_outcome
+# clickhouse_admin_operation_initiated was written in production and renamed to
+# clickhouse_schema_change_requested together with its stored rows by migration
+# 20261203182252_rename_clickhouse_admin_operation_events; no row keeps the old name.
+clickhouse_schema_change_requested
+clickhouse_schema_change_finished
+clickhouse_backfill_scheduled
+clickhouse_backfill_canceled
+clickhouse_backfill_deleted
+clickhouse_backfill_finished
 preferences_changed

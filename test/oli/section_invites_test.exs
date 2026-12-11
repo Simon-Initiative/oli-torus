@@ -23,7 +23,12 @@ defmodule Oli.SectionInvitesTest do
         |> Map.put(:base_project_id, map.project.id)
         |> Sections.create_section()
 
-      {:ok, section_invite} = SectionInvites.create_default_section_invite(section.id)
+      {:ok, section_invite} =
+        Sections.Audited.create_section_invite(
+          audit_context(),
+          section,
+          SectionInvites.expire_after(section, now(), :one_week)
+        )
 
       {:ok,
        Map.merge(map, %{

@@ -1,10 +1,24 @@
 defmodule OliWeb.Certificates.Components.DesignTab do
   use OliWeb, :live_component
 
+  alias Oli.Auditing.Context
+  alias Oli.Delivery.Certificates.Audited, as: CertificatesAudited
   alias Oli.Delivery.Certificates.CertificateRenderer
   alias Oli.Delivery.Sections.Certificate
-  alias Oli.Repo
   alias OliWeb.Icons
+
+  @logo_fields [:logo1, :logo2, :logo3]
+
+  @design_fields [
+                   :title,
+                   :description,
+                   :admin_name1,
+                   :admin_title1,
+                   :admin_name2,
+                   :admin_title2,
+                   :admin_name3,
+                   :admin_title3
+                 ] ++ @logo_fields
 
   @impl true
   def render(%{read_only: true} = assigns) do
@@ -259,6 +273,7 @@ defmodule OliWeb.Certificates.Components.DesignTab do
       |> assign(assigns)
       |> assign_new(:show_preview, fn -> false end)
       |> assign_new(:preview_page, fn -> 0 end)
+      |> assign_new(:pending_logos, fn -> [] end)
       |> assign(logo_upload_errors: [])
       |> assign_new(:certificate_changeset, fn ->
         assigns[:certificate_changeset] || certificate_changeset(assigns.certificate)
@@ -307,7 +322,8 @@ defmodule OliWeb.Certificates.Components.DesignTab do
   end
 
   def handle_event("save", _params, socket) do
-    new_logos = consume_uploaded_logos(socket)
+    # Logos consumed by a save that failed are kept for the next one, since their uploads are gone
+    new_logos = socket.assigns.pending_logos ++ consume_uploaded_logos(socket)
     existing_logos = saved_logos(socket.assigns.certificate_changeset)
 
     {updated_logos, _} =
@@ -323,47 +339,72 @@ defmodule OliWeb.Certificates.Components.DesignTab do
       |> Map.put(:logo3, updated_logos[:logo3])
       |> Map.put(:section_id, socket.assigns.section.id)
 
-    socket.assigns.certificate
-    |> certificate_changeset(attrs)
-    |> Repo.insert_or_update()
-    |> case do
-      {:ok, certificate} ->
-        send(self(), {:certificate_updated, certificate})
-
+    case socket.assigns.certificate do
+      nil ->
         {:noreply,
          assign(socket,
-           certificate: certificate,
-           certificate_changeset: certificate_changeset(certificate),
-           show_preview: true,
-           certificate_html: generate_previews(certificate)
+           certificate_changeset: certificate_changeset(nil, attrs) |> Map.put(:action, :insert),
+           pending_logos: new_logos
          )}
 
-      {:error, %Ecto.Changeset{} = changeset} ->
-        {:noreply, assign(socket, certificate_changeset: changeset)}
+      _certificate ->
+        CertificatesAudited.save_certificate_settings(
+          audit_context(socket),
+          socket.assigns.section,
+          attrs,
+          @design_fields
+        )
+        |> case do
+          {:ok, certificate} ->
+            send(self(), {:certificate_updated, certificate})
+
+            {:noreply,
+             assign(socket,
+               certificate: certificate,
+               pending_logos: [],
+               certificate_changeset: certificate_changeset(certificate),
+               show_preview: true,
+               certificate_html: generate_previews(certificate)
+             )}
+
+          {:error, %Ecto.Changeset{} = changeset} ->
+            {:noreply, assign(socket, certificate_changeset: changeset, pending_logos: new_logos)}
+
+          {:error, _reason} ->
+            send(self(), {:put_flash, [:error, "Failed to save certificate settings"]})
+            {:noreply, assign(socket, pending_logos: new_logos)}
+        end
     end
   end
 
   def handle_event("remove_logo", %{"id" => logo_field}, socket) do
     logo_field = String.to_existing_atom(logo_field)
 
-    socket.assigns.certificate_changeset
-    |> Ecto.Changeset.put_change(logo_field, nil)
-    |> Ecto.Changeset.put_change(:section_id, socket.assigns.section.id)
-    |> Map.put(:action, nil)
-    |> Repo.update()
+    CertificatesAudited.remove_certificate_logo(
+      audit_context(socket),
+      socket.assigns.section,
+      logo_field
+    )
     |> case do
       {:ok, certificate} ->
         send(self(), {:certificate_updated, certificate})
+
+        # Unsaved edits stay in the form, not in the certificate
+        pending = Map.drop(socket.assigns.certificate_changeset.changes, @logo_fields)
 
         {:noreply,
          assign(socket,
            show_preview: false,
            certificate: certificate,
-           certificate_changeset: certificate_changeset(certificate)
+           certificate_changeset: certificate_changeset(certificate, pending)
          )}
 
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign(socket, show_preview: false, certificate_changeset: changeset)}
+
+      {:error, _reason} ->
+        send(self(), {:put_flash, [:error, "Failed to remove the logo"]})
+        {:noreply, assign(socket, show_preview: false)}
     end
   end
 
@@ -541,4 +582,6 @@ defmodule OliWeb.Certificates.Components.DesignTab do
     end)
     |> Enum.join(" ")
   end
+
+  defp audit_context(socket), do: Context.for_actor(socket.assigns.actor, source: :ui)
 end

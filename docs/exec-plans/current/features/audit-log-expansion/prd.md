@@ -81,7 +81,7 @@ Follow `AGENTS.md`, `ARCHITECTURE.md`, `docs/BACKEND.md`, `docs/FRONTEND.md`, `d
 
 The agreed direction separates queries, internal mutations, and public audited coordinators, illustrated by `Oli.Accounts`, `Oli.Accounts.Mutations`, and `Oli.Accounts.Audited`. Boundary is the preferred static dependency guard; its topology, test coverage, and restrictions must be proved in the pilot before replication. Module naming by itself is not enforcement.
 
-The owner selected Oban plus central audit events for asynchronous execution and durable outcome history. Do not introduce a generic operation registry/table in the base design. Synchronous actions use their mutation + audit transaction; correlation IDs remain event/job metadata. Preserve retry and outcome requirements through per-action idempotency and durable terminal capture that survives job pruning. Additional coordination storage requires a demonstrated gap after evaluating existing domain records; no such necessity has yet been established for this ticket.
+The owner selected Oban plus central audit events for asynchronous execution and durable outcome history. Do not introduce a generic operation registry/table in the base design. Synchronous actions use their mutation + audit transaction; correlation IDs remain event/job metadata. Each asynchronous operation records its outcome as a central event when it ends, so the outcome does not depend on job retention, and retries do not duplicate completed work. Additional coordination storage requires a demonstrated gap after evaluating existing domain records; no such necessity has yet been established for this ticket.
 
 Generate migrations with `mix ecto.gen.migration` and explicit `up/0` and `down/0`. Run Mix commands with the permissions required by `AGENTS.md`. Verify isolated database configuration before tests or migration rehearsals; do not reset or migrate the shared database during analysis. Use `run-server` on port 4000 when a server is required later.
 
@@ -125,7 +125,7 @@ Completion is measured by traceable coverage of every in-scope action/channel, p
 ### Open Questions
 
 - Does the technical review identify any issue with the shared-coordinator interpretation of the ticket's invocation example? Search dimensions and access scope were explicitly confirmed by the work-item owner.
-- Which existing action paths require external/session-specific failure handling, partial-outcome reporting, and retry reconciliation? The FDD must define these without treating initiation as success.
+- Which existing action paths require session-specific failure handling or partial-outcome reporting? The FDD must define these without treating initiation as success.
 - What physical schema, safe snapshot fields, change representation, and event cardinality best cover the catalog? How are system/bootstrap actors and source context represented?
 - What partition interval, provisioning mechanism, indexes, migration/cutover procedure, and measurable performance budgets fit actual deployment constraints?
 - Are there external consumers of `settings_changes` beyond the repository? Confirm any known consumers before retiring the table.

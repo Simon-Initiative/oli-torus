@@ -38,7 +38,7 @@ defmodule Oli.Accounts.Audited do
 
   alias Ecto.Multi
   alias Lti_1p3.DataProviders.EctoProvider.Marshaler
-  alias Oli.Accounts.{Author, ProtectedKeys, SystemRole, User}
+  alias Oli.Accounts.{Author, AuthorPreferences, ProtectedKeys, SystemRole, User, UserPreferences}
   alias Oli.Accounts.Audited.Mutations
   alias Oli.Auditing
   alias Oli.Auditing.{Changes, Command, Context}
@@ -60,6 +60,9 @@ defmodule Oli.Accounts.Audited do
   @admin_author_fields [:given_name, :family_name, :email, :system_role_id, :is_internal]
   @profile_fields [:name, :given_name, :family_name]
 
+  @max_consent_categories 10
+  @consent_cookies ~w(_cky_opt_in _cky_opt_choices _cky_opt_in_dismiss)
+
   @routed_fields %{
     "system_role_id" => :author_role_changed,
     "is_internal" => :account_internal_flag_changed,
@@ -80,7 +83,8 @@ defmodule Oli.Accounts.Audited do
     account_permissions_changed: "permissions_changed",
     account_creation_rights_changed: "creation_rights_changed",
     author_role_changed: "author_role_changed",
-    account_internal_flag_changed: "account_internal_flag_changed"
+    account_internal_flag_changed: "account_internal_flag_changed",
+    preferences_changed: "preferences_changed"
   }
 
   ## Account creation
@@ -694,6 +698,220 @@ defmodule Oli.Accounts.Audited do
   end
 
   def update_own_profile(_context, _account, _attrs), do: {:error, :invalid_request}
+
+  ## Preferences
+
+  @doc """
+  Updates the persisted preferences of the signed-in account and records
+  `preferences_changed` with the keys whose value changed.
+
+  `attrs` holds preference keys of the account's kind (`Oli.Accounts.UserPreferences` or
+  `Oli.Accounts.AuthorPreferences`), as atoms or strings. The account row is locked and its
+  persisted preferences are read again, so the submitted keys are applied to the current
+  values; other keys keep them. An unknown key returns `{:error, :protected}` and writes
+  nothing; an invalid value returns the preferences changeset. A value equal to the current
+  one records nothing. `context` must belong to `account` itself.
+  """
+  @spec update_preferences(Context.t(), %User{} | %Author{}, map()) ::
+          {:ok, %User{} | %Author{}} | {:error, command_error()}
+  def update_preferences(%Context{} = context, %schema{} = account, attrs)
+      when schema in [User, Author] and is_map(attrs) do
+    own(context, account, fn kind ->
+      with :ok <- known_preferences(kind, attrs) do
+        run(:account, &preferences_multi(&1, :account, context, kind, account.id, attrs))
+      end
+    end)
+  end
+
+  def update_preferences(_context, _account, _attrs), do: {:error, :invalid_request}
+
+  @doc """
+  Sets `timezone` (`nil` follows the browser) on every account of the session, the signed-in
+  user, author, or both, in one transaction, and records one `preferences_changed` per account
+  whose timezone changed.
+
+  `context` must belong to one of `accounts`; each event names its own account as the actor,
+  under the operation of `context`. An account of the same kind twice returns
+  `:invalid_request`.
+  """
+  @spec update_timezone(Context.t(), [%User{} | %Author{}], String.t() | nil) ::
+          {:ok, [%User{} | %Author{}]} | {:error, command_error()}
+  def update_timezone(%Context{} = context, accounts, timezone)
+      when is_list(accounts) and accounts != [] and (is_binary(timezone) or is_nil(timezone)) do
+    with {:ok, contexts} <- session_contexts(context, accounts) do
+      run(:accounts, fn multi ->
+        contexts
+        |> Enum.reduce(multi, fn {account_context, %schema{id: id}}, multi ->
+          preferences_multi(multi, {:account, id, schema}, account_context, kind(schema), id, %{
+            timezone: timezone
+          })
+        end)
+        |> Multi.run(:accounts, fn _repo, changes ->
+          {:ok,
+           Enum.map(contexts, fn {_, %schema{id: id}} -> changes[{:account, id, schema}] end)}
+        end)
+      end)
+    end
+  end
+
+  def update_timezone(_context, _accounts, _timezone), do: {:error, :invalid_request}
+
+  @doc """
+  Saves the cookie consent the signed-in user submitted from the consent banner or the cookie
+  preferences page, and returns how many consent cookies were written.
+
+  `cookies` are maps with `:name`, `:value`, and `:expiration`. Only the consent cookies
+  (`_cky_opt_in`, `_cky_opt_choices`, `_cky_opt_in_dismiss`) are written; any other name is
+  ignored, and a repeated name keeps only its last entry. When the categories accepted in `_cky_opt_choices` change, `preferences_changed`
+  records them before and after as `cookie_consent`, read from the JSON without a fixed list,
+  so a new category needs no code change. A renewed expiration or the same choices record
+  nothing. `context` must belong to `user` itself. The sign-in sync in `OliWeb.UserAuth`
+  writes the browser's choices directly and records nothing.
+  """
+  @spec update_cookie_consent(Context.t(), %User{}, [map()]) ::
+          {:ok, non_neg_integer()} | {:error, command_error()}
+  def update_cookie_consent(%Context{} = context, %User{} = user, cookies)
+      when is_list(cookies) do
+    own(context, user, fn :user ->
+      # The last entry of a repeated name is the one the upserts keep, so the event records it
+      cookies =
+        cookies
+        |> Enum.filter(&(Map.get(&1, :name) in @consent_cookies))
+        |> Enum.reverse()
+        |> Enum.uniq_by(& &1.name)
+        |> Enum.reverse()
+
+      run(:consent, fn multi ->
+        multi
+        |> Multi.run({:consent, :user}, fn repo, _changes -> lock_row(repo, :user, user.id) end)
+        |> Multi.run({:consent, :before}, fn _repo, _changes ->
+          {:ok, Mutations.consent_choices(user.id)}
+        end)
+        |> Multi.run(:consent, fn _repo, _changes ->
+          Mutations.upsert_consent_cookies(user.id, cookies)
+        end)
+        |> Auditing.append({:consent, :preferences_changed}, fn changes ->
+          case Enum.find(cookies, &(&1.name == "_cky_opt_choices")) do
+            nil ->
+              :skip
+
+            %{value: value} ->
+              account = Map.fetch!(changes, {:consent, :user})
+              before = accepted_categories(Map.fetch!(changes, {:consent, :before}))
+
+              account_event(
+                context,
+                :preferences_changed,
+                :user,
+                account,
+                Changes.diff(
+                  %{cookie_consent: before},
+                  %{cookie_consent: accepted_categories(value)},
+                  %{cookie_consent: :value}
+                )
+              )
+          end
+        end)
+      end)
+    end)
+  end
+
+  def update_cookie_consent(_context, _user, _cookies), do: {:error, :invalid_request}
+
+  # The categories set to true in the consent choices JSON, sorted; nil when there are none
+  # stored or the value is not a JSON object. The client writes this JSON, so only short
+  # lowercase names are recorded, at most `@max_consent_categories` of them.
+  defp accepted_categories(value) when is_binary(value) do
+    case Jason.decode(value) do
+      {:ok, %{} = choices} ->
+        for({category, true} <- choices, consent_category?(category), do: category)
+        |> Enum.sort()
+        |> Enum.take(@max_consent_categories)
+
+      _invalid ->
+        nil
+    end
+  end
+
+  defp accepted_categories(_value), do: nil
+
+  defp consent_category?(category), do: Regex.match?(~r/^[a-z_]{1,32}$/, category)
+
+  defp session_contexts(context, accounts) do
+    owns? = Enum.any?(accounts, &(own(context, &1, fn _kind -> :ok end) == :ok))
+    kinds = Enum.map(accounts, fn %schema{} -> schema end)
+
+    case owns? and Enum.uniq(kinds) == kinds and Enum.all?(kinds, &(&1 in [User, Author])) do
+      true ->
+        {:ok,
+         Enum.map(accounts, fn account ->
+           case own(context, account, fn _kind -> :ok end) do
+             :ok -> {context, account}
+             _other -> {session_context(context, account), account}
+           end
+         end)}
+
+      false ->
+        {:error, :invalid_request}
+    end
+  end
+
+  # The other account of the session acts for itself, under the same operation.
+  defp session_context(context, account) do
+    %{Context.for_actor(account, source: context.source) | operation_id: context.operation_id}
+  end
+
+  defp known_preferences(kind, attrs) do
+    allowed = keys(preference_module(kind).__schema__(:fields))
+
+    case Enum.all?(Map.keys(attrs), &(&1 in allowed)) do
+      true -> :ok
+      false -> {:error, :protected}
+    end
+  end
+
+  # Locks the account and applies `attrs` to its persisted preferences; records the changed
+  # keys, compared with the defaults when the account has no preferences yet.
+  defp preferences_multi(multi, name, context, kind, id, attrs) do
+    module = preference_module(kind)
+
+    multi
+    |> Multi.run({name, :before}, fn repo, _changes -> lock_row(repo, kind, id) end)
+    |> Multi.run({name, :after}, fn _repo, changes ->
+      account = Map.fetch!(changes, {name, :before})
+
+      (account.preferences || struct(module))
+      |> module.changeset(attrs)
+      |> Ecto.Changeset.apply_action(:update)
+      |> case do
+        {:ok, preferences} ->
+          account
+          |> Ecto.Changeset.change()
+          |> Ecto.Changeset.put_embed(:preferences, preferences)
+          |> Mutations.update_account()
+
+        {:error, changeset} ->
+          {:error, changeset}
+      end
+    end)
+    |> Auditing.append({name, :preferences_changed}, fn changes ->
+      before = Map.fetch!(changes, {name, :before})
+      updated = Map.fetch!(changes, {name, :after})
+
+      changes =
+        Changes.diff(
+          before.preferences || struct(module),
+          updated.preferences,
+          Fields.preferences()
+        )
+
+      account_event(context, :preferences_changed, kind, updated, changes)
+    end)
+    |> Multi.run(name, fn _repo, changes -> {:ok, Map.fetch!(changes, {name, :after})} end)
+  end
+
+  defp preference_module(:user), do: UserPreferences
+  defp preference_module(:author), do: AuthorPreferences
 
   ## Lock, unlock, and confirmation
 

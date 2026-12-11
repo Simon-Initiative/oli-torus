@@ -224,6 +224,41 @@ defmodule Oli.Analytics.Backfill.Inventory.BatchWorkerTest do
 
       assert queued_batch_id == queued_batch.id
     end
+
+    test "a failure that Oban will retry keeps the run running; the last attempt records failed" do
+      run = insert_run(%{dry_run: false, status: :running})
+      batch = insert_batch(run, %{status: :pending, sequence: 1})
+
+      Process.put(:inventory_manifest_rows, [%{"bucket" => "bucket-a", "key" => "a.jsonl"}])
+      Process.put(:failing_batch_id, batch.id)
+
+      job = %Oban.Job{args: %{"batch_id" => batch.id}, attempt: 1, max_attempts: 2}
+
+      assert {:error, _} = BatchWorker.perform(job)
+      assert Repo.get!(InventoryRun, run.id).status == :running
+      assert audit_events(:clickhouse_backfill_finished) == []
+
+      assert {:error, _} = BatchWorker.perform(%{job | attempt: 2})
+      assert Repo.get!(InventoryRun, run.id).status == :failed
+      assert [%{outcome: :failed}] = audit_events(:clickhouse_backfill_finished)
+    end
+
+    test "a retried batch that succeeds records only succeeded" do
+      run = insert_run(%{dry_run: false, status: :running})
+      batch = insert_batch(run, %{status: :pending, sequence: 1})
+
+      Process.put(:inventory_manifest_rows, [%{"bucket" => "bucket-a", "key" => "a.jsonl"}])
+      Process.put(:failing_batch_id, batch.id)
+
+      job = %Oban.Job{args: %{"batch_id" => batch.id}, attempt: 1, max_attempts: 2}
+      assert {:error, _} = BatchWorker.perform(job)
+
+      Process.delete(:failing_batch_id)
+      assert {:ok, _} = BatchWorker.perform(%{job | attempt: 2})
+
+      assert Repo.get!(InventoryRun, run.id).status == :completed
+      assert [%{outcome: :succeeded}] = audit_events(:clickhouse_backfill_finished)
+    end
   end
 
   defp insert_run(attrs) do

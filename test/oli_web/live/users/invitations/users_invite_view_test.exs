@@ -178,6 +178,17 @@ defmodule OliWeb.Users.Invitations.UsersInviteViewTest do
       assert just_created_user.email_verified
 
       assert updated_enrollment.status == :enrolled
+
+      # the invitee accepts, in the same transaction as their account change
+      event =
+        assert_audited(:invitation_accepted,
+          affected_user_id: just_created_user.id,
+          actor: just_created_user,
+          source: :ui
+        )
+
+      assert event.entity_id == to_string(updated_enrollment.id)
+      assert_audited(:account_updated, affected_user_id: just_created_user.id)
     end
 
     for {description, password, confirmation, error_message} <- [
@@ -306,6 +317,12 @@ defmodule OliWeb.Users.Invitations.UsersInviteViewTest do
       updated_enrollment = Sections.get_enrollment(section.slug, existing_student.id)
 
       assert updated_enrollment.status == :enrolled
+
+      assert_audited(:invitation_accepted,
+        affected_user_id: existing_student.id,
+        actor: existing_student,
+        source: :ui
+      )
     end
 
     test "an existing instructor can accept an invitation", %{conn: conn, section: section} do
@@ -423,6 +440,19 @@ defmodule OliWeb.Users.Invitations.UsersInviteViewTest do
         Sections.get_enrollment(section.slug, non_existing_student.id, filter_by_status: false)
 
       assert updated_enrollment.status == :rejected
+
+      event =
+        assert_audited(:enrollment_changed,
+          affected_user_id: non_existing_student.id,
+          actor: non_existing_student,
+          source: :ui
+        )
+
+      assert event.changes["status"] == %{
+               "operation" => "set",
+               "before" => "pending_confirmation",
+               "after" => "rejected"
+             }
     end
 
     test "a non existing instructor can reject an invitation", %{conn: conn, section: section} do
@@ -501,6 +531,11 @@ defmodule OliWeb.Users.Invitations.UsersInviteViewTest do
         Sections.get_enrollment(section.slug, existing_student.id, filter_by_status: false)
 
       assert updated_enrollment.status == :enrolled
+
+      assert_audited(:invitation_accepted,
+        affected_user_id: existing_student.id,
+        actor: existing_student
+      )
 
       assert_redirect(view, ~p"/sections/#{section.slug}")
     end

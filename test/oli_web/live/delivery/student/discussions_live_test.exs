@@ -281,6 +281,51 @@ defmodule OliWeb.Delivery.Student.DiscussionsLiveTest do
              |> render() =~ "My first discussion"
     end
 
+    test "can delete their own course discussion", %{
+      conn: conn,
+      student: student,
+      section: section,
+      root_container: root_container
+    } do
+      Sections.enroll(student.id, section.id, [ContextRoles.get_role(:context_learner)])
+      Sections.mark_section_visited_for_student(section, student)
+
+      course_discussion =
+        insert(:post, %{
+          section: section,
+          resource: root_container.resource,
+          user: student,
+          content: %{message: "A discussion to delete"}
+        })
+
+      {:ok, view, _html} = live(conn, live_view_discussions_live_route(section.slug))
+
+      view
+      |> element("div[phx-click='select_tab'][phx-value-tab='discussions']")
+      |> render_click()
+
+      render_click(view, "set_delete_post_id", %{
+        "post-id" => "#{course_discussion.id}",
+        "visibility" => "public"
+      })
+
+      view |> form("#delete_post_form") |> render_submit()
+
+      assert Oli.Resources.Collaboration.get_post_by(%{id: course_discussion.id}).status ==
+               :deleted
+
+      event =
+        assert_audited(:post_deleted,
+          section_id: section.id,
+          entity_id: "#{course_discussion.id}",
+          affected_user_id: student.id,
+          actor: student,
+          source: :ui
+        )
+
+      assert event.details["post_kind"] == "discussion"
+    end
+
     test "can see all details for a course discussion", %{
       conn: conn,
       student: student,
@@ -376,6 +421,7 @@ defmodule OliWeb.Delivery.Student.DiscussionsLiveTest do
       |> render_click
 
       refute render(view) =~ "My first discussion :)"
+      audit_count = audit_event_count()
 
       form(view, "form[id=\"new_discussion_form\"]")
       |> render_submit(%{
@@ -390,6 +436,9 @@ defmodule OliWeb.Delivery.Student.DiscussionsLiveTest do
       })
 
       assert render(view) =~ "My first discussion :)"
+
+      # Creating a post is learner activity, not administration
+      assert audit_event_count() == audit_count
     end
 
     test "can create a new discussion anonymously", %{

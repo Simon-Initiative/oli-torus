@@ -87,6 +87,20 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
       assert html =~ "id=\"bottom-bar-wrapper\""
     end
 
+    test "records the instructor's outline panel preference", %{
+      conn: conn,
+      section: section,
+      page_revision: page_revision,
+      user: user
+    } do
+      {:ok, view, _html} = live(conn, PreviewRoutes.lesson_path(section.slug, page_revision.slug))
+
+      render_hook(view, "toggle_outline_sidebar", %{})
+
+      event = assert_audited(:preferences_changed, actor: user, source: :ui)
+      assert event.changes["page_outline_panel_active?"]["after"] == true
+    end
+
     test "does not render the outline and notes toggles for graded preview pages", %{
       conn: conn,
       section: section,

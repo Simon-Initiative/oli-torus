@@ -2,9 +2,22 @@ defmodule OliWeb.Certificates.Components.ThresholdsTab do
   use OliWeb, :live_component
   import OliWeb.Components.Delivery.Buttons, only: [toggle_chevron: 1]
 
+  alias Oli.Auditing.Context
+  alias Oli.Delivery.Certificates.Audited, as: CertificatesAudited
   alias Oli.Delivery.Sections.{Certificate, Section}
-  alias Oli.Repo
   alias OliWeb.Icons
+
+  @threshold_fields [
+    :required_discussion_posts,
+    :required_class_notes,
+    :min_percentage_for_completion,
+    :min_percentage_for_distinction,
+    :assessments_apply_to,
+    :custom_assessments,
+    :requires_instructor_approval,
+    :title,
+    :description
+  ]
 
   def update(assigns, socket) do
     certificate = assigns.certificate
@@ -267,13 +280,16 @@ defmodule OliWeb.Certificates.Components.ThresholdsTab do
 
   def handle_event("save_certificate", params, socket) do
     socket =
-      cast_certificate_params(
-        params["certificate"],
-        socket.assigns.certificate,
+      CertificatesAudited.save_certificate_settings(
+        Context.for_actor(socket.assigns.actor, source: :ui),
         socket.assigns.section,
-        socket.assigns.selected_ids
+        certificate_params(
+          params["certificate"],
+          socket.assigns.section,
+          socket.assigns.selected_ids
+        ),
+        @threshold_fields
       )
-      |> Repo.insert_or_update()
       |> case do
         {:ok, certificate} ->
           send(self(), {:put_flash, [:info, "Certificate settings saved successfully"]})
@@ -287,6 +303,11 @@ defmodule OliWeb.Certificates.Components.ThresholdsTab do
           send(self(), {:put_flash, [:error, "Failed to save certificate settings"]})
 
           assign(socket, certificate_changeset: changeset)
+
+        {:error, _reason} ->
+          send(self(), {:put_flash, [:error, "Failed to save certificate settings"]})
+
+          socket
       end
 
     {:noreply, socket}
@@ -487,20 +508,23 @@ defmodule OliWeb.Certificates.Components.ThresholdsTab do
   end
 
   defp cast_certificate_params(params, certificate, section, selected_ids) do
-    params =
-      Enum.reduce(params, %{}, fn {key, value}, acc ->
-        case cast_value(key, value) do
-          nil -> acc
-          value -> Map.put(acc, key, value)
-        end
-      end)
-      |> Map.merge(%{
-        "custom_assessments" => selected_ids,
-        "title" => section.title,
-        "description" => certificate_description(section)
-      })
+    params = certificate_params(params, section, selected_ids)
 
     Certificate.changeset(certificate || %Certificate{}, params)
+  end
+
+  defp certificate_params(params, section, selected_ids) do
+    Enum.reduce(params, %{}, fn {key, value}, acc ->
+      case cast_value(key, value) do
+        nil -> acc
+        value -> Map.put(acc, key, value)
+      end
+    end)
+    |> Map.merge(%{
+      "custom_assessments" => selected_ids,
+      "title" => section.title,
+      "description" => certificate_description(section)
+    })
   end
 
   defp certificate_description(%{description: description}) when is_binary(description),

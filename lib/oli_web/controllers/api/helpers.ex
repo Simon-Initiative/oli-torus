@@ -23,6 +23,23 @@ defmodule OliWeb.Api.Helpers do
     end
   end
 
+  @doc """
+  Returns what `key_fn` returns for the bearer API key of `conn` (for example the matched key
+  record), or `nil` when the request carries no valid bearer key.
+  """
+  def api_key(conn, key_fn) do
+    case get_req_header(conn, "authorization") do
+      ["Bearer " <> encoded_key] ->
+        case Base.decode64(encoded_key) do
+          {:ok, decoded} -> key_fn.(decoded)
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
   def get_api_namespace(conn) do
     case get_req_header(conn, "authorization") do
       ["Bearer " <> encoded_key] ->

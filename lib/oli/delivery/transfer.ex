@@ -5,10 +5,8 @@ defmodule Oli.Delivery.Transfer do
 
   import Ecto.Query, warn: false
 
-  alias Oli.Delivery.Attempts.Core
-  alias Oli.Delivery.Paywall
   alias Oli.Delivery.Sections
-  alias Oli.Delivery.Sections.{Enrollment, Section, SectionsProjectsPublications}
+  alias Oli.Delivery.Sections.{Section, SectionsProjectsPublications}
   alias Oli.Repo
 
   @doc """
@@ -78,55 +76,29 @@ defmodule Oli.Delivery.Transfer do
     end) == 0
   end
 
-  ## Updates payments for current enrollment with target enrollment data if current enrollment has payments and target enrollment does not
-  defp maybe_transfer_payment(current_enrollment, target_enrollment, target_section_id) do
-    if Paywall.has_paid?(current_enrollment) and not Paywall.has_paid?(target_enrollment) do
-      case Paywall.update_payments_for_enrollment(
-             current_enrollment,
-             target_enrollment,
-             target_section_id
-           ) do
-        {changes_count, nil} when is_integer(changes_count) ->
-          {:ok, "Payments successfully transfered"}
+  @doc """
+  Whether a student's data in `source_section` may be transferred to `target_section`: a
+  different section that `get_sections_to_transfer_data/1` would list for `source_section`.
+  """
+  @spec transfer_target?(%Section{}, %Section{}) :: boolean()
+  def transfer_target?(%Section{id: id}, %Section{id: id}), do: false
 
-        error ->
-          {:error, error}
-      end
-    else
-      {:ok, nil}
+  def transfer_target?(%Section{} = source_section, %Section{} = target_section) do
+    with true <- source_section.base_project_id == target_section.base_project_id,
+         source = publications(source_section.id),
+         target = publications(target_section.id),
+         true <- target != %{},
+         true <- project_match?(source, target) do
+      valid_publication_ids?(source, target)
     end
   end
 
-  @doc """
-  Transfers a student's enrollment data from one section to another.
-  """
-
-  def transfer_enrollment(current_section, current_student_id, target_section, target_student_id) do
-    ## gets both enrollments (current and target)
-    current_enrollment = Sections.get_enrollment(current_section.slug, current_student_id)
-    target_enrollment = Sections.get_enrollment(target_section.slug, target_student_id)
-
-    Repo.transaction(fn ->
-      with {:ok, %Enrollment{}} <-
-             Sections.update_enrollment(target_enrollment, %{state: current_enrollment.state}),
-           {:ok, _} <-
-             maybe_transfer_payment(current_enrollment, target_enrollment, target_section.id),
-           {changes_count, nil} when is_integer(changes_count) <-
-             Core.delete_resource_accesses_by_section_and_user(
-               target_section.id,
-               target_student_id
-             ),
-           {changes_count, nil} when is_integer(changes_count) <-
-             Core.update_resource_accesses_by_section_and_user(
-               current_section.id,
-               current_student_id,
-               target_section.id,
-               target_student_id
-             ) do
-        {:ok, "User successfully transfered"}
-      else
-        error -> Repo.rollback(error)
-      end
-    end)
+  defp publications(section_id) do
+    from(spp in SectionsProjectsPublications,
+      where: spp.section_id == ^section_id,
+      select: {spp.project_id, spp.publication_id}
+    )
+    |> Repo.all()
+    |> Map.new()
   end
 end

@@ -3,7 +3,9 @@ defmodule OliWeb.Products.PaymentsView do
 
   import OliWeb.DelegatedEvents
 
+  alias Oli.Auditing.Context
   alias Oli.Delivery.Paywall
+  alias Oli.Delivery.Paywall.Audited, as: PaywallAudited
   alias Oli.Repo.{Paging, Sorting}
   alias OliWeb.Common.{Breadcrumb, Params, PagedTable, TextSearch}
   alias OliWeb.Common.Table.SortableTableModel
@@ -147,7 +149,8 @@ defmodule OliWeb.Products.PaymentsView do
 
   def handle_event("create", _, %{assigns: assigns} = socket) do
     create_payment_codes =
-      Paywall.create_payment_codes(
+      PaywallAudited.generate_payment_codes(
+        Context.for_actor(assigns.current_author, source: :ui),
         assigns.product_slug,
         assigns.code_count
       )

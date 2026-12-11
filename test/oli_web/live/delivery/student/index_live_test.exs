@@ -2403,7 +2403,8 @@ defmodule OliWeb.Delivery.Student.IndexLiveTest do
       refute render(view) =~ "Access my certificate"
 
       ## When certificate was denied...
-      GrantedCertificates.update_granted_certificate(granted_certificate.id, %{state: :denied})
+      {:ok, granted_certificate} =
+        GrantedCertificates.update(granted_certificate, %{state: :denied})
 
       {:ok, view, html} = live(conn, ~p"/sections/#{section.slug}")
 
@@ -2414,7 +2415,7 @@ defmodule OliWeb.Delivery.Student.IndexLiveTest do
       refute render(view) =~ "Access my certificate"
 
       ## When certificate was approved...
-      GrantedCertificates.update_granted_certificate(granted_certificate.id, %{state: :earned})
+      GrantedCertificates.update(granted_certificate, %{state: :earned})
 
       {:ok, view, html} = live(conn, ~p"/sections/#{section.slug}")
 

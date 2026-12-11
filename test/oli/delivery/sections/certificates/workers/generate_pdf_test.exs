@@ -28,6 +28,7 @@ defmodule Oli.Delivery.Sections.Certificates.Workers.GeneratePdfTest do
       {:ok, gc} = GrantedCertificates.create_granted_certificate(attrs)
 
       assert gc.url == nil
+      audit_count = audit_event_count()
 
       assert_enqueued(
         worker: GeneratePdf,
@@ -46,6 +47,9 @@ defmodule Oli.Delivery.Sections.Certificates.Workers.GeneratePdfTest do
                })
 
       assert updated_gc.url =~ "/certificates/#{gc.guid}.pdf"
+
+      # Generating the PDF is system work, not an administrative decision
+      assert audit_event_count() == audit_count
     end
 
     test "enqueues a Mailer job after creating the pdf if `send_email?` flag is set to true" do

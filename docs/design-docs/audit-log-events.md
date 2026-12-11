@@ -18,7 +18,7 @@ columns an event sets; omitted columns are `NULL`, `{}`, or `[]`.
 | `event_type` | What happened. One of the catalog names below. |
 | `outcome` | Result: `succeeded`, `initiated`, `failed`, `canceled`, `partial`, `unknown`. |
 | `actor_type` | Who acted: `user`, `author`, `system`; `unknown` only on migrated rows without an actor. |
-| `actor_key` | System actor key when `actor_type` is `system`: `dev_seeds`, `playwright_setup`, `playwright_teardown`, `provider_provisioning`, `scheduled_maintenance`, `unauthenticated_request`. |
+| `actor_key` | System actor key when `actor_type` is `system`: `api_client`, `dev_seeds`, `playwright_setup`, `playwright_teardown`, `provider_provisioning`, `scheduled_maintenance`, `unauthenticated_request`. |
 | `user_id` | Acting user, when the actor is a user. |
 | `author_id` | Acting author, when the actor is an author. |
 | `actor_snapshot` | Actor identity at the time: `id`, `name`, `email` for accounts; `key`, `label` for system actors. |
@@ -31,7 +31,7 @@ columns an event sets; omitted columns are `NULL`, `{}`, or `[]`.
 | `section_id` | Section, product, or blueprint the event belongs to, whenever known. |
 | `resource_id` | Resource (page, assessment, container, objective) the event belongs to, whenever known. |
 | `institution_id` | Institution the event belongs to, whenever known. |
-| `refs` | Other related records as `{role, type, id, label}`; roles: `scope`, `source`, `previous`, `resulting`, `linked`, `provider`. |
+| `refs` | Other related records as `{role, type, id, label}`; roles: `scope`, `source`, `previous`, `resulting`, `linked`, `provider`, `destination`, `credential`. |
 | `changes` | Per-field records `{operation, before, after, ...}` limited to the contract's fields; secret fields only record `redacted: true`; at most 65536 bytes. |
 | `details` | Extra facts limited to the contract's keys; at most 16384 bytes. |
 | `source` | Where the change originated: `system`, `ui`, `api`, `mcp`, `job`, `scenario`, `application`. |
@@ -55,22 +55,22 @@ columns an event sets; omitted columns are `NULL`, `{}`, or `[]`.
 | DOT and activation points | `dot_settings_changed`, `activation_settings_changed`, `instructor_ai_recommendation_changed` |
 | Remix | `section_remix_saved` |
 | Destructive content | `authoring_content_removed`, `authoring_content_replaced`, `bank_question_deleted`, `media_deleted`, `google_doc_imported` |
-| Discussion | `discussion_post_deleted`, `discussion_thread_deleted`, `discussion_moderated` |
-| Learner intervention | `resource_attempt_deleted`, `learner_attempt_reset`, `learner_progress_restored`, `manual_grade_changed`, `learner_regraded` |
+| Post | `post_deleted`, `thread_deleted`, `post_moderated` |
+| Learner intervention | `resource_attempt_deleted`, `learner_progress_merged`, `enrollment_transferred`, `learner_score_overridden`, `manual_scoring_applied`, `stale_attempt_resolved`, `attempt_submitted_for_learner` |
 | Project settings | `project_settings_changed` |
 | Authoring configuration | `authoring_settings_changed`, `learning_objectives_changed`, `curriculum_changed` |
 | Section lifecycle and settings | `section_created`, `section_deleted`, `section_archived`, `section_settings_changed`, `product_created`, `product_deleted`, `product_archived`, `product_settings_changed` |
-| Enrollment and access | `invitation_created`, `invitation_accepted`, `enrollment_changed`, `instructor_access_changed` |
+| Enrollment and access | `invitation_created`, `invitation_revoked`, `invitation_accepted`, `enrollment_changed`, `instructor_access_changed` |
 | Publication application | `publication_applied`, `publication_update_policy_changed` |
 | Gating and scheduling | `gating_changed`, `prerequisite_changed`, `curriculum_schedule_changed` |
 | Support configuration | `discussion_settings_changed`, `notes_settings_changed` |
-| Payments | `payment_settings_changed`, `pricing_changed`, `discount_changed`, `payment_code_administered`, `entitlement_changed` |
-| Certificates | `certificate_settings_changed`, `certificate_granted`, `certificate_revoked` |
+| Payments | `payment_settings_changed`, `pricing_changed`, `discount_changed`, `payment_codes_generated`, `payment_codes_transferred`, `payment_status_changed` |
+| Certificates | `certificate_settings_changed`, `certificate_decision_changed` |
 | Organizations | `institution_settings_changed`, `community_settings_changed`, `publisher_settings_changed`, `research_consent_settings_changed` |
 | Integrations | `lms_settings_changed`, `lms_registration_declined`, `sso_settings_changed`, `lti_settings_changed`, `external_tool_settings_changed`, `roster_settings_changed`, `grade_passback_settings_changed` |
 | AI and credentials | `ai_service_settings_changed`, `credential_lifecycle_changed` |
 | Feature flags | `feature_flag_enabled`, `feature_flag_disabled`, `feature_flag_removed`, `feature_rollout_stage_changed`, `feature_rollout_stage_deleted`, `feature_rollout_exemption_upserted`, `feature_rollout_exemption_deleted` |
-| Administrative operations | `administrative_operation`, `clickhouse_admin_operation_initiated`, `clickhouse_admin_operation_outcome` |
+| Administrative operations | `clickhouse_schema_change_requested`, `clickhouse_schema_change_finished`, `clickhouse_backfill_scheduled`, `clickhouse_backfill_canceled`, `clickhouse_backfill_deleted`, `clickhouse_backfill_finished` |
 | Preferences | `preferences_changed` |
 
 ## Authentication
@@ -1794,11 +1794,11 @@ Example:
 }
 ```
 
-## Discussion
+## Post
 
-### `discussion_post_deleted`
+### `post_deleted`
 
-**Discussion post deleted.** A discussion post was deleted; the message body is never recorded.
+**Post deleted.** A course discussion post or a page note was deleted (`post_kind`); the message body is never recorded.
 
 | Rule | Value |
 | --- | --- |
@@ -1810,7 +1810,7 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `lifecycle` (written without changes) |
 | Change fields | `deleted`, `status` |
-| Detail keys | `cascade_count` |
+| Detail keys | `post_kind`, `cascade_count`, `reply_ids`, `reply_ids_truncated`, `moderation` |
 | Reference roles | none |
 | Status | active |
 
@@ -1821,7 +1821,7 @@ Example:
   "inserted_at": "2026-10-29T14:05:08.123456Z",
   "occurred_at": "2026-10-29T14:05:08.123456Z",
   "schema_version": 2,
-  "event_type": "discussion_post_deleted",
+  "event_type": "post_deleted",
   "outcome": "succeeded",
   "actor_type": "user",
   "user_id": 41,
@@ -1831,7 +1831,8 @@ Example:
   "entity_snapshot": {"id":5501},
   "affected_user_id": 77,
   "section_id": 301,
-  "details": {"cascade_count":2},
+  "resource_id": 4512,
+  "details": {"cascade_count":2,"moderation":"rejected","post_kind":"discussion","reply_ids":[5503,5504]},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "post:5501:deleted",
@@ -1839,9 +1840,9 @@ Example:
 }
 ```
 
-### `discussion_thread_deleted`
+### `thread_deleted`
 
-**Discussion thread deleted.** A discussion thread and its replies were deleted.
+**Thread deleted.** A course discussion thread or a page note thread and its replies were deleted (`post_kind`).
 
 | Rule | Value |
 | --- | --- |
@@ -1853,7 +1854,7 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `lifecycle` (written without changes) |
 | Change fields | `deleted`, `status` |
-| Detail keys | `cascade_count` |
+| Detail keys | `post_kind`, `cascade_count`, `reply_ids`, `reply_ids_truncated`, `moderation` |
 | Reference roles | none |
 | Status | active |
 
@@ -1864,26 +1865,28 @@ Example:
   "inserted_at": "2026-10-29T14:05:08.123456Z",
   "occurred_at": "2026-10-29T14:05:08.123456Z",
   "schema_version": 2,
-  "event_type": "discussion_thread_deleted",
+  "event_type": "thread_deleted",
   "outcome": "succeeded",
   "actor_type": "user",
   "user_id": 41,
   "actor_snapshot": {"email":"grace.hopper@example.edu","id":41,"name":"Grace Hopper"},
   "entity_type": "thread",
   "entity_id": "5500",
-  "entity_snapshot": {"id":5500,"title":"Week 2 questions"},
+  "entity_snapshot": {"id":5500},
+  "affected_user_id": 77,
   "section_id": 301,
-  "details": {"cascade_count":14},
+  "resource_id": 4512,
+  "details": {"cascade_count":3,"post_kind":"note","reply_ids":[5501,5502,5507]},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "thread:5500:deleted",
-  "search_text": "Grace Hopper grace.hopper@example.edu Week 2 questions"
+  "search_text": "Grace Hopper grace.hopper@example.edu"
 }
 ```
 
-### `discussion_moderated`
+### `post_moderated`
 
-**Discussion moderated.** A post was approved, hidden, or otherwise moderated.
+**Post moderated.** A course discussion post or a page note was approved, hidden, or otherwise moderated (`post_kind`).
 
 | Rule | Value |
 | --- | --- |
@@ -1895,7 +1898,7 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
 | Change fields | `deleted`, `status` |
-| Detail keys | `cascade_count` |
+| Detail keys | `post_kind`, `cascade_count`, `reply_ids`, `reply_ids_truncated`, `moderation` |
 | Reference roles | none |
 | Status | active |
 
@@ -1906,7 +1909,7 @@ Example:
   "inserted_at": "2026-10-29T14:05:08.123456Z",
   "occurred_at": "2026-10-29T14:05:08.123456Z",
   "schema_version": 2,
-  "event_type": "discussion_moderated",
+  "event_type": "post_moderated",
   "outcome": "succeeded",
   "actor_type": "user",
   "user_id": 41,
@@ -1916,7 +1919,9 @@ Example:
   "entity_snapshot": {"id":5502},
   "affected_user_id": 77,
   "section_id": 301,
+  "resource_id": 4512,
   "changes": {"status":{"after":"approved","before":"submitted","operation":"set"}},
+  "details": {"post_kind":"discussion"},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "post:5502:moderated",
@@ -1933,7 +1938,7 @@ Example:
 | Rule | Value |
 | --- | --- |
 | Actors | `user`, `author` |
-| Entity types | `resource_attempt`, `resource_access`, `enrollment` |
+| Entity types | `resource_attempt`, `resource_access`, `part_attempt`, `enrollment` |
 | Required columns | `section_id`, `resource_id` |
 | At least one of | none |
 | Affected person | `user` (required) |
@@ -1969,66 +1974,22 @@ Example:
 }
 ```
 
-### `learner_attempt_reset`
+### `learner_progress_merged`
 
-**Attempt reset.** A student's attempts at one resource were reset so they can start again.
-
-| Rule | Value |
-| --- | --- |
-| Actors | `user`, `author` |
-| Entity types | `resource_attempt`, `resource_access`, `enrollment` |
-| Required columns | `section_id`, `resource_id` |
-| At least one of | none |
-| Affected person | `user` (required) |
-| Outcomes | `succeeded`, `partial`, `failed` |
-| No-op policy | `lifecycle` (written without changes) |
-| Change fields | `attempt_number`, `lifecycle_state`, `out_of`, `score` |
-| Detail keys | `attempt_guid`, `attempt_number`, `resource_access_id`, `reason`, `grade_sync_triggered` |
-| Reference roles | none |
-| Status | active |
-
-Example:
-
-```json
-{
-  "inserted_at": "2026-10-29T14:05:08.123456Z",
-  "occurred_at": "2026-10-29T14:05:08.123456Z",
-  "schema_version": 2,
-  "event_type": "learner_attempt_reset",
-  "outcome": "succeeded",
-  "actor_type": "user",
-  "user_id": 41,
-  "actor_snapshot": {"email":"grace.hopper@example.edu","id":41,"name":"Grace Hopper"},
-  "entity_type": "resource_access",
-  "entity_id": "66010",
-  "affected_user_id": 77,
-  "section_id": 301,
-  "resource_id": 4512,
-  "changes": {"attempt_number":{"after":0,"before":3,"operation":"reset"}},
-  "details": {"reason":"technical issue"},
-  "source": "ui",
-  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "access:66010:reset",
-  "search_text": "Grace Hopper grace.hopper@example.edu"
-}
-```
-
-### `learner_progress_restored`
-
-**Progress restored.** A student's progress in a section was restored from earlier records.
+**Progress merged.** An admin merged into a student's account the progress the student made in the same section with another of their accounts.
 
 | Rule | Value |
 | --- | --- |
 | Actors | `user`, `author` |
-| Entity types | `resource_attempt`, `resource_access`, `enrollment` |
+| Entity types | `resource_attempt`, `resource_access`, `part_attempt`, `enrollment` |
 | Required columns | `section_id` |
 | At least one of | none |
 | Affected person | `user` (required) |
 | Outcomes | `succeeded`, `partial`, `failed` |
 | No-op policy | `lifecycle` (written without changes) |
 | Change fields | `attempt_number`, `lifecycle_state`, `out_of`, `score` |
-| Detail keys | `attempt_guid`, `attempt_number`, `resource_access_id`, `reason`, `grade_sync_triggered` |
-| Reference roles | none |
+| Detail keys | `source_enrollment_id`, `page_count`, `pages`, `pages_truncated` |
+| Reference roles | `source` |
 | Status | active |
 
 Example:
@@ -2038,8 +1999,8 @@ Example:
   "inserted_at": "2026-10-29T14:05:08.123456Z",
   "occurred_at": "2026-10-29T14:05:08.123456Z",
   "schema_version": 2,
-  "event_type": "learner_progress_restored",
-  "outcome": "partial",
+  "event_type": "learner_progress_merged",
+  "outcome": "succeeded",
   "actor_type": "author",
   "author_id": 5,
   "actor_snapshot": {"email":"alan.admin@example.edu","id":5,"name":"Alan Admin"},
@@ -2047,21 +2008,66 @@ Example:
   "entity_id": "8812",
   "affected_user_id": 77,
   "section_id": 301,
+  "refs": [{"id":91,"label":"Ana (second account)","role":"source","type":"user"}],
+  "details": {"page_count":2,"pages":{"4600":{"action":"reassigned","out_of":10.0,"resource_access_id":66020,"score":8.0},"4700":{"action":"score_copied","attempts_moved":2,"from_access_id":66030,"out_of":10.0,"score_after":7.0,"score_before":null,"to_access_id":66005}},"source_enrollment_id":8840},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "enrollment:8812:progress_restored",
-  "search_text": "Alan Admin alan.admin@example.edu"
+  "event_key": "enrollment:8812:progress_merged:8840",
+  "search_text": "Alan Admin alan.admin@example.edu Ana (second account)"
 }
 ```
 
-### `manual_grade_changed`
+### `enrollment_transferred`
 
-**Manual grade changed.** An instructor set or changed a manually scored grade.
+**Enrollment transferred.** An admin moved a student's progress and payment in one section to a student's enrollment in another section, replacing that enrollment's progress.
 
 | Rule | Value |
 | --- | --- |
 | Actors | `user`, `author` |
-| Entity types | `resource_attempt`, `resource_access`, `enrollment` |
+| Entity types | `resource_attempt`, `resource_access`, `part_attempt`, `enrollment` |
+| Required columns | `section_id` |
+| At least one of | none |
+| Affected person | `user` (required) |
+| Outcomes | `succeeded`, `partial`, `failed` |
+| No-op policy | `lifecycle` (written without changes) |
+| Change fields | `attempt_number`, `lifecycle_state`, `out_of`, `score` |
+| Detail keys | `moved_count`, `deleted_count`, `payment_moved` |
+| Reference roles | `source` |
+| Status | active |
+
+Example:
+
+```json
+{
+  "inserted_at": "2026-10-29T14:05:08.123456Z",
+  "occurred_at": "2026-10-29T14:05:08.123456Z",
+  "schema_version": 2,
+  "event_type": "enrollment_transferred",
+  "outcome": "succeeded",
+  "actor_type": "author",
+  "author_id": 5,
+  "actor_snapshot": {"email":"alan.admin@example.edu","id":5,"name":"Alan Admin"},
+  "entity_type": "enrollment",
+  "entity_id": "9020",
+  "affected_user_id": 77,
+  "section_id": 302,
+  "refs": [{"id":77,"label":"Ana","role":"source","type":"user"},{"id":301,"label":"Intro Biology, Fall","role":"source","type":"section"}],
+  "details": {"deleted_count":3,"moved_count":14,"payment_moved":true},
+  "source": "ui",
+  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "event_key": "enrollment:9020:enrollment_transferred:8812",
+  "search_text": "Alan Admin alan.admin@example.edu Ana Intro Biology, Fall"
+}
+```
+
+### `learner_score_overridden`
+
+**Score overridden.** An instructor or admin set a student's page score by hand.
+
+| Rule | Value |
+| --- | --- |
+| Actors | `user`, `author` |
+| Entity types | `resource_attempt`, `resource_access`, `part_attempt`, `enrollment` |
 | Required columns | `section_id`, `resource_id` |
 | At least one of | none |
 | Affected person | `user` (required) |
@@ -2079,32 +2085,76 @@ Example:
   "inserted_at": "2026-10-29T14:05:08.123456Z",
   "occurred_at": "2026-10-29T14:05:08.123456Z",
   "schema_version": 2,
-  "event_type": "manual_grade_changed",
+  "event_type": "learner_score_overridden",
   "outcome": "succeeded",
   "actor_type": "user",
   "user_id": 41,
   "actor_snapshot": {"email":"grace.hopper@example.edu","id":41,"name":"Grace Hopper"},
-  "entity_type": "resource_attempt",
-  "entity_id": "attempt-3f9c2d",
+  "entity_type": "resource_access",
+  "entity_id": "66010",
   "affected_user_id": 77,
   "section_id": 301,
   "resource_id": 4512,
-  "changes": {"out_of":{"after":10.0,"before":10.0,"operation":"set"},"score":{"after":8.5,"before":6.0,"operation":"set"}},
+  "changes": {"out_of":{"after":10.0,"before":10.0,"operation":"set"},"score":{"after":8.0,"before":6.0,"operation":"set"}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "attempt:attempt-3f9c2d:manual_grade_changed",
+  "event_key": "access:66010:score_overridden",
   "search_text": "Grace Hopper grace.hopper@example.edu"
 }
 ```
 
-### `learner_regraded`
+### `manual_scoring_applied`
 
-**Learner regraded.** A student's attempt was re-evaluated and its score may have changed.
+**Manual scoring applied.** An instructor scored one part of a student's submitted activity by hand.
 
 | Rule | Value |
 | --- | --- |
 | Actors | `user`, `author` |
-| Entity types | `resource_attempt`, `resource_access`, `enrollment` |
+| Entity types | `resource_attempt`, `resource_access`, `part_attempt`, `enrollment` |
+| Required columns | `section_id`, `resource_id` |
+| At least one of | none |
+| Affected person | `user` (required) |
+| Outcomes | `succeeded`, `partial`, `failed` |
+| No-op policy | `skip` (an event with no changes is not written) |
+| Change fields | `attempt_number`, `lifecycle_state`, `out_of`, `score` |
+| Detail keys | `attempt_guid`, `attempt_number`, `resource_access_id`, `reason`, `grade_sync_triggered` |
+| Reference roles | none |
+| Status | active |
+
+Example:
+
+```json
+{
+  "inserted_at": "2026-10-29T14:05:08.123456Z",
+  "occurred_at": "2026-10-29T14:05:08.123456Z",
+  "schema_version": 2,
+  "event_type": "manual_scoring_applied",
+  "outcome": "succeeded",
+  "actor_type": "user",
+  "user_id": 41,
+  "actor_snapshot": {"email":"grace.hopper@example.edu","id":41,"name":"Grace Hopper"},
+  "entity_type": "part_attempt",
+  "entity_id": "part-attempt-81ad0e",
+  "affected_user_id": 77,
+  "section_id": 301,
+  "resource_id": 4512,
+  "changes": {"out_of":{"after":10.0,"before":null,"operation":"set"},"score":{"after":8.5,"before":null,"operation":"set"}},
+  "details": {"attempt_guid":"attempt-3f9c2d","resource_access_id":66010},
+  "source": "ui",
+  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "event_key": "part_attempt:part-attempt-81ad0e:manual_scoring_applied",
+  "search_text": "Grace Hopper grace.hopper@example.edu"
+}
+```
+
+### `stale_attempt_resolved`
+
+**Stale attempt resolved.** An instructor finalized a student's manual scoring item whose parts were already scored.
+
+| Rule | Value |
+| --- | --- |
+| Actors | `user`, `author` |
+| Entity types | `resource_attempt`, `resource_access`, `part_attempt`, `enrollment` |
 | Required columns | `section_id`, `resource_id` |
 | At least one of | none |
 | Affected person | `user` (required) |
@@ -2122,7 +2172,7 @@ Example:
   "inserted_at": "2026-10-29T14:05:08.123456Z",
   "occurred_at": "2026-10-29T14:05:08.123456Z",
   "schema_version": 2,
-  "event_type": "learner_regraded",
+  "event_type": "stale_attempt_resolved",
   "outcome": "succeeded",
   "actor_type": "user",
   "user_id": 41,
@@ -2132,10 +2182,55 @@ Example:
   "affected_user_id": 77,
   "section_id": 301,
   "resource_id": 4512,
-  "changes": {"score":{"after":7.5,"before":7.0,"operation":"set"}},
+  "changes": {"lifecycle_state":{"after":"evaluated","before":"submitted","operation":"set"},"out_of":{"after":10.0,"before":null,"operation":"set"},"score":{"after":7.5,"before":null,"operation":"set"}},
+  "details": {"attempt_guid":"attempt-3f9c2d","attempt_number":2,"resource_access_id":66010},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "attempt:attempt-3f9c2d:regraded",
+  "event_key": "attempt:attempt-3f9c2d:stale_attempt_resolved",
+  "search_text": "Grace Hopper grace.hopper@example.edu"
+}
+```
+
+### `attempt_submitted_for_learner`
+
+**Attempt submitted for student.** An instructor submitted a student's open page attempt on the student's behalf, and it was scored.
+
+| Rule | Value |
+| --- | --- |
+| Actors | `user`, `author` |
+| Entity types | `resource_attempt`, `resource_access`, `part_attempt`, `enrollment` |
+| Required columns | `section_id`, `resource_id` |
+| At least one of | none |
+| Affected person | `user` (required) |
+| Outcomes | `succeeded`, `partial`, `failed` |
+| No-op policy | `lifecycle` (written without changes) |
+| Change fields | `attempt_number`, `lifecycle_state`, `out_of`, `score` |
+| Detail keys | `attempt_guid`, `attempt_number`, `resource_access_id`, `reason`, `grade_sync_triggered` |
+| Reference roles | none |
+| Status | active |
+
+Example:
+
+```json
+{
+  "inserted_at": "2026-10-29T14:05:08.123456Z",
+  "occurred_at": "2026-10-29T14:05:08.123456Z",
+  "schema_version": 2,
+  "event_type": "attempt_submitted_for_learner",
+  "outcome": "succeeded",
+  "actor_type": "user",
+  "user_id": 41,
+  "actor_snapshot": {"email":"grace.hopper@example.edu","id":41,"name":"Grace Hopper"},
+  "entity_type": "resource_attempt",
+  "entity_id": "attempt-3f9c2d",
+  "affected_user_id": 77,
+  "section_id": 301,
+  "resource_id": 4512,
+  "changes": {"lifecycle_state":{"after":"evaluated","before":"active","operation":"set"},"out_of":{"after":10.0,"before":null,"operation":"set"},"score":{"after":7.5,"before":null,"operation":"set"}},
+  "details": {"attempt_guid":"attempt-3f9c2d","attempt_number":2,"resource_access_id":66010},
+  "source": "ui",
+  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "event_key": "attempt:attempt-3f9c2d:attempt_submitted_for_learner",
   "search_text": "Grace Hopper grace.hopper@example.edu"
 }
 ```
@@ -2658,15 +2753,15 @@ Example:
 
 ### `invitation_created`
 
-**Invitation created.** A person was invited to a section or project; the invitation token is never recorded.
+**Invitation created.** A person was invited to a section, or an invitation link to a section was created; invitation tokens and link codes are never recorded.
 
 | Rule | Value |
 | --- | --- |
-| Actors | `user`, `author` |
+| Actors | `user`, `author`, `system` |
 | Entity types | `invitation`, `enrollment` |
 | Required columns | none |
 | At least one of | `section_id`, `project_id` |
-| Affected person | `user`, `author` (required) |
+| Affected person | `user`, `author` (optional) |
 | Outcomes | `succeeded` |
 | No-op policy | `lifecycle` (written without changes) |
 | Change fields | `context_roles`, `date_expires`, `status` |
@@ -2686,14 +2781,55 @@ Example:
   "actor_type": "user",
   "user_id": 41,
   "actor_snapshot": {"email":"grace.hopper@example.edu","id":41,"name":"Grace Hopper"},
-  "entity_type": "invitation",
-  "entity_id": "1907",
+  "entity_type": "enrollment",
+  "entity_id": "8812",
   "affected_user_id": 77,
   "section_id": 301,
-  "changes": {"context_roles":{"after":["learner"],"operation":"added"}},
+  "changes": {"context_roles":{"after":["learner"],"operation":"set"},"status":{"after":"pending_confirmation","operation":"set"}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "invitation:1907:created",
+  "event_key": "enrollment:8812:invitation_created",
+  "search_text": "Grace Hopper grace.hopper@example.edu"
+}
+```
+
+### `invitation_revoked`
+
+**Invitation link deleted.** An invitation link to a section was deleted; the link code is never recorded.
+
+| Rule | Value |
+| --- | --- |
+| Actors | `user`, `author`, `system` |
+| Entity types | `invitation`, `enrollment` |
+| Required columns | none |
+| At least one of | `section_id`, `project_id` |
+| Affected person | `user`, `author` (optional) |
+| Outcomes | `succeeded` |
+| No-op policy | `lifecycle` (written without changes) |
+| Change fields | `context_roles`, `date_expires`, `status` |
+| Detail keys | none |
+| Reference roles | none |
+| Status | active |
+
+Example:
+
+```json
+{
+  "inserted_at": "2026-10-29T14:05:08.123456Z",
+  "occurred_at": "2026-10-29T14:05:08.123456Z",
+  "schema_version": 2,
+  "event_type": "invitation_revoked",
+  "outcome": "succeeded",
+  "actor_type": "user",
+  "user_id": 41,
+  "actor_snapshot": {"email":"grace.hopper@example.edu","id":41,"name":"Grace Hopper"},
+  "entity_type": "invitation",
+  "entity_id": "1907",
+  "section_id": 301,
+  "changes": {"date_expires":{"before":"2026-11-05T14:05:08Z","operation":"set"}},
+  "source": "ui",
+  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "event_key": "invitation:1907:invitation_revoked",
   "search_text": "Grace Hopper grace.hopper@example.edu"
 }
 ```
@@ -2728,14 +2864,14 @@ Example:
   "actor_type": "user",
   "user_id": 77,
   "actor_snapshot": {"email":"ada.student@example.edu","id":77,"name":"Ada Student"},
-  "entity_type": "invitation",
-  "entity_id": "1907",
+  "entity_type": "enrollment",
+  "entity_id": "8812",
   "affected_user_id": 77,
   "section_id": 301,
   "changes": {"status":{"after":"enrolled","before":"pending_confirmation","operation":"set"}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "invitation:1907:accepted",
+  "event_key": "enrollment:8812:invitation_accepted",
   "search_text": "Ada Student ada.student@example.edu"
 }
 ```
@@ -2746,7 +2882,7 @@ Example:
 
 | Rule | Value |
 | --- | --- |
-| Actors | `user`, `author` |
+| Actors | `user`, `author`, `system` |
 | Entity types | `invitation`, `enrollment` |
 | Required columns | none |
 | At least one of | `section_id`, `project_id` |
@@ -2777,7 +2913,7 @@ Example:
   "changes": {"status":{"after":"suspended","before":"enrolled","operation":"set"}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "enrollment:8812:changed",
+  "event_key": "enrollment:8812:enrollment_changed",
   "search_text": "Grace Hopper grace.hopper@example.edu"
 }
 ```
@@ -2788,7 +2924,7 @@ Example:
 
 | Rule | Value |
 | --- | --- |
-| Actors | `user`, `author` |
+| Actors | `user`, `author`, `system` |
 | Entity types | `invitation`, `enrollment` |
 | Required columns | none |
 | At least one of | `section_id`, `project_id` |
@@ -2816,7 +2952,7 @@ Example:
   "entity_id": "8813",
   "affected_user_id": 41,
   "section_id": 301,
-  "changes": {"context_roles":{"after":["instructor"],"operation":"added"}},
+  "changes": {"context_roles":{"after":["instructor"],"before":["learner"],"operation":"set"}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "enrollment:8813:instructor_access_changed",
@@ -3149,7 +3285,7 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
 | Change fields | `grace_period_days`, `grace_period_strategy`, `has_grace_period`, `pay_by_institution`, `payment_options`, `requires_payment` |
-| Detail keys | `code_count` |
+| Detail keys | `code_count`, `transferred_count` |
 | Reference roles | none |
 | Status | active |
 
@@ -3191,7 +3327,7 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
 | Change fields | `amount` |
-| Detail keys | `code_count` |
+| Detail keys | `code_count`, `transferred_count` |
 | Reference roles | none |
 | Status | active |
 
@@ -3231,9 +3367,9 @@ Example:
 | At least one of | `section_id`, `institution_id` |
 | Affected person | none |
 | Outcomes | `succeeded` |
-| No-op policy | `lifecycle` (written without changes) |
+| No-op policy | `skip` (an event with no changes is not written) |
 | Change fields | `amount`, `bypass_paywall`, `percentage`, `type` |
-| Detail keys | `code_count` |
+| Detail keys | `code_count`, `transferred_count` |
 | Reference roles | none |
 | Status | active |
 
@@ -3262,9 +3398,52 @@ Example:
 }
 ```
 
-### `payment_code_administered`
+### `payment_codes_generated`
 
-**Payment codes administered.** A batch of payment codes was generated or invalidated; codes are never recorded.
+**Payment codes generated.** A batch of payment codes was generated for a product; codes are never recorded.
+
+| Rule | Value |
+| --- | --- |
+| Actors | `user`, `author`, `system` |
+| Entity types | `product`, `section`, `institution`, `discount`, `payment_code_batch`, `enrollment` |
+| Required columns | none |
+| At least one of | `section_id`, `institution_id` |
+| Affected person | none |
+| Outcomes | `succeeded` |
+| No-op policy | `lifecycle` (written without changes) |
+| Change fields | none |
+| Detail keys | `code_count`, `transferred_count` |
+| Reference roles | `credential` |
+| Status | active |
+
+Example:
+
+```json
+{
+  "inserted_at": "2026-10-29T14:05:08.123456Z",
+  "occurred_at": "2026-10-29T14:05:08.123456Z",
+  "schema_version": 2,
+  "event_type": "payment_codes_generated",
+  "outcome": "succeeded",
+  "actor_type": "system",
+  "actor_key": "api_client",
+  "actor_snapshot": {"key":"api_client","label":"API client"},
+  "entity_type": "payment_code_batch",
+  "entity_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "project_id": 88,
+  "section_id": 290,
+  "refs": [{"id":7,"label":"Bookstore integration","role":"credential","type":"api_key"}],
+  "details": {"code_count":50},
+  "source": "api",
+  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "event_key": "product:290:payment_codes_generated",
+  "search_text": "API client api_client Bookstore integration"
+}
+```
+
+### `payment_codes_transferred`
+
+**Payment codes transferred.** The payment codes of a product were moved to another product of the same project; codes are never recorded.
 
 | Rule | Value |
 | --- | --- |
@@ -3276,8 +3455,8 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `lifecycle` (written without changes) |
 | Change fields | none |
-| Detail keys | `code_count` |
-| Reference roles | none |
+| Detail keys | `code_count`, `transferred_count` |
+| Reference roles | `destination` |
 | Status | active |
 
 Example:
@@ -3287,25 +3466,28 @@ Example:
   "inserted_at": "2026-10-29T14:05:08.123456Z",
   "occurred_at": "2026-10-29T14:05:08.123456Z",
   "schema_version": 2,
-  "event_type": "payment_code_administered",
+  "event_type": "payment_codes_transferred",
   "outcome": "succeeded",
   "actor_type": "author",
   "author_id": 5,
   "actor_snapshot": {"email":"alan.admin@example.edu","id":5,"name":"Alan Admin"},
-  "entity_type": "payment_code_batch",
-  "entity_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "entity_type": "product",
+  "entity_id": "290",
+  "entity_snapshot": {"id":290,"slug":"intro_bio_product","title":"Intro Biology Product"},
+  "project_id": 88,
   "section_id": 290,
-  "details": {"code_count":50},
+  "refs": [{"id":291,"label":"Intro Biology (Fall)","role":"destination","type":"product"}],
+  "details": {"transferred_count":120},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "product:290:payment_codes:generated",
-  "search_text": "Alan Admin alan.admin@example.edu"
+  "event_key": "product:290:payment_codes_transferred:291",
+  "search_text": "Alan Admin alan.admin@example.edu Intro Biology Product intro_bio_product Intro Biology (Fall)"
 }
 ```
 
-### `entitlement_changed`
+### `payment_status_changed`
 
-**Entitlement changed.** A learner's paid access was granted, bypassed, or invalidated by an admin.
+**Payment status changed.** An instructor or admin marked a student as paid without a payment (bypass) or invalidated the student's payment.
 
 | Rule | Value |
 | --- | --- |
@@ -3317,7 +3499,7 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `lifecycle` (written without changes) |
 | Change fields | `application_date`, `type` |
-| Detail keys | `code_count` |
+| Detail keys | `code_count`, `transferred_count` |
 | Reference roles | none |
 | Status | active |
 
@@ -3328,7 +3510,7 @@ Example:
   "inserted_at": "2026-10-29T14:05:08.123456Z",
   "occurred_at": "2026-10-29T14:05:08.123456Z",
   "schema_version": 2,
-  "event_type": "entitlement_changed",
+  "event_type": "payment_status_changed",
   "outcome": "succeeded",
   "actor_type": "author",
   "author_id": 5,
@@ -3340,7 +3522,7 @@ Example:
   "changes": {"type":{"after":"bypass","before":null,"operation":"set"}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "enrollment:8812:entitlement_changed",
+  "event_key": "enrollment:8812:payment_status_changed",
   "search_text": "Alan Admin alan.admin@example.edu"
 }
 ```
@@ -3349,18 +3531,18 @@ Example:
 
 ### `certificate_settings_changed`
 
-**Certificate settings changed.** Certificate requirements or design of a section were changed.
+**Certificate settings changed.** Certificates were turned on or off for a section or product, or its certificate requirements or design were changed; logos record only that they changed.
 
 | Rule | Value |
 | --- | --- |
 | Actors | `user`, `author` |
-| Entity types | `certificate`, `granted_certificate` |
+| Entity types | `section`, `product`, `certificate`, `granted_certificate` |
 | Required columns | `section_id` |
 | At least one of | none |
 | Affected person | `user` (optional) |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `admin_name1`, `admin_name2`, `admin_name3`, `admin_title1`, `admin_title2`, `admin_title3`, `assessments_apply_to`, `certificate_enabled`, `custom_assessments`, `description`, `logo1`, `logo2`, `logo3`, `min_percentage_for_completion`, `min_percentage_for_distinction`, `required_class_notes`, `required_discussion_posts`, `requires_instructor_approval`, `title` |
+| Change fields | `admin_name1`, `admin_name2`, `admin_name3`, `admin_title1`, `admin_title2`, `admin_title3`, `assessments_apply_to`, `certificate_enabled`, `custom_assessments`, `description`, `logo1` (secret), `logo2` (secret), `logo3` (secret), `min_percentage_for_completion`, `min_percentage_for_distinction`, `required_class_notes`, `required_discussion_posts`, `requires_instructor_approval`, `title` |
 | Detail keys | none |
 | Reference roles | none |
 | Status | active |
@@ -3389,19 +3571,19 @@ Example:
 }
 ```
 
-### `certificate_granted`
+### `certificate_decision_changed`
 
-**Certificate granted.** An instructor approved or granted a student's certificate.
+**Certificate decision changed.** An instructor approved or denied a student's certificate, whether it was pending, already decided, or not yet granted; certificates granted automatically record nothing.
 
 | Rule | Value |
 | --- | --- |
 | Actors | `user`, `author` |
-| Entity types | `certificate`, `granted_certificate` |
+| Entity types | `section`, `product`, `certificate`, `granted_certificate` |
 | Required columns | `section_id` |
 | At least one of | none |
 | Affected person | `user` (required) |
 | Outcomes | `succeeded` |
-| No-op policy | `lifecycle` (written without changes) |
+| No-op policy | `skip` (an event with no changes is not written) |
 | Change fields | `state`, `with_distinction` |
 | Detail keys | none |
 | Reference roles | none |
@@ -3414,7 +3596,7 @@ Example:
   "inserted_at": "2026-10-29T14:05:08.123456Z",
   "occurred_at": "2026-10-29T14:05:08.123456Z",
   "schema_version": 2,
-  "event_type": "certificate_granted",
+  "event_type": "certificate_decision_changed",
   "outcome": "succeeded",
   "actor_type": "user",
   "user_id": 41,
@@ -3427,50 +3609,7 @@ Example:
   "changes": {"state":{"after":"earned","before":"pending","operation":"set"}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "granted_certificate:3301:granted",
-  "search_text": "Grace Hopper grace.hopper@example.edu"
-}
-```
-
-### `certificate_revoked`
-
-**Certificate revoked.** An instructor denied or revoked a student's certificate.
-
-| Rule | Value |
-| --- | --- |
-| Actors | `user`, `author` |
-| Entity types | `certificate`, `granted_certificate` |
-| Required columns | `section_id` |
-| At least one of | none |
-| Affected person | `user` (required) |
-| Outcomes | `succeeded` |
-| No-op policy | `lifecycle` (written without changes) |
-| Change fields | `state`, `with_distinction` |
-| Detail keys | none |
-| Reference roles | none |
-| Status | active |
-
-Example:
-
-```json
-{
-  "inserted_at": "2026-10-29T14:05:08.123456Z",
-  "occurred_at": "2026-10-29T14:05:08.123456Z",
-  "schema_version": 2,
-  "event_type": "certificate_revoked",
-  "outcome": "succeeded",
-  "actor_type": "user",
-  "user_id": 41,
-  "actor_snapshot": {"email":"grace.hopper@example.edu","id":41,"name":"Grace Hopper"},
-  "entity_type": "granted_certificate",
-  "entity_id": "3301",
-  "entity_snapshot": {"id":3301},
-  "affected_user_id": 77,
-  "section_id": 301,
-  "changes": {"state":{"after":"denied","before":"earned","operation":"set"}},
-  "source": "ui",
-  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "granted_certificate:3301:revoked",
+  "event_key": "granted_certificate:3301:decision_changed",
   "search_text": "Grace Hopper grace.hopper@example.edu"
 }
 ```
@@ -4315,62 +4454,21 @@ Example:
 
 ## Administrative operations
 
-### `administrative_operation`
+### `clickhouse_schema_change_requested`
 
-**Administrative operation.** A maintenance operation run by an admin or the system finished with the recorded outcome.
-
-| Rule | Value |
-| --- | --- |
-| Actors | `user`, `author`, `system` |
-| Entity types | `administrative_operation`, `clickhouse_operation` |
-| Required columns | none |
-| At least one of | none |
-| Affected person | none |
-| Outcomes | `succeeded`, `failed`, `canceled`, `partial`, `unknown` |
-| No-op policy | `lifecycle` (written without changes) |
-| Change fields | none |
-| Detail keys | `operation_id`, `kind`, `operation_label`, `message`, `actor_name`, `result_summary`, `job_ref` |
-| Reference roles | none |
-| Status | active |
-
-Example:
-
-```json
-{
-  "inserted_at": "2026-10-29T14:05:08.123456Z",
-  "occurred_at": "2026-10-29T14:05:08.123456Z",
-  "schema_version": 2,
-  "event_type": "administrative_operation",
-  "outcome": "succeeded",
-  "actor_type": "system",
-  "actor_key": "scheduled_maintenance",
-  "actor_snapshot": {"key":"scheduled_maintenance","label":"Scheduled maintenance"},
-  "entity_type": "administrative_operation",
-  "entity_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "entity_snapshot": {"label":"Partition maintenance"},
-  "details": {"kind":"partition_maintenance","result_summary":"1 partition created"},
-  "source": "job",
-  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "admin_operation:partition_maintenance:finished",
-  "search_text": "Scheduled maintenance scheduled_maintenance Partition maintenance"
-}
-```
-
-### `clickhouse_admin_operation_initiated`
-
-**ClickHouse operation initiated.** An admin requested a ClickHouse setup or migration; initiation does not imply it completed.
+**ClickHouse schema change requested.** An admin requested a ClickHouse database setup or migration; the request does not imply it completed.
 
 | Rule | Value |
 | --- | --- |
 | Actors | `author` |
-| Entity types | `administrative_operation`, `clickhouse_operation` |
+| Entity types | `clickhouse_operation` |
 | Required columns | none |
 | At least one of | none |
 | Affected person | none |
 | Outcomes | `initiated` |
 | No-op policy | `lifecycle` (written without changes) |
 | Change fields | none |
-| Detail keys | `operation_id`, `kind`, `operation_label`, `message`, `actor_name`, `result_summary`, `job_ref` |
+| Detail keys | `operation_id`, `kind`, `operation_label`, `message`, `actor_name`, `result_summary`, `job_ref`, `run_kind`, `target_table`, `format`, `dry_run`, `error_code` |
 | Reference roles | none |
 | Status | active |
 
@@ -4381,37 +4479,37 @@ Example:
   "inserted_at": "2026-10-29T14:05:08.123456Z",
   "occurred_at": "2026-10-29T14:05:08.123456Z",
   "schema_version": 2,
-  "event_type": "clickhouse_admin_operation_initiated",
+  "event_type": "clickhouse_schema_change_requested",
   "outcome": "initiated",
   "actor_type": "author",
   "author_id": 5,
   "actor_snapshot": {"email":"alan.admin@example.edu","id":5,"name":"Alan Admin"},
   "entity_type": "clickhouse_operation",
-  "entity_id": "512",
-  "entity_snapshot": {"label":"Run ClickHouse migrations"},
-  "details": {"kind":"migrate_up","message":"Run ClickHouse migrations requested.","operation_id":512,"operation_label":"Run ClickHouse migrations"},
+  "entity_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "entity_snapshot": {"label":"Migrate up"},
+  "details": {"actor_name":"Ada Admin","kind":"migrate_up","message":"Migrate up requested.","operation_id":"6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34","operation_label":"Migrate up"},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "clickhouse:migrate_up:initiated",
-  "search_text": "Alan Admin alan.admin@example.edu Run ClickHouse migrations"
+  "event_key": "clickhouse:migrate_up:schema_change_requested",
+  "search_text": "Alan Admin alan.admin@example.edu Migrate up"
 }
 ```
 
-### `clickhouse_admin_operation_outcome`
+### `clickhouse_schema_change_finished`
 
-**ClickHouse operation finished.** A requested ClickHouse operation reached a terminal outcome.
+**ClickHouse schema change finished.** A requested ClickHouse database setup or migration succeeded or failed; a failure records a bounded code, never the error text.
 
 | Rule | Value |
 | --- | --- |
-| Actors | `user`, `author`, `system` |
-| Entity types | `administrative_operation`, `clickhouse_operation` |
+| Actors | `author` |
+| Entity types | `clickhouse_operation` |
 | Required columns | none |
 | At least one of | none |
 | Affected person | none |
-| Outcomes | `succeeded`, `failed`, `canceled`, `partial`, `unknown` |
+| Outcomes | `succeeded`, `failed` |
 | No-op policy | `lifecycle` (written without changes) |
 | Change fields | none |
-| Detail keys | `operation_id`, `kind`, `operation_label`, `message`, `actor_name`, `result_summary`, `job_ref` |
+| Detail keys | `operation_id`, `kind`, `operation_label`, `message`, `actor_name`, `result_summary`, `job_ref`, `run_kind`, `target_table`, `format`, `dry_run`, `error_code` |
 | Reference roles | none |
 | Status | active |
 
@@ -4422,19 +4520,179 @@ Example:
   "inserted_at": "2026-10-29T14:05:08.123456Z",
   "occurred_at": "2026-10-29T14:05:08.123456Z",
   "schema_version": 2,
-  "event_type": "clickhouse_admin_operation_outcome",
+  "event_type": "clickhouse_schema_change_finished",
   "outcome": "failed",
   "actor_type": "author",
   "author_id": 5,
   "actor_snapshot": {"email":"alan.admin@example.edu","id":5,"name":"Alan Admin"},
   "entity_type": "clickhouse_operation",
-  "entity_id": "512",
-  "entity_snapshot": {"label":"Run ClickHouse migrations"},
-  "details": {"job_ref":99812,"kind":"migrate_up","operation_id":512,"result_summary":"Migration 0042 timed out"},
+  "entity_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "entity_snapshot": {"label":"Migrate up"},
+  "details": {"kind":"migrate_up","operation_id":"6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34","operation_label":"Migrate up","result_summary":"migration_failed"},
   "source": "job",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
-  "event_key": "clickhouse:migrate_up:outcome",
-  "search_text": "Alan Admin alan.admin@example.edu Run ClickHouse migrations"
+  "event_key": "clickhouse:migrate_up:schema_change_finished",
+  "search_text": "Alan Admin alan.admin@example.edu Migrate up"
+}
+```
+
+### `clickhouse_backfill_scheduled`
+
+**ClickHouse backfill scheduled.** An admin scheduled a ClickHouse backfill or inventory run; scheduling does not imply it completed.
+
+| Rule | Value |
+| --- | --- |
+| Actors | `author` |
+| Entity types | `clickhouse_backfill_run` |
+| Required columns | none |
+| At least one of | none |
+| Affected person | none |
+| Outcomes | `succeeded` |
+| No-op policy | `lifecycle` (written without changes) |
+| Change fields | none |
+| Detail keys | `operation_id`, `kind`, `operation_label`, `message`, `actor_name`, `result_summary`, `job_ref`, `run_kind`, `target_table`, `format`, `dry_run`, `error_code` |
+| Reference roles | none |
+| Status | active |
+
+Example:
+
+```json
+{
+  "inserted_at": "2026-10-29T14:05:08.123456Z",
+  "occurred_at": "2026-10-29T14:05:08.123456Z",
+  "schema_version": 2,
+  "event_type": "clickhouse_backfill_scheduled",
+  "outcome": "succeeded",
+  "actor_type": "author",
+  "author_id": 5,
+  "actor_snapshot": {"email":"alan.admin@example.edu","id":5,"name":"Alan Admin"},
+  "entity_type": "clickhouse_backfill_run",
+  "entity_id": "inventory_run:42",
+  "details": {"dry_run":false,"format":"JSONAsString","run_kind":"inventory","target_table":"analytics.raw_events"},
+  "source": "ui",
+  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "event_key": "clickhouse_backfill:inventory:scheduled",
+  "search_text": "Alan Admin alan.admin@example.edu"
+}
+```
+
+### `clickhouse_backfill_canceled`
+
+**ClickHouse backfill canceled.** An admin canceled a ClickHouse inventory run.
+
+| Rule | Value |
+| --- | --- |
+| Actors | `author` |
+| Entity types | `clickhouse_backfill_run` |
+| Required columns | none |
+| At least one of | none |
+| Affected person | none |
+| Outcomes | `succeeded` |
+| No-op policy | `lifecycle` (written without changes) |
+| Change fields | none |
+| Detail keys | `operation_id`, `kind`, `operation_label`, `message`, `actor_name`, `result_summary`, `job_ref`, `run_kind`, `target_table`, `format`, `dry_run`, `error_code` |
+| Reference roles | none |
+| Status | active |
+
+Example:
+
+```json
+{
+  "inserted_at": "2026-10-29T14:05:08.123456Z",
+  "occurred_at": "2026-10-29T14:05:08.123456Z",
+  "schema_version": 2,
+  "event_type": "clickhouse_backfill_canceled",
+  "outcome": "succeeded",
+  "actor_type": "author",
+  "author_id": 5,
+  "actor_snapshot": {"email":"alan.admin@example.edu","id":5,"name":"Alan Admin"},
+  "entity_type": "clickhouse_backfill_run",
+  "entity_id": "inventory_run:42",
+  "details": {"dry_run":false,"format":"JSONAsString","run_kind":"inventory","target_table":"analytics.raw_events"},
+  "source": "ui",
+  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "event_key": "clickhouse_backfill:inventory:canceled",
+  "search_text": "Alan Admin alan.admin@example.edu"
+}
+```
+
+### `clickhouse_backfill_deleted`
+
+**ClickHouse backfill deleted.** An admin deleted a finished ClickHouse backfill or inventory run.
+
+| Rule | Value |
+| --- | --- |
+| Actors | `author` |
+| Entity types | `clickhouse_backfill_run` |
+| Required columns | none |
+| At least one of | none |
+| Affected person | none |
+| Outcomes | `succeeded` |
+| No-op policy | `lifecycle` (written without changes) |
+| Change fields | none |
+| Detail keys | `operation_id`, `kind`, `operation_label`, `message`, `actor_name`, `result_summary`, `job_ref`, `run_kind`, `target_table`, `format`, `dry_run`, `error_code` |
+| Reference roles | none |
+| Status | active |
+
+Example:
+
+```json
+{
+  "inserted_at": "2026-10-29T14:05:08.123456Z",
+  "occurred_at": "2026-10-29T14:05:08.123456Z",
+  "schema_version": 2,
+  "event_type": "clickhouse_backfill_deleted",
+  "outcome": "succeeded",
+  "actor_type": "author",
+  "author_id": 5,
+  "actor_snapshot": {"email":"alan.admin@example.edu","id":5,"name":"Alan Admin"},
+  "entity_type": "clickhouse_backfill_run",
+  "entity_id": "backfill_run:17",
+  "details": {"dry_run":true,"format":"JSONAsString","run_kind":"backfill","target_table":"analytics.raw_events"},
+  "source": "ui",
+  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "event_key": "clickhouse_backfill:backfill:deleted",
+  "search_text": "Alan Admin alan.admin@example.edu"
+}
+```
+
+### `clickhouse_backfill_finished`
+
+**ClickHouse backfill finished.** A ClickHouse backfill or inventory run succeeded or failed; a failure records a bounded code, never the error text. Pausing, resuming, and retrying record nothing.
+
+| Rule | Value |
+| --- | --- |
+| Actors | `author`, `system` |
+| Entity types | `clickhouse_backfill_run` |
+| Required columns | none |
+| At least one of | none |
+| Affected person | none |
+| Outcomes | `succeeded`, `failed` |
+| No-op policy | `lifecycle` (written without changes) |
+| Change fields | none |
+| Detail keys | `operation_id`, `kind`, `operation_label`, `message`, `actor_name`, `result_summary`, `job_ref`, `run_kind`, `target_table`, `format`, `dry_run`, `error_code` |
+| Reference roles | none |
+| Status | active |
+
+Example:
+
+```json
+{
+  "inserted_at": "2026-10-29T14:05:08.123456Z",
+  "occurred_at": "2026-10-29T14:05:08.123456Z",
+  "schema_version": 2,
+  "event_type": "clickhouse_backfill_finished",
+  "outcome": "failed",
+  "actor_type": "author",
+  "author_id": 5,
+  "actor_snapshot": {"email":"alan.admin@example.edu","id":5,"name":"Alan Admin"},
+  "entity_type": "clickhouse_backfill_run",
+  "entity_id": "backfill_run:17",
+  "details": {"dry_run":false,"error_code":"query_failed","format":"JSONAsString","run_kind":"backfill","target_table":"analytics.raw_events"},
+  "source": "job",
+  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "event_key": "clickhouse_backfill:backfill:finished",
+  "search_text": "Alan Admin alan.admin@example.edu"
 }
 ```
 
@@ -4453,7 +4711,7 @@ Example:
 | Affected person | `user`, `author` (required; equals the entity) |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `admin_show_all_projects`, `admin_show_deleted_projects`, `assessment_settings_scoring_mode_warning_dismissed`, `editor`, `page_outline_panel_active?`, `show_math_previews?`, `show_relative_dates`, `timezone` |
+| Change fields | `admin_show_all_projects`, `admin_show_deleted_projects`, `assessment_settings_scoring_mode_warning_dismissed`, `cookie_consent`, `editor`, `page_outline_panel_active?`, `show_math_previews?`, `show_relative_dates`, `timezone` |
 | Detail keys | none |
 | Reference roles | none |
 | Status | active |

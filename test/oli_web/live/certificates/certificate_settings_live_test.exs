@@ -193,7 +193,7 @@ defmodule OliWeb.Certificates.CertificateSettingsLiveTest do
 
     test "allows any admin to edit certificate settings in a section", ctx do
       %{conn: conn, section: section, certificate: certificate} = ctx
-      {:ok, conn: conn, content_admin: _admin} = content_admin_conn(%{conn: conn})
+      {:ok, conn: conn, content_admin: admin} = content_admin_conn(%{conn: conn})
 
       {:ok, view, _html} = live(conn, delivery_lv_route(section.slug))
 
@@ -221,6 +221,39 @@ defmodule OliWeb.Certificates.CertificateSettingsLiveTest do
       assert updated_certificate.required_discussion_posts == 3
       assert updated_certificate.required_class_notes == 4
       assert updated_certificate.requires_instructor_approval
+
+      event =
+        assert_audited(:certificate_settings_changed,
+          entity_id: "#{certificate.id}",
+          actor: admin,
+          source: :ui
+        )
+
+      assert event.changes["required_discussion_posts"] ==
+               %{"operation" => "set", "before" => 1, "after" => 3}
+    end
+
+    test "turning certificates off records the change with the admin as actor", ctx do
+      %{conn: conn, section: section} = ctx
+      {:ok, conn: conn, content_admin: admin} = content_admin_conn(%{conn: conn})
+
+      {:ok, view, _html} = live(conn, delivery_lv_route(section.slug))
+
+      view
+      |> element("form[phx-change=toggle_certificate]")
+      |> render_change(%{"certificate_enabled" => "false"})
+
+      refute Sections.get_section!(section.id).certificate_enabled
+
+      event =
+        assert_audited(:certificate_settings_changed,
+          entity_type: :section,
+          entity_id: "#{section.id}",
+          actor: admin
+        )
+
+      assert event.changes["certificate_enabled"] ==
+               %{"operation" => "set", "before" => true, "after" => false}
     end
   end
 end

@@ -438,4 +438,116 @@ defmodule Oli.Scenarios.DiscussionDirectivesTest do
       assert error =~ "not authorized to delete"
     end
   end
+
+  describe "audited discussion directives" do
+    test "moderation and deletion record their events for the acting user" do
+      yaml = """
+      - project:
+          name: "audited_discussion_course"
+          title: "Audited Discussion Course"
+          root:
+            children:
+              - page: "Welcome"
+
+      - product:
+          name: "audited_discussion_product"
+          title: "Audited Discussion Product"
+          from: "audited_discussion_course"
+
+      - discussion_config:
+          section: "audited_discussion_product"
+          enabled: true
+          auto_accept: false
+
+      - section:
+          name: "audited_discussion_section"
+          title: "Audited Discussion Section"
+          from: "audited_discussion_product"
+
+      - user:
+          name: "audited_instructor"
+          type: "instructor"
+          email: "audited_instructor@test.edu"
+
+      - user:
+          name: "audited_student"
+          type: "student"
+          email: "audited_student@test.edu"
+
+      - enroll:
+          user: "audited_instructor"
+          section: "audited_discussion_section"
+          role: "instructor"
+
+      - enroll:
+          user: "audited_student"
+          section: "audited_discussion_section"
+
+      - discussion_post:
+          name: "approved_post"
+          student: "audited_student"
+          section: "audited_discussion_section"
+          body: "Approve me."
+
+      - discussion_post:
+          name: "rejected_post"
+          student: "audited_student"
+          section: "audited_discussion_section"
+          body: "Reject me."
+
+      - discussion_post:
+          name: "deleted_post"
+          student: "audited_student"
+          section: "audited_discussion_section"
+          body: "I will delete this."
+
+      - discussion_moderation:
+          post: "approved_post"
+          instructor: "audited_instructor"
+          action: "approve"
+
+      - discussion_moderation:
+          post: "rejected_post"
+          instructor: "audited_instructor"
+          action: "reject"
+
+      - discussion_delete:
+          post: "deleted_post"
+          actor: "audited_student"
+      """
+
+      result = yaml |> DirectiveParser.parse_yaml!() |> Engine.execute()
+
+      assert result.errors == []
+
+      instructor = Engine.get_user(result.state, "audited_instructor")
+      student = Engine.get_user(result.state, "audited_student")
+      approved = Engine.get_discussion_post(result.state, "approved_post")
+      rejected = Engine.get_discussion_post(result.state, "rejected_post")
+      deleted = Engine.get_discussion_post(result.state, "deleted_post")
+
+      assert_audited(:post_moderated,
+        entity_id: "#{approved.id}",
+        affected_user_id: student.id,
+        actor: instructor,
+        source: :scenario
+      )
+
+      event =
+        assert_audited(:thread_deleted,
+          entity_id: "#{rejected.id}",
+          actor: instructor,
+          source: :scenario
+        )
+
+      assert event.details["moderation"] == "rejected"
+
+      assert_audited(:post_deleted,
+        entity_id: "#{deleted.id}",
+        affected_user_id: student.id,
+        actor: student,
+        source: :scenario
+      )
+    end
+  end
 end

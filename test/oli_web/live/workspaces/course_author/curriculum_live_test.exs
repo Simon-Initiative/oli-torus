@@ -80,6 +80,13 @@ defmodule OliWeb.Workspaces.CourseAuthor.CurriculumLiveTest do
       assert second_position < first_position
     end
 
+    test "the view parameter records no preference", %{conn: conn, project: project} do
+      {:ok, view, _html} = live(conn, live_view_route(project.slug) <> "?view=Full")
+
+      assert render(view)
+      assert audit_events(:preferences_changed) == []
+    end
+
     test "shows the author name editing the page correctly", %{
       conn: conn,
       project: project,

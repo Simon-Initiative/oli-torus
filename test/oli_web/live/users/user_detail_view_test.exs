@@ -892,7 +892,9 @@ defmodule OliWeb.Users.UsersDetailViewTest do
     Sections.enroll(student.id, section_2.id, [ContextRoles.get_role(:context_learner)])
     Sections.enroll(student.id, section_3.id, [ContextRoles.get_role(:context_learner)])
     Sections.enroll(student.id, suspended_section.id, [ContextRoles.get_role(:context_learner)])
-    {:ok, _} = Sections.unenroll_learner(student.id, suspended_section.id)
+
+    {:ok, _} =
+      unenroll_fixture(student.id, suspended_section.id, [ContextRoles.get_role(:context_learner)])
 
     %{
       student: student,

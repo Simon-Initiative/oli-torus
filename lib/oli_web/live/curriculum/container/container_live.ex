@@ -6,7 +6,6 @@ defmodule OliWeb.Curriculum.ContainerLive do
   use OliWeb, :live_view
   use OliWeb.Common.Modal
 
-  import Oli.Utils, only: [value_or: 2]
   import Oli.Authoring.Editing.Utils
   import OliWeb.Curriculum.Utils
 
@@ -164,9 +163,6 @@ defmodule OliWeb.Curriculum.ContainerLive do
   end
 
   def handle_params(%{"view" => view}, _, socket) do
-    %{author: author} = socket.assigns
-    {:ok, _updated} = update_author_view_pref(author, view)
-
     {:noreply, assign(socket, view: view)}
   end
 
@@ -725,15 +721,6 @@ defmodule OliWeb.Curriculum.ContainerLive do
   end
 
   defp delete_blocked_source(_), do: "curriculum_delete_modal"
-
-  defp update_author_view_pref(author, curriculum_view) do
-    updated_preferences =
-      value_or(author.preferences, %Accounts.AuthorPreferences{})
-      |> Map.put(:curriculum_view, curriculum_view)
-      |> Map.from_struct()
-
-    Accounts.update_author(author, %{preferences: updated_preferences})
-  end
 
   defp has_renderable_change?(page1, page2) do
     page1.title != page2.title or

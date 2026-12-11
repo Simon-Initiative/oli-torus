@@ -2,8 +2,10 @@ defmodule Oli.Delivery.Attempts.ManualGradingTest do
   use Oli.DataCase
   use Oban.Testing, repo: Oli.Repo
 
+  alias Oli.Repo
   alias Oli.Repo.{Paging, Sorting}
   alias Oli.Accounts.User
+  alias Oli.Delivery.Attempts.Audited
   alias Oli.Delivery.Attempts.ManualGrading
   alias Oli.Delivery.Attempts.ManualGrading.BrowseOptions
   alias Oli.Activities.Model.{Part}
@@ -148,7 +150,13 @@ defmodule Oli.Delivery.Attempts.ManualGradingTest do
         )
 
       attempt = Enum.find(results, fn a -> a.id == attempt_1a.id end)
-      ManualGrading.apply_manual_scoring(section, attempt, create_score_feedbacks(attempt))
+
+      Audited.apply_manual_scoring(
+        audit_context(),
+        section,
+        attempt,
+        create_score_feedbacks(attempt)
+      )
 
       ra = Core.get_resource_attempt_by(attempt_guid: attempt.resource_attempt_guid)
       assert ra.lifecycle_state == :active
@@ -156,7 +164,13 @@ defmodule Oli.Delivery.Attempts.ManualGradingTest do
       assert aa.lifecycle_state == :evaluated
 
       attempt = Enum.find(results, fn a -> a.id == attempt_2b.id end)
-      ManualGrading.apply_manual_scoring(section, attempt, create_score_feedbacks(attempt))
+
+      Audited.apply_manual_scoring(
+        audit_context(),
+        section,
+        attempt,
+        create_score_feedbacks(attempt)
+      )
 
       ra = Core.get_resource_attempt_by(attempt_guid: attempt.resource_attempt_guid)
       assert ra.lifecycle_state == :evaluated
@@ -164,13 +178,25 @@ defmodule Oli.Delivery.Attempts.ManualGradingTest do
       assert aa.lifecycle_state == :evaluated
 
       attempt = Enum.find(results, fn a -> a.id == attempt_3b.id end)
-      ManualGrading.apply_manual_scoring(section, attempt, create_score_feedbacks(attempt))
+
+      Audited.apply_manual_scoring(
+        audit_context(),
+        section,
+        attempt,
+        create_score_feedbacks(attempt)
+      )
 
       ra = Core.get_resource_attempt_by(attempt_guid: attempt.resource_attempt_guid)
       assert ra.lifecycle_state == :submitted
 
       attempt = Enum.find(results, fn a -> a.id == attempt_3c.id end)
-      ManualGrading.apply_manual_scoring(section, attempt, create_score_feedbacks(attempt))
+
+      Audited.apply_manual_scoring(
+        audit_context(),
+        section,
+        attempt,
+        create_score_feedbacks(attempt)
+      )
 
       ra = Core.get_resource_attempt_by(attempt_guid: attempt.resource_attempt_guid)
       assert ra.lifecycle_state == :evaluated
@@ -1165,9 +1191,15 @@ defmodule Oli.Delivery.Attempts.ManualGradingTest do
     on_exit(fn -> Application.put_env(:oli, Oban, oban_config) end)
 
     {section, attempt, part, rows} = sandbox.unboxed_run(Repo, &committed_submission/0)
+    access = Enum.find(rows, &match?(%Core.ResourceAccess{}, &1))
 
     on_exit(fn ->
       sandbox.unboxed_run(Repo, fn ->
+        Repo.transaction(fn ->
+          Repo.query!("SET LOCAL oli.audit_log_allow_mutation = 'on'")
+          Repo.delete_all(from e in Oli.Auditing.LogEvent, where: e.section_id == ^section.id)
+        end)
+
         Repo.delete_all(
           from j in Oban.Job,
             where:
@@ -1194,33 +1226,61 @@ defmodule Oli.Delivery.Attempts.ManualGradingTest do
       %{part.attempt_guid => %{score: score, out_of: 1.0, feedback: feedback}}
     end
 
-    winner =
+    # A third session locks the learner's resource access, so the winner, once it has scored,
+    # waits to finalize the page with its transaction (and its lock on the activity attempt)
+    # still open. Only this test's rows are locked.
+    blocker =
       Task.async(fn ->
         sandbox.unboxed_run(Repo, fn ->
           Repo.transaction(fn ->
-            %{rows: [[pid]]} = Repo.query!("SELECT pg_backend_pid()")
-            result = ManualGrading.apply_manual_scoring(section, attempt, scores.(1.0, "Winner"))
-            send(parent, {:winner_saved, pid, result})
+            Repo.query!("SELECT id FROM resource_accesses WHERE id = $1 FOR UPDATE", [access.id])
+            send(parent, :access_held)
 
             receive do
-              :commit -> result
+              :release -> :ok
             after
-              10_000 -> raise "winner was never released"
+              10_000 -> raise "blocker was never released"
             end
           end)
         end)
       end)
 
+    assert_receive :access_held, 5_000
+
+    winner =
+      Task.async(fn ->
+        sandbox.unboxed_run(Repo, fn ->
+          %{rows: [[pid]]} = Repo.query!("SELECT pg_backend_pid()")
+          send(parent, {:winner_started, pid})
+
+          Audited.apply_manual_scoring(
+            audit_context(),
+            section,
+            attempt,
+            scores.(1.0, "Winner")
+          )
+        end)
+      end)
+
     try do
-      assert_receive {:winner_saved, winner_pid, {:ok, [guid]}}, 5_000
-      assert guid == part.attempt_guid
+      assert_receive {:winner_started, winner_pid}, 5_000
+
+      sandbox.unboxed_run(Repo, fn ->
+        await_blocked(winner_pid, System.monotonic_time(:millisecond) + 5_000)
+      end)
 
       loser =
         Task.async(fn ->
           sandbox.unboxed_run(Repo, fn ->
             %{rows: [[pid]]} = Repo.query!("SELECT pg_backend_pid()")
             send(parent, {:loser_started, pid})
-            ManualGrading.apply_manual_scoring(section, attempt, scores.(0.0, "Loser"))
+
+            Audited.apply_manual_scoring(
+              audit_context(),
+              section,
+              attempt,
+              scores.(0.0, "Loser")
+            )
           end)
         end)
 
@@ -1232,8 +1292,10 @@ defmodule Oli.Delivery.Attempts.ManualGradingTest do
           await_database_block(winner_pid, loser_pid, System.monotonic_time(:millisecond) + 5_000)
         end)
 
-        send(winner.pid, :commit)
-        assert {:ok, {:ok, [^guid]}} = Task.await(winner, 5_000)
+        send(blocker.pid, :release)
+        assert {:ok, :ok} = Task.await(blocker, 5_000)
+        assert {:ok, [guid]} = Task.await(winner, 5_000)
+        assert guid == part.attempt_guid
         loser_result = Task.await(loser, 5_000)
 
         sandbox.unboxed_run(Repo, fn ->
@@ -1248,6 +1310,14 @@ defmodule Oli.Delivery.Attempts.ManualGradingTest do
 
           assert Repo.get!(Core.ResourceAttempt, attempt.resource_attempt_id).lifecycle_state ==
                    :evaluated
+
+          assert [_one] =
+                   Repo.all(
+                     from e in Oli.Auditing.LogEvent,
+                       where:
+                         e.event_type == :manual_scoring_applied and
+                           e.entity_id == ^part.attempt_guid
+                   )
         end)
 
         assert loser_result == {:error, :not_pending}
@@ -1257,8 +1327,23 @@ defmodule Oli.Delivery.Attempts.ManualGradingTest do
         Task.shutdown(loser, :brutal_kill)
       end
     after
-      send(winner.pid, :commit)
+      send(blocker.pid, :release)
+      Task.shutdown(blocker, :brutal_kill)
       Task.shutdown(winner, :brutal_kill)
+    end
+  end
+
+  # Waits until the session `pid` waits for a lock held by another session
+  defp await_blocked(pid, deadline) do
+    case Repo.query!("SELECT cardinality(pg_blocking_pids($1)) > 0", [pid]).rows do
+      [[true]] ->
+        :ok
+
+      [[false]] ->
+        assert System.monotonic_time(:millisecond) < deadline,
+               "the winner never waited for the resource access"
+
+        await_blocked(pid, deadline)
     end
   end
 
@@ -1441,7 +1526,8 @@ defmodule Oli.Delivery.Attempts.ManualGradingTest do
 
       # Applies manual scoring
       result =
-        Oli.Delivery.Attempts.ManualGrading.apply_manual_scoring(
+        Audited.apply_manual_scoring(
+          audit_context(),
           section,
           attempt,
           create_score_feedbacks(attempt)
@@ -1470,6 +1556,71 @@ defmodule Oli.Delivery.Attempts.ManualGradingTest do
       policy_state = Oli.Repo.get!(PolicyState, reward_context.policy_state.id)
       assert policy_state.state["condition-a"]["posterior_alpha"] == 2.0
       assert policy_state.state["condition-a"]["posterior_beta"] == 1.0
+    end
+
+    test "broadcasts the queued grade update only after the scoring commits", %{
+      section: section,
+      attempt_1a: attempt_1a
+    } do
+      section = Oli.Repo.update!(Ecto.Changeset.change(section, grade_passback_enabled: true))
+      Oli.Delivery.Attempts.PageLifecycle.Broadcaster.subscribe_to_lms_grade_update(section.id)
+      attempt = submitted_attempt(section, attempt_1a)
+
+      assert {:error, _reason} =
+               Audited.apply_manual_scoring(
+                 invalid_audit_context(audit_context()),
+                 section,
+                 attempt,
+                 create_score_feedbacks(attempt)
+               )
+
+      refute_receive {:lms_grade_update_result, %{status: :queued}}, 100
+
+      assert {:ok, [_guid]} =
+               Audited.apply_manual_scoring(
+                 audit_context(),
+                 section,
+                 attempt,
+                 create_score_feedbacks(attempt)
+               )
+
+      assert_receive {:lms_grade_update_result, %{status: :queued}}, 1_000
+    end
+
+    test "nothing is scored when the page attempt cannot be finalized", %{
+      section: section,
+      attempt1: attempt1,
+      attempt_1a: attempt_1a
+    } do
+      attempt =
+        Enum.find(
+          ManualGrading.browse_submitted_attempts(
+            section,
+            %Paging{limit: 10, offset: 0},
+            %Sorting{field: :date_submitted, direction: :desc},
+            %BrowseOptions{
+              user_ids: [],
+              activity_ids: [],
+              page_ids: [],
+              graded: nil,
+              text_search: nil
+            }
+          ),
+          &(&1.id == attempt_1a.id)
+        )
+
+      # A page attempt without content fails its changeset when it is finalized
+      Repo.query!("UPDATE resource_attempts SET content = NULL WHERE id = $1", [attempt1.id])
+
+      assert {:error, _} =
+               Audited.apply_manual_scoring(
+                 audit_context(),
+                 section,
+                 attempt,
+                 create_score_feedbacks(attempt)
+               )
+
+      assert Core.get_activity_attempt_by(id: attempt_1a.id).lifecycle_state == :submitted
     end
 
     @tag capture_log: true
@@ -1501,7 +1652,8 @@ defmodule Oli.Delivery.Attempts.ManualGradingTest do
       |> Repo.update!()
 
       assert_raise MatchError, fn ->
-        ManualGrading.apply_manual_scoring(
+        Audited.apply_manual_scoring(
+          audit_context(),
           section,
           attempt,
           create_score_feedbacks(attempt)
@@ -1556,7 +1708,8 @@ defmodule Oli.Delivery.Attempts.ManualGradingTest do
 
       # Apply manual scoring
       {:ok, _} =
-        Oli.Delivery.Attempts.ManualGrading.apply_manual_scoring(
+        Audited.apply_manual_scoring(
+          audit_context(),
           section,
           attempt,
           create_score_feedbacks(attempt)
@@ -1616,7 +1769,8 @@ defmodule Oli.Delivery.Attempts.ManualGradingTest do
         |> Enum.map(& &1.attempt_guid)
 
       assert {:ok, returned_guids} =
-               ManualGrading.apply_manual_scoring(
+               Audited.apply_manual_scoring(
+                 audit_context(),
                  section,
                  attempt,
                  create_score_feedbacks(attempt)
@@ -1661,7 +1815,8 @@ defmodule Oli.Delivery.Attempts.ManualGradingTest do
       attempt = Enum.find(results, fn a -> a.id == attempt_1a.id end)
 
       assert {:ok, _} =
-               ManualGrading.apply_manual_scoring(
+               Audited.apply_manual_scoring(
+                 audit_context(),
                  section,
                  attempt,
                  create_score_feedbacks(attempt)
@@ -1808,17 +1963,13 @@ defmodule Oli.Delivery.Attempts.ManualGradingTest do
       attempt = Enum.find(results, fn a -> a.id == attempt_1a.id end)
 
       assert {:ok, [returned_guid]} =
-               ManualGrading.apply_manual_scoring(
-                 section,
-                 attempt,
-                 %{
-                   capi_part_attempt.attempt_guid => %{
-                     score: 1.0,
-                     out_of: 1.0,
-                     feedback: "CAPI work reviewed"
-                   }
+               Audited.apply_manual_scoring(audit_context(), section, attempt, %{
+                 capi_part_attempt.attempt_guid => %{
+                   score: 1.0,
+                   out_of: 1.0,
+                   feedback: "CAPI work reviewed"
                  }
-               )
+               })
 
       assert returned_guid == capi_part_attempt.attempt_guid
 
@@ -1874,7 +2025,8 @@ defmodule Oli.Delivery.Attempts.ManualGradingTest do
         )
 
       assert {:ok, _} =
-               ManualGrading.apply_manual_scoring(
+               Audited.apply_manual_scoring(
+                 audit_context(),
                  section,
                  attempt,
                  create_score_feedbacks(attempt)
@@ -1934,7 +2086,8 @@ defmodule Oli.Delivery.Attempts.ManualGradingTest do
 
       assert attempt.id == stale_attempt.id
 
-      assert {:ok, :ok} = ManualGrading.resolve_stale_attempt(section, attempt)
+      assert {:ok, %Core.ResourceAccess{}} =
+               Audited.resolve_stale_attempt(audit_context(), section, attempt)
 
       activity_attempt = Core.get_activity_attempt_by(attempt_guid: attempt.attempt_guid)
       assert activity_attempt.lifecycle_state == :evaluated
@@ -1956,5 +2109,43 @@ defmodule Oli.Delivery.Attempts.ManualGradingTest do
                  }
                )
     end
+
+    test "nothing is repaired when the page attempt cannot be finalized", %{
+      section: section,
+      attempt_stale: attempt_stale,
+      attempt_stale_activity: stale_attempt
+    } do
+      [attempt] =
+        ManualGrading.browse_submitted_attempts(
+          section,
+          %Paging{limit: 10, offset: 0},
+          %Sorting{field: :date_submitted, direction: :desc},
+          %BrowseOptions{
+            user_ids: [],
+            activity_ids: [],
+            page_ids: [],
+            graded: nil,
+            text_search: nil
+          }
+        )
+
+      # A page attempt without content fails its changeset when it is finalized
+      Repo.query!("UPDATE resource_attempts SET content = NULL WHERE id = $1", [attempt_stale.id])
+
+      assert {:error, _} = Audited.resolve_stale_attempt(audit_context(), section, attempt)
+
+      assert Core.get_activity_attempt_by(id: stale_attempt.id).lifecycle_state == :submitted
+    end
+  end
+
+  # The pending submission `activity_attempt` as the manual scoring queue lists it
+  defp submitted_attempt(section, activity_attempt) do
+    section
+    |> ManualGrading.browse_submitted_attempts(
+      %Paging{limit: 10, offset: 0},
+      %Sorting{field: :date_submitted, direction: :desc},
+      %BrowseOptions{user_ids: [], activity_ids: [], page_ids: [], graded: nil, text_search: nil}
+    )
+    |> Enum.find(&(&1.id == activity_attempt.id))
   end
 end

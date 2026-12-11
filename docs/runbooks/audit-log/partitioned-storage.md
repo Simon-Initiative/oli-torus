@@ -125,6 +125,13 @@ Part of the normal `bin/migrate` run. If reconciliation fails (a history row wit
 
 `bin/oli eval 'Oli.Release.rollback(Oli.Repo, 20261119193918)'` recreates `settings_changes` with the original IDs, values, and times, resets its ID sequence, and deletes the converted events. Password values come back as `[redacted]`; they are not recoverable. Roll-forward is a normal deployment and converts the rows again with new central IDs.
 
+## Learner And ClickHouse Event Renames
+
+Two migrations rename events in `audit_log_events`; both are part of the normal `bin/migrate` run and each runs in one transaction.
+
+- `20261201204757_rename_learner_intervention_events_in_audit_checks` drops and re-adds `audit_events_v2_learner_check` and `audit_events_v2_progress_restore_check`. Adding a check takes `ACCESS EXCLUSIVE` on `audit_log_events` and every partition while it validates each version 2 row. Every audited write, from the old binary or the new one, and every Audit Log read wait until it commits. No row of the old binary breaks the new checks.
+- `20261203182252_rename_clickhouse_admin_operation_events` renames the stored `clickhouse_admin_operation_initiated` rows to `clickhouse_schema_change_requested`, with row locks only. A node still running the old binary after it ran writes the old name, which the new catalog cannot load (accepted risk). No node running the old binary should serve the ClickHouse admin page once the migration starts.
+
 ## Partition Maintenance
 
 - `Oli.Auditing.PartitionMaintenanceWorker` runs monthly in both Oban configurations and calls `Partitions.ensure_through/1` for two years ahead.

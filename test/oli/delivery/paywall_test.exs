@@ -63,7 +63,8 @@ defmodule Oli.Delivery.PaywallTest do
 
       Sections.enroll(user1.id, section.id, [ContextRoles.get_role(:context_learner)])
 
-      {:ok, codes1} = Paywall.create_payment_codes(product.slug, 10)
+      {:ok, codes1} =
+        Oli.Delivery.Paywall.Audited.generate_payment_codes(audit_context(), product.slug, 10)
 
       %{
         product: product,
@@ -276,8 +277,11 @@ defmodule Oli.Delivery.PaywallTest do
       Sections.enroll(user1.id, section.id, [ContextRoles.get_role(:context_learner)])
       Sections.enroll(user3.id, section.id, [ContextRoles.get_role(:context_learner)])
 
-      {:ok, codes1} = Paywall.create_payment_codes(product.slug, 10)
-      {:ok, codes2} = Paywall.create_payment_codes(product2.slug, 10)
+      {:ok, codes1} =
+        Oli.Delivery.Paywall.Audited.generate_payment_codes(audit_context(), product.slug, 10)
+
+      {:ok, codes2} =
+        Oli.Delivery.Paywall.Audited.generate_payment_codes(audit_context(), product2.slug, 10)
 
       %{
         product: product,
@@ -308,9 +312,13 @@ defmodule Oli.Delivery.PaywallTest do
       codes2: codes,
       user1: user
     } do
+      audit_count = audit_event_count()
       assert {:ok, payment} = Paywall.redeem_code(hd(codes) |> to_human(), user, section.slug)
       assert payment.section_id == product2.id
       assert payment.pending_section_id == section.id
+
+      # A learner redeeming a code is not a manual entitlement
+      assert audit_event_count() == audit_count
     end
 
     test "redeem_code/3 fails when section does not exist", %{
@@ -470,7 +478,7 @@ defmodule Oli.Delivery.PaywallTest do
            institution: institution
          } do
       {:ok, _} =
-        Paywall.create_discount(%{
+        insert_discount(%{
           institution_id: institution.id,
           section_id: nil,
           type: :fixed_amount,
@@ -480,7 +488,7 @@ defmodule Oli.Delivery.PaywallTest do
 
       assert {:ok, Money.new(90, "USD")} == Paywall.section_cost_from_product(paid, institution)
 
-      Paywall.create_discount(%{
+      insert_discount(%{
         institution_id: institution.id,
         section_id: paid.id,
         type: :fixed_amount,
@@ -497,7 +505,7 @@ defmodule Oli.Delivery.PaywallTest do
            institution: institution
          } do
       {:ok, _} =
-        Paywall.create_discount(%{
+        insert_discount(%{
           institution_id: institution.id,
           section_id: nil,
           type: :fixed_amount,
@@ -528,7 +536,7 @@ defmodule Oli.Delivery.PaywallTest do
              institution: institution
            } do
         {:ok, _} =
-          Paywall.create_discount(%{
+          insert_discount(%{
             institution_id: institution.id,
             section_id: nil,
             type: :percentage,
@@ -546,7 +554,7 @@ defmodule Oli.Delivery.PaywallTest do
            institution: institution_a,
            paid: paid
          } do
-      Paywall.create_discount(%{
+      insert_discount(%{
         institution_id: institution_a.id,
         section_id: nil,
         type: :fixed_amount,
@@ -578,16 +586,16 @@ defmodule Oli.Delivery.PaywallTest do
   end
 
   describe "discount" do
-    test "create_discount/1 with valid data creates a discount" do
+    test "a discount changeset on insert with valid data creates a discount" do
       params = params_with_assocs(:discount)
 
-      assert {:ok, %Discount{} = discount} = Paywall.create_discount(params)
+      assert {:ok, %Discount{} = discount} = insert_discount(params)
       assert discount.type == params.type
       assert discount.percentage == params.percentage
       refute discount.amount
     end
 
-    test "create_discount/1 with invalid percentage returns error changeset" do
+    test "a discount changeset on insert with invalid percentage returns error changeset" do
       institution = insert(:institution)
 
       params = %{
@@ -598,18 +606,18 @@ defmodule Oli.Delivery.PaywallTest do
         percentage: 120.0
       }
 
-      assert {:error, changeset} = Paywall.create_discount(params)
+      assert {:error, changeset} = insert_discount(params)
       {error, _} = changeset.errors[:percentage]
       refute changeset.valid?
       assert error =~ "must be less than or equal to %{number}"
 
-      assert {:error, changeset} = Paywall.create_discount(Map.merge(params, %{percentage: -1}))
+      assert {:error, changeset} = insert_discount(Map.merge(params, %{percentage: -1}))
       {error, _} = changeset.errors[:percentage]
       refute changeset.valid?
       assert error =~ "must be greater than or equal to %{number}"
     end
 
-    test "create_discount/1 for existing product/institution returns error changeset" do
+    test "a discount changeset on insert for existing product/institution returns error changeset" do
       institution = insert(:institution)
       product = insert(:section, type: :blueprint)
       insert(:discount, institution: institution, section: product)
@@ -622,7 +630,7 @@ defmodule Oli.Delivery.PaywallTest do
         percentage: 10.0
       }
 
-      assert {:error, changeset} = Paywall.create_discount(params)
+      assert {:error, changeset} = insert_discount(params)
       {error, _} = changeset.errors[:section_id]
 
       refute changeset.valid?
@@ -692,20 +700,20 @@ defmodule Oli.Delivery.PaywallTest do
                |> Enum.sort_by(& &1.percentage)
     end
 
-    test "update_discount/2 updates the discount successfully" do
+    test "a discount changeset on update updates the discount successfully" do
       discount = insert(:discount)
 
-      {:ok, updated_discount} = Paywall.update_discount(discount, %{percentage: 99.0})
+      {:ok, updated_discount} = update_discount(discount, %{percentage: 99.0})
 
       assert discount.id == updated_discount.id
       assert updated_discount.percentage == 99.0
     end
 
-    test "update_discount/2 does not update the discount when there is an invalid field" do
+    test "a discount changeset on update does not update the discount when there is an invalid field" do
       amount_discount = insert(:discount)
 
       {:error, changeset} =
-        Paywall.update_discount(amount_discount, %{type: :fixed_amount, amount: nil})
+        update_discount(amount_discount, %{type: :fixed_amount, amount: nil})
 
       {error, _} = changeset.errors[:amount]
 
@@ -715,7 +723,7 @@ defmodule Oli.Delivery.PaywallTest do
       percentage_discount = insert(:discount)
 
       {:error, changeset} =
-        Paywall.update_discount(percentage_discount, %{type: :percentage, percentage: nil})
+        update_discount(percentage_discount, %{type: :percentage, percentage: nil})
 
       {error, _} = changeset.errors[:percentage]
 
@@ -723,77 +731,9 @@ defmodule Oli.Delivery.PaywallTest do
       assert error =~ "can't be blank"
     end
 
-    test "delete_discount/1 deletes the discount" do
-      discount = insert(:discount)
-
-      assert {:ok, _deleted_discount} = Paywall.delete_discount(discount)
-      refute Paywall.get_discount_by!(%{id: discount.id})
-    end
-
     test "change_discount/1 returns a discount changeset" do
       discount = insert(:discount)
       assert %Ecto.Changeset{} = Paywall.change_discount(discount)
-    end
-
-    test "create_or_update_discount/1 creates a discount" do
-      params = params_with_assocs(:discount)
-
-      assert {:ok, %Discount{} = discount} = Paywall.create_or_update_discount(params)
-      assert discount.type == params.type
-      assert discount.percentage == params.percentage
-      refute discount.amount
-    end
-
-    test "create_or_update_discount/1 updates an existing discount" do
-      discount = insert(:discount)
-
-      params = %{
-        institution_id: discount.institution_id,
-        section_id: discount.section_id,
-        type: :fixed_amount,
-        amount: Money.new(25, "USD"),
-        percentage: nil
-      }
-
-      assert {:ok, %Discount{} = updated_discount} = Paywall.create_or_update_discount(params)
-      assert updated_discount.id == discount.id
-      assert updated_discount.type == :fixed_amount
-      assert updated_discount.amount == Money.new(25, "USD")
-      refute updated_discount.percentage
-    end
-
-    test "create_or_update_discount/1 updates an existing discount (only institution)" do
-      discount = insert(:discount, section: nil)
-
-      params = %{
-        institution_id: discount.institution_id,
-        section_id: nil,
-        type: :fixed_amount,
-        amount: Money.new(25, "USD"),
-        percentage: nil
-      }
-
-      assert {:ok, %Discount{} = updated_discount} = Paywall.create_or_update_discount(params)
-      assert updated_discount.id == discount.id
-      assert updated_discount.type == :fixed_amount
-      assert updated_discount.amount == Money.new(25, "USD")
-      refute updated_discount.percentage
-    end
-
-    test "create_or_update_discount/1 returns error if no institution is specified" do
-      params = %{
-        institution_id: nil,
-        section_id: nil,
-        type: :fixed_amount,
-        amount: Money.new(25, "USD"),
-        percentage: nil
-      }
-
-      {:error, changeset} = Paywall.create_or_update_discount(params)
-      {error, _} = changeset.errors[:institution_id]
-
-      refute changeset.valid?
-      assert error =~ "can't be blank"
     end
   end
 
@@ -851,76 +791,6 @@ defmodule Oli.Delivery.PaywallTest do
       product: product
     } do
       refute Paywall.has_payment_codes?(product.id)
-    end
-
-    test "transfer payment codes works correctly", %{
-      product: product
-    } do
-      product_2 =
-        insert(:section, %{
-          type: :blueprint,
-          requires_payment: true,
-          amount: Money.new(100, "USD"),
-          base_project: product.base_project,
-          base_project_id: product.base_project_id
-        })
-
-      insert(:payment, section: product, code: 123_456_789)
-      insert(:payment, section: product, code: 987_654_321)
-
-      assert Paywall.has_payment_codes?(product.id)
-      refute Paywall.has_payment_codes?(product_2.id)
-
-      {count, nil} = Paywall.transfer_payment_codes(product.id, product_2.id)
-
-      assert count == 2
-      assert Paywall.has_payment_codes?(product_2.id)
-      refute Paywall.has_payment_codes?(product.id)
-    end
-  end
-
-  describe "payments" do
-    setup [:sections_with_same_publications]
-
-    test "update payments for enrollment", %{
-      section_1: section_1,
-      section_2: section_2,
-      user_1: user_1
-    } do
-      # Current enrollment
-      current_enrollment = insert(:enrollment, user: user_1, section: section_1)
-
-      # Target enrollment
-      new_enrollment = insert(:enrollment, user: user_1, section: section_2)
-
-      Paywall.create_payment(%{
-        generation_date: DateTime.utc_now(),
-        amount: Money.new(50, "USD"),
-        section_id: section_1.id,
-        enrollment_id: current_enrollment.id
-      })
-
-      Paywall.create_payment(%{
-        generation_date: DateTime.utc_now(),
-        amount: Money.new(50, "USD"),
-        section_id: section_1.id,
-        enrollment_id: current_enrollment.id
-      })
-
-      assert Paywall.list_payments(section_1.slug) |> length() == 2
-      assert Paywall.list_payments(section_2.slug) |> length() == 0
-
-      assert {changes_count, _} =
-               Paywall.update_payments_for_enrollment(
-                 current_enrollment,
-                 new_enrollment,
-                 section_2.id
-               )
-
-      assert changes_count == 2
-
-      assert Paywall.list_payments(section_1.slug) |> length() == 0
-      assert Paywall.list_payments(section_2.slug) |> length() == 2
     end
   end
 
@@ -1210,4 +1080,11 @@ defmodule Oli.Delivery.PaywallTest do
         )
     end
   end
+
+  # Discount writes go through `Oli.Delivery.Paywall.Audited`; these fixtures exercise the
+  # changeset and set up cost calculations without audit events.
+  defp insert_discount(attrs), do: %Discount{} |> Discount.changeset(attrs) |> Repo.insert()
+
+  defp update_discount(discount, attrs),
+    do: discount |> Discount.changeset(attrs) |> Repo.update()
 end

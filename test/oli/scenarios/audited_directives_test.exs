@@ -353,6 +353,17 @@ defmodule Oli.Scenarios.AuditedDirectivesTest do
     section = Engine.get_section(state, "course")
     student = state.users["student_1"]
 
+    # The represented author enrolls the student
+    enrollment =
+      assert_audited(:enrollment_changed,
+        section_id: section.id,
+        affected_user_id: student.id,
+        actor: author,
+        source: :scenario
+      )
+
+    assert enrollment.changes["context_roles"] == %{"operation" => "set", "after" => ["learner"]}
+
     # The settings change acts as the section's hidden instructor, which passes the
     # secure-delivery editor check.
     settings =
@@ -368,5 +379,49 @@ defmodule Oli.Scenarios.AuditedDirectivesTest do
         source: :scenario
       )
     end
+  end
+
+  test "a simulated learner visiting a page without an enrollment enrolls themselves" do
+    author = Oli.Utils.Seeder.AccountsFixtures.author_fixture()
+
+    yaml = """
+    - project:
+        name: visited
+        title: Visited
+        root:
+          children:
+            - page: "Practice Page"
+
+    - section:
+        name: course
+        title: Course
+        from: visited
+
+    - user:
+        name: visitor
+        type: student
+        email: audited_directive_visitor@test.edu
+
+    - visit_page:
+        student: visitor
+        section: course
+        page: "Practice Page"
+    """
+
+    %ExecutionResult{errors: errors, state: state} =
+      yaml
+      |> Oli.Scenarios.DirectiveParser.parse_yaml!()
+      |> Oli.Scenarios.execute(author: author)
+
+    assert errors == []
+
+    visitor = state.users["visitor"]
+
+    assert_audited(:enrollment_changed,
+      section_id: Engine.get_section(state, "course").id,
+      affected_user_id: visitor.id,
+      actor: visitor,
+      source: :scenario
+    )
   end
 end

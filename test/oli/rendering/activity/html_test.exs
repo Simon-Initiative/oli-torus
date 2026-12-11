@@ -275,7 +275,13 @@ defmodule Oli.Content.Activity.HtmlTest do
 
     test "includes user math preview preference in delivery context" do
       user = user_fixture()
-      {:ok, user} = Accounts.set_user_preference(user, :show_math_previews?, false)
+
+      {:ok, user} =
+        Accounts.Audited.update_preferences(
+          Oli.Auditing.Context.for_actor(user, source: :ui),
+          user,
+          %{show_math_previews?: false}
+        )
 
       activity_map = %{
         1 => %ActivitySummary{

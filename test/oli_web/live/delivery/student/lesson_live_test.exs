@@ -3014,6 +3014,9 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
 
       # It stores the user preference
       assert Oli.Accounts.get_user_preference(user.id, :page_outline_panel_active?)
+
+      event = assert_audited(:preferences_changed, actor: user, source: :ui)
+      assert event.changes["page_outline_panel_active?"]["after"] == true
     end
 
     test "hides numbering in adaptive with chrome outline when curriculum numbering is disabled",
@@ -3728,20 +3731,33 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       Sections.mark_section_visited_for_student(section, user)
 
       # Create a post to delete
-      {:ok, _post} = create_post(user, section, page_1, "Post to delete")
+      {:ok, post} = create_post(user, section, page_1, "Post to delete")
 
       {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, page_1.slug))
       ensure_content_is_visible(view)
-
-      # Open annotations panel
-      view
-      |> element("button[data-role='toggle-notes-button'][data-view='desktop']")
-      |> render_click()
-
-      wait_while(fn -> has_element?(view, "svg.loading") end)
+      open_class_notes(view)
 
       # Verify the annotations panel is visible
       assert has_element?(view, "#annotations_panel")
+
+      view
+      |> element("button[aria-label='Delete note'][phx-value-post-id='#{post.id}']")
+      |> render_click()
+
+      view |> form("#delete_post_form") |> render_submit()
+
+      assert Collaboration.get_post_by(%{id: post.id}).status == :deleted
+
+      event =
+        assert_audited(:post_deleted,
+          section_id: section.id,
+          entity_id: "#{post.id}",
+          affected_user_id: user.id,
+          actor: user,
+          source: :ui
+        )
+
+      assert event.details["post_kind"] == "note"
     end
 
     test "handles post deletion failure", %{
