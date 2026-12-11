@@ -279,18 +279,29 @@ defmodule OliWeb.PaymentController do
     |> redirect(to: return_path)
   end
 
+  # Only the template's batch list and its batch pages are allowed, matched exactly, so no
+  # encoded or dot segment can lead elsewhere; the query is kept as given.
   defp download_return_path(product_slug, return) do
     base = "/authoring/products/#{product_slug}/payments"
 
     with return when is_binary(return) <- return,
          %URI{scheme: nil, host: nil, path: path, query: query} when is_binary(path) <-
            URI.parse(return),
-         true <- path == base or String.starts_with?(path, base <> "/"),
-         false <- String.contains?(return, ["//", "\\"]),
-         false <- Enum.any?(String.split(path, "/"), &(&1 in [".", ".."])) do
+         true <- return_page?(path, base) do
       if query, do: path <> "?" <> query, else: path
     else
       _ -> base
+    end
+  end
+
+  defp return_page?(base, base), do: true
+
+  defp return_page?(path, base) do
+    size = byte_size(base)
+
+    case path do
+      <<^base::binary-size(size), "/batches/", batch_id::binary>> -> batch_id =~ ~r/\A[0-9]+\z/
+      _ -> false
     end
   end
 

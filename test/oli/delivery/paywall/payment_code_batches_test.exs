@@ -426,8 +426,9 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
       assert {:error, :enoent} = PaymentCodeBatches.write_csv(path, batch, [code])
     end
 
+    # Every write to /dev/full fails with "no space left on device"; macOS has no /dev/full.
+    @tag skip: if(File.exists?("/dev/full"), do: false, else: "this system has no /dev/full")
     test "returns the error when the file cannot be written", %{batch: batch, code: code} do
-      # Every write to /dev/full fails with "no space left on device".
       assert {:error, :enospc} = PaymentCodeBatches.write_csv("/dev/full", batch, [code])
     end
   end
