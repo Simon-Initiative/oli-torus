@@ -3,9 +3,10 @@ import { Provider } from 'react-redux';
 import { Transforms } from 'slate';
 import { Maybe } from 'tsmonad';
 import { createButtonCommandDesc } from 'components/editing/elements/commands/commandFactories';
+import { CurriculumMediaModal } from 'components/media/MediaPickerFooter';
 import { UrlOrUpload } from 'components/media/UrlOrUpload';
 import { MIMETYPE_FILTERS, SELECTION_TYPES } from 'components/media/manager/MediaManager';
-import { Modal, ModalSize } from 'components/modal/Modal';
+import { ModalSize } from 'components/modal/Modal';
 import { modalActions } from 'actions/modal';
 import { Model } from 'data/content/model/elements/factories';
 import { configureStore } from 'state/store';
@@ -84,7 +85,8 @@ export function selectVideo(
 
       return (
         <Provider store={store}>
-          <Modal
+          <CurriculumMediaModal
+            clearMediaSelection={() => setSelection(Maybe.nothing<VideoSource>())}
             title="Select Video"
             size={ModalSize.X_LARGE}
             onOk={() => {
@@ -102,7 +104,7 @@ export function selectVideo(
               mimeFilter={MIMETYPE_FILTERS.VIDEO}
               selectionType={SELECTION_TYPES.SINGLE}
             />
-          </Modal>
+          </CurriculumMediaModal>
         </Provider>
       );
     };

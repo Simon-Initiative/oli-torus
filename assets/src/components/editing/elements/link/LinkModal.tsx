@@ -3,9 +3,10 @@ import { Provider } from 'react-redux';
 import { Maybe } from 'tsmonad';
 import { CommandContext } from 'components/editing/elements/commands/interfaces';
 import { onEnterApply } from 'components/editing/elements/common/settings/Settings';
+import { CurriculumMediaModal } from 'components/media/MediaPickerFooter';
 import { UrlOrUpload } from 'components/media/UrlOrUpload';
 import { SELECTION_TYPES } from 'components/media/manager/MediaManager';
-import { Modal, ModalSize } from 'components/modal/Modal';
+import { ModalSize } from 'components/modal/Modal';
 import * as ContentModel from 'data/content/model/elements/types';
 import {
   LinkablePages,
@@ -252,17 +253,22 @@ export const LinkModal = ({ onDone, onCancel, model, commandContext, projectSlug
   }
 
   return (
-    <Modal
+    <CurriculumMediaModal
+      clearMediaSelection={() => setHref('')}
       title={emailMode ? 'Insert link to course page' : ''}
       size={ModalSize.LARGE}
       okLabel="Save"
       cancelLabel="Cancel"
       onCancel={onCancel}
       onOk={commitValue}
-      disableOk={emailMode && !emailPages.some((p) => p.slug === emailSelectedSlug)}
+      disableOk={
+        emailMode
+          ? !emailPages.some((p) => p.slug === emailSelectedSlug)
+          : source === 'media_library' && !href
+      }
     >
       {renderedState}
-    </Modal>
+    </CurriculumMediaModal>
   );
 };
 
