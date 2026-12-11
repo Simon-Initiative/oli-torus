@@ -135,55 +135,26 @@ defmodule OliWeb.Components.PaymentCodes do
   attr :offset, :integer, required: true
   attr :limit, :integer, required: true
   attr :retry, :string, required: true, doc: "the event that loads the batches again"
-
   attr :empty_message, :string, default: "No batches have been created for this template yet."
 
   def batch_table(assigns) do
     ~H"""
-    <section
+    <.async_table
       id={@id}
-      aria-labelledby={"#{@id}-heading"}
-      aria-busy={to_string(@batches.loading != nil)}
-    >
-      <h2 id={"#{@id}-heading"} class="sr-only">Payment code batches</h2>
-      <.load_state
-        id={"#{@id}-state"}
-        result={@batches}
-        retry={@retry}
-        loading_message="Loading batches…"
-        failed_message="The batches could not be loaded."
-      />
-      <%= case @batches do %>
-        <% %AsyncResult{ok?: true, result: %{total_count: 0}} -> %>
-          <div
-            id={"#{@id}-empty"}
-            class="px-4 py-8 border border-Border-border-default bg-Background-bg-secondary"
-          >
-            <p class="text-Text-text-medium">{@empty_message}</p>
-          </div>
-        <% %AsyncResult{ok?: true, result: %{model: model, total_count: total_count}} -> %>
-          <StripedPagedTable.render
-            table_model={model}
-            total_count={total_count}
-            offset={@offset}
-            limit={@limit}
-            sort_button={true}
-            show_limit_change={false}
-            render_top_info={false}
-            table_id={"#{@id}-table"}
-            table_container_class="relative"
-            paging_container_class=""
-            additional_table_class="w-full !table-auto"
-            overflow_class="block"
-          />
-        <% _ -> %>
-      <% end %>
-    </section>
+      result={@batches}
+      offset={@offset}
+      limit={@limit}
+      retry={@retry}
+      heading="Payment code batches"
+      loading_message="Loading batches…"
+      failed_message="The batches could not be loaded."
+      empty_message={@empty_message}
+    />
     """
   end
 
   @doc """
-  The table of the codes of one batch, with its loading and failed states.
+  The table of the codes of one batch, with its loading, failed and empty states.
 
   `codes` is an `AsyncResult` whose result is `%{model: table_model, total_count: count}`.
   """
@@ -196,16 +167,57 @@ defmodule OliWeb.Components.PaymentCodes do
 
   def code_table(assigns) do
     ~H"""
-    <section id={@id} aria-labelledby={"#{@id}-heading"} aria-busy={to_string(@codes.loading != nil)}>
-      <h2 id={"#{@id}-heading"} class="sr-only">Payment codes</h2>
-      <.load_state
-        id={"#{@id}-state"}
-        result={@codes}
-        retry={@retry}
-        loading_message="Loading codes…"
-        failed_message="The codes could not be loaded."
-      />
-      <%= case @codes do %>
+    <.async_table
+      id={@id}
+      result={@codes}
+      offset={@offset}
+      limit={@limit}
+      retry={@retry}
+      heading="Payment codes"
+      loading_message="Loading codes…"
+      failed_message="The codes could not be loaded."
+      empty_message={@empty_message}
+    />
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :result, AsyncResult, required: true
+  attr :offset, :integer, required: true
+  attr :limit, :integer, required: true
+  attr :retry, :string, required: true
+  attr :heading, :string, required: true
+  attr :loading_message, :string, required: true
+  attr :failed_message, :string, required: true
+  attr :empty_message, :string, required: true
+
+  defp async_table(assigns) do
+    ~H"""
+    <section
+      id={@id}
+      aria-labelledby={"#{@id}-heading"}
+      aria-busy={to_string(@result.loading != nil)}
+    >
+      <h2 id={"#{@id}-heading"} class="sr-only">{@heading}</h2>
+      <div id={"#{@id}-state"}>
+        <p
+          :if={@result.loading}
+          role="status"
+          class="flex items-center gap-2 py-3 text-Text-text-medium"
+        >
+          <i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>
+          {@loading_message}
+        </p>
+        <div
+          :if={@result.failed && !@result.loading}
+          role="alert"
+          class="flex flex-wrap items-center gap-3 my-3 px-4 py-3 border border-Border-border-danger text-Text-text-danger"
+        >
+          <span>{@failed_message}</span>
+          <Button.button variant={:secondary} size={:sm} phx-click={@retry}>Retry</Button.button>
+        </div>
+      </div>
+      <%= case @result do %>
         <% %AsyncResult{ok?: true, result: %{total_count: 0}} -> %>
           <div
             id={"#{@id}-empty"}
@@ -231,35 +243,6 @@ defmodule OliWeb.Components.PaymentCodes do
         <% _ -> %>
       <% end %>
     </section>
-    """
-  end
-
-  attr :id, :string, required: true
-  attr :result, AsyncResult, required: true
-  attr :retry, :string, required: true
-  attr :loading_message, :string, required: true
-  attr :failed_message, :string, required: true
-
-  defp load_state(assigns) do
-    ~H"""
-    <div id={@id}>
-      <p
-        :if={@result.loading}
-        role="status"
-        class="flex items-center gap-2 py-3 text-Text-text-medium"
-      >
-        <i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>
-        {@loading_message}
-      </p>
-      <div
-        :if={@result.failed && !@result.loading}
-        role="alert"
-        class="flex flex-wrap items-center gap-3 my-3 px-4 py-3 border border-Border-border-danger text-Text-text-danger"
-      >
-        <span>{@failed_message}</span>
-        <Button.button variant={:secondary} size={:sm} phx-click={@retry}>Retry</Button.button>
-      </div>
-    </div>
     """
   end
 

@@ -69,10 +69,9 @@ defmodule OliWeb.Products.PaymentsView do
   end
 
   def handle_params(params, _uri, socket) do
-    case AuthorAuth.reauthorize(socket, socket.assigns.author_session, :ensure_admin) do
-      {:cont, socket} -> {:noreply, apply_params(socket, socket.assigns.live_action, params)}
-      {:halt, socket} -> {:noreply, socket}
-    end
+    with_admin(socket, fn socket ->
+      {:noreply, apply_params(socket, socket.assigns.live_action, params)}
+    end)
   end
 
   defp apply_params(socket, :index, params) do
@@ -403,41 +402,47 @@ defmodule OliWeb.Products.PaymentsView do
   defp current_table_params(%{assigns: %{list_params: params}}), do: params
 
   defp patch_with(socket, changes) do
-    changes = Map.new(changes, fn {key, value} -> {to_string(key), to_string(value)} end)
-    %{product: product} = socket.assigns
+    %{product: product, list_params: list_params} = socket.assigns
 
     path =
       case socket.assigns.live_action do
         :batch ->
-          params =
-            socket.assigns.code_params
-            |> stringify_params()
-            |> Map.merge(changes)
-            |> table_params_from_strings(PaymentCodeBatches.code_sort_fields(), @code_defaults)
+          code_params =
+            merge_table_params(
+              socket.assigns.code_params,
+              changes,
+              PaymentCodeBatches.code_sort_fields(),
+              @code_defaults
+            )
 
-          batch_path(product, socket.assigns.batch_id, params, socket.assigns.list_params)
+          batch_path(product, socket.assigns.batch_id, code_params, list_params)
 
         _ ->
-          params =
-            socket.assigns.list_params
-            |> stringify_params()
-            |> Map.merge(changes)
-            |> table_params_from_strings(PaymentCodeBatches.batch_sort_fields(), @list_defaults)
+          list_params =
+            merge_table_params(
+              list_params,
+              changes,
+              PaymentCodeBatches.batch_sort_fields(),
+              @list_defaults
+            )
 
-          index_path(product, params)
+          index_path(product, list_params)
       end
 
     {:noreply, push_patch(socket, to: path, replace: true)}
   end
 
+  # Applies the string `changes` of a table event to `params`, validated as URL params are.
+  defp merge_table_params(params, changes, sort_fields, defaults) do
+    params
+    |> table_query("")
+    |> Map.new(fn {key, value} -> {key, to_string(value)} end)
+    |> Map.merge(changes)
+    |> table_params("", sort_fields, defaults)
+  end
+
   defp batch_params(%{"batch" => %{} = params}), do: params
   defp batch_params(_params), do: %{}
-
-  defp stringify_params(params),
-    do: Map.new(params, fn {key, value} -> {to_string(key), to_string(value)} end)
-
-  defp table_params_from_strings(params, sort_fields, defaults),
-    do: table_params(params, "", sort_fields, defaults)
 
   defp with_admin(socket, fun) do
     case AuthorAuth.reauthorize(socket, socket.assigns.author_session, :ensure_admin) do

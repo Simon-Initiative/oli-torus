@@ -40,65 +40,14 @@ defmodule OliWeb.Components.PaymentCodes.BatchTableModel do
           th_class: "min-w-[12rem] whitespace-nowrap"
         },
         scope == :global &&
-          %ColumnSpec{
-            name: :template,
-            label: "Template",
-            render_fn: &__MODULE__.render_template/3,
-            th_class: "whitespace-nowrap",
-            td_class: "whitespace-nowrap",
-            sortable: false
-          },
-        %ColumnSpec{
-          name: :cost,
-          label: "Cost",
-          render_fn: &__MODULE__.render_cost/3,
-          th_class: "whitespace-nowrap",
-          td_class: "whitespace-nowrap",
-          sortable: false
-        },
-        %ColumnSpec{
-          name: :total_codes,
-          label: "Total Codes",
-          render_fn: &__MODULE__.render_count/3,
-          th_class: "whitespace-nowrap",
-          td_class: "whitespace-nowrap"
-        },
-        %ColumnSpec{
-          name: :redeemed_count,
-          label: "Redeemed",
-          render_fn: &__MODULE__.render_count/3,
-          th_class: "whitespace-nowrap",
-          td_class: "whitespace-nowrap"
-        },
-        %ColumnSpec{
-          name: :unused_count,
-          label: "Unused",
-          render_fn: &__MODULE__.render_count/3,
-          th_class: "whitespace-nowrap",
-          td_class: "whitespace-nowrap"
-        },
-        %ColumnSpec{
-          name: :created_at,
-          label: "Created",
-          render_fn: &__MODULE__.render_created/3,
-          th_class: "whitespace-nowrap",
-          td_class: "whitespace-nowrap"
-        },
-        %ColumnSpec{
-          name: :created_by,
-          label: "Created By",
-          render_fn: &__MODULE__.render_created_by/3,
-          th_class: "whitespace-nowrap",
-          td_class: "whitespace-nowrap"
-        },
-        %ColumnSpec{
-          name: :download,
-          label: "Download",
-          render_fn: &__MODULE__.render_download/3,
-          th_class: "whitespace-nowrap",
-          td_class: "whitespace-nowrap",
-          sortable: false
-        }
+          column(:template, "Template", &__MODULE__.render_template/3, sortable: false),
+        column(:cost, "Cost", &__MODULE__.render_cost/3, sortable: false),
+        column(:total_codes, "Total Codes", &__MODULE__.render_count/3),
+        column(:redeemed_count, "Redeemed", &__MODULE__.render_count/3),
+        column(:unused_count, "Unused", &__MODULE__.render_count/3),
+        column(:created_at, "Created", &__MODULE__.render_created/3),
+        column(:created_by, "Created By", &__MODULE__.render_created_by/3),
+        column(:download, "Download", &__MODULE__.render_download/3, sortable: false)
       ]
       |> Enum.filter(& &1)
 
@@ -122,6 +71,18 @@ defmodule OliWeb.Components.PaymentCodes.BatchTableModel do
       )
 
     {:ok, Map.put(model, :rows, rows)}
+  end
+
+  # A column whose header and cells do not wrap.
+  defp column(name, label, render_fn, opts \\ []) do
+    %ColumnSpec{
+      name: name,
+      label: label,
+      render_fn: render_fn,
+      th_class: "whitespace-nowrap",
+      td_class: "whitespace-nowrap",
+      sortable: Keyword.get(opts, :sortable, true)
+    }
   end
 
   @doc false
