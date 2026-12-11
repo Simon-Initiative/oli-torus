@@ -224,13 +224,14 @@ Use the appropriate guideline file(s) based on the nature of the changes in the 
 - .review/requirements.md → Verification of PRD requirements
 - .review/security.md → General security review
 - .review/ui.md → UI and frontend changes
+- .review/audit.md → New writes that may need an audit event (advisory)
 
 ### Rules for Applying Guidelines
 
 - Always perform a security review.
 - Always perform a performance review.
 
-For other reviews (Elixir, Gleam, UI, Requirements), only apply the relevant guideline files if the PR contains those types of changes. The requirements
+For other reviews (Elixir, Gleam, UI, Requirements, Audit), only apply the relevant guideline files if the PR contains those types of changes. The requirements
 review should be run when a `docs/exec-plans/**/prd.md` file is added or
 changed in the PR.
 
