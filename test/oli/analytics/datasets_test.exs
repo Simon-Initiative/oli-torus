@@ -35,9 +35,77 @@ defmodule Oli.Analytics.Datasets.Test do
       |> Repo.insert()
   end
 
+  test "persists submission inputs and stores the exact lookup bytes separately" do
+    %{project: project, author: author} = Seeder.base_project_with_resource2()
+    request_id = Ecto.UUID.generate()
+    snapshot = "{\n  \"sections\": []\n}\n"
+    digest = :crypto.hash(:sha256, snapshot) |> Base.encode16(case: :lower)
+    inputs = %{"source_bucket" => "xapi-source", "results_bucket" => "private-results"}
+
+    assert {:ok, intent} =
+             job(%{
+               project_id: project.id,
+               initiated_by_id: author.id,
+               request_id: request_id,
+               submission_inputs: inputs,
+               lookup_snapshot: snapshot,
+               lookup_digest: digest
+             })
+
+    history_row = Repo.get!(DatasetJob, intent.id)
+    assert history_row.request_id == request_id
+    assert history_row.submission_inputs == inputs
+    assert history_row.lookup_digest == digest
+    assert history_row.submission_attempts == 0
+    assert is_nil(history_row.lookup_snapshot)
+
+    snapshot_query =
+      from(j in DatasetJob, where: j.id == ^intent.id, select: j.lookup_snapshot)
+
+    assert Repo.one!(snapshot_query) == snapshot
+
+    assert {:ok, accepted} =
+             intent
+             |> DatasetJob.changeset(%{lookup_snapshot: nil, job_run_id: "accepted-run"})
+             |> Repo.update()
+
+    assert is_nil(Repo.one(snapshot_query))
+    assert accepted.lookup_digest == digest
+    assert accepted.request_id == request_id
+  end
+
   describe "update job statuses" do
     setup do
       Seeder.base_project_with_resource2()
+    end
+
+    test "the worker still polls existing EMR jobs with admission disabled", %{
+      project: project,
+      author: author
+    } do
+      previous = Application.fetch_env!(:oli, :dataset_generation)
+      on_exit(fn -> Application.put_env(:oli, :dataset_generation, previous) end)
+
+      Application.put_env(
+        :oli,
+        :dataset_generation,
+        Keyword.merge(previous, enabled: false, provider: :aws_emr)
+      )
+
+      {:ok, existing} =
+        job(%{project_id: project.id, initiated_by_id: author.id, job_run_id: "active-run"})
+
+      expect(MockHTTP, :get, fn _, _ ->
+        {:ok,
+         %HTTPoison.Response{
+           status_code: 200,
+           body: ~s({"jobRuns":[{"id":"active-run","state":"RUNNING"}]})
+         }}
+      end)
+
+      assert :ok = OliWeb.DatasetStatusPoller.perform(%Oban.Job{})
+      assert Repo.get!(DatasetJob, existing.id).status == :running
+      verify!()
     end
 
     @tag :flaky

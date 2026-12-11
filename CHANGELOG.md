@@ -7,6 +7,39 @@ For a complete list of changes and release notes, please refer to the [GitHub re
 If a PR is opened that adds a new environment config or requires infrastructure changes, please
 update this file accordingly.
 
+## 0.37.0
+
+### Environment Configs
+
+| Name                                  | Required   | Description                                                                    |
+| ------------------------------------- | ---------- | ------------------------------------------------------------------------------ |
+| `DATASET_ENABLED`                     | No         | Enables new dataset exports for the selected provider. Defaults to `false`.    |
+| `DATASET_PROVIDER`                    | No         | Selects `AWS_EMR` (default) or `OLI_DATASET_RUNNER`.                           |
+| `DATASET_RUNNER_API_URL`              | For Runner | Private Dataset Runner API base URL.                                           |
+| `DATASET_RUNNER_API_TOKEN`            | For Runner | Bearer token for the Runner API.                                               |
+| `DATASET_RUNNER_SOURCE_BUCKET`        | For Runner | Runner-approved bucket containing xAPI data.                                   |
+| `DATASET_RUNNER_RESULTS_BUCKET`       | For Runner | Runner-approved private bucket for lookup and export files.                    |
+| `DATASET_RUNNER_CHUNK_CEILING`        | For Runner | Positive chunk size limit. Match the Runner service's `DATASET_CHUNK_CEILING`. |
+| `DATASET_RUNNER_S3_ENDPOINT`          | For Runner | Private MinIO endpoint for path-style requests.                                |
+| `DATASET_RUNNER_S3_REGION`            | For Runner | Region used to sign MinIO requests.                                            |
+| `DATASET_RUNNER_S3_ACCESS_KEY_ID`     | For Runner | MinIO access key ID for Torus.                                                 |
+| `DATASET_RUNNER_S3_SECRET_ACCESS_KEY` | For Runner | MinIO secret access key for Torus.                                             |
+| `DATASET_RUNNER_MANIFEST_ENDPOINT`    | No         | Path-style base URL the exporter uses in manifest references, when configured. |
+| `DATASET_RUNNER_DOWNLOAD_ENDPOINT`    | For Runner | Browser-reachable HTTPS endpoint for signed downloads.                         |
+
+- When deploying this release, rename `EMR_DATASET_ENABLED` to `DATASET_ENABLED`. To keep accepting
+  new AWS EMR exports, set `DATASET_ENABLED=true` and keep `DATASET_PROVIDER=AWS_EMR` or omit the
+  provider setting. Existing EMR jobs continue polling when admission is disabled.
+- Select `OLI_DATASET_RUNNER` after the integration is deployed. Torus validates its Runner
+  settings at startup, including when admission is disabled.
+
+### Infrastructure Changes
+
+If you select `OLI_DATASET_RUNNER`, deploy and configure the Dataset Runner service before enabling
+dataset exports. Follow the deployment and configuration instructions in the Dataset Runner repository.
+
+---
+
 ## 0.35.0
 
 ### Environment Configs

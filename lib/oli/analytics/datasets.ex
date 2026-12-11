@@ -119,7 +119,7 @@ defmodule Oli.Analytics.Datasets do
 
   @doc """
   Submits a new dataset creation job to the EMR serverless
-  environment for processing.  This is a four step process:
+  environment for processing when dataset admission is enabled. This process includes:
 
   1. Initialize the job with the provided configuration, generating a unique job ID
   2. Preprocess the job configuration, depending on the job type
@@ -144,6 +144,19 @@ defmodule Oli.Analytics.Datasets do
       {:ok, %DatasetJob{...}}
   """
   def create_job(job_type, project_id, initiated_by_id, %JobConfig{} = config) do
+    case {Settings.enabled?(), Settings.provider()} do
+      {false, _} ->
+        {:error, "Dataset submission is disabled (DATASET_ENABLED)"}
+
+      {true, :aws_emr} ->
+        create_emr_job(job_type, project_id, initiated_by_id, config)
+
+      {true, :oli_dataset_runner} ->
+        {:error, "Dataset Runner submission is unavailable in this release"}
+    end
+  end
+
+  defp create_emr_job(job_type, project_id, initiated_by_id, config) do
     Logger.info("Dataset job creation initiated for project #{project_id}, job type #{job_type}")
 
     with {:ok, job} <- init(job_type, project_id, initiated_by_id, config),

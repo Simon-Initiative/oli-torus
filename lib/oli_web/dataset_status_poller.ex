@@ -9,7 +9,7 @@ defmodule OliWeb.DatasetStatusPoller do
 
   @impl Oban.Worker
   def perform(%Oban.Job{} = _job) do
-    if Settings.enabled?() do
+    if Settings.provider() == :aws_emr do
       Logger.info("Dataset status polling initiated")
 
       case Datasets.update_job_statuses() do
@@ -34,7 +34,6 @@ defmodule OliWeb.DatasetStatusPoller do
           :retry
       end
     else
-      Logger.info("Dataset status polling is disabled")
       :ok
     end
   end
