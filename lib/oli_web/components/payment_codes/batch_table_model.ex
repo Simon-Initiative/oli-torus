@@ -138,7 +138,7 @@ defmodule OliWeb.Components.PaymentCodes.BatchTableModel do
       id={"batch-link-#{@batch.id}"}
       patch={@path}
       phx-mounted={@focus? && JS.focus()}
-      class="font-semibold text-Text-text-link underline hover:no-underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+      class="font-semibold text-Text-text-link underline [overflow-wrap:anywhere] hover:no-underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
     >
       {@batch.name}
     </.link>

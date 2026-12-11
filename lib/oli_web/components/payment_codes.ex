@@ -271,8 +271,14 @@ defmodule OliWeb.Components.PaymentCodes do
   `request_id` fields; it sends `cancel` when it is dismissed. Opening it moves focus to the first
   field; `focus_field` names the field to focus after an invalid submission, and a new
   `focus_nonce` moves focus there again.
+
+  `id` prefixes the ids of the form and its fields, which stay the same so LiveView can recover
+  the form after a reconnect. The dialog itself is `"<id>-<instance>"`: give each opening a new
+  `instance`, so a dialog recovered after a reconnect is a new element and not the previous one,
+  which LiveView removes once its closing transition ends.
   """
   attr :id, :string, default: "create-batch-modal"
+  attr :instance, :any, required: true
   attr :form, Phoenix.HTML.Form, required: true
   attr :request_id, :string, required: true
   attr :show_errors, :boolean, default: false
@@ -289,6 +295,7 @@ defmodule OliWeb.Components.PaymentCodes do
 
     assigns =
       assign(assigns,
+        dialog_id: "#{assigns.id}-#{assigns.instance}",
         quantity: quantity,
         quantity_errors: field_errors(assigns, :quantity),
         name_errors: field_errors(assigns, :name)
@@ -296,7 +303,7 @@ defmodule OliWeb.Components.PaymentCodes do
 
     ~H"""
     <Modal.modal
-      id={@id}
+      id={@dialog_id}
       show={true}
       on_cancel={JS.push(@cancel)}
       disable_click_away={true}
@@ -338,7 +345,7 @@ defmodule OliWeb.Components.PaymentCodes do
             aria-describedby={
               Enum.join(
                 [
-                  "#{@id}-description"
+                  "#{@dialog_id}-description"
                   | if(@quantity_errors != [], do: ["#{@id}-quantity-error"], else: [])
                 ],
                 " "
@@ -412,7 +419,7 @@ defmodule OliWeb.Components.PaymentCodes do
           <Button.button
             variant={:secondary}
             size={:md}
-            phx-click={Modal.hide_modal(JS.push(@cancel), @id)}
+            phx-click={Modal.hide_modal(JS.push(@cancel), @dialog_id)}
           >
             Cancel
           </Button.button>

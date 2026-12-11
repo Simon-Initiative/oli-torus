@@ -308,6 +308,67 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
       assert {:error, :not_found} =
                PaymentCodeBatches.browse_codes(c.scope, c.other_batch.id, %{}, @paging, @newest)
     end
+
+    test "returns the batch summary with the page, and its total as the count", c do
+      assert {:ok, %{batch: batch, rows: [_, _], total_count: 6}} =
+               PaymentCodeBatches.browse_codes(
+                 c.scope,
+                 c.legacy.id,
+                 %{},
+                 %Paging{offset: 0, limit: 2},
+                 %Sorting{field: :code, direction: :asc}
+               )
+
+      assert batch.id == c.legacy.id
+      assert batch.total_codes == 6
+    end
+
+    test "sorts students by the name it shows", c do
+      # Shown as the full name, because the family name is missing.
+      only_given = insert(:user, name: "Aaron Full", given_name: "Zoe", family_name: nil)
+      both = insert(:user, name: "Zed", given_name: "Mia", family_name: "Chen")
+      batch = legacy_batch(c.template)
+      [first, second] = insert_codes(batch, c.template.id, 2)
+
+      redeem!(first, insert(:enrollment, section: c.course, user: both), c.redeemed_on)
+      redeem!(second, insert(:enrollment, section: c.course, user: only_given), c.redeemed_on)
+
+      assert {:ok, %{rows: rows}} =
+               PaymentCodeBatches.browse_codes(c.scope, batch.id, %{}, @paging, %Sorting{
+                 field: :redeemed_by,
+                 direction: :asc
+               })
+
+      assert Enum.map(rows, & &1.student.name) == ["Aaron Full", "Mia Chen"]
+    end
+  end
+
+  describe "creator names" do
+    test "sort batches by the creator name they show", c do
+      # Shown as "Amy Adams" although the full name sorts last.
+      amy = insert(:author, name: "Zed", given_name: "Amy", family_name: "Adams")
+      # Shown as the full name, because the given name is missing.
+      bob = insert(:author, name: "Bob Brown", given_name: nil, family_name: "Brown")
+      template = insert(:section, type: :blueprint, amount: Money.new(1, "USD"))
+
+      for author <- [bob, amy] do
+        Paywall.create_named_payment_code_batch(
+          {:template, template.id},
+          %{"quantity" => "1", "name" => "By #{author.id}"},
+          author,
+          Ecto.UUID.generate()
+        )
+      end
+
+      assert %{rows: rows} =
+               PaymentCodeBatches.browse_batches({:template, template.id}, @paging, %Sorting{
+                 field: :created_by,
+                 direction: :asc
+               })
+
+      assert Enum.map(rows, & &1.created_by_name) == ["Amy Adams", "Bob Brown"]
+      refute c.admin.id in [amy.id, bob.id]
+    end
   end
 
   describe "stream_export/4" do

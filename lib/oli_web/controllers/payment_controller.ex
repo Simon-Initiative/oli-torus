@@ -185,70 +185,84 @@ defmodule OliWeb.PaymentController do
   end
 
   @doc """
-  Streams every code of payment code batch `batch_id` of the template `product_id` as a CSV
+  Downloads every code of payment code batch `batch_id` of the template `product_id` as a CSV
   attachment named after the template and the batch, whatever the batch's size.
 
   Admins only (the route's pipeline). The batch is looked up within the template's scope, so an
-  id from another template finds nothing. When the template or batch is not found, or the export
-  fails before the file starts, the admin is sent back to `return` with an error and can retry.
-  `return` must be a local path within the template's Manage Payments pages; any other value is
-  replaced by the template's batch list.
+  id from another template finds nothing. The CSV is written in full to a temporary file, from
+  one consistent read of the batch, and is sent only when it holds every code of the batch, so a
+  download never succeeds with part of a batch. When the template or batch is not found, or the
+  export fails or is incomplete, nothing is sent: the admin is sent back to `return` with an
+  error and can retry. `return` must be a local path within the template's Manage Payments
+  pages; any other value is replaced by the template's batch list.
   """
   def download_code_batch(conn, %{"product_id" => product_slug, "batch_id" => batch_id} = params) do
     return_path = download_return_path(product_slug, params["return"])
+    path = Plug.Upload.random_file!("payment_codes")
 
-    with %Section{type: :blueprint} = product <- Sections.get_section_by(slug: product_slug),
-         {batch_id, ""} <- Integer.parse(batch_id),
-         scope = {:template, product.id},
-         {:ok, batch} <- PaymentCodeBatches.get_batch(scope, batch_id) do
-      conn =
-        conn
-        |> put_resp_content_type("text/csv")
-        |> put_resp_header(
-          "content-disposition",
-          ~s(attachment; filename="#{code_batch_filename(product, batch)}")
-        )
-        |> send_chunked(200)
+    try do
+      with %Section{type: :blueprint} = product <- Sections.get_section_by(slug: product_slug),
+           {batch_id, ""} <- Integer.parse(batch_id),
+           {:ok, {batch, {:ok, rows}}} <- export_code_batch(product, batch_id, path),
+           :ok <- check_complete(batch, rows) do
+        send_code_batch_file(conn, path, code_batch_filename(product, batch))
+      else
+        {:incomplete, _, _} = incomplete ->
+          Logger.error("Payment code batch export was incomplete: #{inspect(incomplete)}")
+          code_batch_download_failed(conn, return_path)
 
-      try do
-        case PaymentCodeBatches.stream_export(
-               scope,
-               batch_id,
-               %{},
-               &stream_code_batch(conn, &1, &2)
-             ) do
-          {:ok, conn} -> conn
-          {:error, reason} -> code_batch_export_failed(conn, reason)
-        end
-      rescue
-        exception -> code_batch_export_failed(conn, exception)
+        _ ->
+          code_batch_download_failed(conn, return_path)
       end
-    else
-      _ -> code_batch_download_failed(conn, return_path)
+    rescue
+      exception in [DBConnection.ConnectionError, Postgrex.Error, File.Error] ->
+        Logger.error("Payment code batch download failed: #{Exception.message(exception)}")
+        code_batch_download_failed(conn, return_path)
+    after
+      File.rm(path)
     end
-  rescue
-    exception in [DBConnection.ConnectionError, Postgrex.Error] ->
-      Logger.error("Payment code batch download failed: #{Exception.message(exception)}")
-      code_batch_download_failed(conn, download_return_path(product_slug, params["return"]))
   end
 
-  defp stream_code_batch(conn, batch, codes) do
-    [PaymentCodeBatches.csv_headers()]
-    |> Stream.concat(Stream.map(codes, &PaymentCodeBatches.csv_row(batch, &1)))
-    |> CSV.encode()
-    |> Stream.chunk_every(100)
-    |> Enum.reduce_while(conn, fn lines, conn ->
-      case chunk(conn, lines) do
-        {:ok, conn} -> {:cont, conn}
-        {:error, _} -> {:halt, conn}
-      end
+  defp export_code_batch(product, batch_id, path) do
+    PaymentCodeBatches.stream_export({:template, product.id}, batch_id, %{}, fn batch, codes ->
+      {batch, write_code_batch_csv(path, batch, codes)}
     end)
   end
 
-  # The headers are sent: end the chunked response instead of sending another one.
-  defp code_batch_export_failed(conn, reason) do
-    Logger.error("Payment code batch export failed: #{inspect(reason, limit: 10)}")
-    conn
+  # The export reads the codes after the summary, so a change in between (e.g. a transfer of the
+  # batch) shows as a different count; such a file is never sent.
+  defp check_complete(%{total_codes: rows}, rows), do: :ok
+  defp check_complete(batch, rows), do: {:incomplete, rows, batch.total_codes}
+
+  # Returns `{:ok, rows}`, the number of codes written after the header row.
+  defp write_code_batch_csv(path, batch, codes) do
+    File.open(path, [:write, :binary], fn file ->
+      [PaymentCodeBatches.csv_headers()]
+      |> Stream.concat(Stream.map(codes, &PaymentCodeBatches.csv_row(batch, &1)))
+      |> CSV.encode()
+      |> Enum.reduce(-1, fn line, rows ->
+        :ok = IO.binwrite(file, line)
+        rows + 1
+      end)
+    end)
+  end
+
+  # The file is complete: send it in chunks from this process, so it can be removed afterwards.
+  defp send_code_batch_file(conn, path, filename) do
+    conn =
+      conn
+      |> put_resp_content_type("text/csv")
+      |> put_resp_header("content-disposition", ~s(attachment; filename="#{filename}"))
+      |> send_chunked(200)
+
+    path
+    |> File.stream!(65_536)
+    |> Enum.reduce_while(conn, fn data, conn ->
+      case chunk(conn, data) do
+        {:ok, conn} -> {:cont, conn}
+        {:error, _closed} -> {:halt, conn}
+      end
+    end)
   end
 
   defp code_batch_download_failed(conn, return_path) do
