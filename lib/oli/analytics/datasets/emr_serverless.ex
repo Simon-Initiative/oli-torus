@@ -102,21 +102,25 @@ defmodule Oli.Analytics.Datasets.EmrServerless do
 
     # Send the HTTP request
     case HTTPClient.http().get(url, signed_headers) do
-      {:ok, response} ->
-        json = Poison.decode!(response.body)
+      {:ok, %{status_code: 200, body: body}} ->
+        with {:ok, %{"jobRuns" => jobs} = page} when is_list(jobs) <- Poison.decode(body),
+             true <- Enum.all?(jobs, &is_map/1) do
+          case Map.get(page, "nextToken") do
+            nil ->
+              {:ok, results ++ jobs}
 
-        Logger.debug("EMR serverless received jobs info: #{response.body}")
+            token when is_binary(token) ->
+              get_jobs(application_id, created_at_after, results ++ jobs, token)
 
-        case Map.get(json, "nextToken") do
-          nil ->
-            {:ok, results ++ json["jobRuns"]}
-
-          token ->
-            get_jobs(application_id, created_at_after, results ++ json["jobRuns"], token)
+            _ ->
+              {:error, :invalid_job_list}
+          end
+        else
+          _ -> {:error, :invalid_job_list}
         end
 
-      e ->
-        e
+      _ ->
+        {:error, :status_unavailable}
     end
   end
 

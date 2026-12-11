@@ -13,12 +13,14 @@ Add Dataset Runner as an opt-in backend for the existing Torus Datasets workflow
 - [x] Reuse preset and lookup preparation, preserve anonymization and student exclusions, and map all six presets to Runner requests within the configured limits.
 - [x] Use the existing stage → submit → save flow for both providers. Generate fresh Runner IDs for each submission. Stage the private lookup in the configured results bucket, then validate the Runner response before saving the job. Exercise write failures, malformed responses, and fresh IDs. Covers AC-004–AC-006, AC-011–AC-014, AC-018, and AC-019.
 
-**Submission verification.** Formatting passed and 30 targeted dataset and LiveView tests passed on a fresh PostgreSQL database with the existing job schema. Provider doubles verified that the lookup PUT precedes POST and uses the same output ID, that Torus has no job row at either call, and that a failed insert after acceptance does not trigger a second POST. Tests also covered staging rejection, mismatched receipts, fresh IDs after a timeout, and the existing EMR path. Runner polling, private downloads, and staging verification remain pending.
+**Submission verification.** Formatting passed and 30 targeted dataset and LiveView tests passed on a fresh PostgreSQL database with the existing job schema. Provider doubles verified that the lookup PUT precedes POST and uses the same output ID, that Torus has no job row at either call, and that a failed insert after acceptance does not trigger a second POST. Tests also covered staging rejection, mismatched receipts, fresh IDs after a timeout, and the existing EMR path.
 
 ## Phase 3 — Poll submitted jobs
 
-- [ ] Poll Runner by saved run ID and map its states to the Torus lifecycle. Preserve existing EMR polling and its application IDs. Leave the current status in place during a polling outage.
-- [ ] Verify status and finish times in history and details, terminal email behavior, and polling with admission disabled. Covers AC-015 and AC-017–AC-018.
+- [x] Poll Runner by saved run ID and map its states to the Torus lifecycle. Preserve existing EMR polling and its application IDs. Leave the current status in place during a polling outage.
+- [x] Verify status and finish times in history and details, terminal email behavior, and polling with admission disabled. Covers AC-015 and AC-017–AC-018.
+
+**Polling verification.** Formatting passed and 34 targeted dataset and LiveView tests passed on PostgreSQL. Tests covered EMR pagination and application scoping, Runner polling with admission disabled, outages and stale responses, history filters and finish times, and terminal emails with distinct recipients and the project-scoped details link. The worker enqueues emails after updating status, as in the existing EMR flow. Private downloads, staging verification, and final review remain pending.
 
 ## Phase 4 — Serve private artifacts through job details
 

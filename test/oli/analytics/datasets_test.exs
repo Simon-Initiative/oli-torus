@@ -40,6 +40,42 @@ defmodule Oli.Analytics.Datasets.Test do
       Seeder.base_project_with_resource2()
     end
 
+    test "keeps EMR pagination and matches run IDs within their application", %{
+      project: project,
+      author: author
+    } do
+      common = %{project_id: project.id, initiated_by_id: author.id, job_run_id: "shared-run"}
+
+      {:ok, first} = job(Map.merge(common, %{application_id: "first", job_id: "first-output"}))
+      {:ok, second} = job(Map.merge(common, %{application_id: "second", job_id: "second-output"}))
+      {:ok, runner} = job(Map.merge(common, %{application_id: nil, job_id: "runner-output"}))
+
+      expect(MockHTTP, :get, 3, fn url, _ ->
+        uri = URI.parse(url)
+
+        body =
+          case {uri.path, URI.decode_query(uri.query)["nextToken"]} do
+            {"/applications/first/jobruns", nil} ->
+              %{"jobRuns" => [], "nextToken" => "next"}
+
+            {"/applications/first/jobruns", "next"} ->
+              %{"jobRuns" => [%{"id" => "shared-run", "state" => "SUCCESS"}]}
+
+            {"/applications/second/jobruns", nil} ->
+              %{"jobRuns" => [%{"id" => "shared-run", "state" => "RUNNING"}]}
+          end
+
+        {:ok, %HTTPoison.Response{status_code: 200, body: Jason.encode!(body)}}
+      end)
+
+      assert Datasets.update_job_statuses() ==
+               {:ok, [{first.id, :success}, {second.id, :running}]}
+
+      assert %DateTime{} = Repo.get!(DatasetJob, first.id).finished_on
+      assert Repo.get!(DatasetJob, runner.id).status == :pending
+      verify!()
+    end
+
     test "the worker still polls existing EMR jobs with admission disabled", %{
       project: project,
       author: author

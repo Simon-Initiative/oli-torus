@@ -57,7 +57,7 @@ defmodule Oli.Analytics.Datasets do
   import Ecto.Query
   require Logger
 
-  @terminal_emr_states ["SUCCESS", "FAILED", "CANCELLED"]
+  @emr_statuses Map.new(DatasetJob.statuses(), &{&1 |> Atom.to_string() |> String.upcase(), &1})
   @terminal_states [:success, :failed, :cancelled]
   @author_section_limit 5
 
@@ -349,14 +349,9 @@ defmodule Oli.Analytics.Datasets do
           Logger.error("Job #{job_id} not found")
 
         _ ->
-          emails = job.notify_emails ++ [job.email]
-
-          Enum.each(emails, fn email ->
-            # Send the notification email
-            Logger.debug(
-              "Sending dataset notification email to #{email} for job id #{job.job_id}"
-            )
-
+          (job.notify_emails ++ [job.email])
+          |> Enum.uniq_by(&String.downcase/1)
+          |> Enum.each(fn email ->
             deliver_completion_email(email, url_builder_fn.(job.project_slug, job.id))
           end)
       end
@@ -464,15 +459,11 @@ defmodule Oli.Analytics.Datasets do
   in the system, false otherwise.
   """
   def has_active_job?(user_id, project_id) do
-    terminal_states =
-      @terminal_emr_states
-      |> Enum.map(fn status -> String.downcase(status) end)
-
     DatasetJob
     |> where(
       [j],
       j.project_id == ^project_id and j.initiated_by_id == ^user_id and
-        j.status not in ^terminal_states
+        j.status not in ^@terminal_states
     )
     |> Repo.exists?()
   end
@@ -512,98 +503,68 @@ defmodule Oli.Analytics.Datasets do
   end
 
   @doc """
-  Updates the status of all active jobs in the database by querying the EMR serverless
-  environment and checking on their ground truth statuses.  This is multi step process:
-
-  1. Fetch the application and job run ids from the DB for all jobs that are not in a terminal state,
-  grouped by application id.
-
-  2. Fetch the job statuses in bulk by using the application id from the EMR serverless environment.
-  We also have to consider that over time the application id may change, so we need to fetch job
-  statuses for more than one application id.
-
-  3. We then determine which statuses have changed, and then issue a bulk update to the database.
-
-  This function guarantees that we do 1 DB read and 1 DB write.  We cannot put an upper bound on the
-  number of API calls to the EMR serverless environment, as this is dependent on the number of active
-  jobs in the system (and the fact that we can only fetch 50 jobs statuses at a time) and the number
-  of applications tied to these jobs.  We expect low volume of jobs, so this should result in a
-  at most 1 or 2 API calls to the EMR serverless environment.
-
-  This function returns {:ok, []} if there are no jobs to update, or {:ok, [{db_id, new_status}]}
-  for all of the jobs that have been updated.
-
-  ## Examples
-
-      iex> Datasets.update_job_statuses()
-      {:ok, []}
-
-      iex> Datasets.update_job_statuses()
-      {:ok, [{1, :success}, {2, :failed}]}
+  Polls tracked jobs for the configured provider and returns the applied status changes as
+  `{:ok, [{job_id, status}]}`. Each provider uses its existing run identity. Unavailable or
+  unrecognized observations leave the last stored status intact for the next poll.
   """
-  def update_job_statuses() do
-    # Get the application and job run ids for all jobs that are not in a terminal state
-    active_jobs_by_id = fetch_app_job_ids()
+  def update_job_statuses do
+    updates =
+      case Settings.provider() do
+        :aws_emr -> poll_emr_jobs()
+        :oli_dataset_runner -> poll_runner_jobs()
+      end
 
-    Logger.debug("Fetched #{Enum.count(active_jobs_by_id)} active jobs from DB")
+    bulk_update_statuses(updates)
+  end
 
-    Enum.each(active_jobs_by_id, fn {_app_id, jobs} ->
-      Enum.each(jobs, fn job ->
-        Logger.debug("Job #{job.job_id} is run_id #{job.job_run_id} is #{job.status}")
-      end)
+  defp active_jobs_query do
+    from j in DatasetJob,
+      where: j.status not in ^@terminal_states and not is_nil(j.job_run_id)
+  end
+
+  defp poll_emr_jobs do
+    active_jobs_query()
+    |> where([j], not is_nil(j.application_id))
+    |> order_by([j], asc: j.inserted_at)
+    |> Repo.all()
+    |> Enum.group_by(& &1.application_id)
+    |> Enum.flat_map(fn {app_id, [earliest | _] = jobs} ->
+      case EmrServerless.get_jobs(app_id, DateTime.add(earliest.inserted_at, -12, :hour)) do
+        {:ok, snapshots} ->
+          by_run_id = Map.new(snapshots, &{&1["id"], &1["state"]})
+
+          for job <- jobs,
+              {:ok, status} <- [Map.fetch(@emr_statuses, by_run_id[job.job_run_id])],
+              status != job.status do
+            finished_on = if is_terminal_state?(status), do: DateTime.utc_now(:second)
+            {job, status, finished_on}
+          end
+
+        {:error, _} ->
+          Logger.warning("EMR dataset status lookup failed")
+          []
+      end
     end)
+  end
 
-    statuses_by_id =
-      Enum.map(active_jobs_by_id, fn {app_id, [earliest | _rest]} ->
-        twelve_hours_earlier = DateTime.add(earliest.inserted_at, -12, :hour)
-        EmrServerless.get_jobs(app_id, twelve_hours_earlier)
-      end)
-      |> Enum.reduce([], fn result, all ->
-        case result do
-          {:ok, jobs} ->
-            jobs ++ all
+  defp poll_runner_jobs do
+    active_jobs_query()
+    |> where([j], is_nil(j.application_id))
+    |> Repo.all()
+    |> Enum.flat_map(fn job ->
+      case Runner.poll(job) do
+        {:ok, %{status: status, finished_on: finished_on}}
+        when status != job.status and not (job.status == :running and status == :queued) ->
+          [{job, status, finished_on}]
 
-          {:error, reason} ->
-            Logger.warning("Failed to fetch job statuses: #{format_error(reason)}")
-            all
-        end
-      end)
-      |> Enum.reduce(%{}, fn job, all -> Map.put(all, job["id"], job) end)
+        {:ok, _} ->
+          []
 
-    Logger.debug("Fetched #{Enum.count(statuses_by_id)} job statuses from EMR")
-
-    Enum.each(statuses_by_id, fn {job_id, status} ->
-      Logger.debug("Job #{job_id} is [#{Jason.encode!(status)}]")
+        {:error, reason} ->
+          Logger.warning("Dataset Runner status lookup failed for job #{job.id}: #{reason}")
+          []
+      end
     end)
-
-    # Pair up the jobs and their statuses, filtering to those whose have changed
-    to_update =
-      Enum.reduce(active_jobs_by_id, [], fn {_, jobs}, all -> jobs ++ all end)
-      |> Enum.map(fn job -> {job, Map.get(statuses_by_id, job.job_run_id, nil)} end)
-      |> Enum.filter(fn {job, status_job} ->
-        status_job != nil and job.status != status_job["state"] |> from_emr_status()
-      end)
-
-    # Update the job status in the database
-    case to_update do
-      [] ->
-        {:ok, []}
-
-      _ ->
-        case bulk_update_statuses(to_update) do
-          {:ok, _} ->
-            # we want to return back a list of {db_id, new_status} tuples
-            to_update =
-              Enum.map(to_update, fn {db_job, status_job} ->
-                {db_job.id, status_job["state"] |> from_emr_status()}
-              end)
-
-            {:ok, to_update}
-
-          e ->
-            e
-        end
-    end
   end
 
   @doc """
@@ -741,48 +702,30 @@ defmodule Oli.Analytics.Datasets do
     end
   end
 
-  # Updates the status of a collection of jobs whose statuses have changed, based on
-  # the statuses fetched from the EMR serverless environment.  Conditionally, when
-  # the status changes to a terminal state, the finished_on field is updated.
-  defp bulk_update_statuses(to_update) do
-    {values, params, _} =
-      Enum.reduce(to_update, {[], [], 0}, fn {_db_job, status_job}, {values, params, i} ->
-        {
-          values ++ ["($#{i + 1}, $#{i + 2}::timestamp, $#{i + 3})"],
-          params ++
-            [
-              status_job["state"] |> String.downcase(),
-              if status_job["state"] in @terminal_emr_states do
-                DateTime.utc_now()
-              else
-                nil
-              end,
-              status_job["id"]
-            ],
-          i + 3
-        }
-      end)
+  defp bulk_update_statuses([]), do: {:ok, []}
 
-    values = Enum.join(values, ",")
+  defp bulk_update_statuses(updates) do
+    ids = Enum.map(updates, fn {job, _, _} -> job.id end)
+    previous_statuses = Enum.map(updates, fn {job, _, _} -> Atom.to_string(job.status) end)
+    statuses = Enum.map(updates, fn {_, status, _} -> Atom.to_string(status) end)
+    finish_times = Enum.map(updates, fn {_, _, time} -> time && DateTime.to_naive(time) end)
 
+    # A concurrent poll may have applied a newer observation while HTTP requests were in flight.
     sql = """
-      UPDATE dataset_jobs
-      SET
-        status = batch_values.status,
-        finished_on = batch_values.finished_on,
-        updated_at = NOW()
-      FROM (
-          VALUES
-          #{values}
-      ) AS batch_values (status, finished_on, job_run_id)
-      WHERE dataset_jobs.job_run_id = batch_values.job_run_id
+      UPDATE dataset_jobs AS job
+      SET status = updates.status, finished_on = updates.finished_on, updated_at = NOW()
+      FROM unnest($1::bigint[], $2::text[], $3::text[], $4::timestamp[])
+        AS updates(id, previous_status, status, finished_on)
+      WHERE job.id = updates.id AND job.status = updates.previous_status
+      RETURNING job.id, job.status
     """
 
-    Ecto.Adapters.SQL.query(Oli.Repo, sql, params)
-  end
-
-  defp from_emr_status(status_str) do
-    String.downcase(status_str) |> String.to_existing_atom()
+    with {:ok, %{rows: rows}} <- Repo.query(sql, [ids, previous_statuses, statuses, finish_times]) do
+      {:ok,
+       rows
+       |> Enum.map(fn [id, status] -> {id, String.to_existing_atom(status)} end)
+       |> Enum.sort()}
+    end
   end
 
   defp persist(job) do
@@ -831,18 +774,5 @@ defmodule Oli.Analytics.Datasets do
 
   defp format_error(error) do
     error |> inspect(pretty: true, limit: 5, printable_limit: 2_000)
-  end
-
-  defp fetch_app_job_ids() do
-    # Get the application and job run ids for all jobs that are not in a terminal state
-    query =
-      from(j in DatasetJob,
-        where: j.status in [:submitted, :pending, :scheduled, :running, :cancelling, :queued]
-      )
-
-    Repo.all(query)
-    |> Enum.group_by(fn job -> job.application_id end)
-    # now sort each DatasetJob struct  by earliest inserted_at
-    |> Enum.map(fn {app_id, jobs} -> {app_id, Enum.sort_by(jobs, & &1.inserted_at)} end)
   end
 end
