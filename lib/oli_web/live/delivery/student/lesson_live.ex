@@ -25,6 +25,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   alias Oli.Resources.Collaboration.CollabSpaceConfig
   alias Oli.Resources.Collaboration.Post
   alias OliWeb.Delivery.Instructor.PreviewReturn
+  alias OliWeb.PreviewContext
   alias OliWeb.Delivery.Student.Utils
   alias OliWeb.Delivery.Student.Lesson.Annotations
   alias OliWeb.Delivery.Student.Lesson.Components.OutlineComponent
@@ -1326,6 +1327,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
         assigns.section.slug,
         assigns.page_context.page.slug
       )
+      |> PreviewContext.with_token(assigns[:preview_token])
 
     assigns = assign(assigns, iframe_url: iframe_url)
 
@@ -1453,6 +1455,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
         assigns.section.slug,
         assigns.page_context.page.slug
       )
+      |> PreviewContext.with_token(assigns[:preview_token])
 
     assigns = assign(assigns, iframe_url: iframe_url)
 

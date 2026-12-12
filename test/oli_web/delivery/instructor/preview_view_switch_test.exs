@@ -123,6 +123,28 @@ defmodule OliWeb.Delivery.Instructor.PreviewViewSwitchTest do
     end
   end
 
+  describe "path/4 with a preview context" do
+    test "keeps the preview context in both directions, with the resource and the Return" do
+      for {current_view, from, to} <- [
+            {:instructor, "/sections/math/instructor/lesson/intro",
+             "/sections/math/lesson/intro"},
+            {:student, "/sections/math/lesson/intro", "/sections/math/instructor/lesson/intro"}
+          ] do
+        url = from <> "?" <> URI.encode_query(%{"preview_ctx" => "token"})
+
+        %URI{path: path, query: query} =
+          url |> PreviewViewSwitch.path(@section, current_view, @return) |> URI.parse()
+
+        assert path == to
+
+        assert URI.decode_query(query) == %{
+                 "preview_ctx" => "token",
+                 "return_to" => "/sections/math/remix"
+               }
+      end
+    end
+  end
+
   describe "PreviewReturn origins" do
     test "labels Course Content, Overview, and Manage entries" do
       assert %{label: "Return to Course Content"} =

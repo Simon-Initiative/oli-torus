@@ -6,6 +6,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
   import Oli.Utils.Seeder.Utils
   import Phoenix.LiveViewTest
 
+  alias Lti_1p3.Roles.ContextRoles
   alias Oli.Seeder
   alias Oli.Accounts
   alias Oli.Activities
@@ -2509,6 +2510,29 @@ defmodule OliWeb.PageDeliveryControllerTest do
 
       assert html_response(conn, 200) =~
                "<div data-react-class=\"Components.Delivery\" data-react-props=\""
+    end
+
+    test "page preview - adaptive renders through the admin's preview user", %{
+      map: %{adaptive_page_revision: revision},
+      section: section
+    } do
+      # A shared hidden instructor left by the old preview flow is never selected.
+      hidden_user = insert(:user, hidden: true)
+      Sections.enroll(hidden_user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      {:ok, conn: conn, admin: admin} = admin_conn(%{conn: build_conn()})
+
+      conn =
+        get(conn, Routes.page_delivery_path(conn, :page_preview, section.slug, revision.slug))
+
+      {:ok, preview_user} = Accounts.PreviewUsers.resolve_preview_user(admin)
+
+      assert html_response(conn, 200) =~
+               "<div data-react-class=\"Components.Delivery\" data-react-props=\""
+
+      assert conn.assigns.current_user.id == preview_user.id
+      refute conn.assigns.current_user.id == hidden_user.id
+      assert Sections.is_instructor?(hidden_user, section.slug)
+      refute get_session(conn, :current_user_id)
     end
 
     test "adaptive screen preview - renders a single-screen adaptive delivery for instructor", %{

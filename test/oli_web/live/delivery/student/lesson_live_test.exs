@@ -9,9 +9,11 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
   import Oli.TestHelpers
 
   alias Lti_1p3.Roles.ContextRoles
+  alias Oli.Accounts.SystemRole
   alias Oli.Delivery.Attempts.Core
   alias Oli.Delivery.Attempts.Core.ResourceAccess
   alias Oli.Delivery.Page.PageContext
+  alias Oli.Delivery.PreviewContext
   alias Oli.Delivery.Sections
   alias Oli.Resources.Collaboration
   alias Oli.Resources.ResourceType
@@ -3513,6 +3515,28 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
 
       assert outline =~ "Introduction"
       refute outline =~ "Unit 1: Introduction"
+    end
+  end
+
+  describe "adaptive with chrome in a preview tab" do
+    setup [:user_conn]
+
+    test "keeps the preview context in the iframe URL", %{conn: conn} do
+      %{section: section, adaptive_page: adaptive_page} = create_adaptive_with_chrome_section()
+      admin = insert(:author, system_role_id: SystemRole.role_id().system_admin)
+      {:ok, context} = PreviewContext.establish(admin, section)
+      Sections.mark_section_visited_for_student(section, context.preview_user)
+      token = OliWeb.PreviewContext.sign(context)
+
+      path =
+        section.slug
+        |> Utils.lesson_live_path(adaptive_page.slug)
+        |> OliWeb.PreviewContext.with_token(token)
+
+      {:ok, view, _html} = conn |> log_in_author(admin) |> live(path)
+      ensure_content_is_visible(view)
+
+      assert has_element?(view, ~s{#adaptive_content_iframe[src*="preview_ctx=#{token}"]})
     end
   end
 

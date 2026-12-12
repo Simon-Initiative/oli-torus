@@ -100,7 +100,10 @@
       </div>
       <%= if @section do %>
         {live_render(@socket, OliWeb.Dialogue.WindowLive,
-          session: %{"section_slug" => @section.slug},
+          session: %{
+            "current_user_id" => assigns[:current_user] && @current_user.id,
+            "section_slug" => @section.slug
+          },
           id: "dialogue-window"
         )}
       <% end %>
