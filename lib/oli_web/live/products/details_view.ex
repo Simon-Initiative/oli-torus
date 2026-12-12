@@ -377,11 +377,10 @@ defmodule OliWeb.Products.DetailsView do
       _ ->
         case TemplatePreview.prepare_launch(
                socket.assigns.product,
-               Map.get(socket.assigns, :current_user),
                socket.assigns.current_author
              ) do
-          {:ok, %{section_slug: section_slug, launch_identity: launch_identity}} ->
-            preview_url = preview_launch_url(socket, section_slug, launch_identity)
+          {:ok, _context} ->
+            preview_url = ~p"/authoring/products/#{socket.assigns.product.slug}/preview_launch"
 
             Process.send_after(
               self(),
@@ -627,10 +626,5 @@ defmodule OliWeb.Products.DetailsView do
 
   defp preview_error_message(_reason) do
     "Template preview could not be prepared"
-  end
-
-  defp preview_launch_url(socket, _section_slug, launch_identity)
-       when launch_identity in [:current_user, :hidden_instructor] do
-    ~p"/authoring/products/#{socket.assigns.product.slug}/preview_launch"
   end
 end
