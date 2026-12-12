@@ -113,7 +113,7 @@ defmodule OliWeb.Sections.OverviewView do
         text_search: nil
       }
     )
-    |> Enum.filter(fn u -> !u.hidden end)
+    |> Enum.reject(fn u -> u.hidden == true or u.is_preview end)
   end
 
   attr(:user, :any)
