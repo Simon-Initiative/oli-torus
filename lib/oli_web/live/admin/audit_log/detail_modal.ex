@@ -72,7 +72,7 @@ defmodule OliWeb.Admin.AuditLog.DetailModal do
 
     ~H"""
     <div class="flex flex-col gap-6 text-sm text-Text-text-high">
-      <h3 class="text-base font-semibold">{@help.label}</h3>
+      <h2 class="text-base font-semibold">{@help.label}</h2>
 
       <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
         <dt class="font-semibold">Recorded</dt>

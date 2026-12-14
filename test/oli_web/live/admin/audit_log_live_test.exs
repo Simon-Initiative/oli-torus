@@ -153,6 +153,33 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
       refute has_element?(view, "mark")
     end
 
+    test "a search that matches more than 200 sections says its results may be incomplete", %{
+      conn: conn
+    } do
+      insert_list(200, :section, title: "Xylophonics Seminar")
+
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log?q=xylophonics")
+      render_loaded(view)
+
+      refute has_element?(view, "#search-capped-notice")
+
+      insert(:section, title: "Xylophonics Seminar")
+
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log?q=xylophonics")
+      render_loaded(view)
+
+      assert has_element?(
+               view,
+               ~s(#search-capped-notice[role="status"]),
+               "More than 200 sections match this search"
+             )
+
+      {:ok, view, _html} = live(conn, ~p"/admin/audit_log")
+      render_loaded(view)
+
+      refute has_element?(view, "#search-capped-notice")
+    end
+
     test "a search value that is not text clears the search", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/admin/audit_log?q=Test")
       render_loaded(view)
@@ -203,12 +230,16 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
       assert has_element?(view, ~s(#date_from[max="2026-12-09"]))
       assert has_element?(view, ~s(#date_to[min="2026-12-01"]))
       refute has_element?(view, "#date-range-notice")
+      refute has_element?(view, "#date_from[aria-invalid]")
+      refute has_element?(view, "#date_to[aria-invalid]")
 
       {:ok, view, _html} = live(conn, ~p"/admin/audit_log?from=2026-12-09&to=2026-12-01")
       render_loaded(view)
 
       assert has_element?(view, ~s(#date-range-notice[role="status"]), "From is after To")
       assert has_element?(view, ~s(#date_from[aria-describedby="date-range-notice"]))
+      assert has_element?(view, ~s(#date_from[aria-invalid="true"]))
+      assert has_element?(view, ~s(#date_to[aria-invalid="true"]))
     end
 
     test "families and the events of each family are listed alphabetically", %{conn: conn} do
@@ -506,6 +537,9 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
       {:ok, view, _html} = live(conn, ~p"/admin/audit_log")
       render_loaded(view)
 
+      # The help icon is 16 px; its button keeps the 24 px minimum target.
+      assert has_element?(view, "#event-help-#{published.id}-trigger.min-h-6.min-w-6")
+
       html =
         view
         |> element("#view-details-#{published.id}")
@@ -519,6 +553,10 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
 
       # The event's own data comes first; the generic help of its type closes the modal.
       modal = view |> element("#audit-event-details") |> render()
+
+      # The modal's title is the page's h1 inside the dialog, so the event's label is an h2
+      # and its sections are h3.
+      assert has_element?(view, "#audit-event-details h2", "Project published")
 
       assert position(modal, "Recorded") < position(modal, "Technical details")
       assert position(modal, "Technical details") < position(modal, "About this event type")

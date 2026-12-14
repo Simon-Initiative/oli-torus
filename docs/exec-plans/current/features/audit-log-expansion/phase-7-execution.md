@@ -34,7 +34,7 @@ Phase: `7` (MER-6117, PR-07), design `design/pr-07-audit-log-ui-and-search.md`
   - New query modules, documented in their moduledocs:
     - `Oli.Auditing.Browse`: filters, the rows query without text, the adaptive text search (probe, `MATERIALIZED` CTE or time walk, one `LATERAL` branch per resolved ID, `UNION ALL`, deduplicated and paged keys joined back to the rows), the capped count, and custom plans through `SET LOCAL plan_cache_mode`.
     - `Oli.Auditing.Browse.TextQuery`: search input to a safe prefix `tsquery`.
-    - `Oli.Auditing.Browse.Identities`: at most 50 current users, authors, projects, and sections per search.
+    - `Oli.Auditing.Browse.Identities`: at most 200 current users, authors, projects, and sections per search (50 until review).
     - `Oli.Auditing.Browse.Display`: batched lookups of the records on a page. A resource title is looked up only when the event does not carry it, first in the depot for sections it already holds, then in one `section_resources` query; the Audit Log never makes the depot load a section (owner decision, 2026-12-07: the depot serves active sections, and loading sections of past terms for a title would keep them in memory and lock their rows).
   - New `SectionResourceDepot.get_cached_resources_by_ids/2`: reads a section only when this node already holds it, and returns `:not_cached` otherwise.
   - `Oli.Auditing.browse_events/2` and `count_events/2` delegate to `Browse`. The old `browse_events/3` stays until checkpoint C replaces its caller.

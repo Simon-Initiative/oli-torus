@@ -208,6 +208,22 @@ defmodule Oli.Resources.Collaboration.AuditedTest do
       assert audit_events(:thread_deleted, entity_id: "#{root.id}") == []
     end
 
+    test "a reply of another section linked to the thread is left intact", %{
+      section: section,
+      context: context,
+      root: root,
+      reply: reply,
+      nested: nested
+    } do
+      foreign = insert(:post, section: insert(:section), thread_root: root, parent_post: root)
+
+      assert {:ok, 3} = Audited.delete_post(context, section, root.id)
+      assert status(foreign) == :approved
+
+      event = assert_audited(:thread_deleted, entity_id: "#{root.id}")
+      assert event.details["reply_ids"] == [reply.id, nested.id]
+    end
+
     test "a post already deleted records nothing", %{
       section: section,
       context: context,

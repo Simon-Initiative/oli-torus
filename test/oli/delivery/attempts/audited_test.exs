@@ -588,6 +588,22 @@ defmodule Oli.Delivery.Attempts.AuditedTest do
       assert audit_events(:enrollment_transferred) == []
     end
 
+    test "a suspended enrollment is not found and changes nothing", ctx do
+      for enrollment <- [ctx.target, ctx.source] do
+        enrollment |> Ecto.Changeset.change(status: :suspended) |> Repo.update!()
+        assert_transfer_not_found(ctx)
+        enrollment |> Ecto.Changeset.change(status: :enrolled) |> Repo.update!()
+      end
+    end
+
+    test "a section that is not active is not found and changes nothing", ctx do
+      for section <- [ctx.section_2, ctx.section_1] do
+        section |> Ecto.Changeset.change(status: :archived) |> Repo.update!()
+        assert_transfer_not_found(ctx)
+        section |> Ecto.Changeset.change(status: :active) |> Repo.update!()
+      end
+    end
+
     test "nothing is transferred with an invalid context", ctx do
       replaced = access(ctx.user_2, ctx.section_2, insert(:resource))
 
@@ -618,6 +634,17 @@ defmodule Oli.Delivery.Attempts.AuditedTest do
       target_section,
       target_user.id
     )
+  end
+
+  defp assert_transfer_not_found(ctx) do
+    kept = access(ctx.user_2, ctx.section_2, insert(:resource))
+    before = Repo.all(accesses_query(ctx.section_1.id, ctx.user_1.id))
+
+    assert {:error, :not_found} = transfer(ctx, ctx.section_2, ctx.user_2)
+
+    assert Repo.get(ResourceAccess, kept.id)
+    assert ids(Repo.all(accesses_query(ctx.section_1.id, ctx.user_1.id))) == ids(before)
+    assert audit_events(:enrollment_transferred) == []
   end
 
   defp learner, do: [Lti_1p3.Roles.ContextRoles.get_role(:context_learner)]
