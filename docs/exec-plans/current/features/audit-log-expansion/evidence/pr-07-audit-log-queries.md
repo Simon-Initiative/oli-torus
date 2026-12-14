@@ -260,3 +260,22 @@ The benchmark gained a LiveView phase on the same database, run after the query 
 - The LiveView shows the rows within 40 ms at 10M in every case. A new search shows them in 20 to 31 ms, and the deepest search page in 39 ms. The total arrives before the rows in every case.
 - **Operation sizes.** The first page, where every row belongs to the 50,000-event operation, shows its operations 10 ms after its rows (17.5 ms at 10M). **Owner decision (2026-12-09):** `operation_sizes/1` stays without a cap.
 - **Page HTML.** A page of 20 rows renders about 165 KiB of HTML, mostly the icons and each row's help tooltip. The socket carries less, since LiveView sends a template's static parts once. Noted, not changed.
+
+## Identity cap: 50 against 200 (review, 2026-12-14)
+
+A review noted that a search matching more names than the cap covers an arbitrary subset of them, with no sign of it. The page now says so (`capped`), and the cap was measured at 200 against 50: the same benchmark, run twice back to back on the same machine (load average under 2), changing only `@limit` in `Oli.Auditing.Browse.Identities`.
+
+| Case, 10,000,000 rows | Cap 50 | Cap 200 |
+| --- | --- | --- |
+| Search: broad section title (chemistry), rows | 10.1 ms | 12.1 ms |
+| Search: broad section title (chemistry), count | 5.5 ms | 10.1 ms |
+| Search: chemistry, last page under the cap | 33.7 ms | 121.8 ms |
+| Search: dense text (jane) | 10.6 ms | 12.6 ms |
+| Search: person (jane lastname4242) | 107.5 ms | 106.6 ms |
+| Search with a family (jane, account) | 2,593.9 ms | 2,215.3 ms |
+| LiveView, new search jane, rows shown | 20.2 ms | 23.0 ms |
+| LiveView, new search chemistry, total shown | 6.4 ms | 11.0 ms |
+
+- Cases without a search do not change. The cap-50 run matches the earlier benchmarks.
+- Cost grows about linearly with the cap, about 0.6 ms per ID in the deepest page of a broad search. 200 stays within the 300 ms budget at 10M in every case except the accepted exception ("jane" in the Account family), which does not depend on the cap. By the same slope, about 400 would reach the budget.
+- **Owner decision (2026-12-14):** the cap is 200. A larger cap still leaves common names past it ("jane" matches thousands of users), so the notice remains the answer for broad searches.

@@ -29,6 +29,12 @@ defmodule OliWeb.Admin.AuditLog.TableModel do
                         "text-sm font-normal leading-5 bg-Surface-surface-background " <>
                         "border-[0.5px] border-Border-border-default rounded-sm shadow text-left"
 
+  # A 24 px target around the 16 px icon (the WCAG minimum), with the tooltip's default focus
+  # outline, which a custom trigger class replaces.
+  @help_trigger_class "inline-flex min-h-6 min-w-6 items-center justify-center " <>
+                        "focus-visible:outline focus-visible:outline-2 " <>
+                        "focus-visible:outline-offset-2 focus-visible:outline-Fill-Buttons-fill-primary"
+
   @type help :: %{
           label: String.t(),
           family: String.t() | nil,
@@ -231,7 +237,8 @@ defmodule OliWeb.Admin.AuditLog.TableModel do
       put(assigns,
         event: event,
         help: event_help(event.event_type),
-        help_tooltip_class: @help_tooltip_class
+        help_tooltip_class: @help_tooltip_class,
+        help_trigger_class: @help_trigger_class
       )
 
     ~H"""
@@ -242,6 +249,7 @@ defmodule OliWeb.Admin.AuditLog.TableModel do
           id={"event-help-#{@event.id}"}
           label={"About #{@help.label}"}
           class={@help_tooltip_class}
+          trigger_class={@help_trigger_class}
         >
           <:trigger><Icons.info class="h-4 w-4" /></:trigger>
           <:content><.event_help_body help={@help} /></:content>

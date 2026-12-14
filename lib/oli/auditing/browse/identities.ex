@@ -7,10 +7,12 @@ defmodule Oli.Auditing.Browse.Identities do
   migrated rows that store no identity, events whose section or project title is not part of
   their stored text, and accounts renamed after their events.
 
-  Each kind returns at most 50 IDs, in no particular order; the Audit Log resolves a search
-  once and reuses the IDs for its rows, its count, and every page, so they stay consistent. The queries have no
+  Each kind returns at most 200 IDs, in no particular order; the Audit Log resolves a search
+  once and reuses the IDs for its rows, its count, and every page, so they stay consistent.
+  `capped` lists the kinds where more than 200 matched, so the page can say its results may be
+  incomplete; each query reads one row past the limit to tell. The queries have no
   `ORDER BY`: ordering would let PostgreSQL walk the primary key and compute `to_tsvector` on
-  every row until 50 match, which is the slow path for a rare name in a large table. Instead
+  every row until 200 match, which is the slow path for a rare name in a large table. Instead
   they read the matches through these indexes:
 
     * users by name: `users_name_trgm_idx` (`to_tsvector('english', name)`);
@@ -42,33 +44,51 @@ defmodule Oli.Auditing.Browse.Identities do
   alias Oli.Delivery.Sections.Section
   alias Oli.Repo
 
-  @limit 50
+  @limit 200
+  # One row past the limit tells whether more matched.
+  @fetch @limit + 1
+
+  @type kind :: :users | :authors | :projects | :sections
 
   @type t :: %{
           users: [pos_integer()],
           authors: [pos_integer()],
           projects: [pos_integer()],
-          sections: [pos_integer()]
+          sections: [pos_integer()],
+          capped: [kind()]
         }
+
+  @doc "The most IDs `resolve/2` returns for each kind."
+  @spec limit() :: pos_integer()
+  def limit, do: @limit
 
   @doc """
   Returns the IDs of the accounts, projects, and sections matching `tokens` (from
-  `Oli.Auditing.Browse.TextQuery.tokens/1`) and their prefix `tsquery`.
+  `Oli.Auditing.Browse.TextQuery.tokens/1`) and their prefix `tsquery`, and in `capped` the
+  kinds where some match was left out.
   """
   @spec resolve([String.t()], String.t()) :: t()
   def resolve(tokens, tsquery) when is_list(tokens) and is_binary(tsquery) do
-    %{
-      users: Enum.uniq(users_by_name(tsquery) ++ by_email(User, tokens)),
-      authors: Enum.uniq(authors(tsquery) ++ by_email(Author, tokens)),
-      projects: by_title_or_slug(Project, tsquery, tokens),
-      sections: by_title_or_slug(Section, tsquery, tokens)
-    }
+    matches = [
+      users: [users_by_name(tsquery), by_email(User, tokens)],
+      authors: [authors(tsquery), by_email(Author, tokens)],
+      projects: [by_title_or_slug(Project, tsquery, tokens)],
+      sections: [by_title_or_slug(Section, tsquery, tokens)]
+    ]
+
+    capped = for {kind, results} <- matches, Enum.any?(results, &(length(&1) > @limit)), do: kind
+
+    matches
+    |> Map.new(fn {kind, results} ->
+      {kind, results |> Enum.flat_map(&Enum.take(&1, @limit)) |> Enum.uniq()}
+    end)
+    |> Map.put(:capped, capped)
   end
 
   defp users_by_name(tsquery) do
     from(u in User,
       where: fragment("to_tsvector('english', ?) @@ to_tsquery('english', ?)", u.name, ^tsquery),
-      limit: @limit,
+      limit: @fetch,
       select: u.id
     )
     |> Repo.all()
@@ -82,7 +102,7 @@ defmodule Oli.Auditing.Browse.Identities do
       true ->
         from(r in schema,
           where: fragment("lower(?) LIKE ?", r.email, ^(escape_like(token) <> "%")),
-          limit: @limit,
+          limit: @fetch,
           select: r.id
         )
         |> Repo.all()
@@ -100,7 +120,7 @@ defmodule Oli.Auditing.Browse.Identities do
           a.email,
           ^tsquery
         ),
-      limit: @limit,
+      limit: @fetch,
       select: a.id
     )
     |> Repo.all()
@@ -111,12 +131,12 @@ defmodule Oli.Auditing.Browse.Identities do
       from(r in schema,
         where:
           fragment("to_tsvector('english', ?) @@ to_tsquery('english', ?)", r.title, ^tsquery),
-        limit: @limit,
+        limit: @fetch,
         select: r.id
       )
 
     # A union's first query lends its LIMIT to the whole union, so the title match is wrapped
-    # to keep its own and stop at 50 matches.
+    # to keep its own and stop at 201 matches.
     query =
       case tokens do
         [token] ->
@@ -129,7 +149,7 @@ defmodule Oli.Auditing.Browse.Identities do
           by_title
       end
 
-    from(r in subquery(query), limit: @limit, select: r.id)
+    from(r in subquery(query), limit: @fetch, select: r.id)
     |> Repo.all()
   end
 

@@ -107,10 +107,12 @@ Every query of the list and search lives in one module tree, so the strategy and
 - **Without text.** One query over `audit_log_events` only.
 - **Text search** (decision D3; measured in `evidence/pr-07-audit-log-queries.md`).
   1. `TextQuery.parse/1` keeps tokens made of letters, digits, and `@ . _ -`, drops tokens without a letter or digit, keeps at most 8, and joins them as `token:*` with `&`. Every remaining token is valid `to_tsquery` input, so malformed input cannot raise. Prefix matching and emails keep working: `'jane@school.edu':*` parses as one email lexeme.
-  2. `Identities.resolve/2` returns at most 50 IDs each of:
+  2. `Identities.resolve/2` returns at most 200 IDs each of:
      - users whose name matches through `users_name_trgm_idx`, or whose email starts with a token containing `@`;
      - authors by name or email;
      - projects and sections by exact slug or by title through their title indexes.
+
+     Each query reads one row past 200, and `capped` lists the kinds where more matched. The page then says that more than 200 of them match and that some of their events may be missing, since past the cap a search covers an arbitrary 200. The cap was 50 until review; 200 was measured against it (`evidence/pr-07-audit-log-queries.md`).
   3. A probe counts the text matches with the other filters through the GIN index, capped at 10,001.
   4. The rows query combines branches with `UNION ALL`, removes duplicates, orders, and applies `LIMIT` and `OFFSET` to the keys, then joins them back to load the page. Every branch carries the other filters.
      - **Text branch, at most 10,000 matches:** the matches are collected through the GIN index in a `MATERIALIZED` CTE and sorted.
@@ -130,7 +132,7 @@ Every query of the list and search lives in one module tree, so the strategy and
 
 - `mount/3` assigns the static parts (catalog families and events, column specs) and runs no query.
 - `handle_params/3` parses the URL, then:
-  - with a text search, resolves the accounts, projects, and sections it names once (`start_async(:search, ...)`, `Oli.Auditing.search_identities/1`) and starts the rows and the count with them when they arrive; the result is kept for that search's words, so paging, sorting, and the other filters reuse it, the rows and the count no longer resolve them twice, and every page of a search uses the same names even when more than 50 match;
+  - with a text search, resolves the accounts, projects, and sections it names once (`start_async(:search, ...)`, `Oli.Auditing.search_identities/1`) and starts the rows and the count with them when they arrive; the result is kept for that search's words, so paging, sorting, and the other filters reuse it, the rows and the count no longer resolve them twice, and every page of a search uses the same names even when more than 200 match;
   - starts the rows load with `start_async(:page, ...)`, keeping the previous rows in the `AsyncResult` and visible while loading;
   - starts the count with `start_async(:count, ...)`;
   - the task returns only the rows and their display records; `handle_async(:page, ...)` builds the table model in the LiveView process, since a task's result is copied into the LiveView and a model built in the task would bring a second copy of the rows;

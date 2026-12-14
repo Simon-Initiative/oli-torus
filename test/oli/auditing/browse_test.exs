@@ -151,6 +151,20 @@ defmodule Oli.Auditing.BrowseTest do
   end
 
   describe "browse_events/2 text search" do
+    test "search_identities marks a kind as capped only when more than 200 match" do
+      insert_list(200, :section, title: "Xylophonics Seminar")
+
+      assert %{sections: sections, capped: []} = Auditing.search_identities("xylophonics")
+      assert length(sections) == 200
+
+      insert(:section, title: "Xylophonics Seminar")
+
+      assert %{sections: sections, capped: [:sections]} =
+               Auditing.search_identities("xylophonics")
+
+      assert length(sections) == 200
+    end
+
     test "matches the stored search text by word prefix" do
       match = insert_row(search_text: "Quizzical Zebrafish quiz")
       insert_row(search_text: "Other words")

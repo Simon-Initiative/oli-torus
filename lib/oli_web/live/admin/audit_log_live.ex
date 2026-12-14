@@ -24,7 +24,7 @@ defmodule OliWeb.Admin.AuditLogLive do
 
   alias Oli.Auditing
   alias Oli.Auditing.{BrowseOptions, EventCatalog}
-  alias Oli.Auditing.Browse.{Display, TextQuery}
+  alias Oli.Auditing.Browse.{Display, Identities, TextQuery}
   alias Oli.Repo.Paging
   alias OliWeb.Admin.AuditLog.{DetailModal, FilterChips, Params, TableModel}
   alias OliWeb.Common.{Breadcrumb, SearchInput, StripedPagedTable}
@@ -260,6 +260,15 @@ defmodule OliWeb.Admin.AuditLogLive do
           />
         </.form>
 
+        <p
+          :if={notice = capped_search_notice(@search, @options)}
+          id="search-capped-notice"
+          role="status"
+          class="text-sm text-Text-text-high"
+        >
+          {notice}
+        </p>
+
         <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
           <.family_filter families={@families} applied={@options.families} />
 
@@ -321,6 +330,7 @@ defmodule OliWeb.Admin.AuditLogLive do
               value={@options.date_from && Date.to_iso8601(@options.date_from)}
               max={@options.date_to && Date.to_iso8601(@options.date_to)}
               aria-describedby={reversed_dates?(@options) && "date-range-notice"}
+              aria-invalid={reversed_dates?(@options) && "true"}
               class="h-9 min-w-0 flex-1 rounded border border-Border-border-default px-3 text-sm text-Text-text-high sm:flex-none dark:bg-transparent"
             />
             <label for="date_to" class="text-sm text-Text-text-low-alpha">To</label>
@@ -331,6 +341,7 @@ defmodule OliWeb.Admin.AuditLogLive do
               value={@options.date_to && Date.to_iso8601(@options.date_to)}
               min={@options.date_from && Date.to_iso8601(@options.date_from)}
               aria-describedby={reversed_dates?(@options) && "date-range-notice"}
+              aria-invalid={reversed_dates?(@options) && "true"}
               class="h-9 min-w-0 flex-1 rounded border border-Border-border-default px-3 text-sm text-Text-text-high sm:flex-none dark:bg-transparent"
             />
           </.form>
@@ -647,6 +658,24 @@ defmodule OliWeb.Admin.AuditLogLive do
   defp details_operation_sizes(_page), do: %{}
 
   # Set by a typed date or a pasted link; the date pickers' `min` and `max` prevent it otherwise.
+  # Names a search matched past the identity limit; their events are only partly listed.
+  defp capped_search_notice(%{identities: %{capped: [_ | _] = kinds}, tokens: tokens}, options) do
+    case search_tokens(options) do
+      ^tokens ->
+        "More than #{Identities.limit()} #{kinds |> Enum.map(&Atom.to_string/1) |> join_kinds()} " <>
+          "match this search, so some of their events may be missing. " <>
+          "Add more words to narrow it."
+
+      _ ->
+        nil
+    end
+  end
+
+  defp capped_search_notice(_search, _options), do: nil
+
+  defp join_kinds([kind]), do: kind
+  defp join_kinds(kinds), do: Enum.join(Enum.drop(kinds, -1), ", ") <> " and " <> List.last(kinds)
+
   defp reversed_dates?(%BrowseOptions{date_from: %Date{} = from, date_to: %Date{} = to}),
     do: Date.after?(from, to)
 
