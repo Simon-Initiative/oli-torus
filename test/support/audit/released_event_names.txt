@@ -17,6 +17,7 @@ account_credential_recovered
 user_deleted
 author_deleted
 author_role_changed
+preview_user_reset
 account_internal_flag_changed
 project_created
 project_duplicated

@@ -176,46 +176,63 @@ defmodule Oli.Lti.Audited do
     change_project_grant(context, deployment_id, project_id, &delete_project_grant/3)
   end
 
+  # One query locks the deployment row and loads the tool's name and the project, so the grant
+  # check and the event need no further reads.
   defp change_project_grant(context, deployment_id, project_id, write) do
     Command.run(:grant, fn multi ->
       multi
       |> Multi.run(:deployment, fn repo, _changes ->
-        Command.lock(repo, LtiExternalToolActivityDeployment, deployment_id)
+        lock_deployment_for_grant(repo, deployment_id, project_id)
       end)
-      |> Multi.run(:grant, fn repo, %{deployment: deployment} ->
-        write.(repo, deployment.deployment_id, project_id)
+      |> Multi.run(:grant, fn repo, %{deployment: {deployment, _tool_name, project}} ->
+        write.(repo, deployment.deployment_id, project)
       end)
       |> Auditing.append(:event, fn
         %{grant: :unchanged} ->
           :skip
 
-        %{grant: action, deployment: deployment} ->
-          project_grant_event(context, deployment, project_id, action)
+        %{grant: action, deployment: {deployment, tool_name, project}} ->
+          project_grant_event(context, deployment, tool_name, project_id, project, action)
       end)
     end)
   end
 
-  defp insert_project_grant(repo, deployment_id, project_id) do
-    case repo.get(Project, project_id) do
-      %Project{status: :active} ->
-        %LtiExternalToolProjectGrant{}
-        |> LtiExternalToolProjectGrant.changeset(%{
-          deployment_id: deployment_id,
-          project_id: project_id
-        })
-        |> repo.insert(on_conflict: :nothing, conflict_target: [:deployment_id, :project_id])
-        |> case do
-          {:ok, %{id: nil}} -> {:ok, :unchanged}
-          {:ok, _grant} -> {:ok, :granted}
-          {:error, _} = error -> error
-        end
-
-      _ ->
-        {:error, :project_not_active}
+  defp lock_deployment_for_grant(repo, deployment_id, project_id) do
+    from(d in LtiExternalToolActivityDeployment,
+      join: pi in PlatformInstance,
+      on: pi.id == d.platform_instance_id,
+      left_join: p in Project,
+      on: p.id == ^project_id,
+      where: d.deployment_id == ^deployment_id,
+      lock: fragment("FOR NO KEY UPDATE OF ?", d),
+      select: {d, pi.name, p}
+    )
+    |> repo.one()
+    |> case do
+      nil -> {:error, :not_found}
+      loaded -> {:ok, loaded}
     end
   end
 
-  defp delete_project_grant(repo, deployment_id, project_id) do
+  defp insert_project_grant(repo, deployment_id, %Project{status: :active, id: project_id}) do
+    %LtiExternalToolProjectGrant{}
+    |> LtiExternalToolProjectGrant.changeset(%{
+      deployment_id: deployment_id,
+      project_id: project_id
+    })
+    |> repo.insert(on_conflict: :nothing, conflict_target: [:deployment_id, :project_id])
+    |> case do
+      {:ok, %{id: nil}} -> {:ok, :unchanged}
+      {:ok, _grant} -> {:ok, :granted}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp insert_project_grant(_repo, _deployment_id, _project), do: {:error, :project_not_active}
+
+  defp delete_project_grant(_repo, _deployment_id, nil), do: {:ok, :unchanged}
+
+  defp delete_project_grant(repo, deployment_id, %Project{id: project_id}) do
     from(g in LtiExternalToolProjectGrant,
       where: g.deployment_id == ^deployment_id and g.project_id == ^project_id
     )
@@ -226,20 +243,24 @@ defmodule Oli.Lti.Audited do
     end
   end
 
-  defp project_grant_event(context, deployment, project_id, action) do
+  # Records the project that gained or lost access as a member of the tool's `projects`, the way
+  # community membership is recorded, and keeps the deployment in details.
+  defp project_grant_event(context, deployment, tool_name, project_id, project, action) do
     %{platform_instance_id: tool_id, deployment_id: deployment_id} = deployment
+    member = %{"id" => project_id, "title" => project.title}
 
     change =
       case action do
-        :granted -> %{"operation" => "added", "after" => deployment_id}
-        :revoked -> %{"operation" => "removed", "before" => deployment_id}
+        :granted -> %{"operation" => "added", "after" => [member]}
+        :revoked -> %{"operation" => "removed", "before" => [member]}
       end
 
     Auditing.build(context, %{
       event_type: :external_tool_settings_changed,
-      entity: {:external_tool, tool_id, %{id: tool_id}},
+      entity: {:external_tool, tool_id, %{id: tool_id, name: tool_name}},
       scope: %{project_id: project_id},
-      changes: %{"deployment_id" => change},
+      changes: %{"projects" => change},
+      details: %{"deployment_id" => deployment_id},
       event_key:
         "external_tool:#{tool_id}:deployment:#{deployment_id}:project:#{project_id}:#{action}"
     })

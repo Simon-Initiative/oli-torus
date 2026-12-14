@@ -772,6 +772,41 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
     end
   end
 
+  describe "affected account recorded only by ID" do
+    test "shows its current name, then its ID marked deleted, and its ID filter finds its deletion",
+         %{conn: conn} do
+      admin = insert(:author, system_role_id: Oli.Accounts.SystemRole.role_id().system_admin)
+      conn = log_in_author(conn, admin)
+      learner = insert(:user, name: "Original Learner")
+      section = insert(:section)
+      {:ok, changed} = enrollment_changed_event(admin, section, learner)
+
+      learner |> Ecto.Changeset.change(name: "Renamed Learner") |> Repo.update!()
+      path = ~p"/admin/audit_log?affected=user:#{learner.id}"
+
+      {:ok, view, _html} = live(conn, path)
+      html = render_loaded(view)
+
+      assert row_text(html, changed.id) =~ "Renamed Learner"
+      refute row_text(html, changed.id) =~ "Original Learner"
+
+      context = Oli.Auditing.Context.for_actor(admin, source: :ui)
+      {:ok, _} = Oli.Accounts.Audited.delete_user(context, learner.id)
+
+      deletion =
+        Repo.get_by!(LogEvent, event_type: :user_deleted, affected_user_id: learner.id)
+
+      {:ok, view, _html} = live(conn, path)
+      html = render_loaded(view)
+
+      assert html =~ "Showing 1–2 of 2 events"
+      assert row_text(html, changed.id) =~ "User ##{learner.id}"
+      assert row_text(html, changed.id) =~ "deleted"
+      assert row_text(html, deletion.id) =~ "Renamed Learner"
+      assert row_text(html, deletion.id) =~ learner.email
+    end
+  end
+
   # Builds an Audit Log path the way the page does: string keys, in a stable order.
   # Events one operation records share its context, so they share its operation ID.
   defp bulk_user_deletions(actor, count) do
@@ -819,6 +854,15 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
 
   defp rows_include?(view, text), do: has_element?(view, ".audit-log-table tbody", text)
 
+  # The text of the table row whose "View details" button opens `event_id`.
+  defp row_text(html, event_id) do
+    html
+    |> Floki.parse_document!()
+    |> Floki.find(".audit-log-table tbody tr")
+    |> Enum.find(&(Floki.find(&1, "#view-details-#{event_id}") != []))
+    |> Floki.text(sep: " ")
+  end
+
   # Account deletions are recorded by `Oli.Accounts.Audited`; these build the same event rows.
   defp published_event(actor, project, version) do
     {:ok, changeset} =
@@ -841,6 +885,23 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
         scope: %{section_id: section.id},
         event_key: "section:#{section.id}:created",
         details: %{"section_title" => section.title}
+      })
+
+    Auditing.insert(changeset)
+  end
+
+  # Enrollment events record the learner only by ID, with no name or email.
+  defp enrollment_changed_event(actor, section, user) do
+    {:ok, changeset} =
+      Auditing.build(Oli.Auditing.Context.for_actor(actor, source: :ui), %{
+        event_type: :enrollment_changed,
+        entity: {:enrollment, 1, %{}},
+        scope: %{section_id: section.id},
+        affected: {:user, user.id},
+        event_key: "enrollment:1:enrollment_changed",
+        changes: %{
+          "status" => %{"operation" => "set", "before" => "enrolled", "after" => "suspended"}
+        }
       })
 
     Auditing.insert(changeset)

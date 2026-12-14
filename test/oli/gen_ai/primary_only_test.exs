@@ -2,7 +2,7 @@ defmodule Oli.GenAI.PrimaryOnlyTest do
   use Oli.DataCase, async: false
 
   alias Oli.GenAI
-  alias Oli.GenAI.{Execution, PoolManager, PrimaryOnly, Router, TransportPool}
+  alias Oli.GenAI.{Execution, PoolManager, PrimaryOnly, Router, TestProviders, TransportPool}
   alias Oli.GenAI.Completions.Message
 
   setup do
@@ -30,7 +30,7 @@ defmodule Oli.GenAI.PrimaryOnlyTest do
     end)
 
     {:ok, provider} =
-      GenAI.create_provider(%{
+      TestProviders.create(%{
         name: "Emergency",
         adapter: :open_ai,
         api_key: "secret",
@@ -76,7 +76,7 @@ defmodule Oli.GenAI.PrimaryOnlyTest do
   end
 
   test "explicit local Providers work without an HTTP endpoint or pool", c do
-    {:ok, _} = GenAI.update_provider(c.provider, %{adapter: :null, base_url: nil, api_key: nil})
+    {:ok, _} = TestProviders.update(c.provider, %{adapter: :null, base_url: nil, api_key: nil})
     assert {:ok, %{pool: nil}} = Router.route(c.ctx, c.config)
 
     assert {:ok, %{"choices" => [%{"message" => %{"content" => content}}]}} =
@@ -189,7 +189,7 @@ defmodule Oli.GenAI.PrimaryOnlyTest do
 
   test "fresh database edits rotate the independent pool and fence old plans", c do
     {:ok, original} = Router.route(c.ctx, c.config)
-    {:ok, _} = GenAI.update_provider(c.provider, %{api_key: "rotated-secret"})
+    {:ok, _} = TestProviders.update(c.provider, %{api_key: "rotated-secret"})
     {:ok, current} = Router.route(c.ctx, c.config)
     assert current.pool == original.pool
     assert current.provider.api_key == "rotated-secret"

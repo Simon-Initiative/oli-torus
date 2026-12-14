@@ -114,7 +114,8 @@ defmodule Oli.Auditing.EventExamples do
       key: "account:primary:updated",
       changes: %{
         "family_name" => %{"operation" => "set", "before" => "Studnet", "after" => "Student"},
-        "password" => Changes.secret_record()
+        "password" => Changes.secret_record(),
+        "email_verified" => %{"operation" => "set", "before" => false, "after" => true}
       }
     ]
 
@@ -242,7 +243,22 @@ defmodule Oli.Auditing.EventExamples do
       affected: {:author, 12},
       key: "account:primary:author_role_changed",
       changes: %{"system_role_id" => %{"operation" => "set", "before" => 1, "after" => 2}},
-      details: %{"previous_role" => "author", "new_role" => "admin"}
+      details: %{
+        "previous_role" => "author",
+        "new_role" => "admin",
+        "preview_user_id" => 501,
+        "preview_enrollment_ids" => [9001, 9002],
+        "preview_enrollment_count" => 2
+      }
+    ]
+
+  defp spec(:preview_user_reset),
+    do: [
+      actor: :author,
+      entity: {:author, @author},
+      affected: {:author, 12},
+      key: "author:12:preview_user_reset",
+      details: %{"previous_preview_user_id" => 501, "preview_user_id" => 502}
     ]
 
   defp spec(:account_internal_flag_changed),
@@ -1240,10 +1256,11 @@ defmodule Oli.Auditing.EventExamples do
       changes: %{
         "api_key" => Changes.secret_record(),
         "organization_key" => Changes.secret_record(),
-        "base_url" => %{
+        "base_url" => Changes.secret_record(),
+        "base_url_host" => %{
           "operation" => "set",
-          "before" => "https://old-gateway.example/v1?key=:api_key&org=:secondary_api_key",
-          "after" => "https://new-gateway.example/v1?key=:api_key&org=:secondary_api_key"
+          "before" => "https://old-gateway.example",
+          "after" => "https://new-gateway.example:8443"
         },
         "enabled" => %{"operation" => "set", "before" => true, "after" => false}
       }

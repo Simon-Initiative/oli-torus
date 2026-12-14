@@ -4,7 +4,8 @@ defmodule Oli.GenAI.Audited do
   configurations, and feature configurations (including per-section overrides).
 
   Each command records `ai_service_settings_changed` in the same transaction as the change.
-  Provider endpoint values mask literal Provider keys, and credential fields use redaction markers.
+  A Provider's URL and credential fields use redaction markers; `base_url_host` records the URL's
+  scheme, host, and non-default port when they change.
   Callers authorize the actor.
 
   Providers, registered models, and service configurations are written through `Oli.GenAI.Configuration`,
@@ -158,28 +159,23 @@ defmodule Oli.GenAI.Audited do
     end
   end
 
-  defp diff(before, written) do
-    # Compare the stored URLs so edits that replace a literal key with a placeholder still register.
-    case Changes.diff(before, written, Fields.ai_service()) do
-      %{"base_url" => url_change} = changes ->
-        safe_change =
-          url_change
-          |> Map.replace_lazy("before", &Provider.safe_url(&1, keys(before), keys(written)))
-          |> Map.replace_lazy("after", &Provider.safe_url(&1, keys(written), keys(before)))
+  # A Provider's URL is recorded only as a secret change, as its path, query, or userinfo can
+  # hold a credential; `base_url_host` records where it points.
+  defp diff(before, written),
+    do: Changes.diff(with_host(before), with_host(written), Fields.ai_service())
 
-        %{changes | "base_url" => safe_change}
+  defp with_host(%Provider{base_url: url} = provider),
+    do: provider |> Map.from_struct() |> Map.put(:base_url_host, host(url))
 
-      changes ->
-        changes
+  defp with_host(config), do: config
+
+  # Scheme, host, and a non-default port only, or nil when the URL has no valid HTTP(S) origin.
+  defp host(url) do
+    case Provider.origin(url) do
+      {:ok, {scheme, host, port}} -> URI.to_string(%URI{scheme: scheme, host: host, port: port})
+      {:error, _} -> nil
     end
   end
-
-  # Both states are masked with both key sets, so a URL that still holds a rotated key never
-  # stores it.
-  defp keys(%Provider{api_key: api_key, organization_key: organization_key}),
-    do: [api_key, organization_key]
-
-  defp keys(nil), do: []
 
   defp spec(kind) do
     %{

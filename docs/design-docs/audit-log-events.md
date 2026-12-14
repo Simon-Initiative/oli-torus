@@ -48,7 +48,7 @@ columns an event sets; omitted columns are `NULL`, `{}`, or `[]`.
 | Family | Events |
 | --- | --- |
 | Authentication | `user_logged_in`, `author_logged_in`, `user_logged_out`, `author_logged_out`, `session_revoked` |
-| Account | `account_created`, `account_updated`, `account_locked`, `account_unlocked`, `author_account_link_changed`, `account_identity_linked`, `account_identity_unlinked`, `account_permissions_changed`, `section_creation_rights_changed`, `account_recovery_requested`, `account_credential_recovered`, `user_deleted`, `author_deleted`, `author_role_changed`, `account_internal_flag_changed` |
+| Account | `account_created`, `account_updated`, `account_locked`, `account_unlocked`, `author_account_link_changed`, `account_identity_linked`, `account_identity_unlinked`, `account_permissions_changed`, `section_creation_rights_changed`, `account_recovery_requested`, `account_credential_recovered`, `user_deleted`, `author_deleted`, `author_role_changed`, `preview_user_reset`, `account_internal_flag_changed` |
 | Project | `project_created`, `project_duplicated`, `project_imported`, `project_deleted`, `project_collaborator_changed`, `project_published` |
 | Assessment settings | `assessment_settings_changed`, `assessment_setting_changed` |
 | Student exceptions | `student_exception_created`, `student_exception_updated`, `student_exception_deleted` |
@@ -364,7 +364,7 @@ Example:
   "entity_id": "77",
   "entity_snapshot": {"email":"ada.student@example.edu","id":77,"name":"Ada Student"},
   "affected_user_id": 77,
-  "changes": {"family_name":{"after":"Student","before":"Studnet","operation":"set"},"password":{"changed":true,"operation":"set","redacted":true}},
+  "changes": {"email_verified":{"after":true,"before":false,"operation":"set"},"family_name":{"after":"Student","before":"Studnet","operation":"set"},"password":{"changed":true,"operation":"set","redacted":true}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "account:primary:updated",
@@ -849,7 +849,7 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
 | Change fields | `system_role_id` |
-| Detail keys | `actor_name`, `actor_email`, `author_id`, `author_name`, `author_email`, `previous_role_id`, `new_role_id`, `previous_role`, `new_role`, `preview_user_id`, `preview_enrollment_ids` |
+| Detail keys | `actor_name`, `actor_email`, `author_id`, `author_name`, `author_email`, `previous_role_id`, `new_role_id`, `previous_role`, `new_role`, `preview_user_id`, `preview_enrollment_ids`, `preview_enrollment_count`, `preview_enrollment_ids_truncated` |
 | Reference roles | none |
 | Status | active |
 
@@ -870,11 +870,53 @@ Example:
   "entity_snapshot": {"email":"katherine.author@example.edu","id":12,"name":"Katherine Author"},
   "affected_author_id": 12,
   "changes": {"system_role_id":{"after":2,"before":1,"operation":"set"}},
-  "details": {"new_role":"admin","previous_role":"author"},
+  "details": {"new_role":"admin","preview_enrollment_count":2,"preview_enrollment_ids":[9001,9002],"preview_user_id":501,"previous_role":"author"},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "account:primary:author_role_changed",
   "search_text": "Alan Admin alan.admin@example.edu Katherine Author katherine.author@example.edu"
+}
+```
+
+### `preview_user_reset`
+
+**Preview user reset.** An author replaced their preview user with a new one; the previous one keeps its enrollments and progress but is no longer used.
+
+| Rule | Value |
+| --- | --- |
+| Actors | `author` |
+| Entity types | `author` |
+| Required columns | none |
+| At least one of | none |
+| Affected person | `author` (required; equals the entity) |
+| Outcomes | `succeeded` |
+| No-op policy | `lifecycle` (written without changes) |
+| Change fields | none |
+| Detail keys | `previous_preview_user_id`, `preview_user_id` |
+| Reference roles | none |
+| Status | active |
+
+Example:
+
+```json
+{
+  "inserted_at": "2026-10-29T14:05:08.123456Z",
+  "occurred_at": "2026-10-29T14:05:08.123456Z",
+  "schema_version": 2,
+  "event_type": "preview_user_reset",
+  "outcome": "succeeded",
+  "actor_type": "author",
+  "author_id": 12,
+  "actor_snapshot": {"email":"katherine.author@example.edu","id":12,"name":"Katherine Author"},
+  "entity_type": "author",
+  "entity_id": "12",
+  "entity_snapshot": {"email":"katherine.author@example.edu","id":12,"name":"Katherine Author"},
+  "affected_author_id": 12,
+  "details": {"preview_user_id":502,"previous_preview_user_id":501},
+  "source": "ui",
+  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "event_key": "author:12:preview_user_reset",
+  "search_text": "Katherine Author katherine.author@example.edu"
 }
 ```
 
@@ -3841,7 +3883,7 @@ Example:
 | Affected person | none |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `auth_login_url`, `auth_server`, `auth_token_url`, `availability`, `client_id`, `custom` (secret), `custom_params` (secret), `deep_linking_enabled`, `deployment_id`, `description`, `grade_passback_enabled`, `institution_id`, `issuer`, `key_set_url`, `keyset_url`, `line_items_service_domain`, `line_items_service_url`, `login_url`, `name`, `nrps_context_memberships_url`, `nrps_enabled`, `private_key` (secret), `redirect_uris`, `status`, `target_link_uri`, `text`, `title`, `tool_jwk_id`, `url` |
+| Change fields | `auth_login_url`, `auth_server`, `auth_token_url`, `availability`, `client_id`, `custom` (secret), `custom_params` (secret), `deep_linking_enabled`, `deployment_id`, `description`, `grade_passback_enabled`, `institution_id`, `issuer`, `key_set_url`, `keyset_url`, `line_items_service_domain`, `line_items_service_url`, `login_url`, `name`, `nrps_context_memberships_url`, `nrps_enabled`, `private_key` (secret), `projects`, `redirect_uris`, `status`, `target_link_uri`, `text`, `title`, `tool_jwk_id`, `url` |
 | Detail keys | none |
 | Reference roles | `provider` |
 | Status | active |
@@ -3924,7 +3966,7 @@ Example:
 | Affected person | none |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `auth_login_url`, `auth_server`, `auth_token_url`, `availability`, `client_id`, `custom` (secret), `custom_params` (secret), `deep_linking_enabled`, `deployment_id`, `description`, `grade_passback_enabled`, `institution_id`, `issuer`, `key_set_url`, `keyset_url`, `line_items_service_domain`, `line_items_service_url`, `login_url`, `name`, `nrps_context_memberships_url`, `nrps_enabled`, `private_key` (secret), `redirect_uris`, `status`, `target_link_uri`, `text`, `title`, `tool_jwk_id`, `url` |
+| Change fields | `auth_login_url`, `auth_server`, `auth_token_url`, `availability`, `client_id`, `custom` (secret), `custom_params` (secret), `deep_linking_enabled`, `deployment_id`, `description`, `grade_passback_enabled`, `institution_id`, `issuer`, `key_set_url`, `keyset_url`, `line_items_service_domain`, `line_items_service_url`, `login_url`, `name`, `nrps_context_memberships_url`, `nrps_enabled`, `private_key` (secret), `projects`, `redirect_uris`, `status`, `target_link_uri`, `text`, `title`, `tool_jwk_id`, `url` |
 | Detail keys | none |
 | Reference roles | `provider` |
 | Status | active |
@@ -3967,7 +4009,7 @@ Example:
 | Affected person | none |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `auth_login_url`, `auth_server`, `auth_token_url`, `availability`, `client_id`, `custom` (secret), `custom_params` (secret), `deep_linking_enabled`, `deployment_id`, `description`, `grade_passback_enabled`, `institution_id`, `issuer`, `key_set_url`, `keyset_url`, `line_items_service_domain`, `line_items_service_url`, `login_url`, `name`, `nrps_context_memberships_url`, `nrps_enabled`, `private_key` (secret), `redirect_uris`, `status`, `target_link_uri`, `text`, `title`, `tool_jwk_id`, `url` |
+| Change fields | `auth_login_url`, `auth_server`, `auth_token_url`, `availability`, `client_id`, `custom` (secret), `custom_params` (secret), `deep_linking_enabled`, `deployment_id`, `description`, `grade_passback_enabled`, `institution_id`, `issuer`, `key_set_url`, `keyset_url`, `line_items_service_domain`, `line_items_service_url`, `login_url`, `name`, `nrps_context_memberships_url`, `nrps_enabled`, `private_key` (secret), `projects`, `redirect_uris`, `status`, `target_link_uri`, `text`, `title`, `tool_jwk_id`, `url` |
 | Detail keys | none |
 | Reference roles | `provider` |
 | Status | active |
@@ -4009,8 +4051,8 @@ Example:
 | Affected person | none |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `auth_login_url`, `auth_server`, `auth_token_url`, `availability`, `client_id`, `custom` (secret), `custom_params` (secret), `deep_linking_enabled`, `deployment_id`, `description`, `grade_passback_enabled`, `institution_id`, `issuer`, `key_set_url`, `keyset_url`, `line_items_service_domain`, `line_items_service_url`, `login_url`, `name`, `nrps_context_memberships_url`, `nrps_enabled`, `private_key` (secret), `redirect_uris`, `status`, `target_link_uri`, `text`, `title`, `tool_jwk_id`, `url` |
-| Detail keys | none |
+| Change fields | `auth_login_url`, `auth_server`, `auth_token_url`, `availability`, `client_id`, `custom` (secret), `custom_params` (secret), `deep_linking_enabled`, `deployment_id`, `description`, `grade_passback_enabled`, `institution_id`, `issuer`, `key_set_url`, `keyset_url`, `line_items_service_domain`, `line_items_service_url`, `login_url`, `name`, `nrps_context_memberships_url`, `nrps_enabled`, `private_key` (secret), `projects`, `redirect_uris`, `status`, `target_link_uri`, `text`, `title`, `tool_jwk_id`, `url` |
+| Detail keys | `deployment_id` |
 | Reference roles | `provider` |
 | Status | active |
 
@@ -4051,7 +4093,7 @@ Example:
 | Affected person | none |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `auth_login_url`, `auth_server`, `auth_token_url`, `availability`, `client_id`, `custom` (secret), `custom_params` (secret), `deep_linking_enabled`, `deployment_id`, `description`, `grade_passback_enabled`, `institution_id`, `issuer`, `key_set_url`, `keyset_url`, `line_items_service_domain`, `line_items_service_url`, `login_url`, `name`, `nrps_context_memberships_url`, `nrps_enabled`, `private_key` (secret), `redirect_uris`, `status`, `target_link_uri`, `text`, `title`, `tool_jwk_id`, `url` |
+| Change fields | `auth_login_url`, `auth_server`, `auth_token_url`, `availability`, `client_id`, `custom` (secret), `custom_params` (secret), `deep_linking_enabled`, `deployment_id`, `description`, `grade_passback_enabled`, `institution_id`, `issuer`, `key_set_url`, `keyset_url`, `line_items_service_domain`, `line_items_service_url`, `login_url`, `name`, `nrps_context_memberships_url`, `nrps_enabled`, `private_key` (secret), `projects`, `redirect_uris`, `status`, `target_link_uri`, `text`, `title`, `tool_jwk_id`, `url` |
 | Detail keys | none |
 | Reference roles | `provider` |
 | Status | active |
@@ -4093,7 +4135,7 @@ Example:
 | Affected person | none |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `auth_login_url`, `auth_server`, `auth_token_url`, `availability`, `client_id`, `custom` (secret), `custom_params` (secret), `deep_linking_enabled`, `deployment_id`, `description`, `grade_passback_enabled`, `institution_id`, `issuer`, `key_set_url`, `keyset_url`, `line_items_service_domain`, `line_items_service_url`, `login_url`, `name`, `nrps_context_memberships_url`, `nrps_enabled`, `private_key` (secret), `redirect_uris`, `status`, `target_link_uri`, `text`, `title`, `tool_jwk_id`, `url` |
+| Change fields | `auth_login_url`, `auth_server`, `auth_token_url`, `availability`, `client_id`, `custom` (secret), `custom_params` (secret), `deep_linking_enabled`, `deployment_id`, `description`, `grade_passback_enabled`, `institution_id`, `issuer`, `key_set_url`, `keyset_url`, `line_items_service_domain`, `line_items_service_url`, `login_url`, `name`, `nrps_context_memberships_url`, `nrps_enabled`, `private_key` (secret), `projects`, `redirect_uris`, `status`, `target_link_uri`, `text`, `title`, `tool_jwk_id`, `url` |
 | Detail keys | none |
 | Reference roles | `provider` |
 | Status | active |
@@ -4126,7 +4168,7 @@ Example:
 
 ### `ai_service_settings_changed`
 
-**AI service settings changed.** A GenAI Provider, registered model, or service configuration was created, changed, or removed. Provider endpoints mask literal Provider keys, and credential fields use redaction markers.
+**AI service settings changed.** A GenAI Provider, registered model, or service configuration was created, changed, or removed. A Provider URL and credential fields use redaction markers; the URL's host is recorded when it changes.
 
 | Rule | Value |
 | --- | --- |
@@ -4137,7 +4179,7 @@ Example:
 | Affected person | `author` (optional) |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `adapter`, `api_key` (secret), `backup_model_id`, `backup_pool_capacity`, `base_url`, `enabled`, `failure_threshold`, `feature`, `health_check`, `max_concurrent`, `model`, `name`, `organization_key` (secret), `primary_model_id`, `primary_pool_capacity`, `probe_deadline_ms`, `probe_failure_interval_ms`, `probe_interval_ms`, `provider_id`, `recovery_threshold`, `recv_timeout`, `routing_breaker_429_threshold`, `routing_breaker_error_rate_threshold`, `routing_breaker_latency_p95_ms`, `routing_half_open_probe_count`, `routing_open_cooldown_ms`, `secondary_model_id`, `secondary_pool_capacity`, `service_config_id`, `timeout` |
+| Change fields | `adapter`, `api_key` (secret), `backup_model_id`, `backup_pool_capacity`, `base_url` (secret), `base_url_host`, `enabled`, `failure_threshold`, `feature`, `health_check`, `max_concurrent`, `model`, `name`, `organization_key` (secret), `primary_model_id`, `primary_pool_capacity`, `probe_deadline_ms`, `probe_failure_interval_ms`, `probe_interval_ms`, `provider_id`, `recovery_threshold`, `recv_timeout`, `routing_breaker_429_threshold`, `routing_breaker_error_rate_threshold`, `routing_breaker_latency_p95_ms`, `routing_half_open_probe_count`, `routing_open_cooldown_ms`, `secondary_model_id`, `secondary_pool_capacity`, `service_config_id`, `timeout` |
 | Detail keys | `hint` |
 | Reference roles | none |
 | Status | active |
@@ -4157,7 +4199,7 @@ Example:
   "entity_type": "ai_service",
   "entity_id": "provider:3",
   "entity_snapshot": {"id":3,"label":"OpenAI main"},
-  "changes": {"api_key":{"changed":true,"operation":"set","redacted":true},"base_url":{"after":"https://new-gateway.example/v1?key=:api_key&org=:secondary_api_key","before":"https://old-gateway.example/v1?key=:api_key&org=:secondary_api_key","operation":"set"},"enabled":{"after":false,"before":true,"operation":"set"},"organization_key":{"changed":true,"operation":"set","redacted":true}},
+  "changes": {"api_key":{"changed":true,"operation":"set","redacted":true},"base_url":{"changed":true,"operation":"set","redacted":true},"base_url_host":{"after":"https://new-gateway.example:8443","before":"https://old-gateway.example","operation":"set"},"enabled":{"after":false,"before":true,"operation":"set"},"organization_key":{"changed":true,"operation":"set","redacted":true}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "ai_service:provider:3:updated",

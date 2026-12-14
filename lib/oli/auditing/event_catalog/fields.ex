@@ -242,31 +242,36 @@ defmodule Oli.Auditing.EventCatalog.Fields do
       members)a)
   end
 
-  @doc "LMS, SSO, LTI, external tool, roster, and grade passback settings."
+  @doc """
+  LMS, SSO, LTI, external tool, roster, and grade passback settings. `projects` lists the
+  projects (`id` and `title`) that gained or lost access to an external tool.
+  """
   @spec integration() :: policy()
   def integration do
     values(~w(issuer client_id key_set_url auth_token_url auth_login_url auth_server
       line_items_service_domain tool_jwk_id deployment_id institution_id status name
       description target_link_uri login_url keyset_url redirect_uris deep_linking_enabled
       grade_passback_enabled line_items_service_url nrps_enabled nrps_context_memberships_url
-      url title text availability)a)
+      url title text availability projects)a)
     |> Map.merge(secrets(~w(private_key custom_params custom)a))
   end
 
   @doc """
   AI service configuration (`Provider`, `RegisteredModel`, `ServiceConfig`, `FeatureConfig`).
-  Provider URLs record known credentials as placeholders, and credential fields use redaction markers.
+  A Provider's URL and credential fields use redaction markers, as a URL can hold a credential in
+  its path, query, or userinfo. `base_url_host` records the URL's scheme, host, and non-default
+  port.
   """
   @spec ai_service() :: policy()
   def ai_service do
     values(~w(name provider_id model health_check timeout recv_timeout max_concurrent
-      adapter base_url enabled probe_interval_ms probe_failure_interval_ms probe_deadline_ms failure_threshold
+      adapter base_url_host enabled probe_interval_ms probe_failure_interval_ms probe_deadline_ms failure_threshold
       recovery_threshold
       routing_breaker_error_rate_threshold routing_breaker_429_threshold
       routing_breaker_latency_p95_ms routing_open_cooldown_ms routing_half_open_probe_count
       primary_model_id secondary_model_id backup_model_id primary_pool_capacity
       secondary_pool_capacity backup_pool_capacity feature service_config_id)a)
-    |> Map.merge(secrets(~w(api_key organization_key)a))
+    |> Map.merge(secrets(~w(api_key organization_key base_url)a))
   end
 
   @doc "API key and MCP token lifecycle (no credential value or hash)."
@@ -674,7 +679,8 @@ defmodule Oli.Auditing.EventCatalog.Fields do
           |> Map.put(
             :id,
             "internal grant row identity; the event identifies the tool and project"
-          )
+          ),
+        pseudo_keys: %{projects: "project grants, recorded as the project's id and title"}
       ),
       source(Oli.Lti.PlatformExternalTools.LtiSectionResourceDeepLink, [:integration],
         excluded:
@@ -685,7 +691,8 @@ defmodule Oli.Auditing.EventCatalog.Fields do
       source(Oli.GenAI.Provider, [:ai_service],
         excluded:
           row(:ai_service)
-          |> Map.merge(excluded([:config_version], "internal generation for probe invalidation"))
+          |> Map.merge(excluded([:config_version], "internal generation for probe invalidation")),
+        pseudo_keys: %{base_url_host: "scheme, host, and non-default port of base_url"}
       ),
       source(Oli.GenAI.Completions.RegisteredModel, [:ai_service], excluded: row(:ai_service)),
       source(Oli.GenAI.Completions.ServiceConfig, [:ai_service], excluded: row(:ai_service)),

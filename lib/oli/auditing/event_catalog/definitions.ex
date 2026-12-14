@@ -112,7 +112,15 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
           no_op: :skip,
           change_fields: %{system_role_id: :value},
           detail_keys:
-            ~w(actor_name actor_email author_id author_name author_email previous_role_id new_role_id previous_role new_role preview_user_id preview_enrollment_ids)},
+            ~w(actor_name actor_email author_id author_name author_email previous_role_id new_role_id previous_role new_role preview_user_id preview_enrollment_ids preview_enrollment_count preview_enrollment_ids_truncated)},
+         {:preview_user_reset, "Preview user reset",
+          "An author replaced their preview user with a new one; the previous one keeps its " <>
+            "enrollments and progress but is no longer used.",
+          entity_types: [:author],
+          affected_kinds: [:author],
+          actor_kinds: [:author],
+          change_fields: %{},
+          detail_keys: ~w(previous_preview_user_id preview_user_id)},
          {:account_internal_flag_changed, "Internal account flag changed",
           "An account was marked or unmarked as internal staff.",
           no_op: :skip,
@@ -511,7 +519,7 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
           []},
          {:external_tool_settings_changed, "External tool settings changed",
           "An external LTI tool was registered, enabled, disabled, or reconfigured, or its " <>
-            "project access grants changed.", []},
+            "project access grants changed.", detail_keys: ~w(deployment_id)},
          {:roster_settings_changed, "Roster settings changed",
           "Roster synchronization (NRPS) settings of a section were changed.",
           required: [:section_id]},
@@ -526,8 +534,8 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
        [
          {:ai_service_settings_changed, "AI service settings changed",
           "A GenAI Provider, registered model, or service configuration was created, changed, " <>
-            "or removed. Provider endpoints mask literal Provider keys, and credential fields " <>
-            "use redaction markers.",
+            "or removed. A Provider URL and credential fields use redaction markers; the URL's " <>
+            "host is recorded when it changes.",
           entity_types: [:ai_service],
           actor_kinds: [:user, :author, :system],
           no_op: :skip,

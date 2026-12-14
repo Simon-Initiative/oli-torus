@@ -340,7 +340,7 @@ Every task receives the `Context` built in the LiveView before the task starts; 
 ### 4.6 Catalog, field policy, and context changes
 
 - Remove `project_ownership_changed` from `definitions.ex`, `event_examples.ex`, and `released_event_names.txt` (section 3.4).
-- `project_created`, `project_duplicated`, `project_imported`: `affected_kinds: [:author]`, `affected_required: true` (the owner). `project_imported` and the `destructive_content` family allow only `:succeeded`. The project family admits the system actor for technical setup (end-to-end fixtures, seeding).
+- `project_created`, `project_duplicated`, `project_imported`: `affected_kinds: [:author]`, `affected_required: true` (the owner). `project_imported` and the `authoring_content` family allow only `:succeeded`. The project family admits the system actor for technical setup (end-to-end fixtures, seeding).
 - `Fields.authoring_content/0` gains the settings a replacement can change: `objectives`, `children`, `graded`, `max_attempts`, `scoring_strategy_id`, `duration_minutes`.
 - Detail keys: `authoring_content` (formerly `destructive_content`) gains `removed_activity_ids`, `reason`, `remapped_activity_count`; `project_settings` gains `blueprint_count`, `experiment_id`, `alternatives_group_id`.
 - Pseudo keys: `visibility_grants`, `enabled_activities`, `alternatives_groups`, `experiment_status`, `experiment_conditions`, `experiment_definition` (project settings); `selection_rules` (authoring configuration); `triggers` (DOT). Each is declared in `Fields.schema_sources/0` with what it stands for; the field-policy drift test classifies any new schema involved (`ProjectVisibility`, `ActivityRegistrationProject`, experiment tables).

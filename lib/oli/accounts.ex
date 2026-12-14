@@ -1274,6 +1274,19 @@ defmodule Oli.Accounts do
   Gets a pending enrollment invitation scoped to a user and enrollment, with its section loaded.
   """
   def get_pending_user_invitation(user_id, enrollment_id) do
+    user_id
+    |> pending_user_invitation_query(enrollment_id)
+    |> Repo.one()
+  end
+
+  @doc """
+  Returns the query of `get_pending_user_invitation/2`: the enrollment with ID `enrollment_id`
+  when it belongs to `user_id`, is `:pending_confirmation`, and has an unexpired invitation
+  token, with its section joined (binding `:section`) and preloaded. The enrollment binding is
+  `:enrollment`; callers may add a row lock on it.
+  """
+  @spec pending_user_invitation_query(integer(), integer()) :: Ecto.Query.t()
+  def pending_user_invitation_query(user_id, enrollment_id) do
     from(e in Enrollment,
       as: :enrollment,
       join: s in Section,
@@ -1285,7 +1298,6 @@ defmodule Oli.Accounts do
       where: ^valid_user_invitation_token(),
       preload: [section: s]
     )
-    |> Repo.one()
   end
 
   @doc """

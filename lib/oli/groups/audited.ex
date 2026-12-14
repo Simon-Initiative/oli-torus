@@ -62,6 +62,10 @@ defmodule Oli.Groups.Audited do
   cascade removes its member accounts, visibilities, and institution associations in the same
   transaction; the event records only the community's settings. Returns `:not_found` when the
   row is missing or its locked name no longer equals `expected_name` (a concurrent rename).
+
+  The only caller is the automation teardown, which removes fixtures its own setup created. If
+  a product caller is ever added, it should record the removed memberships, visibilities, and
+  institution links.
   """
   @spec hard_delete_community(Context.t(), pos_integer(), String.t()) ::
           {:ok, %Community{}} | {:error, term()}

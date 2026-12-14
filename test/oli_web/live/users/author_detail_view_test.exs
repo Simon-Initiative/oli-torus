@@ -633,7 +633,14 @@ defmodule OliWeb.Users.AuthorsDetailViewTest do
     test "records the preview enrollment upgraded by a promotion", %{conn: conn, admin: admin} do
       author = insert(:author)
       section = insert(:section)
-      {:ok, preview_user} = PreviewUsers.enroll_preview_user(author, section)
+
+      {:ok, preview_user} =
+        PreviewUsers.enroll_preview_user(
+          Context.for_actor(author, source: :ui),
+          author,
+          section
+        )
+
       enrollment = Repo.get_by!(Enrollment, user_id: preview_user.id, section_id: section.id)
       preview_user_id = preview_user.id
       enrollment_id = enrollment.id

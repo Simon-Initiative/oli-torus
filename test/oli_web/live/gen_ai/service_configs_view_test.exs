@@ -5,8 +5,8 @@ defmodule OliWeb.GenAI.ServiceConfigsViewTest do
   import Phoenix.LiveViewTest
   import Ecto.Query
 
-  alias Oli.GenAI
   alias Oli.GenAI.Completions.{RegisteredModel, ServiceConfig}
+  alias Oli.GenAI.TestProviders
   alias Oli.Repo
 
   @route Routes.live_path(OliWeb.Endpoint, OliWeb.GenAI.ServiceConfigsView)
@@ -93,7 +93,7 @@ defmodule OliWeb.GenAI.ServiceConfigsViewTest do
   end
 
   defp create_service_config(_context) do
-    {:ok, provider} = GenAI.create_provider(%{name: "Test local Provider", adapter: :null})
+    {:ok, provider} = TestProviders.create(%{name: "Test local Provider", adapter: :null})
 
     model =
       Repo.insert!(%RegisteredModel{

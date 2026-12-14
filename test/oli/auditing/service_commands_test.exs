@@ -6,7 +6,7 @@ defmodule Oli.Auditing.ServiceCommandsTest do
   import Oli.Factory
 
   alias Oli.Auditing.{Changes, Context, Error, LogEvent}
-  alias Oli.GenAI.{Audited, Configuration, Provider}
+  alias Oli.GenAI.{Audited, Configuration, Provider, TestProviders}
   alias Oli.ScopedFeatureFlags
 
   setup do
@@ -82,46 +82,136 @@ defmodule Oli.Auditing.ServiceCommandsTest do
       refute inspect(stored_audit_fields([created, updated, deleted]), limit: :infinity) =~
                "MARKER-"
 
-      old_url = "https://old.example/:api_key?organization=:secondary_api_key"
-      new_url = "https://new.example/:api_key?organization=:secondary_api_key"
+      assert Enum.map([created, updated, deleted], & &1.changes["base_url"]) ==
+               List.duplicate(Changes.secret_record(), 3)
 
-      assert Enum.map([created, updated, deleted], & &1.changes["base_url"]) == [
-               %{"operation" => "set", "after" => old_url},
-               %{"operation" => "set", "before" => old_url, "after" => new_url},
-               %{"operation" => "set", "before" => new_url}
+      assert Enum.map([created, updated, deleted], & &1.changes["base_url_host"]) == [
+               %{"operation" => "set", "after" => "https://old.example"},
+               %{
+                 "operation" => "set",
+                 "before" => "https://old.example",
+                 "after" => "https://new.example"
+               },
+               %{"operation" => "set", "before" => "https://new.example"}
              ]
     end
 
-    test "a Provider URL that still holds a rotated key never stores it", %{context: context} do
+    test "a Provider URL with a query token is never stored", %{context: context} do
       {:ok, provider} =
         Audited.create(context, :provider, %{
-          name: "Rotated Provider",
+          name: "Token Provider",
           adapter: :open_ai,
-          base_url: "https://old.example/?key=MARKER-ROTATED-KEY",
-          api_key: "MARKER-ROTATED-KEY"
+          base_url: "https://gateway.example/v1?token=MARKER-QUERY-TOKEN",
+          api_key: "key"
         })
 
       assert {:ok, _} =
                Audited.update(context, :provider, provider.id, %{
-                 base_url: "https://new.example/?key=MARKER-ROTATED-KEY",
-                 api_key: "MARKER-CURRENT-KEY"
+                 base_url: "https://gateway.example/v1?token=MARKER-ROTATED-QUERY-TOKEN"
+               })
+
+      assert {:ok, _} = Audited.delete(context, :provider, provider.id)
+
+      events = events(:ai_service_settings_changed)
+      assert length(events) == 3
+      refute inspect(stored_audit_fields(events), limit: :infinity) =~ "MARKER-"
+    end
+
+    test "a Provider URL change that keeps the host records only the redacted URL", %{
+      context: context
+    } do
+      {:ok, provider} =
+        Audited.create(context, :provider, %{
+          name: "Same host Provider",
+          adapter: :open_ai,
+          base_url: "https://gateway.example/v1?token=first",
+          api_key: "key"
+        })
+
+      assert {:ok, _} =
+               Audited.update(context, :provider, provider.id, %{
+                 base_url: "https://gateway.example/v2?token=second"
                })
 
       assert [_created, updated] = events(:ai_service_settings_changed)
+      assert updated.changes == %{"base_url" => Changes.secret_record()}
+    end
 
-      assert updated.changes["base_url"] == %{
+    test "a Provider records its URL host on creation and both hosts when the host changes", %{
+      context: context
+    } do
+      {:ok, provider} =
+        Audited.create(context, :provider, %{
+          name: "Host Provider",
+          adapter: :open_ai,
+          base_url: "https://API.Example.com:443/v1/chat#section",
+          api_key: "key"
+        })
+
+      assert {:ok, _} =
+               Audited.update(context, :provider, provider.id, %{
+                 base_url: "http://localhost:11434/v1"
+               })
+
+      assert [created, updated] = events(:ai_service_settings_changed)
+
+      assert created.changes["base_url_host"] == %{
                "operation" => "set",
-               "before" => "https://old.example/?key=:api_key",
-               "after" => "https://new.example/?key=:api_key"
+               "after" => "https://api.example.com"
+             }
+
+      assert updated.changes["base_url_host"] == %{
+               "operation" => "set",
+               "before" => "https://api.example.com",
+               "after" => "http://localhost:11434"
+             }
+
+      assert updated.changes["base_url"] == Changes.secret_record()
+    end
+
+    test "credentials in the userinfo of a disabled Provider URL are never stored", %{
+      context: context
+    } do
+      {:ok, provider} =
+        Audited.create(context, :provider, %{
+          name: "Userinfo Provider",
+          adapter: :open_ai,
+          base_url: "https://gateway.example/v1",
+          api_key: "key"
+        })
+
+      assert {:ok, _} =
+               Audited.update(context, :provider, provider.id, %{
+                 enabled: false,
+                 base_url: "https://admin:MARKER-USERINFO-PASSWORD@gateway.example/v1"
+               })
+
+      assert [_created, updated] = events(:ai_service_settings_changed)
+      assert updated.changes["base_url"] == Changes.secret_record()
+
+      # A URL with userinfo has no valid origin, so no host is recorded for it.
+      assert updated.changes["base_url_host"] == %{
+               "operation" => "set",
+               "before" => "https://gateway.example",
+               "after" => nil
              }
 
       refute inspect(stored_audit_fields([updated]), limit: :infinity) =~ "MARKER-"
     end
 
+    test "a saved Provider publishes the configuration change", %{context: context} do
+      {:ok, provider} = TestProviders.create(%{name: "Broadcast Provider", adapter: :null})
+      Phoenix.PubSub.subscribe(Oli.PubSub, Configuration.topic())
+
+      assert {:ok, _} = Audited.update(context, :provider, provider.id, %{enabled: false})
+
+      assert_received :genai_configuration_changed
+    end
+
     test "a failing Provider audit insert rolls back the settings and probe generation", %{
       context: context
     } do
-      {:ok, provider} = Oli.GenAI.create_provider(%{name: "Rollback Provider", adapter: :null})
+      {:ok, provider} = TestProviders.create(%{name: "Rollback Provider", adapter: :null})
       Phoenix.PubSub.subscribe(Oli.PubSub, Configuration.topic())
       reject_audit_inserts()
 
@@ -136,7 +226,7 @@ defmodule Oli.Auditing.ServiceCommandsTest do
 
     test "model settings are recorded and provider credentials never are", %{context: context} do
       {:ok, provider} =
-        Oli.GenAI.create_provider(%{
+        TestProviders.create(%{
           name: "Audited provider",
           adapter: :null,
           api_key: "MARKER-AI-KEY"

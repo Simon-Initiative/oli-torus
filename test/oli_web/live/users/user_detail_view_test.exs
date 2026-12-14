@@ -1,6 +1,7 @@
 defmodule OliWeb.Users.UsersDetailViewTest do
   use OliWeb.ConnCase
 
+  import ExUnit.CaptureLog
   import Phoenix.ConnTest
   import Phoenix.LiveViewTest
   import Oli.Factory
@@ -165,6 +166,81 @@ defmodule OliWeb.Users.UsersDetailViewTest do
 
       render_async(view)
       refute has_element?(view, "#user_pending_invitations")
+    end
+
+    test "reports a failed acceptance and keeps the invitation pending when the audit fails", %{
+      conn: conn,
+      admin: admin,
+      independent_student: user
+    } do
+      section = insert(:section, title: "Pending Section")
+
+      enrollment =
+        insert(:enrollment, user: user, section: section, status: :pending_confirmation)
+
+      insert(:user_token, user: user, context: "enrollment_invitation:#{section.slug}")
+
+      conn =
+        Plug.Test.init_test_session(conn, %{})
+        |> log_in_author(admin)
+        |> get(~p"/admin/users/#{user.id}")
+
+      {:ok, view, _html} = live(conn)
+      render_async(view)
+      reject_audit_inserts()
+
+      {html, _log} =
+        with_log(fn ->
+          view |> element("#user_pending_invitations button", "Accept") |> render_click()
+        end)
+
+      assert html =~ "Invitation could not be accepted."
+      refute html =~ "Invitation accepted."
+
+      assert Oli.Repo.get!(Oli.Delivery.Sections.Enrollment, enrollment.id).status ==
+               :pending_confirmation
+
+      assert has_element?(view, "#user_pending_invitations", "Pending Section")
+    end
+
+    test "reports a failed decline and keeps the invitation pending when the audit fails", %{
+      conn: conn,
+      admin: admin,
+      independent_student: user
+    } do
+      section = insert(:section, title: "Pending Section")
+
+      enrollment =
+        insert(:enrollment, user: user, section: section, status: :pending_confirmation)
+
+      insert(:user_token, user: user, context: "enrollment_invitation:#{section.slug}")
+
+      conn =
+        Plug.Test.init_test_session(conn, %{})
+        |> log_in_author(admin)
+        |> get(~p"/admin/users/#{user.id}")
+
+      {:ok, view, _html} = live(conn)
+      render_async(view)
+
+      view
+      |> element("#user_pending_invitations button", "Decline")
+      |> render_click()
+
+      reject_audit_inserts()
+
+      {html, _log} =
+        with_log(fn ->
+          view |> element("#decline_invitation_modal button", "Decline") |> render_click()
+        end)
+
+      assert html =~ "Invitation could not be declined."
+      refute html =~ "Invitation declined."
+
+      assert Oli.Repo.get!(Oli.Delivery.Sections.Enrollment, enrollment.id).status ==
+               :pending_confirmation
+
+      assert has_element?(view, "#user_pending_invitations", "Pending Section")
     end
 
     test "system admin toggles internal flag and records audit event", %{

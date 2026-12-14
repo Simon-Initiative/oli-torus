@@ -12,7 +12,7 @@ Reference artifacts:
 - `docs/exec-plans/current/features/audit-log-expansion/fdd.md`
 - `docs/exec-plans/current/features/audit-log-expansion/requirements.yml`
 - `docs/exec-plans/current/features/audit-log-expansion/coverage-inventory.md`
-- `docs/exec-plans/current/features/audit-log-expansion/caller-inventory.tsv`
+- `docs/exec-plans/current/features/audit-log-expansion/caller-inventory.tsv` (initial survey; not kept current)
 - `docs/exec-plans/current/features/audit-log-expansion/jira-subtasks.md`
 
 All implementation PRs target `story/MER-6066-audit-log-expansion`; the completed integration targets `master`. Reuse `MER-6066-audit-log-expansion` and the existing worktree for the first slice. Later branch/worktree actions require the personal workflow's concrete confirmation; do not rename existing resources for hypothetical child keys. One proposed Jira Sub-task corresponds to each implementation PR. Combined acceptance remains on MER-6066, not an extra child.
@@ -46,7 +46,7 @@ Every domain PR below inherits these tasks and gates; they are not deferred to f
 5. Migrate each affected Scenario directive in its owning domain PR. Use the build_scenario skill for actual scenario authoring and extend_scenario only if required capability is missing. Setup PW is the explicit bootstrap actor; publishing/section/enrollment use the represented author/instructor. Do not create a global Scenario bypass. Changes to shared test support/configuration require the full clean-output suite.
 6. Add meaningful success/failure/authorization/no-op/audit-failure rollback and duplicate/retry tests at application and supported transport boundaries, not just mocks of `capture`. Record tested revision and commands. Force Boundary checks, format, and run targeted tests before broader risk-driven checks. Full integration QA remains additive.
 7. Follow repository review policy before merge: security/performance reviews always, Elixir for backend, UI where relevant, requirements when PRD changes. Dedicated reviewer orchestration is governed by `docs/CODEREVIEW.md`; no formal implementation review has been performed during planning.
-8. Merge only after developer review and required CI into integration using a merge commit. Keep source/field inventory and actual proof references current. `requirements.yml` holds no status; add a criterion's `evidence` entries only when real evidence exists, never invented.
+8. Merge only after developer review and required CI into integration using a merge commit. Keep actual proof references current; the `audit` reviewer (`.review/audit.md`) flags new writes with no audit event on each PR. `requirements.yml` holds no status; add a criterion's `evidence` entries only when real evidence exists, never invented.
 
 ### Command safety and verification conventions
 
@@ -440,7 +440,7 @@ Idea to explore (not a requirement or acceptance criterion): filtering by event 
 
 ### Tasks
 
-- [ ] Reconcile the action/field/caller inventory with current master/integration changes. Confirm the original 16 events, every Jira action family, every supported channel, and Scenario bootstrap/human attribution. Remove or verify any transitional capture adapter; no unprotected mutation path remains for in-scope work.
+- [ ] Confirm against current master that no in-scope write lacks an audit event (for example, running the `audit` reviewer over the integration diff). Confirm the original 16 events, every Jira action family, every supported channel, and Scenario bootstrap/human attribution. Remove or verify any transitional capture adapter; no unprotected mutation path remains for in-scope work.
 - [ ] Run combined schema migration, settings-history conversion, same-deployment source retirement and rollback/roll-forward rehearsal using the complete release, including pending job handling. Recheck actual volume, privileges, maintenance/backup capacity and partition scheduler ownership.
 - [ ] Follow personal confirmation stages for any required sync/commits/publication and final integration PR. Its head is `story/MER-6066-audit-log-expansion`, base `master`; use the personal `[INTEGRATION] [MER-6066]` convention and `Integration Branch` label after verifying current validation/availability.
 - [ ] Record parent criteria, integration PR, exact SHA and running preview image in the QA handoff. Fix defects through implementation PRs into integration; rerun acceptance after fixes/syncs change the revision. Enter the master merge queue only with current QA approval and required checks.

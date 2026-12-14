@@ -4,7 +4,7 @@ defmodule Oli.GenAI.FeatureConfigTest do
   import Ecto.Query
 
   alias Oli.GenAI.Completions.ServiceConfig
-  alias Oli.GenAI.FeatureConfig
+  alias Oli.GenAI.{FeatureConfig, TestProviders}
 
   describe "features/0" do
     test "lists :student_dialogue, :instructor_dashboard_recommendation, and :instructor_email" do
@@ -18,7 +18,7 @@ defmodule Oli.GenAI.FeatureConfigTest do
 
   describe "Ecto.Enum on :feature accepts :instructor_email" do
     setup do
-      {:ok, provider} = Oli.GenAI.create_provider(%{name: "Feature test", adapter: :null})
+      {:ok, provider} = TestProviders.create(%{name: "Feature test", adapter: :null})
 
       {:ok, model} =
         Oli.GenAI.Audited.create(Oli.TestHelpers.audit_context(), :registered_model, %{

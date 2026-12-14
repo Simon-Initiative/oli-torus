@@ -5,7 +5,7 @@ defmodule Oli.GenAI do
   """
 
   alias Oli.GenAI.Completions.{RegisteredModel, ServiceConfig}
-  alias Oli.GenAI.{Configuration, Provider}
+  alias Oli.GenAI.Configuration
   alias Oli.GenAI.FeatureConfig
   alias Oli.Repo
 
@@ -13,15 +13,6 @@ defmodule Oli.GenAI do
 
   @doc "Lists configured connection Providers."
   defdelegate providers(), to: Configuration
-
-  @doc "Creates a Provider for test setup. Administrative writes use `Oli.GenAI.Audited`."
-  def create_provider(attrs), do: Configuration.save_provider(%Provider{}, attrs)
-
-  @doc "Updates a Provider for configuration tests. Administrative writes use `Oli.GenAI.Audited`."
-  def update_provider(provider, attrs), do: Configuration.save_provider(provider, attrs)
-
-  @doc "Deletes an unreferenced Provider for configuration tests. Administrative writes use `Oli.GenAI.Audited`."
-  defdelegate delete_provider(provider), to: Configuration
 
   @doc "Reconciles and returns the deterministic persisted probe model."
   defdelegate reconcile_probe_model(provider_id), to: Configuration

@@ -534,12 +534,15 @@ defmodule OliWeb.Admin.ExternalTools.DetailsViewTest do
       assert has_element?(view, "#search_results_table", "Chemistry Target")
 
       prefix = "external_tool:#{pi.id}:deployment:#{dep.deployment_id}:project:#{chemistry.id}"
+      member = %{"id" => chemistry.id, "title" => "Chemistry Target"}
+      details = %{"deployment_id" => dep.deployment_id}
+      tool = %{"id" => pi.id, "name" => "Original Tool"}
 
       assert [
                {prefix <> ":granted",
-                %{"deployment_id" => %{"operation" => "added", "after" => dep.deployment_id}}},
+                %{"projects" => %{"operation" => "added", "after" => [member]}}, details, tool},
                {prefix <> ":revoked",
-                %{"deployment_id" => %{"operation" => "removed", "before" => dep.deployment_id}}}
+                %{"projects" => %{"operation" => "removed", "before" => [member]}}, details, tool}
              ] ==
                :external_tool_settings_changed
                |> audit_events(
@@ -549,7 +552,7 @@ defmodule OliWeb.Admin.ExternalTools.DetailsViewTest do
                  entity_id: to_string(pi.id),
                  project_id: chemistry.id
                )
-               |> Enum.map(&{&1.event_key, &1.changes})
+               |> Enum.map(&{&1.event_key, &1.changes, &1.details, &1.entity_snapshot})
     end
 
     test "keeps row ids unique when a grant removed elsewhere shows one project in both lists", %{

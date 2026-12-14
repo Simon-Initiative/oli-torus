@@ -1,8 +1,11 @@
 # Acceptance coverage: AC-001, AC-018.
 defmodule OliWeb.GenAI.ProvidersViewTest do
   use OliWeb.ConnCase
+  import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
   alias Oli.GenAI
+  alias Oli.GenAI.{Provider, TestProviders}
+  alias Oli.Repo
   @route "/admin/gen_ai/providers"
 
   describe "Provider administration (AC-001, AC-018)" do
@@ -10,7 +13,7 @@ defmodule OliWeb.GenAI.ProvidersViewTest do
 
     test "saves credentials without echoing stored or submitted keys", %{conn: conn, admin: admin} do
       {:ok, provider} =
-        GenAI.create_provider(%{
+        TestProviders.create(%{
           name: "Secret Provider",
           adapter: :open_ai,
           base_url: "https://provider.example",
@@ -65,7 +68,7 @@ defmodule OliWeb.GenAI.ProvidersViewTest do
 
     test "masks the stored key in a re-rendered URL after the key is rotated", %{conn: conn} do
       {:ok, provider} =
-        GenAI.create_provider(%{
+        TestProviders.create(%{
           name: "Rotating Provider",
           adapter: :open_ai,
           base_url: "https://provider.example",
@@ -198,6 +201,42 @@ defmodule OliWeb.GenAI.ProvidersViewTest do
       assert created.changes["enabled"] == %{"operation" => "set", "after" => false}
       assert deleted.changes["enabled"] == %{"operation" => "set", "before" => false}
     end
+
+    test "reports a failed save and keeps the Provider when its audit event cannot be recorded",
+         %{conn: conn} do
+      {:ok, provider} = TestProviders.create(%{name: "Unaudited save", adapter: :null})
+
+      {:ok, view, _} = live(conn, @route)
+      render_click(view, "select", %{"id" => to_string(provider.id)})
+      view |> element("form#toggle_editing") |> render_change(%{"toggle_editing" => "on"})
+      reject_audit_inserts()
+
+      html =
+        capture_log_result(fn ->
+          view
+          |> form("#provider-form", provider: %{name: "Renamed without audit"})
+          |> render_submit()
+        end)
+
+      assert html =~ "Provider could not be saved"
+      refute html =~ "Provider saved"
+      assert Repo.get!(Provider, provider.id) == provider
+    end
+
+    test "reports a failed delete and keeps the Provider when its audit event cannot be recorded",
+         %{conn: conn} do
+      {:ok, provider} = TestProviders.create(%{name: "Unaudited delete", adapter: :null})
+
+      {:ok, view, _} = live(conn, @route)
+      render_click(view, "select", %{"id" => to_string(provider.id)})
+      view |> element("form#toggle_editing") |> render_change(%{"toggle_editing" => "on"})
+      reject_audit_inserts()
+
+      html = capture_log_result(fn -> render_click(view, "delete") end)
+
+      assert html =~ "Provider is still referenced or could not be deleted"
+      assert Repo.get!(Provider, provider.id) == provider
+    end
   end
 
   describe "authorization" do
@@ -208,5 +247,11 @@ defmodule OliWeb.GenAI.ProvidersViewTest do
         assert {:error, {:redirect, _}} = live(conn, route)
       end
     end
+  end
+
+  # The rejected audit insert logs an error; the log is captured and the rendered HTML returned.
+  defp capture_log_result(fun) do
+    {html, _log} = with_log(fun)
+    html
   end
 end

@@ -7,8 +7,9 @@ defmodule Oli.Accounts.PreviewUsersConcurrencyTest do
   import Oli.Factory
   import Oli.TestHelpers, only: [assert_audited: 2]
 
+  alias Oli.Accounts
   alias Oli.Accounts.{Author, PreviewUsers, User}
-  alias Oli.Auditing.LogEvent
+  alias Oli.Auditing.{Context, LogEvent}
   alias Oli.Delivery.Sections.Section
   alias Oli.Repo
 
@@ -17,6 +18,13 @@ defmodule Oli.Accounts.PreviewUsersConcurrencyTest do
 
     on_exit(fn ->
       unboxed(fn ->
+        # Resets record `preview_user_reset` outside the sandbox; the audit log only allows
+        # this cleanup with the mutation setting on.
+        Repo.transaction(fn ->
+          Repo.query!("SET LOCAL oli.audit_log_allow_mutation = 'on'")
+          Repo.delete_all(from e in LogEvent, where: e.affected_author_id == ^author.id)
+        end)
+
         Repo.delete_all(from u in User, where: u.preview_owner_author_id == ^author.id)
         Repo.delete_all(from a in Author, where: a.id == ^author.id)
       end)
@@ -75,7 +83,9 @@ defmodule Oli.Accounts.PreviewUsersConcurrencyTest do
     results =
       1..10
       |> Enum.map(fn _ ->
-        Task.async(fn -> unboxed(fn -> PreviewUsers.enroll_preview_user(author, section) end) end)
+        Task.async(fn ->
+          unboxed(fn -> PreviewUsers.enroll_preview_user(ui(author), author, section) end)
+        end)
       end)
       |> Task.await_many(10_000)
 
@@ -98,7 +108,7 @@ defmodule Oli.Accounts.PreviewUsersConcurrencyTest do
     operations =
       for i <- 1..10 do
         case rem(i, 2) do
-          0 -> &PreviewUsers.reset_preview_user/1
+          0 -> &Accounts.Audited.reset_preview_user(ui(&1), &1)
           1 -> &PreviewUsers.resolve_preview_user/1
         end
       end
@@ -139,6 +149,8 @@ defmodule Oli.Accounts.PreviewUsersConcurrencyTest do
       :count
     )
   end
+
+  defp ui(author), do: Context.for_actor(author, source: :ui)
 
   defp unboxed(fun), do: Ecto.Adapters.SQL.Sandbox.unboxed_run(Repo, fun)
 end

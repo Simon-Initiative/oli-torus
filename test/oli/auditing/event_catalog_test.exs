@@ -13,7 +13,7 @@ defmodule Oli.Auditing.EventCatalogTest do
       ~w(account_created account_updated account_locked account_unlocked author_account_link_changed
         account_identity_linked account_identity_unlinked account_permissions_changed section_creation_rights_changed account_recovery_requested
         account_credential_recovered user_deleted author_deleted author_role_changed
-        account_internal_flag_changed)a,
+        preview_user_reset account_internal_flag_changed)a,
     project: ~w(project_created project_duplicated project_imported project_deleted
         project_collaborator_changed project_published)a,
     assessment_settings: ~w(assessment_settings_changed assessment_setting_changed)a,
@@ -82,7 +82,7 @@ defmodule Oli.Auditing.EventCatalogTest do
       end)
 
     assert actual == @expected
-    assert length(EventCatalog.names()) == 110
+    assert length(EventCatalog.names()) == 111
     assert length(EventCatalog.families()) == 25
   end
 

@@ -76,6 +76,9 @@ defmodule Oli.Accounts.Audited do
   @admin_author_fields [:given_name, :family_name, :email, :system_role_id, :is_internal]
   @profile_fields [:name, :given_name, :family_name]
 
+  # Keeps `author_role_changed` within the event's detail size limit on large promotions.
+  @max_preview_enrollment_ids 1_000
+
   @max_consent_categories 10
   @consent_cookies ~w(_cky_opt_in _cky_opt_choices _cky_opt_in_dismiss)
 
@@ -325,19 +328,25 @@ defmodule Oli.Accounts.Audited do
   defp resolve_pending_user_invitation(multi, user_id, enrollment_id, status) do
     multi
     |> Multi.run(:invitation, fn repo, _ ->
-      with {:ok, %Enrollment{user_id: ^user_id, status: :pending_confirmation}} <-
-             Command.lock(repo, Enrollment, enrollment_id),
-           %Enrollment{section: %Section{} = section} = enrollment <-
-             Accounts.get_pending_user_invitation(user_id, enrollment_id) do
-        scope = %{
-          section_id: section.id,
-          project_id: section.base_project_id,
-          institution_id: section.institution_id
-        }
+      # One query: locks only the enrollment row (`e0`), not the joined section, and loads the
+      # section. A concurrent change waits for the lock and is re-checked against the filters.
+      query =
+        from(e in Accounts.pending_user_invitation_query(user_id, enrollment_id),
+          lock: "FOR NO KEY UPDATE OF e0"
+        )
 
-        {:ok, {enrollment, scope, Oli.DateTime.utc_now() |> DateTime.truncate(:second)}}
-      else
-        _ -> {:error, :invalid_pending_invitation}
+      case repo.one(query) do
+        %Enrollment{section: %Section{} = section} = enrollment ->
+          scope = %{
+            section_id: section.id,
+            project_id: section.base_project_id,
+            institution_id: section.institution_id
+          }
+
+          {:ok, {enrollment, scope, Oli.DateTime.utc_now() |> DateTime.truncate(:second)}}
+
+        nil ->
+          {:error, :invalid_pending_invitation}
       end
     end)
     |> Multi.run(:enrollment, fn _repo, %{invitation: {enrollment, _, now}} ->
@@ -830,7 +839,9 @@ defmodule Oli.Accounts.Audited do
   administrator may submit (only system administrators change roles or the internal flag).
   When the author is promoted to an admin role, their current preview user's enrollments are
   upgraded to instructor in the same transaction. `author_role_changed` includes the preview
-  user ID and the IDs of the enrollments whose roles changed.
+  user ID, the number of enrollments whose roles changed (`preview_enrollment_count`), and
+  their IDs in order (`preview_enrollment_ids`), capped at 1,000 with
+  `preview_enrollment_ids_truncated` set when more changed. Every enrollment is upgraded.
   """
   @spec admin_update_author(Context.t(), pos_integer(), map()) ::
           {:ok, %Author{}} | {:error, command_error()}
@@ -867,15 +878,92 @@ defmodule Oli.Accounts.Audited do
   def admin_update_author_multi(%Multi{} = multi, name, _context, _args),
     do: Multi.error(multi, name, :invalid_request)
 
+  # Every enrollment is upgraded, but only the first IDs fit the event's detail size limit.
   defp preview_promotion_details(previous, updated) do
     with false <- Accounts.is_admin?(previous),
          true <- Accounts.is_admin?(updated),
          %User{id: user_id} <- PreviewUsers.current_preview_user(updated.id),
          [_ | _] = ids <- Mutations.upgrade_preview_enrollments(user_id) do
-      %{"preview_user_id" => user_id, "preview_enrollment_ids" => ids}
+      count = length(ids)
+
+      %{
+        "preview_user_id" => user_id,
+        "preview_enrollment_ids" => Enum.take(ids, @max_preview_enrollment_ids),
+        "preview_enrollment_count" => count
+      }
+      |> maybe_put("preview_enrollment_ids_truncated", count > @max_preview_enrollment_ids)
     else
       _ -> %{}
     end
+  end
+
+  defp maybe_put(map, key, true), do: Map.put(map, key, true)
+  defp maybe_put(map, _key, false), do: map
+
+  ## Preview users
+
+  @doc """
+  Replaces the author's current preview user with a new one and records `preview_user_reset`
+  in the same transaction, so a failed audit insert rolls the reset back.
+
+  The author row is locked first, which serializes the reset with the other preview user
+  operations of the author (`Oli.Accounts.PreviewUsers`). The previous preview user is marked
+  as superseded and keeps its enrollments, attempts, and progress; it is no longer returned by
+  `Oli.Accounts.PreviewUsers.resolve_preview_user/1`. When the author has no current preview
+  user, a new one is created. The event's details hold the new `preview_user_id` and, when one
+  existed, the `previous_preview_user_id`.
+
+  `context` must be an author context of `author` itself (`Context.for_actor(author, source:
+  :ui)`); any other context returns `{:error, :invalid_request}` and writes nothing. Returns
+  `{:ok, %User{}}` with the new preview user, `{:error, :author_not_found}` when the author no
+  longer exists, or `{:error, reason}` when the audit insert fails.
+
+  This command replaces `Oli.Accounts.PreviewUsers.reset_preview_user/1`. Its caller on master,
+  `lib/oli_web/live/author_settings_live.ex` (#7082), is not in this branch and must be
+  rewired to this command on the next master sync.
+  """
+  @spec reset_preview_user(Context.t(), %Author{}) :: {:ok, %User{}} | {:error, command_error()}
+  def reset_preview_user(
+        %Context{actor_type: :author, author_id: author_id} = context,
+        %Author{id: author_id}
+      )
+      when is_integer(author_id) do
+    run(:preview_user, fn multi ->
+      multi
+      |> Multi.run({:preview_user, :author}, fn _repo, _changes ->
+        PreviewUsers.lock_author(author_id)
+      end)
+      |> Multi.run({:preview_user, :previous_id}, fn _repo, _changes ->
+        Mutations.supersede_preview_user(author_id)
+      end)
+      |> Multi.run(:preview_user, fn _repo, _changes ->
+        author_id |> PreviewUsers.new_preview_user_changeset() |> Mutations.insert_account()
+      end)
+      |> Auditing.append({:preview_user, :event}, fn changes ->
+        preview_user_reset_event(context, changes)
+      end)
+    end)
+  end
+
+  def reset_preview_user(_context, _author), do: {:error, :invalid_request}
+
+  defp preview_user_reset_event(context, changes) do
+    author = Map.fetch!(changes, {:preview_user, :author})
+    %User{id: preview_user_id} = Map.fetch!(changes, :preview_user)
+
+    details =
+      case Map.fetch!(changes, {:preview_user, :previous_id}) do
+        nil -> %{"preview_user_id" => preview_user_id}
+        id -> %{"previous_preview_user_id" => id, "preview_user_id" => preview_user_id}
+      end
+
+    Auditing.build(context, %{
+      event_type: :preview_user_reset,
+      entity: {:author, author.id, author},
+      affected: {:author, author.id},
+      event_key: "author:#{author.id}:preview_user_reset",
+      details: details
+    })
   end
 
   ## Own profile

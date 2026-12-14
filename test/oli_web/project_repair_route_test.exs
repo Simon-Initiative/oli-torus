@@ -180,6 +180,53 @@ defmodule OliWeb.ProjectRepairRouteTest do
       assert AuthoringResolver.from_resource_id(project.slug, activity.resource.id)
     end
 
+    test "shows a page failure and leaves the page unchanged when its audit event cannot be written",
+         %{
+           author: author,
+           conn: conn,
+           project: project,
+           publication: publication,
+           system_admin: system_admin
+         } do
+      activity =
+        Seeder.create_activity(%{title: "Shared activity"}, publication, project, author)
+
+      pages =
+        for title <- ["Shared page one", "Shared page two"] do
+          Seeder.create_page(
+            title,
+            publication,
+            project,
+            author,
+            activity_reference_content(activity.resource.id)
+          )
+        end
+
+      conn = log_in_author(conn, system_admin)
+      {:ok, view, _html} = live(conn, repair_tool_path(project.slug))
+      render_async(view, 5_000)
+
+      view |> element("#project-repair-show-confirmation") |> render_click()
+      reject_audit_inserts()
+      view |> element("#project-repair-confirm-make-changes") |> render_click()
+      html = render_async(view, 10_000)
+
+      assert html =~ "Repair failed"
+      assert html =~ "updated 0 pages and cloned 0 activities"
+
+      [failed_page_id] =
+        Regex.run(~r/Reason: page update failed; page resource id: (\d+)/, html,
+          capture: :all_but_first
+        )
+
+      assert String.to_integer(failed_page_id) in Enum.map(pages, & &1.resource.id)
+
+      for %{resource: resource, revision: revision} <- pages do
+        assert AuthoringResolver.from_resource_id(project.slug, resource.id).content ==
+                 revision.content
+      end
+    end
+
     test "keeps full shared page count visible when the display list is truncated", %{
       author: author,
       conn: conn,

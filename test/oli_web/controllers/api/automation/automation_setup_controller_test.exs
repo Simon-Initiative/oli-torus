@@ -485,6 +485,24 @@ defmodule OliWeb.Api.AutomationSetupControllerTest do
       assert [_event] = audit_events(:community_settings_changed)
     end
 
+    test "reports a failure and keeps the community when its audit event cannot be written", %{
+      conn: conn,
+      api_key: api_key,
+      project: project
+    } do
+      community = insert(:community, name: "Automation test community 456", key_contact: nil)
+      reject_audit_inserts()
+
+      response = teardown_community(conn, api_key, project, community.name)
+
+      assert response["community_deleted"] == %{
+               "success" => false,
+               "message" => "Could not delete community"
+             }
+
+      assert Repo.get(Community, community.id)
+    end
+
     test "refuses a community that was not created for automation", %{
       conn: conn,
       api_key: api_key,

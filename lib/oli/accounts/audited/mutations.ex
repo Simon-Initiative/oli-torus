@@ -7,7 +7,7 @@ defmodule Oli.Accounts.Audited.Mutations do
   import Ecto.Query, only: [from: 2]
 
   alias Lti_1p3.Roles.ContextRoles
-  alias Oli.Accounts.{Author, AuthorToken, User, UserToken}
+  alias Oli.Accounts.{Author, AuthorToken, PreviewUsers, User, UserToken}
   alias Oli.Delivery.Sections.{Enrollment, EnrollmentContextRole}
   alias Oli.Repo
 
@@ -88,6 +88,22 @@ defmodule Oli.Accounts.Audited.Mutations do
         )
 
         ids
+    end
+  end
+
+  @doc """
+  Marks the author's current preview user as superseded and returns its ID, or `nil` when the
+  author had none, in one statement. The caller holds the author lock.
+  """
+  @spec supersede_preview_user(pos_integer()) :: {:ok, pos_integer() | nil}
+  def supersede_preview_user(author_id) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    query = from(u in PreviewUsers.current_preview_user_query(author_id), select: u.id)
+
+    case Repo.update_all(query, set: [preview_superseded_at: now, updated_at: now]) do
+      {0, []} -> {:ok, nil}
+      {1, [id]} -> {:ok, id}
     end
   end
 

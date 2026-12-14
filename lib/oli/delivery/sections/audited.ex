@@ -589,7 +589,8 @@ defmodule Oli.Delivery.Sections.Audited do
 
   @doc """
   Creates or reactivates the author's preview enrollment and records `enrollment_changed`.
-  Existing enrollments keep their roles. An already active enrollment records nothing.
+  Existing enrollments keep their roles. An already active enrollment records nothing and is
+  not read again. Returns `{:ok, enrollment_id}`.
 
   `Oli.Accounts.PreviewUsers` calls this command inside its transaction after locking the
   author and section and resolving the author's current preview user.
@@ -599,7 +600,7 @@ defmodule Oli.Delivery.Sections.Audited do
           Section.t(),
           User.t(),
           :context_learner | :context_instructor
-        ) :: {:ok, Enrollment.t()} | {:error, command_error()}
+        ) :: {:ok, pos_integer()} | {:error, command_error()}
   def ensure_preview_enrollment(
         %Context{actor_type: :author, author_id: author_id} = context,
         %Section{} = section,

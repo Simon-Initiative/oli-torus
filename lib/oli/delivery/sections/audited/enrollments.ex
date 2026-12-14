@@ -388,6 +388,8 @@ defmodule Oli.Delivery.Sections.Audited.Enrollments do
     end)
   end
 
+  # Returns the enrollment ID. An already active enrollment returns the ID read by the locked
+  # `states/3`, without reading the row again.
   def ensure_preview_enrollment(context, section, user, role) do
     transaction(
       fn ->
@@ -396,7 +398,7 @@ defmodule Oli.Delivery.Sections.Audited.Enrollments do
 
         case Map.get(before, user.id) do
           %{status: :enrolled, enrollment_id: id} ->
-            {:ok, Repo.get!(Enrollment, id)}
+            {:ok, id}
 
           previous ->
             with {:ok, enrollment} <-
@@ -405,7 +407,7 @@ defmodule Oli.Delivery.Sections.Audited.Enrollments do
                    record(context, section, user_ids, before, states(section.id, user_ids),
                      event: :enrollment_changed
                    ) do
-              {:ok, enrollment}
+              {:ok, enrollment.id}
             end
         end
       end,
