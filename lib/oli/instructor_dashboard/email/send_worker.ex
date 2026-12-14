@@ -27,6 +27,14 @@ defmodule Oli.InstructorDashboard.Email.SendWorker do
 
     :telemetry.execute(@attempted, %{}, metadata)
 
+    if Oli.Delivery.Sections.active_member?(args["section_id"], args["user_id"]) do
+      deliver(args, metadata)
+    else
+      :ok
+    end
+  end
+
+  defp deliver(args, metadata) do
     email = SendEmailWorker.deserialize_email(args["email"])
 
     case Mailer.deliver(email) do

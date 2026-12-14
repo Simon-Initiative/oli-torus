@@ -24,6 +24,9 @@ defmodule OliWeb.Plugs.RequireEnrollment do
       enrolled?(enrollment, section) ->
         conn
 
+      match?(%{status: :unenrolled}, enrollment) ->
+        conn |> redirect(to: ~p"/workspaces/student") |> halt()
+
       !section.requires_enrollment ->
         # if section does not require enrollment this plug should do nothing
         conn

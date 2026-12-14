@@ -1,42 +1,42 @@
 defmodule OliWeb.SectionUserStateChannel do
   use Phoenix.Channel
 
-  alias Oli.Delivery.ExtrinsicState
+  alias Oli.Delivery.{ExtrinsicState, Sections}
   alias Phoenix.PubSub
 
-  def join("user_section_state:" <> section_user, _, socket) do
-    case String.split(section_user, ":") do
-      [section_slug, user_id] ->
-        send(self(), {:after_join, {section_slug, Integer.parse(user_id)}})
-        {:ok, socket}
-
-      _ ->
-        {:error, %{reason: "unauthorized"}}
+  def join("user_section_state:" <> scope, _, %{assigns: %{user: actor_id}} = socket) do
+    with [slug, id] <- String.split(scope, ":"),
+         {user_id, ""} <- Integer.parse(id),
+         true <- to_string(actor_id) == id and Sections.is_enrolled?(user_id, slug) do
+      send(self(), :after_join)
+      {:ok, assign(socket, section_slug: slug, user_id: user_id)}
+    else
+      _ -> {:error, %{reason: "unauthorized"}}
     end
   end
 
-  def join(_, _params, _socket) do
-    {:error, %{reason: "unauthorized"}}
+  def join(_, _, _), do: {:error, %{reason: "unauthorized"}}
+
+  def handle_info(:after_join, socket) do
+    %{section_slug: slug, user_id: user_id} = socket.assigns
+    PubSub.subscribe(Oli.PubSub, socket.topic)
+
+    case ExtrinsicState.read_section(user_id, slug) do
+      {:ok, state} ->
+        push(socket, "state", state)
+        {:noreply, socket}
+
+      _ ->
+        {:stop, :normal, socket}
+    end
   end
 
-  def handle_info({:delta, msg}, socket) do
-    push(socket, "delta", msg)
-    {:noreply, socket}
-  end
-
-  def handle_info({:deletion, msg}, socket) do
-    push(socket, "deletion", msg)
-    {:noreply, socket}
-  end
-
-  def handle_info({:after_join, {section_slug, user_id}}, socket) do
-    # Do an initial full read and push to the socket
-    {:ok, state} = ExtrinsicState.read_section(user_id, section_slug)
-    push(socket, "state", state)
-
-    # But after that, only send delta based updates
-    PubSub.subscribe(Oli.PubSub, "user_section_state:" <> section_slug <> ":" <> user_id)
-
-    {:noreply, socket}
+  def handle_info({event, msg}, socket) when event in [:delta, :deletion] do
+    if Sections.is_enrolled?(socket.assigns.user_id, socket.assigns.section_slug) do
+      push(socket, Atom.to_string(event), msg)
+      {:noreply, socket}
+    else
+      {:stop, :normal, socket}
+    end
   end
 end

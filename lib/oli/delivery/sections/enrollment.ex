@@ -7,11 +7,17 @@ defmodule Oli.Delivery.Sections.Enrollment do
     belongs_to :section, Oli.Delivery.Sections.Section
     belongs_to :most_recently_visited_resource, Oli.Resources.Resource
 
+    field :managed_by, Ecto.Enum, values: [:lms, :torus, :unclassified], default: :torus
+
+    field :lms_membership_status, Ecto.Enum,
+      values: [:unknown, :active, :inactive],
+      default: :unknown
+
     field :role_overridden, :boolean, default: false
     field :state, :map, default: %{}
 
     field :status, Ecto.Enum,
-      values: [:enrolled, :suspended, :pending_confirmation, :rejected],
+      values: [:enrolled, :unenrolled, :suspended, :pending_confirmation, :rejected],
       default: :enrolled
 
     many_to_many :context_roles, Lti_1p3.DataProviders.EctoProvider.ContextRole,

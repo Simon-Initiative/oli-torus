@@ -178,10 +178,10 @@ defmodule OliWeb.LtiController do
     Oli.Repo.transaction(fn ->
       with {:ok, institution, registration} <-
              get_institution_and_registration(issuer, client_id, deployment_id),
-           {:ok, user} <- create_or_update_lti_user(lti_params, institution),
+           {:ok, section} <- get_and_update_lti_section_details(lti_params, registration),
+           {:ok, user} <- create_or_update_lti_user(lti_params, institution, registration),
            :ok <- create_or_update_lti_params(user, lti_params),
            :ok <- update_user_platform_roles(user, lti_params),
-           {:ok, section} <- get_and_update_lti_section_details(lti_params, registration),
            :ok <- enroll_user(user, section, lti_params) do
         target = LtiRedirect.resolve_target(lti_params, section)
 
@@ -237,7 +237,7 @@ defmodule OliWeb.LtiController do
   end
 
   defp get_and_update_lti_section_details(lti_params, registration) do
-    case Sections.get_section_from_lti_params(lti_params) do
+    case Sections.get_section_from_lti_params(lti_params, lock: true) do
       nil ->
         {:ok, nil}
 
@@ -251,8 +251,8 @@ defmodule OliWeb.LtiController do
     end
   end
 
-  defp create_or_update_lti_user(lti_params, institution) do
-    Accounts.insert_or_update_lms_user(
+  defp create_or_update_lti_user(lti_params, institution, registration) do
+    Oli.Lti.LmsIdentity.launch(
       %{
         sub: lti_params["sub"],
         name: lti_params["name"],
@@ -275,6 +275,7 @@ defmodule OliWeb.LtiController do
         address: lti_params["address"],
         lti_institution_id: institution.id
       },
+      registration,
       institution.id
     )
   end

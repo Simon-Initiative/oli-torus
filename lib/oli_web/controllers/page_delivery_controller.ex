@@ -1578,10 +1578,10 @@ defmodule OliWeb.PageDeliveryController do
     end
   end
 
-  def export_gradebook(conn, %{"section_slug" => section_slug}) do
+  def export_gradebook(conn, %{"section_slug" => section_slug} = params) do
     section = Sections.get_section_by(slug: section_slug)
 
-    gradebook_csv = Grading.export_csv(section)
+    gradebook_csv = Grading.export_csv(section, Grading.enrollment_status(params["status"]))
 
     filename = "#{Slug.slugify(section.title)}-#{Timex.format!(Time.now(), "{YYYY}-{M}-{D}")}.csv"
 

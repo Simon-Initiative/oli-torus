@@ -48,6 +48,60 @@ defmodule OliWeb.GradebookViewLiveTest do
   describe "gradebook view" do
     setup [:admin_conn, :section_with_assessment]
 
+    test "historical assessment scores and the downloaded CSV use the same enrollment status", %{
+      conn: conn,
+      section: section,
+      page_revision: page
+    } do
+      user =
+        insert(:user,
+          sub: "=1+1",
+          name: "Historical Learner",
+          given_name: "Historical",
+          family_name: "Learner"
+        )
+
+      enroll_user_to_section(user, section, :context_learner)
+
+      Oli.Delivery.Sections.get_enrollment(section.slug, user.id)
+      |> Ecto.Changeset.change(status: :unenrolled)
+      |> Oli.Repo.update!()
+
+      insert(:resource_access,
+        user: user,
+        section: section,
+        resource: page.resource,
+        score: 87.0,
+        out_of: 100.0
+      )
+
+      {:ok, view, _} = live(conn, live_view_gradebook_view_route(section.slug))
+      refute has_element?(view, "tr[phx-value-id='#{user.id}']")
+      view |> form("form[phx-change=enrollment_status]", status: "unenrolled") |> render_change()
+      assert has_element?(view, "tr[phx-value-id='#{user.id}']", "Unenrolled")
+      assert has_element?(view, "tr[phx-value-id='#{user.id}']", "87")
+
+      href =
+        view
+        |> element("a[download='gradebook.csv']")
+        |> render()
+        |> Floki.parse_fragment!()
+        |> Floki.attribute("href")
+        |> hd()
+
+      csv = conn |> get(href) |> response(200)
+      assert csv =~ "Unenrolled"
+      assert csv =~ user.email
+      assert csv =~ "87"
+      assert csv =~ "'=1+1"
+
+      refute conn |> get(~p"/sections/#{section.slug}/grades/export") |> response(200) =~
+               user.email
+
+      view |> form("form[phx-change=enrollment_status]", status: "all") |> render_change()
+      assert has_element?(view, "tr[phx-value-id='#{user.id}']", "Unenrolled")
+    end
+
     scores_expected_format = %{
       100.334 => 100.33,
       119.336 => 119.34,

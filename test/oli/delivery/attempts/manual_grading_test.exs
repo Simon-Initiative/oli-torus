@@ -1289,6 +1289,12 @@ defmodule Oli.Delivery.Attempts.ManualGradingTest do
               Oli.Delivery.Sections.SectionResourceMigration.current_version()
           })
 
+        enrollment =
+          Repo.insert!(%Oli.Delivery.Sections.Enrollment{
+            user_id: user.id,
+            section_id: section.id
+          })
+
         page = Repo.insert!(%Oli.Resources.Resource{})
         activity = Repo.insert!(%Oli.Resources.Resource{})
         strategy = Oli.Resources.ScoringStrategy.get_id_by_type("total")
@@ -1374,6 +1380,7 @@ defmodule Oli.Delivery.Attempts.ManualGradingTest do
           page_revision,
           activity,
           page,
+          enrollment,
           section,
           user
         ]

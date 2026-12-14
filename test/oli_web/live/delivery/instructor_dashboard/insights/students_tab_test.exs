@@ -153,6 +153,66 @@ defmodule OliWeb.Delivery.InstructorDashboard.StudentsTabTest do
       assert String.trim(student_2_email) == student_2.email
     end
 
+    test "withdrawn students are visible in history and excluded from selection", %{
+      conn: conn,
+      section: section,
+      instructor: instructor
+    } do
+      enrolled = insert(:user)
+      withdrawn = insert(:user)
+      suspended = insert(:user)
+
+      {:ok, e} =
+        Sections.enroll(suspended.id, section.id, [ContextRoles.get_role(:context_learner)])
+
+      e |> Ecto.Changeset.change(status: :suspended) |> Repo.update!()
+      access = insert(:resource_access, user: withdrawn, section: section)
+      Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      Sections.enroll(enrolled.id, section.id, [ContextRoles.get_role(:context_learner)])
+
+      {:ok, e} =
+        Sections.enroll(withdrawn.id, section.id, [ContextRoles.get_role(:context_learner)])
+
+      e |> Ecto.Changeset.change(status: :unenrolled) |> Repo.update!()
+      {:ok, view, _} = live(conn, live_view_students_route(section.slug))
+      refute has_element?(view, "tr[phx-value-id='#{withdrawn.id}']")
+      render_patch(view, live_view_students_route(section.slug, %{filter_by: "all"}))
+      assert has_element?(view, "tr[phx-value-id='#{withdrawn.id}']", "Unenrolled")
+      assert has_element?(view, "tr[phx-value-id='#{suspended.id}']", "Suspended")
+
+      assert DateTime.compare(
+               Metrics.students_last_interaction_across(section, nil, [withdrawn.id])[
+                 withdrawn.id
+               ],
+               access.updated_at
+             ) == :eq
+
+      refute has_element?(view, "a[href*='/student_dashboard/#{withdrawn.id}/']")
+      view |> element("input[phx-click=select_all_students]") |> render_click()
+
+      assert has_element?(
+               view,
+               "tr[phx-value-id='#{withdrawn.id}'] input[disabled]:not([checked])"
+             )
+
+      assert has_element?(view, "tr[phx-value-id='#{enrolled.id}'] input[checked]")
+      render_patch(view, live_view_students_route(section.slug, %{filter_by: "unenrolled"}))
+      refute has_element?(view, "tr[phx-value-id='#{enrolled.id}']")
+      refute has_element?(view, "input[phx-click=select_all_students]")
+
+      href =
+        view
+        |> element("a[download='#{section.slug}_students.csv']")
+        |> render()
+        |> Floki.parse_fragment!()
+        |> Floki.attribute("href")
+        |> hd()
+
+      csv = conn |> get(href) |> response(200)
+      assert csv =~ withdrawn.email
+      refute csv =~ enrolled.email
+    end
+
     test "selecting students opens the context-aware Draft Email modal", %{
       conn: conn,
       section: section,

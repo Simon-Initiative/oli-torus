@@ -8,7 +8,7 @@ defmodule Oli.Delivery.Sections.RoleDesignation do
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Accounts
   alias Oli.Accounts.{Author, User}
-  alias Oli.Delivery.Sections
+  alias Oli.Delivery.{Enrollments, Sections}
   alias Oli.Delivery.Sections.{Enrollment, Section}
   alias Oli.Repo
 
@@ -75,7 +75,10 @@ defmodule Oli.Delivery.Sections.RoleDesignation do
       with %Section{status: :active} = section <- lock_section(section_id),
            true <- can_manage?(actor, section),
            %Enrollment{status: :enrolled} = enrollment <- locked_enrollment(user_id, section_id) do
-        designate(enrollment, section, choice)
+        with {:ok, updated} <- designate(enrollment, section, choice) do
+          Enrollments.record(enrollment, updated, "designation", actor)
+          {:ok, updated}
+        end
       else
         _ -> {:error, :not_allowed}
       end
@@ -115,22 +118,28 @@ defmodule Oli.Delivery.Sections.RoleDesignation do
       section = lock_section(section.id)
 
       with :ok <- Sections.ensure_enrollment_allowed(user, section),
-           false <- section.open_and_free do
-        enrollment =
-          locked_enrollment(user.id, section.id) || insert_lms_enrollment(user.id, section.id)
+           false <- section.open_and_free,
+           :ok <- Oli.Lti.LmsIdentity.pin_authority(section) do
+        previous = locked_enrollment(user.id, section.id)
+        enrollment = previous || insert_lms_enrollment(user.id, section.id)
 
         case enrollment do
           %{status: :suspended} ->
             {:ok, enrollment}
 
           %{role_overridden: true} ->
-            enrollment |> change(status: :enrolled) |> Repo.update()
+            persist_launch(
+              previous,
+              change(enrollment, status: :enrolled, lms_membership_status: :active)
+            )
 
           _ ->
-            enrollment
-            |> change(status: :enrolled)
-            |> put_assoc(:context_roles, Marshaler.to(roles))
-            |> Repo.update()
+            changeset =
+              enrollment
+              |> change(status: :enrolled, lms_membership_status: :active)
+              |> put_assoc(:context_roles, Marshaler.to(roles))
+
+            persist_launch(previous, changeset)
         end
       else
         true -> {:error, :not_lti_section}
@@ -139,10 +148,17 @@ defmodule Oli.Delivery.Sections.RoleDesignation do
     end)
   end
 
-  defp lock_section(id), do: Repo.one!(from s in Section, where: s.id == ^id, lock: "FOR SHARE")
+  defp persist_launch(previous, changeset) do
+    with {:ok, updated} <- Repo.update(changeset) do
+      Enrollments.record(previous, updated, "lti_launch", %User{id: updated.user_id})
+      {:ok, updated}
+    end
+  end
+
+  defp lock_section(id), do: Repo.one!(from s in Section, where: s.id == ^id, lock: "FOR UPDATE")
 
   defp insert_lms_enrollment(user_id, section_id) do
-    Repo.insert!(%Enrollment{user_id: user_id, section_id: section_id},
+    Repo.insert!(%Enrollment{user_id: user_id, section_id: section_id, managed_by: :lms},
       on_conflict: :nothing,
       conflict_target: [:user_id, :section_id]
     )

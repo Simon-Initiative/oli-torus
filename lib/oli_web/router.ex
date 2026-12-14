@@ -1832,6 +1832,7 @@ defmodule OliWeb.Router do
       )
 
       live("/manage", Sections.OverviewView)
+      live("/manage/roster_sync", Sections.RosterSyncLive)
       live("/grades/lms", Grades.GradesLive)
       live("/grades/lms_grade_updates", Grades.BrowseUpdatesView)
       live("/grades/failed", Grades.FailedGradeSyncLive)

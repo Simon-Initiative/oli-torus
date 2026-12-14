@@ -2,6 +2,8 @@
 # from environment variables at runtime
 import Config
 
+config :oli, :roster_sync_scopes, System.get_env("ROSTER_SYNC_SCOPES", "{}") |> Jason.decode!()
+
 config :oli, :analytics, Oli.Analytics.Config.load_from_env!()
 
 get_env_as_string = fn key, default ->
@@ -760,6 +762,7 @@ if runtime_env in [:prod, :preview, :playwright] do
       {
         Oban.Plugins.Cron,
         crontab: [
+          {"*/5 * * * *", Oli.Delivery.RosterSync.Maintenance},
           {"*/2 * * * *", OliWeb.DatasetStatusPoller, queue: :default},
           {"*/30 * * * *", Oli.Lti.KeysetRefreshWorker,
            args: %{refresh_all: true}, queue: :default}
@@ -767,6 +770,7 @@ if runtime_env in [:prod, :preview, :playwright] do
       }
     ],
     queues: [
+      roster_sync: 2,
       default: String.to_integer(System.get_env("OBAN_QUEUE_SIZE_DEFAULT", "10")),
       snapshots: get_env_as_integer.("OBAN_QUEUE_SIZE_SNAPSHOTS", "4"),
       s3_uploader: String.to_integer(System.get_env("OBAN_QUEUE_SIZE_S3UPLOADER", "20")),

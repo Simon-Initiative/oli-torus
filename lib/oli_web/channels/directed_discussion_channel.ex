@@ -1,13 +1,18 @@
 defmodule OliWeb.DirectedDiscussionChannel do
   use Phoenix.Channel
+  alias Oli.Delivery.Sections
   alias Oli.Resources.Collaboration.Post
   alias Phoenix.PubSub
 
   def join("directed_discussion:" <> section_resource, _, socket) do
     case String.split(section_resource, ":") do
       [section_slug, resource_id] ->
-        send(self(), {:after_join, {section_slug, resource_id}})
-        {:ok, socket}
+        if Sections.is_enrolled?(socket.assigns.user, section_slug) do
+          PubSub.subscribe(Oli.PubSub, collab_space_topic(section_slug, resource_id))
+          {:ok, assign(socket, :section_slug, section_slug)}
+        else
+          {:error, %{reason: "unauthorized"}}
+        end
 
       _ ->
         {:error, %{reason: "unauthorized"}}
@@ -19,20 +24,20 @@ defmodule OliWeb.DirectedDiscussionChannel do
   end
 
   def handle_info({:post_created, post, user_id}, socket) do
-    push(socket, "post_created", %{post: Post.post_response(post), user_id: user_id})
-    {:noreply, socket}
+    deliver(socket, "post_created", %{post: Post.post_response(post), user_id: user_id})
   end
 
   def handle_info({:post_deleted, post_id, user_id}, socket) do
-    push(socket, "post_deleted", %{post_id: post_id, user_id: user_id})
-    {:noreply, socket}
+    deliver(socket, "post_deleted", %{post_id: post_id, user_id: user_id})
   end
 
-  def handle_info({:after_join, {section_slug, resource_id}}, socket) do
-    # TODO - we're subscribing to this topic, do we need to worry about someday unsubscribing after the last
-    #        user leaves the channel?
-    PubSub.subscribe(Oli.PubSub, collab_space_topic(section_slug, resource_id))
-    {:noreply, socket}
+  defp deliver(socket, event, data) do
+    if Sections.is_enrolled?(socket.assigns.user, socket.assigns.section_slug) do
+      push(socket, event, data)
+      {:noreply, socket}
+    else
+      {:stop, :normal, socket}
+    end
   end
 
   def collab_space_topic(section_slug, resource_id),

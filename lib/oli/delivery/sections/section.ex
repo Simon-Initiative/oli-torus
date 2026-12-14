@@ -71,6 +71,8 @@ defmodule Oli.Delivery.Sections.Section do
 
     field(:grade_passback_enabled, :boolean, default: false)
     field(:line_items_service_url, :string)
+    field(:roster_authority, :map)
+    field(:roster_version, :integer, default: 0)
     field(:nrps_enabled, :boolean, default: false)
     field(:nrps_context_memberships_url, :string)
 

@@ -350,7 +350,11 @@ defmodule Oli.GradingTest do
 
       csv = Grading.export_csv(section)
 
-      assert expected_csv == csv
+      parsed = fn content ->
+        [content] |> CSV.decode!() |> Enum.to_list()
+      end
+
+      assert parsed.(csv) == parsed.(expected_csv)
     end
   end
 end

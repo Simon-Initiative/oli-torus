@@ -36,6 +36,9 @@ defmodule OliWeb.LiveSessionPlugs.RequireEnrollment do
           enrolled?(enrollment, section) ->
             {:cont, assign(socket, is_enrolled: true)}
 
+          match?(%{status: :unenrolled}, enrollment) ->
+            {:halt, redirect(socket, to: ~p"/workspaces/student")}
+
           section.registration_open && suspended?(enrollment) ->
             if user.independent_learner do
               {:halt,

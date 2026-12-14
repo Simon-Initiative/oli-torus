@@ -1323,6 +1323,7 @@ defmodule OliWeb.Delivery.Student.Utils do
 
   @spec parse_enrollment_status(atom()) :: String.t()
   def parse_enrollment_status(:enrolled), do: "Enrolled"
+  def parse_enrollment_status(:unenrolled), do: "Unenrolled"
   def parse_enrollment_status(:suspended), do: "Suspended"
   def parse_enrollment_status(:pending_confirmation), do: "Pending confirmation"
   def parse_enrollment_status(:rejected), do: "Rejected invitation"

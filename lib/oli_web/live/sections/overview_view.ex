@@ -70,6 +70,8 @@ defmodule OliWeb.Sections.OverviewView do
          assign(
            socket,
            Map.merge(component_data, %{
+             roster_sync_availability:
+               Oli.Delivery.RosterSync.availability(Mount.roster_sync_actor(socket), section.id),
              is_lms_or_system_admin: Mount.is_lms_or_system_admin?(user, section),
              is_admin: is_content_admin?(user),
              breadcrumbs: set_breadcrumbs(type, section),
@@ -273,6 +275,17 @@ defmodule OliWeb.Sections.OverviewView do
       </Group.render>
       <Group.render label="Manage" description="Manage all aspects of course delivery">
         <ul class="link-list">
+          <li :if={@roster_sync_availability != {:error, :unauthorized}}>
+            <.link
+              navigate={~p"/sections/#{@section.slug}/manage/roster_sync"}
+              class="text-Text-text-link hover:underline"
+            >
+              {gettext("Roster Synchronization")}
+            </.link>
+            <span :if={match?({:error, _}, @roster_sync_availability)}>
+              {gettext("LMS configuration needs attention.")}
+            </span>
+          </li>
           <%= if @section.open_and_free do %>
             <li>
               <a

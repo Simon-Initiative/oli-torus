@@ -31,43 +31,53 @@ defmodule Oli.Analytics.Datasets.Utils do
   end
 
   @doc """
-  Returns a list of user ids that should be ignored for dataset creation. These include
-  users that have opted out of research and users that are not students in the section.
-  Students with a nil preference are included; this does not imply that they have
-  completed the research consent form.
+  Selects the dataset's learner cohort and always applies current research exclusions.
+  By default this includes historical participation with a retained learner role.
+  An explicit timestamp selects active learners with recorded role evidence at that time.
+  Unrecorded periods before lifecycle tracking are excluded from an as-of cohort.
   """
-  def determine_ignored_student_ids(section_ids) do
-    # The most robust way to calculate this is to get all user ids in the sections,
-    # then subtract those that are students who have not opted out
+  def determine_ignored_student_ids(section_ids, as_of \\ nil) do
+    all = from e in Oli.Delivery.Sections.Enrollment, where: e.section_id in ^section_ids
 
-    all_user_ids =
-      from(e in Oli.Delivery.Sections.Enrollment,
-        where: e.section_id in ^section_ids,
+    eligible =
+      from e in all,
+        as: :enrollment,
+        join: u in assoc(e, :user),
+        where: not u.research_opt_out or is_nil(u.research_opt_out)
+
+    learners =
+      case as_of do
+        nil ->
+          from e in eligible,
+            join: role in assoc(e, :context_roles),
+            where: role.id == ^@student_role
+
+        %DateTime{} = time ->
+          latest =
+            from t in "enrollment_transitions",
+              where: t.enrollment_id == parent_as(:enrollment).id and t.inserted_at <= ^time,
+              order_by: [desc: t.inserted_at, desc: t.id],
+              limit: 1,
+              select: %{facts: t.after}
+
+          from e in eligible,
+            inner_lateral_join: t in subquery(latest),
+            on: true,
+            where:
+              fragment(
+                "? @> ?",
+                t.facts,
+                type(^%{"status" => "enrolled", "roles" => [@student_role]}, :map)
+              )
+      end
+
+    excluded =
+      from e in all,
+        where: e.user_id not in subquery(from l in learners, select: l.user_id),
         distinct: true,
         select: e.user_id
-      )
-      |> Repo.all()
-      |> MapSet.new()
 
-    students_who_have_not_opted_out =
-      from(e in Oli.Delivery.Sections.Enrollment,
-        join: u in Oli.Accounts.User,
-        on: u.id == e.user_id,
-        join: ecr in Oli.Delivery.Sections.EnrollmentContextRole,
-        on: ecr.enrollment_id == e.id,
-        where:
-          e.section_id in ^section_ids and
-            (u.research_opt_out == false or is_nil(u.research_opt_out)) and
-            ecr.context_role_id == @student_role,
-        distinct: true,
-        select: u.id
-      )
-      |> Repo.all()
-      |> MapSet.new()
-
-    # Return the difference between all user ids and students who have not opted out
-    MapSet.difference(all_user_ids, students_who_have_not_opted_out)
-    |> MapSet.to_list()
+    Repo.all(excluded)
   end
 
   def context_sql(section_ids, include_users? \\ true) do
