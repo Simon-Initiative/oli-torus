@@ -8,6 +8,7 @@ defmodule OliWeb.Delivery.Student.ReviewLive do
   alias Oli.Delivery.Metrics
   alias Oli.Delivery.Sections
   alias Oli.Publishing.DeliveryResolver, as: Resolver
+  alias OliWeb.Delivery.Instructor.PreviewReturn
   alias OliWeb.Delivery.Student.Utils
 
   require Logger
@@ -42,7 +43,10 @@ defmodule OliWeb.Delivery.Student.ReviewLive do
     current_user = Map.get(socket.assigns, :current_user)
 
     if connected?(socket) do
-      case Oli.Delivery.Attempts.Core.get_user_from_attempt_guid(attempt_guid) do
+      attempt_owner = Oli.Delivery.Attempts.Core.get_user_from_attempt_guid(attempt_guid)
+      socket = maybe_hide_preview_header(socket, attempt_owner, current_user)
+
+      case attempt_owner do
         nil ->
           {:ok,
            socket
@@ -128,7 +132,9 @@ defmodule OliWeb.Delivery.Student.ReviewLive do
           end
       end
     else
-      {:ok, assign(socket, loaded: false)}
+      # The disconnected render shows no review content yet, so the preview header waits for the
+      # connected mount, where the attempt owner is looked up once.
+      {:ok, socket |> hide_preview_header() |> assign(loaded: false)}
     end
   end
 
@@ -214,7 +220,14 @@ defmodule OliWeb.Delivery.Student.ReviewLive do
           </section>
           <.link
             href={
-              Utils.lesson_live_path(@section.slug, @page_revision.slug, request_path: @request_path)
+              Utils.lesson_live_path(
+                @section.slug,
+                @page_revision.slug,
+                PreviewReturn.put_return_to(
+                  [request_path: @request_path],
+                  assigns[:instructor_preview_return]
+                )
+              )
             }
             data-role="back-to-summary-link"
           >
@@ -259,4 +272,14 @@ defmodule OliWeb.Delivery.Student.ReviewLive do
       )
     end)
   end
+
+  # The Student Preview header belongs to an instructor reviewing their own attempt. Reviewing a
+  # student's attempt (for example from the Progress view) is not a preview.
+  defp maybe_hide_preview_header(socket, %{id: owner_id}, %{id: owner_id}), do: socket
+
+  defp maybe_hide_preview_header(socket, _attempt_owner, _current_user),
+    do: hide_preview_header(socket)
+
+  defp hide_preview_header(socket),
+    do: assign(socket, preview_view: nil, preview_switch_path: nil)
 end

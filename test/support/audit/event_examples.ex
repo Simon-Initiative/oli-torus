@@ -1220,7 +1220,7 @@ defmodule Oli.Auditing.EventExamples do
       key: "ai_service:4:changed",
       changes: %{
         "backup_model_id" => %{"operation" => "set", "before" => nil, "after" => 7},
-        "api_key" => Changes.secret_record()
+        "backup_pool_capacity" => %{"operation" => "set", "before" => 100, "after" => 50}
       }
     ]
 

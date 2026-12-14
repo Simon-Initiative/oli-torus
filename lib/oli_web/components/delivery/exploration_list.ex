@@ -4,14 +4,18 @@ defmodule OliWeb.Components.Delivery.ExplorationList do
   alias Oli.Publishing.DeliveryResolver, as: Resolver
   alias OliWeb.Components.Delivery.ExplorationCard
 
-  def mount(_params, %{"section_slug" => section_slug, "preview_mode" => preview_mode}, socket) do
+  def mount(
+        _params,
+        %{"section_slug" => section_slug, "instructor_view" => instructor_view},
+        socket
+      ) do
     explorations = Resolver.get_by_purpose(section_slug, :application)
 
     {:ok,
      assign(socket,
        explorations: explorations,
        section_slug: section_slug,
-       preview_mode: preview_mode
+       instructor_view: instructor_view
      )}
   end
 
@@ -23,7 +27,7 @@ defmodule OliWeb.Components.Delivery.ExplorationList do
           <ExplorationCard.render
             exploration={exploration}
             section_slug={@section_slug}
-            preview_mode={@preview_mode}
+            instructor_view={@instructor_view}
           />
         <% end %>
       <% else %>

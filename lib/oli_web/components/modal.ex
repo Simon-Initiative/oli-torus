@@ -74,13 +74,12 @@ defmodule OliWeb.Components.Modal do
         aria-describedby={"#{@id}-description"}
         role="dialog"
         aria-modal="true"
-        tabindex="0"
+        tabindex="-1"
       >
         <div class="flex min-h-full items-center justify-center">
           <div class={[@wrapper_class, @class]}>
             <.focus_wrap
               id={"#{@id}-container"}
-              phx-mounted={@show && show_modal(@id)}
               phx-window-keydown={hide_modal(@on_cancel, @id)}
               phx-key="escape"
               phx-click-away={!@disable_click_away && hide_modal(@on_cancel, @id)}
@@ -205,13 +204,12 @@ defmodule OliWeb.Components.Modal do
         aria-describedby={"#{@id}-description"}
         role="dialog"
         aria-modal="true"
-        tabindex="0"
+        tabindex="-1"
       >
         <div class="flex min-h-full items-start sm:items-center justify-center">
           <div class={["w-full h-full sm:h-auto p-0 sm:p-4 sm:p-6 lg:py-8", @class]}>
             <.focus_wrap
               id={"#{@id}-container"}
-              phx-mounted={@show && show_modal(@id)}
               phx-window-keydown={hide_modal(@on_cancel, @id)}
               phx-key="escape"
               phx-click-away={hide_modal(@on_cancel, @id)}
@@ -313,6 +311,12 @@ defmodule OliWeb.Components.Modal do
   ## JS Commands
 
   def show_modal(js \\ %JS{}, id) when is_binary(id) do
+    js
+    |> JS.push_focus()
+    |> show_modal_without_focus(id)
+  end
+
+  def show_modal_without_focus(js \\ %JS{}, id) when is_binary(id) do
     js
     |> JS.show(to: "##{id}")
     |> JS.show(

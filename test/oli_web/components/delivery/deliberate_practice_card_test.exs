@@ -16,13 +16,13 @@ defmodule OliWeb.Components.Delivery.DeliberatePracticeCardTest do
           poster_image: nil
         },
         section_slug: "test-section",
-        preview_mode: true
+        instructor_view: true
       }
 
       html = render_component(&DeliberatePractice.practice_card/1, assigns)
 
-      assert html =~ "/sections/test-section/preview/lesson/practice-title"
-      assert html =~ "request_path=%2Fsections%2Ftest-section%2Fpreview%2Fpractice"
+      assert html =~ "/sections/test-section/instructor/lesson/practice-title"
+      assert html =~ "request_path=%2Fsections%2Ftest-section%2Finstructor%2Fpractice"
     end
   end
 end

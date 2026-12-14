@@ -203,6 +203,12 @@ defmodule Oli.Authoring.Audited.Projects do
          _ <- Clone.clone_all_media_items(base_project.id, cloned_project.id),
          _ <-
            Clone.clone_all_project_activity_registrations(base_project.id, cloned_project.id),
+         _ <-
+           Clone.clone_all_lti_external_tool_project_grants(
+             base_project,
+             cloned_project.id,
+             author
+           ),
          Blueprint.get_blueprint_by_base_project(base_project)
          |> Enum.map(fn blueprint -> %{blueprint | base_project_id: cloned_project.id} end)
          |> Clone.clone_blueprints({base_project.id, cloned_publication.id}) do

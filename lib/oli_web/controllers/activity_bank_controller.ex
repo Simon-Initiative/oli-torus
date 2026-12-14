@@ -94,6 +94,7 @@ defmodule OliWeb.ActivityBankController do
 
           render(conn, "preview.html",
             preview_mode: true,
+            instructor_view: true,
             bib_app_params: %{bibReferences: page_context.bib_revisions},
             previous_page: previous,
             next_page: next,

@@ -31,20 +31,20 @@ defmodule OliWeb.Admin.AuditLogLiveTest do
       assert flash["error"] =~ "You are not authorized"
     end
 
-    test "redirects an account admin who navigates live from another admin page", %{conn: conn} do
+    test "rejects an account admin who navigates from another admin page", %{conn: conn} do
       account_admin =
         insert(:author, system_role_id: Oli.Accounts.SystemRole.role_id().account_admin)
 
       conn = log_in_author(conn, account_admin)
       {:ok, view, _html} = live(conn, ~p"/admin/products")
 
-      assert {:error, {:redirect, %{to: "/workspaces/course_author"}}} =
-               result = live_redirect(view, to: ~p"/admin/audit_log")
+      # The audit log lives in the system admin session, so navigation forces a full reload.
+      assert {:error, {:redirect, %{to: to}}} = live_redirect(view, to: ~p"/admin/audit_log")
 
-      {:ok, conn} = follow_redirect(result, conn)
+      assert {:error, {:redirect, %{to: "/workspaces/course_author", flash: flash}}} =
+               live(conn, URI.parse(to).path)
 
-      assert Phoenix.Flash.get(conn.assigns.flash, :error) ==
-               "You must be a system admin to access this page."
+      assert flash["error"] == "You must be a system admin to access this page."
     end
 
     test "renders audit log page for system admin", %{conn: conn} do

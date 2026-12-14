@@ -6,6 +6,11 @@ defmodule Oli.GenAI.Audited do
   Each command records `ai_service_settings_changed` in the same transaction as the change.
   Provider API keys are recorded only as redaction markers. Commands do not authorize the
   actor; callers keep their existing authorization.
+
+  Registered models and service configurations are written through `Oli.GenAI.Configuration`,
+  which serializes configuration changes, validates Provider membership, and designates probe
+  models; the command holds that serialization before it reads the before-state and publishes
+  the configuration change after commit. Providers are not audited here.
   """
 
   # This configuration makes CI fail when code outside this boundary references its private
@@ -16,20 +21,29 @@ defmodule Oli.GenAI.Audited do
   use Boundary, top_level?: true, exports: [], check: [out: false]
 
   alias Ecto.Multi
-  alias Oli.Auditing.{Command, Context}
+  alias Oli.Auditing
+  alias Oli.Auditing.{Changes, Command, Context}
   alias Oli.Auditing.EventCatalog.Fields
   alias Oli.GenAI.Completions.{RegisteredModel, ServiceConfig}
-  alias Oli.GenAI.FeatureConfig
+  alias Oli.GenAI.{Configuration, FeatureConfig}
+
+  @configured [:registered_model, :service_config]
 
   @type kind :: :registered_model | :service_config | :feature_config
 
   @doc "Creates a configuration of `kind` and records its settings."
   @spec create(Context.t(), kind(), map()) :: {:ok, struct()} | {:error, term()}
+  def create(context, kind, attrs) when kind in @configured,
+    do: configured(context, kind, nil, fn nil -> save(kind, struct(schema(kind)), attrs) end)
+
   def create(context, kind, attrs),
     do: Command.run(:config, &create_multi(&1, :config, context, {kind, attrs}))
 
   @doc "Adds the steps of `create/3` to `multi`, for callers that own the transaction."
   @spec create_multi(Multi.t(), Multi.name(), Context.t(), {kind(), map()}) :: Multi.t()
+  def create_multi(multi, name, _context, {kind, _attrs}) when kind in @configured,
+    do: Multi.error(multi, name, :invalid_request)
+
   def create_multi(multi, name, context, {kind, attrs}) do
     schema = schema(kind)
     Command.insert(multi, name, context, schema.changeset(struct(schema), attrs), spec(kind))
@@ -37,6 +51,9 @@ defmodule Oli.GenAI.Audited do
 
   @doc "Updates the configuration of `kind` with ID `id` and records the settings that changed."
   @spec update(Context.t(), kind(), pos_integer(), map()) :: {:ok, struct()} | {:error, term()}
+  def update(context, kind, id, attrs) when kind in @configured,
+    do: configured(context, kind, id, &save(kind, &1, attrs))
+
   def update(context, kind, id, attrs) do
     schema = schema(kind)
 
@@ -58,9 +75,86 @@ defmodule Oli.GenAI.Audited do
   returns `{:error, :delete_failed}`.
   """
   @spec delete(Context.t(), kind(), pos_integer()) :: {:ok, struct()} | {:error, term()}
+  def delete(context, kind, id) when kind in @configured,
+    do: configured(context, kind, id, &remove(kind, &1))
+
   def delete(context, kind, id) do
     Command.run(:config, &Command.delete(&1, :config, context, {schema(kind), id}, spec(kind)))
   end
+
+  # Runs a write of `Oli.GenAI.Configuration` with its event. The configuration lock is taken
+  # first, as every configuration write takes it before any row lock, so the before-state read
+  # here cannot be changed by another configuration write. `id` is nil for a creation. The
+  # configuration write runs nested and does not broadcast, so the change is published here
+  # after commit.
+  defp configured(context, kind, id, write) do
+    result =
+      Command.run(:config, fn multi ->
+        multi
+        |> Multi.run({:config, :lock}, fn _repo, _changes -> {:ok, Configuration.lock()} end)
+        |> Multi.run({:config, :before}, fn repo, _changes -> before(repo, kind, id) end)
+        |> Multi.run({:config, :written}, fn _repo, changes ->
+          changes |> Map.fetch!({:config, :before}) |> write.()
+        end)
+        |> Auditing.append({:config, :event}, fn changes ->
+          configured_event(
+            context,
+            kind,
+            Map.fetch!(changes, {:config, :before}),
+            Map.fetch!(changes, {:config, :written}),
+            id
+          )
+        end)
+        |> Multi.run(:config, fn _repo, changes ->
+          {:ok, Map.fetch!(changes, {:config, :written})}
+        end)
+      end)
+
+    with {:ok, _written} <- result do
+      Configuration.broadcast_change()
+      result
+    end
+  end
+
+  defp before(_repo, _kind, nil), do: {:ok, nil}
+
+  defp before(repo, kind, id) do
+    case Command.lock(repo, schema(kind), id) do
+      {:ok, record} -> {:ok, record}
+      {:error, :not_found} -> {:error, :not_found}
+    end
+  end
+
+  defp save(:registered_model, model, attrs), do: Configuration.save_model(model, attrs)
+  defp save(:service_config, config, attrs), do: Configuration.save_service_config(config, attrs)
+
+  defp remove(:registered_model, model),
+    do: model |> Configuration.delete_model() |> delete_result()
+
+  defp remove(:service_config, config),
+    do: config |> Configuration.delete_service_config() |> delete_result()
+
+  # A row still referenced fails its foreign key constraint.
+  defp delete_result({:error, %Ecto.Changeset{}}), do: {:error, :delete_failed}
+  defp delete_result(result), do: result
+
+  defp configured_event(context, kind, nil, created, nil),
+    do: Command.event(context, spec(kind), created, :created, diff(nil, created))
+
+  defp configured_event(context, kind, before, written, _id) do
+    case written.__meta__.state do
+      :deleted ->
+        Command.event(context, spec(kind), before, :deleted, diff(before, nil))
+
+      _ ->
+        case diff(before, written) do
+          changes when map_size(changes) == 0 -> :skip
+          changes -> Command.event(context, spec(kind), written, :updated, changes)
+        end
+    end
+  end
+
+  defp diff(before, written), do: Changes.diff(before, written, Fields.ai_service())
 
   defp spec(kind) do
     %{

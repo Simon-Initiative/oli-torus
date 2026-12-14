@@ -11,6 +11,7 @@ defmodule OliWeb.Delivery.Student.Utils do
   alias Oli.Rendering.Context
   alias Oli.Delivery.LearningObjectives.PageElement, as: LearningObjectivesPageElement
   alias Oli.Delivery.Sections
+  alias Oli.Delivery.Sections.Scheduling
   alias Oli.Rendering.Page
   alias OliWeb.Common.FormatDateTime
   alias OliWeb.Components.Modal
@@ -33,7 +34,17 @@ defmodule OliWeb.Delivery.Student.Utils do
   attr :show_assignment_marker, :boolean, default: true
   attr :show_schedule_dates, :boolean, default: true
 
+  @doc """
+  Renders the student page heading, omitting removed advisory dates while retaining deadlines.
+  """
   def page_header(assigns) do
+    assigns =
+      assign(
+        assigns,
+        :schedule_settings,
+        Scheduling.for_display(assigns.page_context.effective_settings)
+      )
+
     ~H"""
     <div id="page_header" class="flex-col justify-start items-start gap-3 sm:gap-9 flex w-full">
       <div class="flex-col justify-start items-start gap-3 flex w-full">
@@ -114,7 +125,7 @@ defmodule OliWeb.Delivery.Student.Utils do
             </div>
           </div>
           <div
-            :if={@show_schedule_dates and @page_context.effective_settings.start_date}
+            :if={@show_schedule_dates and @schedule_settings.start_date}
             data-role="page start schedule"
             class="justify-start items-start gap-1 flex"
           >
@@ -123,14 +134,14 @@ defmodule OliWeb.Delivery.Student.Utils do
             </div>
             <div class="text-Text-text-low text-xs font-semibold">
               {FormatDateTime.to_formatted_datetime(
-                @page_context.effective_settings.start_date,
+                @schedule_settings.start_date,
                 @ctx,
                 "{WDshort} {Mshort} {D}, {YYYY}"
               )}
             </div>
           </div>
           <div
-            :if={@show_schedule_dates and @page_context.effective_settings.end_date}
+            :if={@show_schedule_dates and @schedule_settings.end_date}
             data-role="page schedule"
             class="justify-start items-start gap-1 flex"
           >
@@ -139,7 +150,7 @@ defmodule OliWeb.Delivery.Student.Utils do
             </div>
             <div class="text-Text-text-high text-xs font-semibold">
               {FormatDateTime.to_formatted_datetime(
-                @page_context.effective_settings.end_date,
+                @schedule_settings.end_date,
                 @ctx,
                 "{WDshort} {Mshort} {D}, {YYYY}"
               )}
@@ -545,25 +556,25 @@ defmodule OliWeb.Delivery.Student.Utils do
     - `learn_live_path("math")` returns `"/sections/math/learn"`.
     - `learn_live_path("math", target_resource_id: "123")` returns `"/sections/math/learn?target_resource_id=123"`.
   """
-  def section_home_path(section_slug, preview_mode \\ false)
+  def section_home_path(section_slug, instructor_view \\ false)
 
   def section_home_path(section_slug, true),
-    do: ~p"/sections/#{section_slug}/preview"
+    do: ~p"/sections/#{section_slug}/instructor"
 
-  def section_home_path(section_slug, _preview_mode),
+  def section_home_path(section_slug, _instructor_view),
     do: ~p"/sections/#{section_slug}"
 
   def learn_live_path(section_slug, params \\ [])
 
   def learn_live_path(section_slug, params) do
-    {preview_mode, params} = route_preview_mode_and_params(params)
+    {instructor_view, params} = route_instructor_view_and_params(params)
 
-    case {preview_mode, params} do
+    case {instructor_view, params} do
       {true, %{} = params} when map_size(params) == 0 ->
-        ~p"/sections/#{section_slug}/preview/learn"
+        ~p"/sections/#{section_slug}/instructor/learn"
 
       {true, params} ->
-        ~p"/sections/#{section_slug}/preview/learn?#{params}"
+        ~p"/sections/#{section_slug}/instructor/learn?#{params}"
 
       {false, %{} = params} when map_size(params) == 0 ->
         ~p"/sections/#{section_slug}/learn"
@@ -591,9 +602,9 @@ defmodule OliWeb.Delivery.Student.Utils do
   def lesson_live_path(section_slug, revision_slug, params \\ [])
 
   def lesson_live_path(section_slug, revision_slug, params) do
-    {preview_mode, params} = route_preview_mode_and_params(params)
+    {instructor_view, params} = route_instructor_view_and_params(params)
 
-    case {preview_mode, params} do
+    case {instructor_view, params} do
       {true, params} ->
         PreviewRoutes.lesson_path(section_slug, revision_slug, params)
 
@@ -623,9 +634,9 @@ defmodule OliWeb.Delivery.Student.Utils do
     do: ~p"/sections/#{section_slug}/prologue/#{revision_slug}"
 
   def prologue_live_path(section_slug, revision_slug, params) do
-    {preview_mode, params} = route_preview_mode_and_params(params)
+    {instructor_view, params} = route_instructor_view_and_params(params)
 
-    case {preview_mode, params} do
+    case {instructor_view, params} do
       {true, params} ->
         PreviewRoutes.lesson_path(section_slug, revision_slug, params)
 
@@ -670,14 +681,14 @@ defmodule OliWeb.Delivery.Student.Utils do
   def schedule_live_path(section_slug, params \\ [])
 
   def schedule_live_path(section_slug, params) do
-    {preview_mode, params} = route_preview_mode_and_params(params)
+    {instructor_view, params} = route_instructor_view_and_params(params)
 
-    case {preview_mode, params} do
+    case {instructor_view, params} do
       {true, %{} = params} when map_size(params) == 0 ->
-        ~p"/sections/#{section_slug}/preview/student_schedule"
+        ~p"/sections/#{section_slug}/instructor/student_schedule"
 
       {true, params} ->
-        ~p"/sections/#{section_slug}/preview/student_schedule?#{params}"
+        ~p"/sections/#{section_slug}/instructor/student_schedule?#{params}"
 
       {false, %{} = params} when map_size(params) == 0 ->
         ~p"/sections/#{section_slug}/student_schedule"
@@ -701,14 +712,14 @@ defmodule OliWeb.Delivery.Student.Utils do
   def assignments_live_path(section_slug, params \\ [])
 
   def assignments_live_path(section_slug, params) do
-    {preview_mode, params} = route_preview_mode_and_params(params)
+    {instructor_view, params} = route_instructor_view_and_params(params)
 
-    case {preview_mode, params} do
+    case {instructor_view, params} do
       {true, %{} = params} when map_size(params) == 0 ->
-        ~p"/sections/#{section_slug}/preview/assignments"
+        ~p"/sections/#{section_slug}/instructor/assignments"
 
       {true, params} ->
-        ~p"/sections/#{section_slug}/preview/assignments?#{params}"
+        ~p"/sections/#{section_slug}/instructor/assignments?#{params}"
 
       {false, %{} = params} when map_size(params) == 0 ->
         ~p"/sections/#{section_slug}/assignments"
@@ -721,14 +732,14 @@ defmodule OliWeb.Delivery.Student.Utils do
   def explorations_live_path(section_slug, params \\ [])
 
   def explorations_live_path(section_slug, params) do
-    {preview_mode, params} = route_preview_mode_and_params(params)
+    {instructor_view, params} = route_instructor_view_and_params(params)
 
-    case {preview_mode, params} do
+    case {instructor_view, params} do
       {true, %{} = params} when map_size(params) == 0 ->
-        ~p"/sections/#{section_slug}/preview/explorations"
+        ~p"/sections/#{section_slug}/instructor/explorations"
 
       {true, params} ->
-        ~p"/sections/#{section_slug}/preview/explorations?#{params}"
+        ~p"/sections/#{section_slug}/instructor/explorations?#{params}"
 
       {false, %{} = params} when map_size(params) == 0 ->
         ~p"/sections/#{section_slug}/explorations"
@@ -741,14 +752,14 @@ defmodule OliWeb.Delivery.Student.Utils do
   def practice_live_path(section_slug, params \\ [])
 
   def practice_live_path(section_slug, params) do
-    {preview_mode, params} = route_preview_mode_and_params(params)
+    {instructor_view, params} = route_instructor_view_and_params(params)
 
-    case {preview_mode, params} do
+    case {instructor_view, params} do
       {true, %{} = params} when map_size(params) == 0 ->
-        ~p"/sections/#{section_slug}/preview/practice"
+        ~p"/sections/#{section_slug}/instructor/practice"
 
       {true, params} ->
-        ~p"/sections/#{section_slug}/preview/practice?#{params}"
+        ~p"/sections/#{section_slug}/instructor/practice?#{params}"
 
       {false, %{} = params} when map_size(params) == 0 ->
         ~p"/sections/#{section_slug}/practice"
@@ -815,21 +826,21 @@ defmodule OliWeb.Delivery.Student.Utils do
 
   defp normalize_page_id(_), do: nil
 
-  def route_preview_mode_and_params(params) do
+  def route_instructor_view_and_params(params) do
     params = Enum.into(params, %{})
 
-    preview_mode =
-      case Map.get(params, :preview_mode, Map.get(params, "preview_mode", false)) do
+    instructor_view =
+      case Map.get(params, :instructor_view, Map.get(params, "instructor_view", false)) do
         true -> true
         _ -> false
       end
 
     cleaned_params =
       params
-      |> Map.delete(:preview_mode)
-      |> Map.delete("preview_mode")
+      |> Map.delete(:instructor_view)
+      |> Map.delete("instructor_view")
 
-    {preview_mode, cleaned_params}
+    {instructor_view, cleaned_params}
   end
 
   def build_html(assigns, mode, opts \\ []) do
@@ -1226,6 +1237,7 @@ defmodule OliWeb.Delivery.Student.Utils do
           <p :if={not @restrict_navigation?} class="mt-4">
             If you think this is an error or would like more information, please <OliWeb.Components.Common.tech_support_link
               id="tech_support_lti_error"
+              inline
               class="text-[#006CD9] hover:text-[#1B67B2] dark:text-[#4CA6FF] dark:hover:text-[#99CCFF] hover:underline text-base font-['Open Sans'] tracking-tight cursor-pointer"
             >
               contact support

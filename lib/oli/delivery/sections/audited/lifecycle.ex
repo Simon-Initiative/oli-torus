@@ -11,10 +11,12 @@ defmodule Oli.Delivery.Sections.Audited.Lifecycle do
   # `Sections.create_section_resources/2`, `Blueprint.create_blueprint/5` (which shares its
   # steps with the archive import), and `Blueprint.duplicate/3`.
 
+  import Ecto.Query, only: [from: 2]
   import Oli.Utils, only: [log_error: 2]
 
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Accounts.{Author, User}
+  alias Oli.Analytics.Summary.StudentResponse
   alias Oli.Auditing.{Command, Context}
   alias Oli.Delivery.{SectionCreation, SectionCreationRequest}
   alias Oli.Delivery.Sections
@@ -318,8 +320,14 @@ defmodule Oli.Delivery.Sections.Audited.Lifecycle do
     end
   end
 
-  # The raw write of the teardown: the section row, and through its foreign keys its resources
-  defp remove_section(section), do: Repo.delete(section)
+  # The raw write of the teardown: the section row, and through its foreign keys its resources.
+  # `student_responses` references sections with ON DELETE NO ACTION. Learner teardown only
+  # clears the rows of the learner named in the request, so any other student who answered in
+  # the section (e.g. a second scenario learner) would otherwise block the section delete.
+  defp remove_section(section) do
+    Repo.delete_all(from(sr in StudentResponse, where: sr.section_id == ^section.id))
+    Repo.delete(section)
+  end
 
   # The status set by archival or deletion, recorded as `<kind>_archived` (with the status
   # before and after) or `<kind>_deleted` (which records no field changes). A section already in

@@ -98,14 +98,16 @@ defmodule Oli.Authoring.ProjectRepair do
   end
 
   @doc """
-  Prepares a repair of every currently resolvable cross-page shared activity in a project,
-  analyzes it, runs `repair` with the prepared project data and the fresh report, and records
+  Prepares a repair of a project (restoring referenced deleted activities and isolating every
+  currently resolvable cross-page shared activity), analyzes it, runs `repair` with the prepared project data and the fresh report, and records
   one completion event and log for the invocation.
 
   Preparation authorizes the actor first, exactly as `analyze_project/3` does. `repair`
   receives a map with `:project`, `:publication`, `:actor`, and `:options` and returns
   `{:ok, %Oli.Authoring.ProjectRepair.RepairResult{}}`. The writes live in
-  `Oli.Authoring.Audited.repair_project/4`, which calls this function.
+  `Oli.Authoring.Audited.repair_project/4`, which calls this function. Display limits of the
+  options are cleared before analysis and repair, so they never omit participants from locks or
+  mutation planning.
   """
   @spec instrument_repair(
           project_ref(),
@@ -122,8 +124,12 @@ defmodule Oli.Authoring.ProjectRepair do
       {:ok, prepared} ->
         result =
           with {:ok, report} <-
-                 Analysis.analyze(prepared.project, prepared.publication, prepared.options) do
-            repair.(prepared, report)
+                 Analysis.analyze(
+                   prepared.project,
+                   prepared.publication,
+                   repair_options(prepared.options)
+                 ) do
+            repair.(%{prepared | options: repair_options(prepared.options)}, report)
           end
 
         # The repair path may internally analyze several times for safety. The
@@ -149,6 +155,10 @@ defmodule Oli.Authoring.ProjectRepair do
         )
     end
   end
+
+  # Display limits must never omit participants from locks or mutation planning.
+  defp repair_options(options),
+    do: %{options | preview_issue_limit: nil, preview_group_page_limit: nil}
 
   # Authorization intentionally runs first. Besides providing defense in depth for
   # future console or service callers, this ordering prevents an unauthorized actor

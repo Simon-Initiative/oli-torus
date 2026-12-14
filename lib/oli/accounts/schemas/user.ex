@@ -48,6 +48,21 @@ defmodule Oli.Accounts.User do
     field :hidden, :boolean, default: false
     field :is_internal, :boolean, default: false
 
+    # Author preview users: generated delivery identities that let an author view and
+    # use course content as a learner/instructor without affecting their real accounts.
+    # They are never logged in and are not linked through `author_id`.
+
+    # True for every generated author preview user, current or superseded. Kept even if
+    # the owning author is deleted, so these users can always be told apart from real ones.
+    field :is_preview, :boolean, default: false
+
+    # Author that owns this preview user. Nilified if the author is deleted.
+    belongs_to :preview_owner, Oli.Accounts.Author, foreign_key: :preview_owner_author_id
+
+    # Set when the preview user is replaced by a reset; nil marks the author's current
+    # preview user (at most one per author, enforced by a partial unique index).
+    field :preview_superseded_at, :utc_datetime
+
     has_many :user_identities,
              Oli.AssentAuth.UserIdentity,
              on_delete: :delete_all,

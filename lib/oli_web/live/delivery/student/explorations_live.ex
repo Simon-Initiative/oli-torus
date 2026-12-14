@@ -5,6 +5,7 @@ defmodule OliWeb.Delivery.Student.ExplorationsLive do
   alias Oli.Delivery.Sections
   alias OliWeb.Common.SessionContext
   alias OliWeb.Delivery.Instructor.PreviewRoutes
+  alias OliWeb.Delivery.Instructor.PreviewReturn
   alias OliWeb.Delivery.Student.Utils
 
   def mount(_params, _session, socket) do
@@ -52,7 +53,7 @@ defmodule OliWeb.Delivery.Student.ExplorationsLive do
           exploration={exploration}
           status={status}
           section_slug={@section.slug}
-          preview_mode={@preview_mode}
+          instructor_view={@instructor_view}
           sidebar_expanded={@sidebar_expanded}
           instructor_preview_return={assigns[:instructor_preview_return]}
         />
@@ -65,7 +66,7 @@ defmodule OliWeb.Delivery.Student.ExplorationsLive do
   attr :exploration, :map, required: true
   attr :status, :atom, required: true, values: [:not_started, :started]
   attr :section_slug, :string, required: true
-  attr :preview_mode, :boolean, default: false
+  attr :instructor_view, :boolean, default: false
   attr :sidebar_expanded, :boolean, default: true
   attr :instructor_preview_return, :map, default: nil
 
@@ -94,7 +95,7 @@ defmodule OliWeb.Delivery.Student.ExplorationsLive do
               exploration_link(
                 @section_slug,
                 @exploration,
-                @preview_mode,
+                @instructor_view,
                 @sidebar_expanded,
                 assigns[:instructor_preview_return]
               )
@@ -115,10 +116,10 @@ defmodule OliWeb.Delivery.Student.ExplorationsLive do
          sidebar_expanded,
          instructor_preview_return
        ) do
-    return_params = preview_return_params(instructor_preview_return)
+    return_params = PreviewReturn.put_return_to(%{}, instructor_preview_return)
 
     request_params =
-      Map.merge(%{preview_mode: true, sidebar_expanded: sidebar_expanded}, return_params)
+      Map.merge(%{instructor_view: true, sidebar_expanded: sidebar_expanded}, return_params)
 
     preview_params =
       return_params
@@ -133,24 +134,27 @@ defmodule OliWeb.Delivery.Student.ExplorationsLive do
   defp exploration_link(
          section_slug,
          exploration,
-         preview_mode,
+         instructor_view,
          sidebar_expanded,
-         _instructor_preview_return
+         instructor_preview_return
        )
-       when preview_mode != true do
-    Utils.lesson_live_path(section_slug, exploration.slug,
-      request_path:
-        Utils.explorations_live_path(section_slug,
-          sidebar_expanded: sidebar_expanded
+       when instructor_view != true do
+    # Student Preview keeps the Return; learners never have a preview return.
+    return_params = PreviewReturn.put_return_to(%{}, instructor_preview_return)
+
+    Utils.lesson_live_path(
+      section_slug,
+      exploration.slug,
+      Map.put(
+        return_params,
+        :request_path,
+        Utils.explorations_live_path(
+          section_slug,
+          Map.put(return_params, :sidebar_expanded, sidebar_expanded)
         )
+      )
     )
   end
-
-  defp preview_return_params(%{path: return_to}) when is_binary(return_to) and return_to != "" do
-    %{return_to: return_to}
-  end
-
-  defp preview_return_params(_instructor_preview_return), do: %{}
 
   defp poster_image(exploration) do
     case exploration.poster_image do

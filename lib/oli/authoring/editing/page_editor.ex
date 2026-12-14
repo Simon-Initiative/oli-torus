@@ -106,6 +106,9 @@ defmodule Oli.Authoring.Editing.PageEditor do
   @doc """
   Creates the context necessary to power a client side resource editor
   for a specific resource / revision.
+
+  Page content retains its persisted `activity_id` resource references. Revision
+  slugs remain available separately in activity metadata.
   """
   def create_context(project_slug, revision_slug, author) do
     editor_map = Activities.create_registered_activity_map(project_slug)
@@ -164,7 +167,7 @@ defmodule Oli.Authoring.Editing.PageEditor do
              nil -> !revision.graded
              value -> value
            end,
-         content: convert_to_activity_slugs(revision.content, publication.id),
+         content: revision.content,
          activities: activities,
          activityContexts:
            ActivityEditor.create_contexts(
@@ -413,36 +416,6 @@ defmodule Oli.Authoring.Editing.PageEditor do
     else
       {:ok, %{}}
     end
-  end
-
-  # For the activity ids found in content, convert them to activity revision slugs
-  defp convert_to_activity_slugs(content, publication_id) do
-    found_activities =
-      Oli.Resources.PageContent.flat_filter(content, fn %{"type" => type} ->
-        type == "activity-reference"
-      end)
-      |> Enum.map(fn %{"activity_id" => id} -> id end)
-
-    id_to_slug =
-      case found_activities do
-        [] ->
-          %{}
-
-        activities ->
-          Publishing.get_published_activity_revisions(publication_id, activities)
-          |> Enum.reduce(%{}, fn e, m ->
-            Map.put(m, Map.get(e, :resource_id), Map.get(e, :slug))
-          end)
-      end
-
-    Oli.Resources.PageContent.map(content, fn c ->
-      if Map.get(c, "type") == "activity-reference" do
-        id = Map.get(c, "activity_id")
-        Map.delete(c, "activity_id") |> Map.put("activitySlug", Map.get(id_to_slug, id))
-      else
-        c
-      end
-    end)
   end
 
   # Take a list of maps containing the title, resource_id, and children (as a list of resource_ids)

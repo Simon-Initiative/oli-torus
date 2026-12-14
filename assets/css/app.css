@@ -913,6 +913,23 @@ https://tailwindcss.com/docs/utility-first
   }
 }
 
+/* The radio controls are visually hidden, so keep keyboard focus visible on
+   their adjacent labels without relying on nested CSS rule support. */
+.progress-options input[type='radio']:focus + label,
+.progress-options input[type='radio']:focus-visible + label {
+  position: relative;
+  z-index: 1;
+  outline: 2px solid #006cd9;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 3px #006cd9;
+}
+
+.dark .progress-options input[type='radio']:focus + label,
+.dark .progress-options input[type='radio']:focus-visible + label {
+  outline-color: #4ca6ff;
+  box-shadow: 0 0 0 3px #4ca6ff;
+}
+
 /* Customize website's scrollbar to look like Mac OS
 Not supports in Firefox and IE */
 

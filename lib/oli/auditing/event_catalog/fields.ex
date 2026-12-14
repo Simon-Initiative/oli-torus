@@ -238,18 +238,21 @@ defmodule Oli.Auditing.EventCatalog.Fields do
       line_items_service_domain tool_jwk_id deployment_id institution_id status name
       description target_link_uri login_url keyset_url redirect_uris deep_linking_enabled
       grade_passback_enabled line_items_service_url nrps_enabled nrps_context_memberships_url
-      url title text)a)
+      url title text availability)a)
     |> Map.merge(secrets(~w(private_key custom_params custom)a))
   end
 
-  @doc "AI service configuration (`RegisteredModel`, `ServiceConfig`, `FeatureConfig`)."
+  @doc """
+  AI service configuration (`RegisteredModel`, `ServiceConfig`, `FeatureConfig`). Provider
+  credentials live on `Oli.GenAI.Provider`, so no field here holds a secret.
+  """
   @spec ai_service() :: policy()
   def ai_service do
-    values(~w(name provider model url_template timeout recv_timeout pool_class
-      max_concurrent routing_breaker_error_rate_threshold routing_breaker_429_threshold
+    values(~w(name provider_id model health_check timeout recv_timeout max_concurrent
+      routing_breaker_error_rate_threshold routing_breaker_429_threshold
       routing_breaker_latency_p95_ms routing_open_cooldown_ms routing_half_open_probe_count
-      primary_model_id secondary_model_id backup_model_id feature service_config_id)a)
-    |> Map.merge(secrets(~w(api_key secondary_api_key)a))
+      primary_model_id secondary_model_id backup_model_id primary_pool_capacity
+      secondary_pool_capacity backup_pool_capacity feature service_config_id)a)
   end
 
   @doc "API key and MCP token lifecycle (no credential value or hash)."
@@ -295,7 +298,13 @@ defmodule Oli.Auditing.EventCatalog.Fields do
             state: "LTI launch state maintained by the system",
             invited_by_id: "set once with the invitation; recorded by invitation_created",
             preferences: "recorded through its subfields (see Oli.Accounts.UserPreferences)"
-          }),
+          })
+          |> Map.merge(
+            excluded(
+              ~w(is_preview preview_owner_author_id preview_superseded_at)a,
+              "author preview-user lifecycle, maintained by the system and never edited by a person"
+            )
+          ),
         pseudo_keys: %{
           platform_roles:
             "institution roles held through users_platform_roles, as sorted role URIs"

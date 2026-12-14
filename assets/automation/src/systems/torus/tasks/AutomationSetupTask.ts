@@ -19,6 +19,7 @@ export type AutomationSetupResponse = {
   project: { slug: string; title: string };
   section: { slug: string };
   additionalAuthors?: { email: string; password: string }[];
+  community?: { name: string };
 };
 
 type AutomationOptions = {
@@ -26,6 +27,8 @@ type AutomationOptions = {
   apiKey: string;
   strictTeardown?: boolean;
   teardownTimeoutMs?: number;
+  // An existing user to use as the learner instead of letting the API create one.
+  learner?: { email: string; password: string };
 };
 
 // Torus allows 300s idle time; nightly HAProxy allows 310s for the response.
@@ -38,7 +41,7 @@ const DEFAULT_TEARDOWN_TIMEOUT_MS = 10_000;
 export async function importArchiveAndCreateSection(
   request: APIRequestContext,
   archivePath: string,
-  { baseUrl, apiKey }: AutomationOptions,
+  { baseUrl, apiKey, learner }: AutomationOptions,
 ): Promise<AutomationSetupResponse> {
   // The archive is downloaded outside Playwright's traced request context first;
   // this client only reads that file back for the multipart upload.
@@ -46,6 +49,7 @@ export async function importArchiveAndCreateSection(
   const response = await postAutomationSetupWithRetry(request, archivePath, archiveBuffer, {
     baseUrl,
     apiKey,
+    learner,
   });
 
   if (!response.ok()) {
@@ -60,7 +64,7 @@ export async function importArchiveAndCreateSection(
     throw new Error(`automation_setup returned unsuccessful payload: ${JSON.stringify(payload)}`);
   }
 
-  return payload;
+  return learner ? { ...payload, learner } : payload;
 }
 
 async function postAutomationSetupWithRetry(
@@ -89,7 +93,7 @@ function postAutomationSetup(
   request: APIRequestContext,
   archivePath: string,
   archiveBuffer: Buffer,
-  { baseUrl, apiKey }: AutomationOptions,
+  { baseUrl, apiKey, learner }: AutomationOptions,
 ) {
   return request.post(new URL('/api/v1/automation_setup', baseUrl).toString(), {
     headers: {
@@ -98,7 +102,7 @@ function postAutomationSetup(
     multipart: {
       create_author: 'true',
       create_educator: 'true',
-      create_learner: 'true',
+      create_learner: String(!learner),
       create_section: 'true',
       project_archive: {
         name: path.basename(archivePath),
@@ -140,6 +144,7 @@ export async function teardownAutomationCourse(
         section_slug: seeded.section.slug,
         project_slug: seeded.project.slug,
         ...(additionalAuthors.length > 0 && { additional_authors: additionalAuthors }),
+        ...(seeded.community && { community_name: seeded.community.name }),
       },
       timeout: automationTeardownTimeoutMs(teardownTimeoutMs),
     });
@@ -180,6 +185,7 @@ export async function teardownAutomationCourse(
     'learner_deleted',
     'section_deleted',
     'project_deleted',
+    ...(seeded.community ? ['community_deleted'] : []),
   ];
   const failures = entityResults.flatMap((entity) => {
     const result = (payload as Record<string, unknown>)[entity];

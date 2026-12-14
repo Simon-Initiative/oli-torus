@@ -89,7 +89,7 @@ defmodule Oli.Plugs.MaybeGatedResource do
       numbered_revisions: numbered_revisions,
       current_page: current,
       page_number: section_resource.numbering_level,
-      preview_mode: false,
+      instructor_view: false,
       revision: revision,
       title: revision.title,
       resource_slug: revision.slug,

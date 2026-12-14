@@ -28,6 +28,7 @@ defmodule OliWeb.PageDeliveryController do
   alias OliWeb.Components.Delivery.AdaptiveIFrame
   alias OliWeb.Delivery.Instructor.PreviewReturn
   alias OliWeb.Delivery.Instructor.PreviewRoutes
+  alias OliWeb.Delivery.Instructor.PreviewViewSwitch
   alias OliWeb.Delivery.Student.Utils, as: StudentUtils
   alias OliWeb.PageDeliveryView
   alias Lti_1p3.Roles.ContextRoles
@@ -73,7 +74,7 @@ defmodule OliWeb.PageDeliveryController do
               section_slug: section_slug,
               hierarchy: Sections.build_hierarchy(section),
               display_curriculum_item_numbering: section.display_curriculum_item_numbering,
-              preview_mode: false,
+              instructor_view: false,
               page_link_url: &Routes.page_delivery_path(conn, :page, section_slug, &1),
               container_link_url: &Routes.page_delivery_path(conn, :container, section_slug, &1),
               collab_space_config: effective_settings.collab_space_config,
@@ -129,7 +130,7 @@ defmodule OliWeb.PageDeliveryController do
             section_slug: section_slug,
             hierarchy: Sections.build_hierarchy(section),
             display_curriculum_item_numbering: section.display_curriculum_item_numbering,
-            preview_mode: false,
+            instructor_view: false,
             page_link_url: &Routes.page_delivery_path(conn, :page, section_slug, &1),
             container_link_url: &Routes.page_delivery_path(conn, :container, section_slug, &1)
           )
@@ -163,7 +164,7 @@ defmodule OliWeb.PageDeliveryController do
             section_slug: section_slug,
             hierarchy: Sections.build_hierarchy(section),
             display_curriculum_item_numbering: section.display_curriculum_item_numbering,
-            preview_mode: false,
+            instructor_view: false,
             page_link_url: &Routes.page_delivery_path(conn, :page, section_slug, &1),
             container_link_url: &Routes.page_delivery_path(conn, :container, section_slug, &1)
           )
@@ -193,7 +194,7 @@ defmodule OliWeb.PageDeliveryController do
         title: section.title,
         assignments: assignments,
         section_slug: section_slug,
-        preview_mode: false,
+        instructor_view: false,
         format_datetime_fn: format_datetime_fn(conn)
       )
     else
@@ -226,7 +227,7 @@ defmodule OliWeb.PageDeliveryController do
             section_slug: section_slug,
             hierarchy: Sections.build_hierarchy(section),
             display_curriculum_item_numbering: section.display_curriculum_item_numbering,
-            preview_mode: false,
+            instructor_view: false,
             page_link_url: &Routes.page_delivery_path(conn, :page, section_slug, &1),
             container_link_url: &Routes.page_delivery_path(conn, :container, section_slug, &1),
             user: user
@@ -253,20 +254,23 @@ defmodule OliWeb.PageDeliveryController do
       container_type_id = Oli.Resources.ResourceType.id_for_container()
       page_type_id = Oli.Resources.ResourceType.id_for_page()
 
-      preview_mode = Map.get(conn.assigns, :preview_mode, false)
+      instructor_view = Map.get(conn.assigns, :instructor_view, false)
 
       conn =
         conn
         |> put_root_layout(html: {OliWeb.LayoutView, :delivery})
         |> put_layout(html: {OliWeb.Layouts, :page})
+        |> assign_preview_header()
+
+      return_params = PreviewReturn.return_to_params(conn.assigns.instructor_preview_return)
 
       {page_link_url, container_link_url} =
-        if preview_mode do
-          {&PreviewRoutes.lesson_path(section_slug, &1),
-           &Routes.page_delivery_path(conn, :container_preview, section_slug, &1)}
+        if instructor_view do
+          {&PreviewRoutes.lesson_path(section_slug, &1, return_params),
+           &PreviewRoutes.container_path(section_slug, &1, return_params)}
         else
-          {&Routes.page_delivery_path(conn, :page, section_slug, &1),
-           &Routes.page_delivery_path(conn, :container, section_slug, &1)}
+          {&StudentUtils.lesson_live_path(section_slug, &1, return_params),
+           &Routes.page_delivery_path(conn, :container, section_slug, &1, return_params)}
         end
 
       case Resolver.from_revision_slug(section_slug, revision_slug) do
@@ -303,7 +307,7 @@ defmodule OliWeb.PageDeliveryController do
             numbered_revisions: numbered_revisions,
             current_page: current,
             page_number: section_resource.numbering_index,
-            preview_mode: preview_mode,
+            instructor_view: instructor_view,
             page_link_url: page_link_url,
             container_link_url: container_link_url,
             active_page: nil,
@@ -343,6 +347,16 @@ defmodule OliWeb.PageDeliveryController do
     datashop_session_id = Plug.Conn.get_session(conn, :datashop_session_id)
 
     if Sections.is_enrolled?(user.id, section_slug) do
+      # Adaptive pages run without query params, so the Return destination is handed off through
+      # the session by the redirect that opened this page (see RedirectByAttemptState). The iframe
+      # of an adaptive page with chrome also lands here; the page around it already shows the
+      # preview header, so only the full-screen adaptive lesson renders it.
+      conn =
+        case String.contains?(conn.request_path, "/adaptive_lesson/") do
+          true -> assign_preview_header(conn, handed_off_return_to(conn, revision_slug))
+          false -> conn
+        end
+
       PageContext.create_for_visit(section, revision_slug, user, datashop_session_id)
       |> render_adaptive_fullscreen_content(conn, section_slug, false)
     else
@@ -388,7 +402,7 @@ defmodule OliWeb.PageDeliveryController do
          } = context,
          conn,
          section_slug,
-         _preview_mode
+         _instructor_view
        ) do
     section = conn.assigns.section
 
@@ -396,7 +410,7 @@ defmodule OliWeb.PageDeliveryController do
     resource_attempts = Enum.filter(resource_attempts, fn a -> a.revision.graded == true end)
     attempts_taken = length(resource_attempts)
 
-    preview_mode = Map.get(conn.assigns, :preview_mode, false)
+    instructor_view = Map.get(conn.assigns, :instructor_view, false)
 
     # The Oli.Plugs.MaybeGatedResource plug sets the blocking_gates assign if there is a blocking
     # gate that prevents this learning from starting another attempt of this resource
@@ -460,7 +474,7 @@ defmodule OliWeb.PageDeliveryController do
       resource_access: resource_access,
       section_slug: section_slug,
       scripts: Activities.get_activity_scripts(),
-      preview_mode: preview_mode,
+      instructor_view: instructor_view,
       resource_attempts: resource_attempts,
       previous_page: previous,
       next_page: next,
@@ -502,11 +516,11 @@ defmodule OliWeb.PageDeliveryController do
          } = context,
          conn,
          section_slug,
-         preview_mode
+         instructor_view
        ) do
     case Map.get(content, "displayApplicationChrome", false) do
       false ->
-        render_adaptive_fullscreen_content(context, conn, section_slug, preview_mode)
+        render_adaptive_fullscreen_content(context, conn, section_slug, instructor_view)
 
       _ ->
         render_page_body(context, conn, section_slug)
@@ -517,7 +531,7 @@ defmodule OliWeb.PageDeliveryController do
          %PageContext{progress_state: :error},
          conn,
          _section_slug,
-         _preview_mode
+         _instructor_view
        ) do
     render(conn, "error.html")
   end
@@ -528,7 +542,7 @@ defmodule OliWeb.PageDeliveryController do
          context,
          conn,
          section_slug,
-         _preview_mode
+         _instructor_view
        ) do
     render_page_body(context, conn, section_slug)
   end
@@ -548,7 +562,7 @@ defmodule OliWeb.PageDeliveryController do
 
     section_resource = Sections.get_section_resource(section.id, context.page.resource_id)
 
-    preview_mode = Map.get(conn.assigns, :preview_mode, false)
+    instructor_view = Map.get(conn.assigns, :instructor_view, false)
 
     base_project_attributes = Sections.get_section_attributes(section)
 
@@ -678,7 +692,7 @@ defmodule OliWeb.PageDeliveryController do
         progress_state: context.progress_state,
         section_slug: section_slug,
         scripts: Enum.map(all_activities, fn a -> a.delivery_script end),
-        preview_mode: preview_mode,
+        instructor_view: instructor_view,
         activity_type_slug_mapping:
           Enum.reduce(all_activities, %{}, fn a, m -> Map.put(m, a.id, a.slug) end),
         previous_page: previous,
@@ -746,17 +760,11 @@ defmodule OliWeb.PageDeliveryController do
          context,
          conn,
          section_slug,
-         preview_mode
+         instructor_view
        ) do
-    # Control idle timeout based on rendering context.
-    # This function is reused in two scenarios:
-    #   1. True chromeless pages (displayApplicationChrome = false) - timeout enabled
-    #   2. Iframe rendering for chrome pages (displayApplicationChrome = true) - timeout disabled
-    # When rendered in an iframe (case #2), the parent page manages the user session,
-    # so we disable idle timeout here to prevent duplicate/conflicting logout behavior.
-
-    screen_idle_timeout_disabled? =
-      Map.get(context.page.content, "displayApplicationChrome", false)
+    # Disable idle timeout for all adaptive/chromeless rendering.
+    # Adaptive pages should match basic Torus page behavior without session timeout.
+    screen_idle_timeout_disabled? = true
 
     section = conn.assigns.section
 
@@ -779,6 +787,11 @@ defmodule OliWeb.PageDeliveryController do
     section_resource = Sections.get_section_resource(section.id, context.page.resource_id)
 
     numbered_revisions = Sections.get_revision_indexes(section.slug)
+
+    # In review mode the context user is the attempt owner, not the viewer. Reviewing
+    # one's own attempt (as in Student Preview) must not show the instructor tools.
+    reviewing_own_attempt =
+      context.review_mode and context.user.id == conn.assigns.current_user.id
 
     render(conn, "advanced_delivery.html", %{
       app_params:
@@ -808,7 +821,7 @@ defmodule OliWeb.PageDeliveryController do
           signoutUrl: unless(screen_idle_timeout_disabled?, do: ~p"/users/log_out"),
           previousPageURL: previous_url,
           nextPageURL: next_url,
-          previewMode: preview_mode,
+          previewMode: instructor_view,
           reviewMode: context.review_mode,
           overviewURL: ~p"/sections/#{section_slug}",
           finalizeGradedURL:
@@ -830,8 +843,10 @@ defmodule OliWeb.PageDeliveryController do
           isAuthor: !is_nil(author),
           isAdmin: Accounts.is_admin?(author),
           isInstructor: context.is_instructor,
+          reviewingOwnAttempt: reviewing_own_attempt,
           debuggerURL:
-            if context.review_mode && Accounts.at_least_content_admin?(author) do
+            if context.review_mode && !reviewing_own_attempt &&
+                 Accounts.at_least_content_admin?(author) do
               ~p"/sections/#{section_slug}/debugger/#{resource_attempt.attempt_guid}"
             end
         }
@@ -845,7 +860,7 @@ defmodule OliWeb.PageDeliveryController do
       graded: context.page.graded,
       latest_attempts: %{},
       mount_dialogue_window?:
-        !screen_idle_timeout_disabled? and
+        !Map.get(context.page.content, "displayApplicationChrome", false) and
           not (context.review_mode and section_resource.secure_delivery),
       next_page: next,
       current_page: current,
@@ -854,7 +869,7 @@ defmodule OliWeb.PageDeliveryController do
       user_id: context.user.id,
       next_url: next_url,
       part_scripts: PartComponents.get_part_component_scripts(:delivery_script),
-      preview_mode: preview_mode,
+      instructor_view: instructor_view,
       previous_url: previous_url,
       previous_page: previous,
       resource_attempt_guid: resource_attempt.attempt_guid,
@@ -913,7 +928,7 @@ defmodule OliWeb.PageDeliveryController do
       section_slug: section_slug,
       hierarchy: Sections.build_hierarchy(section),
       display_curriculum_item_numbering: section.display_curriculum_item_numbering,
-      preview_mode: true,
+      instructor_view: true,
       page_link_url: &PreviewRoutes.lesson_path(section_slug, &1),
       container_link_url: &Routes.page_delivery_path(conn, :container_preview, section_slug, &1),
       independent_learner: true,
@@ -940,7 +955,7 @@ defmodule OliWeb.PageDeliveryController do
       section_slug: section_slug,
       hierarchy: Sections.build_hierarchy(section),
       display_curriculum_item_numbering: section.display_curriculum_item_numbering,
-      preview_mode: true,
+      instructor_view: true,
       page_link_url: &Routes.page_delivery_path(conn, :page, section_slug, &1),
       container_link_url: &Routes.page_delivery_path(conn, :container, section_slug, &1)
     )
@@ -957,7 +972,7 @@ defmodule OliWeb.PageDeliveryController do
       section_slug: section_slug,
       hierarchy: Sections.build_hierarchy(section),
       display_curriculum_item_numbering: section.display_curriculum_item_numbering,
-      preview_mode: true,
+      instructor_view: true,
       page_link_url: &Routes.page_delivery_path(conn, :page, section_slug, &1),
       container_link_url: &Routes.page_delivery_path(conn, :container, section_slug, &1)
     )
@@ -975,7 +990,7 @@ defmodule OliWeb.PageDeliveryController do
       section_slug: section_slug,
       hierarchy: Sections.build_hierarchy(section),
       display_curriculum_item_numbering: section.display_curriculum_item_numbering,
-      preview_mode: true,
+      instructor_view: true,
       page_link_url: &Routes.page_delivery_path(conn, :page, section_slug, &1),
       container_link_url: &Routes.page_delivery_path(conn, :container, section_slug, &1),
       user: conn.assigns.current_user || conn.assigns.current_author
@@ -992,14 +1007,14 @@ defmodule OliWeb.PageDeliveryController do
       title: section.title,
       assignments: Sections.get_graded_pages(section_slug, user.id),
       section_slug: section_slug,
-      preview_mode: true,
+      instructor_view: true,
       format_datetime_fn: format_datetime_fn(conn)
     )
   end
 
   def container_preview(conn, %{"section_slug" => section_slug, "revision_slug" => revision_slug}) do
     conn
-    |> assign(:preview_mode, true)
+    |> assign(:instructor_view, true)
     |> container(%{"section_slug" => section_slug, "revision_slug" => revision_slug})
   end
 
@@ -1053,7 +1068,7 @@ defmodule OliWeb.PageDeliveryController do
                 summary: %{title: section.title},
                 section_slug: section_slug,
                 scripts: [],
-                preview_mode: true,
+                instructor_view: true,
                 previous_page: previous,
                 next_page: next,
                 page_number: 1,
@@ -1253,7 +1268,7 @@ defmodule OliWeb.PageDeliveryController do
       part_scripts: PartComponents.get_part_component_scripts(:delivery_script),
       project_slug: section_slug,
       title: revision.title,
-      preview_mode: true,
+      instructor_view: true,
       instructor_preview_shell?: true,
       display_curriculum_item_numbering: section.display_curriculum_item_numbering,
       app_params: %{
@@ -1270,12 +1285,19 @@ defmodule OliWeb.PageDeliveryController do
         activityGuidMapping: Keyword.get(opts, :activity_guid_mapping),
         previousPageURL: nil,
         nextPageURL: nil,
-        previewMode: Keyword.get(opts, :preview_mode, true),
+        previewMode: Keyword.get(opts, :instructor_view, true),
         reviewMode: Keyword.get(opts, :review_mode, false),
         preserveCapiIframeSize: Keyword.get(opts, :preserve_capi_iframe_size, false),
         isInstructor: Keyword.get(opts, :is_instructor, true)
       },
-      instructor_preview_return: resolve_preview_return(conn)
+      instructor_preview_return: resolve_preview_return(conn),
+      preview_switch_path:
+        PreviewViewSwitch.path(
+          request_path_with_query(conn),
+          section_slug,
+          :instructor,
+          explicit_preview_return(conn)
+        )
     )
   end
 
@@ -1314,7 +1336,7 @@ defmodule OliWeb.PageDeliveryController do
       ),
       page_revision.graded,
       activity_types,
-      preview_mode: false,
+      instructor_view: false,
       review_mode: true,
       preserve_capi_iframe_size: conn.params["preserve_capi_iframe_size"] == "true",
       resource_attempt_state: resource_attempt_state,
@@ -1525,6 +1547,20 @@ defmodule OliWeb.PageDeliveryController do
            page_context,
            is_admin?: is_admin?
          ) do
+        # Only an instructor reviewing their own attempt is in Student Preview; like the adaptive
+        # lesson, the review gets the Return from the session hand-off.
+        conn =
+          case page_context.user do
+            %{id: id} when id == user.id ->
+              assign_preview_header(
+                conn,
+                handed_off_return_to(conn, conn.params["revision_slug"])
+              )
+
+            _ ->
+              conn
+          end
+
         render_page(page_context, conn, section_slug, false)
       else
         render(conn, "not_authorized.html")
@@ -1609,7 +1645,7 @@ defmodule OliWeb.PageDeliveryController do
   def navigate_by_index(conn, %{"section_slug" => section_slug}) do
     user = conn.assigns.current_user
     page_number = Map.get(conn.body_params, "page_number", nil) |> safe_to_integer()
-    preview_mode = Map.get(conn.body_params, "preview_mode", "false") |> String.to_atom()
+    instructor_view = Map.get(conn.body_params, "instructor_view") == "true"
 
     if Sections.is_enrolled?(user.id, section_slug) do
       revision = Sections.get_revision_by_index(section_slug, page_number)
@@ -1627,7 +1663,7 @@ defmodule OliWeb.PageDeliveryController do
 
         revision ->
           redirect_path =
-            if preview_mode and not Map.get(revision.content || %{}, "advancedDelivery", false) and
+            if instructor_view and not Map.get(revision.content || %{}, "advancedDelivery", false) and
                  not PageDeliveryView.container?(revision) do
               PreviewRoutes.lesson_path(
                 section_slug,
@@ -1637,7 +1673,7 @@ defmodule OliWeb.PageDeliveryController do
             else
               Routes.page_delivery_path(
                 OliWeb.Endpoint,
-                PageDeliveryView.action(preview_mode, revision),
+                PageDeliveryView.action(instructor_view, revision),
                 section_slug,
                 revision.slug
               )
@@ -1750,6 +1786,64 @@ defmodule OliWeb.PageDeliveryController do
   defp before_start_date_message(conn, effective_settings) do
     "This assessment is not yet available. It will be available on #{date(effective_settings.start_date, conn: conn, precision: :minutes)}."
   end
+
+  # Assigns the preview header context (view, Return destination, and the same page in the other
+  # view) for controller-rendered delivery pages. Learners get `preview_view: nil`.
+  defp assign_preview_header(conn, handed_off_return_to \\ nil) do
+    section_slug = conn.assigns.section.slug
+
+    case PreviewViewSwitch.preview_view(conn.assigns) do
+      nil ->
+        assign(conn, preview_view: nil, preview_switch_path: nil, instructor_preview_return: nil)
+
+      preview_view ->
+        preview_return = explicit_preview_return(conn, handed_off_return_to)
+
+        assign(conn,
+          preview_view: preview_view,
+          instructor_preview_return: preview_return,
+          preview_switch_path:
+            PreviewViewSwitch.path(
+              request_path_with_query(conn),
+              section_slug,
+              preview_view,
+              preview_return
+            )
+        )
+    end
+  end
+
+  # The Return destination given in the request, without the Customize Content fallback, so
+  # navigation only carries a destination the instructor actually came from.
+  defp explicit_preview_return(conn, handed_off_return_to \\ nil) do
+    section_slug = preview_section_slug(conn)
+
+    case safe_preview_return_to(conn) || safe_return_to(handed_off_return_to, section_slug) do
+      nil -> nil
+      return_to -> PreviewReturn.resolve(section_slug, return_to)
+    end
+  end
+
+  # The Return handed off through the session by RedirectByAttemptState, only for the page it was
+  # handed to.
+  defp handed_off_return_to(conn, revision_slug) do
+    case Plug.Conn.get_session(conn, :preview_return_to) do
+      %{"revision" => ^revision_slug, "path" => return_to} -> return_to
+      _other_page_or_none -> nil
+    end
+  end
+
+  defp safe_return_to(return_to, section_slug) when is_binary(return_to) and return_to != "" do
+    case PreviewReturn.sanitize_return_to(return_to, section_slug) do
+      ^return_to -> return_to
+      _unsafe -> nil
+    end
+  end
+
+  defp safe_return_to(_return_to, _section_slug), do: nil
+
+  defp request_path_with_query(%{query_string: ""} = conn), do: conn.request_path
+  defp request_path_with_query(conn), do: conn.request_path <> "?" <> conn.query_string
 
   defp resolve_preview_return(conn) do
     section_slug = preview_section_slug(conn)

@@ -36,7 +36,7 @@ defmodule OliWeb.UserAuth do
       maybe_return_to_section(params["section"]) || params["request_path"] ||
         get_session(conn, :user_return_to) || signed_in_path(conn)
 
-    # Sync cookie preferences from browser to DB if user has none saved
+    # Current explicit decisions replace legacy preferences; an existing current DB decision wins.
     maybe_sync_cookie_preferences(conn, user)
 
     conn
@@ -50,27 +50,14 @@ defmodule OliWeb.UserAuth do
     |> redirect(to: user_return_to)
   end
 
-  # Syncs cookie preferences from browser to database on login.
-  # Only syncs if user has no existing preferences in DB (Pattern 4: sync only if DB empty).
   defp maybe_sync_cookie_preferences(conn, user) do
-    # Check if cookies were fetched (real HTTP request vs unit test)
     browser_cookie =
       case conn.cookies do
         %Plug.Conn.Unfetched{} -> nil
         cookies -> cookies["_cky_opt_choices"]
       end
 
-    if browser_cookie && browser_cookie != "" do
-      existing_cookies = Consent.retrieve_cookies(user.id)
-
-      if Enum.empty?(existing_cookies) do
-        # User has no DB preferences, sync from browser
-        expiration = DateTime.utc_now() |> DateTime.add(365, :day) |> DateTime.truncate(:second)
-        Consent.insert_cookie("_cky_opt_choices", browser_cookie, expiration, user.id)
-      end
-    end
-
-    :ok
+    Consent.sync_preferences(user.id, browser_cookie)
   end
 
   defp maybe_write_remember_me_cookie(conn, token, %{"remember_me" => "true"}) do
@@ -256,15 +243,17 @@ defmodule OliWeb.UserAuth do
 
   @doc """
   Authenticates the user by looking into the session
-  and remember me token.
+  and remember me token. A rejected learner credential is removed before
+  the session is passed to LiveView, preserving any independent author login.
   """
   def fetch_current_user(conn, _opts) do
     {user_token, conn} = ensure_user_token(conn)
 
-    context =
+    {context, conn} =
       case Accounts.get_user_session(user_token) do
-        {:ok, context} -> context
-        _ -> nil
+        {:ok, context} -> {context, conn}
+        {:error, :unauthenticated} when is_nil(user_token) -> {nil, conn}
+        {:error, :unauthenticated} -> {nil, discard_user_credential(conn)}
       end
 
     # TODO: PERFORMANCE this is making an extra query to the database to preload the user's roles.
@@ -274,13 +263,22 @@ defmodule OliWeb.UserAuth do
     |> assign(:current_user, Accounts.preload_platform_roles(context && context.user))
   end
 
+  defp discard_user_credential(conn) do
+    conn
+    |> delete_session(:user_token)
+    |> delete_session(:current_user_id)
+    |> delete_session(:user_live_socket_id)
+    |> delete_session(:live_socket_id)
+    |> delete_resp_cookie(@remember_me_cookie)
+  end
+
   defp ensure_user_token(conn) do
     if token = get_session(conn, :user_token) do
       # Add basic token format validation
       if valid_token_format?(token) do
         {token, conn}
       else
-        {nil, delete_session(conn, :user_token)}
+        {nil, discard_user_credential(conn)}
       end
     else
       conn = fetch_cookies(conn, signed: [@remember_me_cookie])
@@ -289,7 +287,7 @@ defmodule OliWeb.UserAuth do
         if valid_token_format?(token) do
           {token, put_token_in_session(conn, token)}
         else
-          {nil, delete_resp_cookie(conn, @remember_me_cookie)}
+          {nil, discard_user_credential(conn)}
         end
       else
         {nil, conn}

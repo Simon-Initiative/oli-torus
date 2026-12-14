@@ -38,7 +38,7 @@ defmodule OliWeb.Plugs.RedirectByAttemptState do
   import Plug.Conn
   use OliWeb, :verified_routes
 
-  alias OliWeb.Delivery.Instructor.PreviewRoutes
+  alias OliWeb.Delivery.Instructor.{PreviewReturn, PreviewRoutes}
 
   def init(opts), do: opts
 
@@ -257,6 +257,7 @@ defmodule OliWeb.Plugs.RedirectByAttemptState do
       conn
       |> halt()
       |> put_session(:request_path, conn.params["request_path"])
+      |> put_preview_return_to(section_slug, revision_slug)
       |> assign(:already_been_redirected?, true)
       |> Phoenix.Controller.redirect(
         to:
@@ -293,7 +294,7 @@ defmodule OliWeb.Plugs.RedirectByAttemptState do
       case preview_request?(conn, section_slug) do
         true ->
           {
-            "/sections/#{section_slug}/preview/lesson/",
+            "/sections/#{section_slug}/instructor/lesson/",
             PreviewRoutes.lesson_path(section_slug, revision_slug, query_params(conn))
           }
 
@@ -323,7 +324,7 @@ defmodule OliWeb.Plugs.RedirectByAttemptState do
       case preview_request?(conn, section_slug) do
         true ->
           {
-            "/sections/#{section_slug}/preview/lesson/",
+            "/sections/#{section_slug}/instructor/lesson/",
             PreviewRoutes.lesson_path(section_slug, revision_slug, query_params(conn))
           }
 
@@ -359,9 +360,11 @@ defmodule OliWeb.Plugs.RedirectByAttemptState do
       # adaptive lesson in iframes do not support query params in the url
       # so we store the request_path in the session.
       # * the request_path is used by the adaptive page to redirect the user back to the appropriate page
+      # * return_to keeps the original Student Preview Return destination for the preview header
       conn
       |> halt()
       |> put_session(:request_path, conn.params["request_path"])
+      |> put_preview_return_to(section_slug, revision_slug)
       |> assign(:already_been_redirected?, true)
       |> Phoenix.Controller.redirect(
         to: "/sections/#{section_slug}/adaptive_lesson/#{revision_slug}"
@@ -369,8 +372,32 @@ defmodule OliWeb.Plugs.RedirectByAttemptState do
     end
   end
 
+  # Only a safe, bounded Return destination for this section is kept; anything else clears the
+  # key, so a previous visit's value is not handed to this adaptive lesson. Real destinations are
+  # short instructor paths, and the cookie session must stay well under the browser's 4KB limit.
+  # The value is tied to the page it was handed to, so reloading that page keeps the Return while
+  # opening another adaptive page directly does not inherit it.
+  defp put_preview_return_to(conn, section_slug, revision_slug) do
+    case conn.params["return_to"] do
+      return_to when is_binary(return_to) and byte_size(return_to) <= 512 ->
+        case PreviewReturn.sanitize_return_to(return_to, section_slug) do
+          ^return_to ->
+            put_session(conn, :preview_return_to, %{
+              "revision" => revision_slug,
+              "path" => return_to
+            })
+
+          _unsafe ->
+            delete_session(conn, :preview_return_to)
+        end
+
+      _missing_or_too_long ->
+        delete_session(conn, :preview_return_to)
+    end
+  end
+
   defp preview_request?(conn, section_slug),
-    do: String.contains?(conn.request_path, "/sections/#{section_slug}/preview")
+    do: String.contains?(conn.request_path, "/sections/#{section_slug}/instructor/")
 
   defp query_params(%{query_params: %Plug.Conn.Unfetched{}, query_string: query_string}),
     do: URI.decode_query(query_string || "")

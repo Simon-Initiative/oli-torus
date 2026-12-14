@@ -85,7 +85,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.HistoryLive do
               File.read!(path)
               |> Jason.decode!()}
            end),
-         :ok <- ExJsonSchema.Validator.validate(resource_schema, uploaded_content) do
+         :ok <- Oli.Utils.JSONValidation.validate(resource_schema, uploaded_content) do
       case Replacements.replace_content(socket, hd(uploaded_content)) do
         {:ok, socket} -> {:noreply, assign(socket, upload_errors: [])}
         {:error, socket} -> {:noreply, socket}

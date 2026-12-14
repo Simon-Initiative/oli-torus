@@ -20,10 +20,12 @@ import NProgress from 'nprogress';
 import { Socket } from 'phoenix';
 import 'phoenix_html';
 import { LiveSocket } from 'phoenix_live_view';
+import { mountConsentPersistenceStatus } from 'components/cookies/ConsentPersistenceStatus';
 import { selectCookieConsent } from 'components/cookies/CookieConsent';
 import { selectCookiePreferences } from 'components/cookies/CookiePreferences';
 import { retrieveCookies } from 'components/cookies/utils';
 import { CreateAccountPopup } from 'components/messages/CreateAccountPopup';
+import { initializeStaticPreviewViewSelectors } from 'hooks/preview_view_selector';
 import { initializeStaticScoreAsYouGoSavedWorkNotice } from 'hooks/score_as_you_go_saved_work_notice';
 import { commandButtonClicked } from '../components/editing/elements/command_button/commandButtonClicked';
 import { initActivityBridge, initPreviewActivityBridge } from './activity_bridge';
@@ -51,7 +53,11 @@ const csrfToken = (document as any)
   .getAttribute('content');
 const liveSocket = new LiveSocket('/live', Socket, {
   hooks: Hooks,
-  params: { _csrf_token: csrfToken },
+  params: () => ({
+    _csrf_token: csrfToken,
+    analytics_enabled: !!window.TorusAnalytics,
+    analytics_page_path: window.TorusAnalytics?.pagePath,
+  }),
   debug: false,
   timeout: 60000,
   metadata: {
@@ -222,6 +228,26 @@ window.OLI = {
   CreateAccountPopup: (node: any, props: any) => mount(CreateAccountPopup, node, props),
 };
 
+// Covered roots provide the authoritative server decision, including on lessons
+// without a footer. Wait until the body is ready before mounting the banner.
+onReady(() => {
+  const bootstrap = document.getElementById('torus-cookie-consent');
+  if (!bootstrap?.dataset.config) return;
+  try {
+    const config = JSON.parse(bootstrap.dataset.config);
+    (window as any).isMobileOrTablet = config.isMobileOrTablet === true;
+    mountConsentPersistenceStatus();
+    retrieveCookies('/consent/cookie', {
+      privacyPoliciesUrl: config.privacyPoliciesUrl,
+      preferences: config.preferences,
+      isMobileOrTablet: config.isMobileOrTablet === true,
+      signedIn: config.signedIn === true,
+    });
+  } catch {
+    // Invalid bootstrap data cannot opt the browser into analytics.
+  }
+});
+
 // connect if there are any LiveViews on the page
 liveSocket.connect();
 
@@ -232,6 +258,7 @@ window.liveSocket = liveSocket;
 
 document.addEventListener('DOMContentLoaded', () => {
   initializeStaticScoreAsYouGoSavedWorkNotice();
+  initializeStaticPreviewViewSelectors();
 
   // initialize popover elements
   [].slice

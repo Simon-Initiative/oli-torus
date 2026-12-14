@@ -919,6 +919,64 @@ defmodule OliWeb.Delivery.Student.IndexLiveTest do
       assert has_element?(view, "div", "Upcoming Agenda")
     end
 
+    test "removed assignments retain due-date labels on home cards", %{
+      conn: conn,
+      section: section,
+      page_3: page
+    } do
+      stub_current_time(~U[2023-11-04 20:00:00Z])
+
+      Sections.get_section_resource(section.id, page.resource_id)
+      |> Oli.TestHelpers.put_section_resource_fields(%{
+        start_date: ~U[2023-11-04 20:00:00Z],
+        end_date: ~U[2023-11-04 20:00:00Z],
+        scheduling_type: :due_by,
+        removed_from_schedule: true
+      })
+
+      {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}")
+      assert has_element?(view, "div#home-assignments", page.title)
+      assert has_element?(view, "div#home-assignments", "Due Today")
+
+      refute has_element?(
+               view,
+               ~s{#home-assignments a[href*="#{page.slug}"] [data-role=details]},
+               "Available:"
+             )
+    end
+
+    for {removed, scheduling_type, end_date} <- [
+          {false, :due_by, nil},
+          {true, :due_by, nil},
+          {true, :read_by, ~U[2023-11-10 20:00:00Z]}
+        ] do
+      @availability_case {removed, scheduling_type, end_date}
+      test "shows availability on home cards with removal=#{removed} and scheduling=#{scheduling_type}",
+           %{
+             conn: conn,
+             section: section,
+             page_3: page
+           } do
+        stub_current_time(~U[2023-11-04 20:00:00Z])
+        {removed, scheduling_type, end_date} = @availability_case
+
+        Sections.get_section_resource(section.id, page.resource_id)
+        |> Oli.TestHelpers.put_section_resource_fields(%{
+          start_date: ~U[2023-11-05 02:00:00Z],
+          end_date: end_date,
+          scheduling_type: scheduling_type,
+          removed_from_schedule: removed
+        })
+
+        {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}")
+        details = ~s{#home-assignments a[href*="#{page.slug}"] [data-role=details]}
+        assert has_element?(view, details, "Available: Sat Nov 4, 2023")
+        refute has_element?(view, details, "Due")
+        refute has_element?(view, details, "Suggested")
+        refute has_element?(view, details, "days left")
+      end
+    end
+
     test "shows due info for upcoming assignments when only end_date is set", %{
       conn: conn,
       section: section,
@@ -1301,6 +1359,46 @@ defmodule OliWeb.Delivery.Student.IndexLiveTest do
              )
     end
 
+    test "continue learning skips removed advisory dates but still resumes an opened optional page",
+         %{
+           conn: conn,
+           user: user,
+           section: section,
+           page_1: optional,
+           page_2: scheduled
+         } do
+      stub_current_time(~U[2027-01-01 00:00:00Z])
+
+      Sections.get_section_resource(section.id, optional.resource_id)
+      |> Oli.TestHelpers.put_section_resource_fields(%{
+        start_date: nil,
+        end_date: ~U[2027-01-02 20:00:00Z],
+        scheduling_type: :read_by,
+        removed_from_schedule: true
+      })
+
+      Sections.get_section_resource(section.id, scheduled.resource_id)
+      |> Oli.TestHelpers.put_section_resource_fields(%{
+        start_date: nil,
+        end_date: ~U[2027-01-03 20:00:00Z],
+        scheduling_type: :read_by
+      })
+
+      # The home banner starts recommending lessons after the first page access.
+      %ResourceAccess{} = Core.track_access(scheduled.resource_id, section.id, user.id)
+
+      {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}")
+      assert has_element?(view, "#home-continue-learning", scheduled.title)
+      refute has_element?(view, "#home-continue-learning", optional.title)
+
+      initiate_activity_attempt(optional, user, section)
+
+      {:ok, resumed_view, _html} = live(conn, ~p"/sections/#{section.slug}")
+      assert has_element?(resumed_view, "#home-continue-learning", optional.title)
+      assert has_element?(resumed_view, "#home-continue-learning", "Resume practice")
+      refute has_element?(resumed_view, "#home-continue-learning", "Jan 2, 2027")
+    end
+
     test "can see nearest upcoming page from agenda when there are no attempts in progress",
          %{conn: conn, user: user, section: section, page_1: page_1, page_2: page_2} do
       stub_current_time(~U[2023-11-02 20:00:00Z])
@@ -1366,12 +1464,14 @@ defmodule OliWeb.Delivery.Student.IndexLiveTest do
 
     test "preview home keeps links in preview mode", %{
       conn: conn,
+      user: user,
       section: section,
       page_1: page_1,
       page_2: page_2
     } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
       stub_current_time(~U[2024-05-01 20:00:00Z])
-      {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}/preview")
+      {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}/instructor")
 
       assert has_element?(view, "a", "Start course")
       assert has_element?(view, "a", "Discover content")
@@ -1382,8 +1482,8 @@ defmodule OliWeb.Delivery.Student.IndexLiveTest do
                view,
                "a",
                "href=\"#{StudentUtils.lesson_live_path(section.slug, page_1.slug,
-               request_path: ~p"/sections/#{section.slug}/preview?sidebar_expanded=true",
-               preview_mode: true,
+               request_path: ~p"/sections/#{section.slug}/instructor?sidebar_expanded=true",
+               instructor_view: true,
                sidebar_expanded: true)}\""
              )
 
@@ -1392,8 +1492,8 @@ defmodule OliWeb.Delivery.Student.IndexLiveTest do
                "a",
                "href=\"#{StudentUtils.learn_live_path(section.slug,
                target_resource_id: page_2.resource_id,
-               request_path: ~p"/sections/#{section.slug}/preview?sidebar_expanded=true",
-               preview_mode: true,
+               request_path: ~p"/sections/#{section.slug}/instructor?sidebar_expanded=true",
+               instructor_view: true,
                sidebar_expanded: true)}\""
              )
 
@@ -1405,13 +1505,13 @@ defmodule OliWeb.Delivery.Student.IndexLiveTest do
       assert_same_url(
         assignments_path,
         StudentUtils.assignments_live_path(section.slug,
-          request_path: ~p"/sections/#{section.slug}/preview?#{[sidebar_expanded: true]}",
-          preview_mode: true,
+          request_path: ~p"/sections/#{section.slug}/instructor?#{[sidebar_expanded: true]}",
+          instructor_view: true,
           sidebar_expanded: true
         )
       )
 
-      {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}/preview")
+      {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}/instructor")
 
       {:error, {:redirect, %{to: schedule_path}}} =
         view
@@ -1421,8 +1521,8 @@ defmodule OliWeb.Delivery.Student.IndexLiveTest do
       assert_same_url(
         schedule_path,
         StudentUtils.schedule_live_path(section.slug,
-          request_path: ~p"/sections/#{section.slug}/preview?#{[sidebar_expanded: true]}",
-          preview_mode: true,
+          request_path: ~p"/sections/#{section.slug}/instructor?#{[sidebar_expanded: true]}",
+          instructor_view: true,
           sidebar_expanded: true
         )
       )

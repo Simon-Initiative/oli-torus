@@ -164,7 +164,7 @@ defmodule OliWeb.Components.Delivery.CourseContent do
                 options={[
                   %{
                     text: "Open as student",
-                    href: student_resource_path(@section.slug, resource),
+                    href: student_preview_resource_path(@section.slug, resource, @preview_mode),
                     target: "_blank"
                   }
                 ]}
@@ -383,30 +383,38 @@ defmodule OliWeb.Components.Delivery.CourseContent do
     case resource_type do
       "page" ->
         Utils.lesson_live_path(section_slug, resource_slug,
-          preview_mode: true,
+          instructor_view: true,
           return_to: return_params["return_to"]
         )
 
       "container" ->
         Utils.learn_live_path(section_slug,
-          preview_mode: true,
+          instructor_view: true,
           target_resource_id: resource_id,
           return_to: return_params["return_to"]
         )
     end
   end
 
-  defp student_resource_path(section_slug, resource) when is_map(resource) do
-    student_resource_path(section_slug, resource["id"], resource["slug"], resource["type"])
+  defp student_preview_resource_path(section_slug, resource, preview_mode) do
+    student_resource_path(section_slug, resource["id"], resource["slug"], resource["type"],
+      return_to: instructor_dashboard_overview_path(section_slug, preview_mode)
+    )
   end
 
-  defp student_resource_path(section_slug, resource_id, resource_slug, resource_type) do
+  defp student_resource_path(
+         section_slug,
+         resource_id,
+         resource_slug,
+         resource_type,
+         params \\ []
+       ) do
     case resource_type do
       "page" ->
-        Utils.lesson_live_path(section_slug, resource_slug)
+        Utils.lesson_live_path(section_slug, resource_slug, params)
 
       "container" ->
-        Utils.learn_live_path(section_slug, target_resource_id: resource_id)
+        Utils.learn_live_path(section_slug, [target_resource_id: resource_id] ++ params)
     end
   end
 
