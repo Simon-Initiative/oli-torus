@@ -4,6 +4,7 @@ type LoadSurveyScriptsHook = {
   handleEvent: (event: string, callback: (payload: { script_sources: string[] }) => void) => void;
   surveySubmitHandler?: EventListener;
   surveyResetHandler?: EventListener;
+  resetAnswersClickHandler?: EventListener;
 };
 
 export const LoadSurveyScripts = {
@@ -13,8 +14,14 @@ export const LoadSurveyScripts = {
 
     this.surveySubmitHandler = () => this.pushEventTo(`#${elem.id}`, 'survey_submitted');
     this.surveyResetHandler = () => this.pushEventTo(`#${elem.id}`, 'survey_reset');
+    this.resetAnswersClickHandler = (event) => {
+      if ((event.target as Element | null)?.closest('#reset_answers')) {
+        this.pushEventTo(`#${elem.id}`, 'survey_reset');
+      }
+    };
     document.addEventListener('oli-survey-submit', this.surveySubmitHandler);
     document.addEventListener('oli-survey-reset', this.surveyResetHandler);
+    document.addEventListener('click', this.resetAnswersClickHandler);
 
     const loadScriptsAndInit = (scriptSources: string[], notifyLoaded: boolean) => {
       const scriptPromises: Promise<void>[] = scriptSources.map(
@@ -80,6 +87,10 @@ export const LoadSurveyScripts = {
 
     if (this.surveyResetHandler) {
       document.removeEventListener('oli-survey-reset', this.surveyResetHandler);
+    }
+
+    if (this.resetAnswersClickHandler) {
+      document.removeEventListener('click', this.resetAnswersClickHandler);
     }
   },
 };

@@ -972,13 +972,31 @@ defmodule OliWeb.Delivery.Student.Utils do
 
   def required_survey_completed?(_section, _page_context), do: false
 
-  def required_survey_page?(
-        %{required_survey_resource_id: required_survey_resource_id},
-        %{page: %{resource_id: resource_id}}
-      ),
-      do: required_survey_resource_id == resource_id
+  @doc """
+  Returns whether the required survey is completed in both persisted state and the current page attempt.
 
-  def required_survey_page?(_section, _page_context), do: false
+  The persisted completion check can remain true after a learner starts a new/reset attempt, so the
+  current attempt's survey activity lifecycle is also required when initializing the page.
+  """
+  def required_survey_completed_for_page?(section, page_context) do
+    required_survey_completed?(section, page_context) and
+      required_survey_submitted?(page_context)
+  end
+
+  @doc "Returns whether every survey activity in the current page attempt is submitted."
+  def required_survey_submitted?(%{
+        resource_attempts: [resource_attempt | _],
+        activities: activities
+      }) do
+    survey_activities = PageContent.survey_activities(resource_attempt.content)
+
+    map_size(survey_activities) > 0 and
+      Enum.all?(survey_activities, fn {_survey_id, activity_ids} ->
+        survey_submitted?(activity_ids, activities)
+      end)
+  end
+
+  def required_survey_submitted?(_page_context), do: false
 
   def get_required_activity_scripts(%{activities: activities} = _page_context)
       when activities != nil do
