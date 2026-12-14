@@ -62,8 +62,6 @@ defmodule OliWeb.Admin.MCPTokens.MCPTokensView do
   end
 
   def handle_params(params, _, socket) do
-    IO.inspect(params)
-
     table_model =
       SortableTableModel.update_from_params(
         socket.assigns.table_model,

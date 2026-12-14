@@ -46,7 +46,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
   attr(:active_workspace, :atom, default: nil)
   attr(:section, Section, default: nil)
   attr(:project, Project, default: nil)
-  attr(:preview_mode, :boolean)
+  attr(:instructor_view, :boolean)
   attr(:resource_title, :string, default: nil)
   attr(:template_preview_mode, :boolean, default: false)
   attr(:template_preview_exit_path, :string, default: nil)
@@ -61,13 +61,19 @@ defmodule OliWeb.Components.Delivery.Layouts do
   attr(:include_logo, :boolean, default: false)
   attr(:instructor_preview_return, :map, default: nil)
 
+  attr(:preview_header, :boolean,
+    default: nil,
+    doc:
+      "Whether the preview header is rendered above this header. Defaults to `instructor_view`."
+  )
+
   def header(assigns) do
     ~H"""
     <div
       id="header"
       class={[
         "sticky w-full py-2.5 h-14 flex flex-row gap-6 bg-delivery-header dark:bg-black border-b border-[#0F0D0F]/5 dark:border-[#0F0D0F]",
-        if(assigns[:preview_mode] == true,
+        if(preview_header?(assigns),
           do: "top-20 z-[60]",
           else: "top-0 z-50"
         )
@@ -79,7 +85,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
         class="w-[200px] p-2 px-4 flex items-center justify-center"
         navigate={
           logo_link_path(
-            @preview_mode,
+            @instructor_view,
             @section,
             @ctx.user,
             @sidebar_expanded,
@@ -96,7 +102,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
             resource_title={@resource_title}
             section={@section}
             project={@project}
-            preview_mode={@preview_mode}
+            instructor_view={@instructor_view}
           />
         </div>
         <div class="justify-end items-center flex shrink-0">
@@ -231,21 +237,151 @@ defmodule OliWeb.Components.Delivery.Layouts do
 
   attr :return_context, :map, required: true
   attr :preview_active, :boolean, default: true
+  attr :view, :atom, values: [:instructor, :student], default: :instructor
 
+  attr :switch_path, :string,
+    default: nil,
+    doc: "Path that shows the current page in the other view; nil when it has no equivalent."
+
+  attr :static, :boolean,
+    default: false,
+    doc: "Set on controller-rendered pages, where the selector is initialized without a hook."
+
+  @doc """
+  Renders the preview header with the Instructor View / Student Preview selector and the link back
+  to the place where the instructor entered the preview.
+  """
   def instructor_preview_header(assigns) do
+    assigns =
+      assign(assigns,
+        # The active view is listed first.
+        options:
+          Enum.sort_by(
+            [
+              %{view: :instructor, label: "Instructor view"},
+              %{view: :student, label: "Student preview"}
+            ],
+            &(&1.view != assigns.view)
+          ),
+        current_label: preview_view_label(assigns.view)
+      )
+
     ~H"""
     <header
       :if={@preview_active}
       id="instructor-preview-header"
-      class="h-20 sticky top-0 z-50 border-b-[3px] border-[#a8eed8] bg-Surface-surface-background dark:border-[#09704f]"
+      data-preview-view={@view}
+      class={[
+        "h-20 sticky top-0 z-[70] border-b-[3px] bg-Surface-surface-background",
+        if(@view == :instructor,
+          do: "border-[#a8eed8] dark:border-[#09704f]",
+          else: "border-[#bfd2f4] dark:border-[#2957a9]"
+        )
+      ]}
     >
       <div class="mx-auto flex h-full w-full max-w-[1286px] items-center justify-between gap-4 px-4 sm:px-6">
-        <span class="inline-flex items-center gap-1.5 rounded-lg bg-[#a8eed8] px-6 py-1.5 dark:bg-[#09704f]">
-          <Icons.growing_bars class="w-5 h-5" stroke_class="stroke-Icon-icon-active" />
-          <span class="whitespace-nowrap font-['Open_Sans'] text-base font-semibold leading-6 text-Text-text-high">
-            Instructor view
+        <div
+          id="preview-view-selector"
+          class="relative"
+          phx-hook={if(!@static, do: "PreviewViewSelector")}
+          data-preview-view-selector-static={if(@static, do: "true")}
+        >
+          <button
+            id="preview-view-selector-trigger"
+            type="button"
+            data-preview-view-trigger
+            aria-haspopup="listbox"
+            aria-expanded="false"
+            phx-mounted={JS.ignore_attributes("aria-expanded")}
+            aria-controls="preview-view-selector-options"
+            aria-label={"View: #{@current_label}"}
+            class={
+              [
+                "group inline-flex h-[35px] items-center gap-1.5 rounded-lg border border-transparent px-2.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-Border-border-focus",
+                # Hover and open states follow the design prototype, which only defines light mode.
+                if(@view == :instructor,
+                  do:
+                    "bg-[#a8eed8] text-Text-text-high hover:border-[#218358] hover:bg-[#8de3ca] aria-expanded:border-[#218358] aria-expanded:bg-[#8de3ca] dark:bg-[#09704f] dark:hover:border-transparent dark:hover:bg-[#09704f] dark:aria-expanded:border-transparent dark:aria-expanded:bg-[#09704f]",
+                  else:
+                    "bg-[#bfd2f4] text-Text-text-high hover:border-[#4b8fd5] hover:bg-[#a9c2ed] aria-expanded:border-[#4b8fd5] aria-expanded:bg-[#a9c2ed] dark:bg-[#2957a9] dark:text-white dark:hover:border-transparent dark:hover:bg-[#2957a9] dark:aria-expanded:border-transparent dark:aria-expanded:bg-[#2957a9]"
+                )
+              ]
+            }
+          >
+            <Icons.growing_bars
+              :if={@view == :instructor}
+              class="w-6 h-6"
+              stroke_class="stroke-current"
+              stroke_width="1.5"
+            />
+            <%!-- graduation_cap draws on a 39px-wide grid: 3.25 renders a 2px stroke at 24px. --%>
+            <Icons.graduation_cap
+              :if={@view == :student}
+              class="w-6 h-6"
+              stroke="stroke-current"
+              stroke_width="3.25"
+            />
+            <span class="whitespace-nowrap font-['Open_Sans'] text-base font-semibold leading-6">
+              {@current_label}
+            </span>
+            <Icons.chevron_down
+              variant="stroke"
+              view_box="0 0 24 24"
+              path="M6 9L12 15L18 9"
+              stroke_width="2"
+              width="24"
+              height="24"
+              class="text-current motion-safe:transition-transform group-aria-expanded:rotate-180"
+            />
+          </button>
+          <ul
+            id="preview-view-selector-options"
+            role="listbox"
+            aria-label="Select view"
+            phx-mounted={JS.ignore_attributes("class")}
+            class="hidden absolute left-0 right-0 top-full z-[70] mt-1 flex flex-col gap-2 rounded-md border border-Specially-Tokens-Border-border-input bg-Specially-Tokens-Fill-fill-input px-2 py-1"
+          >
+            <li
+              :for={option <- @options}
+              id={"preview-view-option-#{option.view}"}
+              role="option"
+              tabindex="-1"
+              aria-selected={to_string(option.view == @view)}
+              aria-disabled={if(option.view != @view and is_nil(@switch_path), do: "true")}
+              data-label={option.label}
+              data-href={if(option.view != @view, do: @switch_path)}
+              class="-m-1 grid cursor-pointer grid-cols-[16px_minmax(0,1fr)_16px] items-center rounded-md p-1 text-Text-text-high hover:bg-Fill-fill-hover focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-Border-border-focus aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
+            >
+              <%!-- These widths render the 1.5px stroke of the 16px Figma icons. --%>
+              <Icons.growing_bars
+                :if={option.view == :instructor}
+                class="w-4 h-4"
+                stroke_class="stroke-current"
+                stroke_width="2.25"
+              />
+              <Icons.graduation_cap
+                :if={option.view == :student}
+                class="w-4 h-4"
+                stroke="stroke-current"
+                stroke_width="3.65"
+              />
+              <span class="min-w-0 py-0.5 pl-2 pr-2.5 font-['Open_Sans'] text-sm leading-4">
+                {option.label}
+              </span>
+              <Icons.checkmark :if={option.view == @view} class="w-4 h-4" />
+            </li>
+          </ul>
+          <span
+            id="preview-view-selector-status"
+            data-preview-view-status
+            phx-update="ignore"
+            class="sr-only"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          >
           </span>
-        </span>
+        </div>
 
         <.link
           id="instructor-preview-return"
@@ -259,6 +395,18 @@ defmodule OliWeb.Components.Delivery.Layouts do
     """
   end
 
+  defp preview_header?(%{preview_header: preview_header}) when is_boolean(preview_header),
+    do: preview_header
+
+  defp preview_header?(assigns), do: assigns[:instructor_view] == true
+
+  defp preview_view_label(:instructor), do: "Instructor view"
+  defp preview_view_label(:student), do: "Student preview"
+
+  @doc """
+  Returns the Return link (`%{path: path, label: label}`) for the preview header: the resolved
+  `instructor_preview_return` when present, or the section's Instructor Dashboard fallback.
+  """
   def preview_return_context(assigns) do
     case Map.get(assigns, :instructor_preview_return) do
       %{path: path, label: label}
@@ -273,7 +421,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
   attr(:section, Section, default: nil)
   attr(:project, Project, default: nil)
   attr(:resource_title, :string, default: nil)
-  attr(:preview_mode, :boolean)
+  attr(:instructor_view, :boolean)
 
   attr :rest, :global, include: ~w(class)
 
@@ -298,15 +446,20 @@ defmodule OliWeb.Components.Delivery.Layouts do
   attr(:sidebar_expanded, :boolean, default: true)
   attr(:notes_enabled, :boolean, default: false)
   attr(:discussions_enabled, :boolean, default: false)
-  attr(:preview_mode, :boolean)
+  attr(:instructor_view, :boolean)
   attr(:has_scheduled_resources?, :boolean, required: true)
   attr :notification_badges, :map, default: %{}
   attr(:instructor_preview_return, :map, default: nil)
 
+  attr(:preview_header, :boolean,
+    default: nil,
+    doc: "Whether the preview header is rendered above the page. Defaults to `instructor_view`."
+  )
+
   def sidebar_nav(assigns) do
     ~H"""
     <div class="sticky top-0">
-      <% header_height = if @preview_mode, do: "136px", else: "56px" %>
+      <% header_height = if preview_header?(assigns), do: "136px", else: "56px" %>
       <nav
         id="desktop-nav-menu"
         style={"--header-height: #{header_height}; --toggler-button-height: 24px; --main-links-height: 190px; --footer-buttons-height: 110px; "}
@@ -332,14 +485,14 @@ defmodule OliWeb.Components.Delivery.Layouts do
           <.sidebar_toggler
             active={@active_tab}
             section={@section}
-            preview_mode={@preview_mode}
+            instructor_view={@instructor_view}
             sidebar_expanded={@sidebar_expanded}
             instructor_preview_return={@instructor_preview_return}
           />
           <.sidebar_links
             active_tab={@active_tab}
             section={@section}
-            preview_mode={@preview_mode}
+            instructor_view={@instructor_view}
             sidebar_expanded={@sidebar_expanded}
             instructor_preview_return={@instructor_preview_return}
             notes_enabled={@notes_enabled}
@@ -359,18 +512,16 @@ defmodule OliWeb.Components.Delivery.Layouts do
       </nav>
       <nav
         id="mobile-nav-menu"
-        class="
-        fixed
-        inset-0
-        z-50
-        hidden
-        md:hidden
-        flex-col
-        h-[100dvh]
-        shadow-sm
-        bg-delivery-navbar
-        dark:bg-delivery-navbar-dark
-      "
+        class={
+          [
+            "fixed inset-x-0 bottom-0 z-50 hidden md:hidden flex-col shadow-sm bg-delivery-navbar dark:bg-delivery-navbar-dark",
+            # The menu sits under the sticky headers, so it starts below the preview header.
+            if(preview_header?(assigns),
+              do: "top-20 h-[calc(100dvh-80px)]",
+              else: "top-0 h-[100dvh]"
+            )
+          ]
+        }
         phx-click-away={
           JS.hide(to: "#mobile-nav-menu")
           |> JS.show(to: "#mobile-nav-open")
@@ -383,7 +534,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
             id="mobile_header_logo_button"
             navigate={
               logo_link_path(
-                @preview_mode,
+                @instructor_view,
                 @section,
                 @ctx.user,
                 @sidebar_expanded,
@@ -415,7 +566,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
             <.sidebar_links
               active_tab={@active_tab}
               section={@section}
-              preview_mode={@preview_mode}
+              instructor_view={@instructor_view}
               sidebar_expanded={@sidebar_expanded}
               instructor_preview_return={@instructor_preview_return}
               notes_enabled={@notes_enabled}
@@ -454,7 +605,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
 
   attr(:section, Section, default: nil)
   attr(:active, :atom, required: true, doc: "The current selected menu link")
-  attr(:preview_mode, :boolean)
+  attr(:instructor_view, :boolean)
   attr(:notification_badges, :map, default: %{})
   attr(:sidebar_expanded, :boolean, default: true)
   attr(:instructor_preview_return, :map, default: nil)
@@ -468,7 +619,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
           path_for(
             @active,
             @section,
-            @preview_mode,
+            @instructor_view,
             !@sidebar_expanded,
             @instructor_preview_return
           )
@@ -485,7 +636,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
     """
   end
 
-  attr(:preview_mode, :boolean)
+  attr(:instructor_view, :boolean)
   attr(:sidebar_expanded, :boolean)
   attr(:active_workspace, :atom)
   attr(:active_view, :atom, default: nil)
@@ -517,7 +668,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
   attr(:active_workspace, :atom)
   attr(:active_view, :atom, default: nil)
   attr(:sidebar_expanded, :boolean)
-  attr(:preview_mode, :boolean)
+  attr(:instructor_view, :boolean)
   attr(:section, Section, default: nil)
   attr(:project, Project, default: nil)
   attr(:resource_title, :string)
@@ -554,7 +705,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
           <.workspace_sidebar_toggler
             active_workspace={@active_workspace}
             active_view={@active_view}
-            preview_mode={@preview_mode}
+            instructor_view={@instructor_view}
             sidebar_expanded={@sidebar_expanded}
             resource_slug={@resource_slug}
             uri={@uri}
@@ -569,7 +720,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
               </span>
             </div>
             <.workspace_sidebar_links
-              preview_mode={@preview_mode}
+              instructor_view={@instructor_view}
               sidebar_expanded={@sidebar_expanded}
               active_workspace={@active_workspace}
             />
@@ -627,7 +778,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
             id="mobile_workspace_logo_button"
             navigate={
               logo_link_path(
-                @preview_mode,
+                @instructor_view,
                 nil,
                 @ctx.user,
                 @sidebar_expanded,
@@ -657,7 +808,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
         <div class="flex-1 flex flex-col justify-between px-3 py-2 overflow-y-auto">
           <div class="flex flex-col gap-2">
             <.workspace_sidebar_links
-              preview_mode={@preview_mode}
+              instructor_view={@instructor_view}
               sidebar_expanded={@sidebar_expanded}
               active_workspace={@active_workspace}
               platform="mobile"
@@ -695,7 +846,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
     """
   end
 
-  attr(:preview_mode, :boolean)
+  attr(:instructor_view, :boolean)
   attr(:sidebar_expanded, :boolean)
   attr(:active_workspace, :atom)
   attr(:platform, :string, default: "desktop")
@@ -753,7 +904,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
 
   attr(:section, Section, default: nil)
   attr(:active_tab, :atom)
-  attr(:preview_mode, :boolean)
+  attr(:instructor_view, :boolean)
   attr(:sidebar_expanded, :boolean, default: true)
   attr(:notes_enabled, :boolean, default: true)
   attr(:discussions_enabled, :boolean, default: true)
@@ -768,7 +919,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
       <.nav_link
         id={"#{@platform}_home_nav_link"}
         href={
-          path_for(:index, @section, @preview_mode, @sidebar_expanded, @instructor_preview_return)
+          path_for(:index, @section, @instructor_view, @sidebar_expanded, @instructor_preview_return)
         }
         is_active={@active_tab == :index}
         sidebar_expanded={@sidebar_expanded}
@@ -781,7 +932,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
       <.nav_link
         id={"#{@platform}_learn_nav_link"}
         href={
-          path_for(:learn, @section, @preview_mode, @sidebar_expanded, @instructor_preview_return)
+          path_for(:learn, @section, @instructor_view, @sidebar_expanded, @instructor_preview_return)
         }
         is_active={@active_tab == :learn}
         sidebar_expanded={@sidebar_expanded}
@@ -795,7 +946,13 @@ defmodule OliWeb.Components.Delivery.Layouts do
         :if={@has_scheduled_resources?}
         id={"#{@platform}_schedule_nav_link"}
         href={
-          path_for(:schedule, @section, @preview_mode, @sidebar_expanded, @instructor_preview_return)
+          path_for(
+            :schedule,
+            @section,
+            @instructor_view,
+            @sidebar_expanded,
+            @instructor_preview_return
+          )
         }
         is_active={@active_tab == :schedule}
         sidebar_expanded={@sidebar_expanded}
@@ -806,13 +963,13 @@ defmodule OliWeb.Components.Delivery.Layouts do
       </.nav_link>
 
       <.nav_link
-        :if={@notes_enabled || @discussions_enabled}
+        :if={@discussions_enabled || (@notes_enabled && not @instructor_view)}
         id={"#{@platform}_discussions_nav_link"}
         href={
           path_for(
             :discussions,
             @section,
-            @preview_mode,
+            @instructor_view,
             @sidebar_expanded,
             @instructor_preview_return
           )
@@ -833,7 +990,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
           path_for(
             :assignments,
             @section,
-            @preview_mode,
+            @instructor_view,
             @sidebar_expanded,
             @instructor_preview_return
           )
@@ -853,7 +1010,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
           path_for(
             :explorations,
             @section,
-            @preview_mode,
+            @instructor_view,
             @sidebar_expanded,
             @instructor_preview_return
           )
@@ -869,7 +1026,13 @@ defmodule OliWeb.Components.Delivery.Layouts do
         :if={@section.contains_deliberate_practice}
         id={"#{@platform}_practice_nav_link"}
         href={
-          path_for(:practice, @section, @preview_mode, @sidebar_expanded, @instructor_preview_return)
+          path_for(
+            :practice,
+            @section,
+            @instructor_view,
+            @sidebar_expanded,
+            @instructor_preview_return
+          )
         }
         is_active={@active_tab == :practice}
         sidebar_expanded={@sidebar_expanded}
@@ -914,126 +1077,126 @@ defmodule OliWeb.Components.Delivery.Layouts do
   defp path_for(
          :index,
          %Section{slug: section_slug},
-         preview_mode,
+         instructor_view,
          sidebar_expanded,
          preview_return
        ) do
-    if preview_mode do
-      ~p"/sections/#{section_slug}/preview?#{preview_shell_params(sidebar_expanded, preview_return)}"
+    if instructor_view do
+      ~p"/sections/#{section_slug}/instructor?#{preview_shell_params(sidebar_expanded, preview_return)}"
     else
-      ~p"/sections/#{section_slug}?#{%{sidebar_expanded: sidebar_expanded}}"
+      ~p"/sections/#{section_slug}?#{preview_shell_params(sidebar_expanded, preview_return)}"
     end
   end
 
-  defp path_for(:index, _section, _preview_mode, _sidebar_expanded, _preview_return) do
+  defp path_for(:index, _section, _instructor_view, _sidebar_expanded, _preview_return) do
     "#"
   end
 
   defp path_for(
          :learn,
          %Section{slug: section_slug},
-         preview_mode,
+         instructor_view,
          sidebar_expanded,
          preview_return
        ) do
-    if preview_mode do
-      ~p"/sections/#{section_slug}/preview/learn?#{preview_shell_params(sidebar_expanded, preview_return)}"
+    if instructor_view do
+      ~p"/sections/#{section_slug}/instructor/learn?#{preview_shell_params(sidebar_expanded, preview_return)}"
     else
-      ~p"/sections/#{section_slug}/learn?#{%{sidebar_expanded: sidebar_expanded}}"
+      ~p"/sections/#{section_slug}/learn?#{preview_shell_params(sidebar_expanded, preview_return)}"
     end
   end
 
-  defp path_for(:learn, _section, _preview_mode, _sidebar_expanded, _preview_return) do
+  defp path_for(:learn, _section, _instructor_view, _sidebar_expanded, _preview_return) do
     "#"
   end
 
   defp path_for(
          :discussions,
          %Section{slug: section_slug},
-         preview_mode,
+         instructor_view,
          sidebar_expanded,
          preview_return
        ) do
-    if preview_mode do
-      ~p"/sections/#{section_slug}/preview/discussions?#{preview_shell_params(sidebar_expanded, preview_return)}"
+    if instructor_view do
+      ~p"/sections/#{section_slug}/instructor/discussions?#{preview_shell_params(sidebar_expanded, preview_return)}"
     else
-      ~p"/sections/#{section_slug}/discussions?#{%{sidebar_expanded: sidebar_expanded}}"
+      ~p"/sections/#{section_slug}/discussions?#{preview_shell_params(sidebar_expanded, preview_return)}"
     end
   end
 
-  defp path_for(:discussions, _section, _preview_mode, _sidebar_expanded, _preview_return) do
+  defp path_for(:discussions, _section, _instructor_view, _sidebar_expanded, _preview_return) do
     "#"
   end
 
   defp path_for(
          :assignments,
          %Section{slug: section_slug},
-         preview_mode,
+         instructor_view,
          sidebar_expanded,
          preview_return
        ) do
-    if preview_mode do
-      ~p"/sections/#{section_slug}/preview/assignments?#{preview_shell_params(sidebar_expanded, preview_return)}"
+    if instructor_view do
+      ~p"/sections/#{section_slug}/instructor/assignments?#{preview_shell_params(sidebar_expanded, preview_return)}"
     else
-      ~p"/sections/#{section_slug}/assignments?#{%{sidebar_expanded: sidebar_expanded}}"
+      ~p"/sections/#{section_slug}/assignments?#{preview_shell_params(sidebar_expanded, preview_return)}"
     end
   end
 
-  defp path_for(:assignments, _section, _preview_mode, _sidebar_expanded, _preview_return) do
+  defp path_for(:assignments, _section, _instructor_view, _sidebar_expanded, _preview_return) do
     "#"
   end
 
   defp path_for(
          :schedule,
          %Section{slug: section_slug},
-         preview_mode,
+         instructor_view,
          sidebar_expanded,
          preview_return
        ) do
-    if preview_mode do
-      ~p"/sections/#{section_slug}/preview/student_schedule?#{preview_shell_params(sidebar_expanded, preview_return)}"
+    if instructor_view do
+      ~p"/sections/#{section_slug}/instructor/student_schedule?#{preview_shell_params(sidebar_expanded, preview_return)}"
     else
-      ~p"/sections/#{section_slug}/student_schedule?#{%{sidebar_expanded: sidebar_expanded}}"
+      ~p"/sections/#{section_slug}/student_schedule?#{preview_shell_params(sidebar_expanded, preview_return)}"
     end
   end
 
-  defp path_for(:schedule, _section, _preview_mode, _sidebar_expanded, _preview_return) do
+  defp path_for(:schedule, _section, _instructor_view, _sidebar_expanded, _preview_return) do
     "#"
   end
 
   defp path_for(
          :explorations,
          %Section{slug: section_slug},
-         preview_mode,
+         instructor_view,
          sidebar_expanded,
          preview_return
        ) do
-    if preview_mode do
-      ~p"/sections/#{section_slug}/preview/explorations?#{preview_shell_params(sidebar_expanded, preview_return)}"
+    if instructor_view do
+      ~p"/sections/#{section_slug}/instructor/explorations?#{preview_shell_params(sidebar_expanded, preview_return)}"
     else
-      ~p"/sections/#{section_slug}/explorations?#{%{sidebar_expanded: sidebar_expanded}}"
+      ~p"/sections/#{section_slug}/explorations?#{preview_shell_params(sidebar_expanded, preview_return)}"
     end
   end
 
-  defp path_for(:explorations, _section, _preview_mode, _sidebar_expanded, _preview_return) do
+  defp path_for(:explorations, _section, _instructor_view, _sidebar_expanded, _preview_return) do
     "#"
   end
 
   defp path_for(
          :practice,
          %Section{slug: section_slug},
-         preview_mode,
+         instructor_view,
          sidebar_expanded,
          preview_return
        ) do
-    if preview_mode do
-      ~p"/sections/#{section_slug}/preview/practice?#{preview_shell_params(sidebar_expanded, preview_return)}"
+    if instructor_view do
+      ~p"/sections/#{section_slug}/instructor/practice?#{preview_shell_params(sidebar_expanded, preview_return)}"
     else
-      ~p"/sections/#{section_slug}/practice?#{%{sidebar_expanded: sidebar_expanded}}"
+      ~p"/sections/#{section_slug}/practice?#{preview_shell_params(sidebar_expanded, preview_return)}"
     end
   end
 
-  defp path_for(:practice, _section, _preview_mode, _sidebar_expanded, _preview_return) do
+  defp path_for(:practice, _section, _instructor_view, _sidebar_expanded, _preview_return) do
     "#"
   end
 
@@ -1192,7 +1355,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
   attr(:pages_progress, :map, default: %{})
   attr(:request_path, :string)
   attr(:selected_view, :string, doc: "The selected view for the Learn page (gallery or outline)")
-  attr(:preview_mode, :boolean, default: false)
+  attr(:instructor_view, :boolean, default: false)
   attr(:navigation_params, :map, default: %{})
 
   def previous_next_nav(assigns) do
@@ -1225,7 +1388,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
                     @section_slug,
                     assigns[:request_path],
                     assigns[:selected_view],
-                    @preview_mode,
+                    @instructor_view,
                     @navigation_params
                   )
                 }
@@ -1245,7 +1408,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
                     @section_slug,
                     assigns[:request_path],
                     assigns[:selected_view],
-                    @preview_mode,
+                    @instructor_view,
                     @navigation_params
                   )
                 }
@@ -1290,7 +1453,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
                     @section_slug,
                     assigns[:request_path],
                     assigns[:selected_view],
-                    @preview_mode,
+                    @instructor_view,
                     @navigation_params
                   )
                 }
@@ -1333,7 +1496,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
                     @section_slug,
                     assigns[:request_path],
                     assigns[:selected_view],
-                    @preview_mode,
+                    @instructor_view,
                     @navigation_params
                   )
                 }
@@ -1369,10 +1532,10 @@ defmodule OliWeb.Components.Delivery.Layouts do
          section_slug,
          request_path,
          selected_view,
-         preview_mode,
+         instructor_view,
          navigation_params
        ) do
-    if preview_mode do
+    if instructor_view do
       preview_request_path =
         preview_navigation_return_path(
           request_path,
@@ -1390,7 +1553,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
             navigation_params
             |> Map.take(["return_to"])
             |> Map.put("request_path", preview_request_path)
-            |> Map.put("preview_mode", true)
+            |> Map.put("instructor_view", true)
 
           Utils.lesson_live_path(
             section_slug,
@@ -1399,12 +1562,18 @@ defmodule OliWeb.Components.Delivery.Layouts do
           )
       end
     else
+      return_params =
+        case navigation_params do
+          %{"return_to" => return_to} -> [return_to: return_to]
+          _ -> []
+        end
+
       case {type, Integer.parse(level)} do
         # If the given resource is a unit or module (level <= 2), we navigate to learn page.
         {"container", {level, _}} when level <= 2 ->
-          Utils.learn_live_path(section_slug,
-            target_resource_id: resource_id,
-            selected_view: selected_view
+          Utils.learn_live_path(
+            section_slug,
+            [target_resource_id: resource_id, selected_view: selected_view] ++ return_params
           )
 
         # If the given resource is other than a unit or module (page, section/sub-section), we navigate to lesson page.
@@ -1413,17 +1582,18 @@ defmodule OliWeb.Components.Delivery.Layouts do
           # we need to update the request_path to include the new target resource.
           request_path =
             if request_path && String.contains?(request_path, "/learn") do
-              Utils.learn_live_path(section_slug,
-                target_resource_id: resource_id,
-                selected_view: selected_view
+              Utils.learn_live_path(
+                section_slug,
+                [target_resource_id: resource_id, selected_view: selected_view] ++ return_params
               )
             else
               request_path
             end
 
-          Utils.lesson_live_path(section_slug, slug,
-            request_path: request_path,
-            selected_view: selected_view
+          Utils.lesson_live_path(
+            section_slug,
+            slug,
+            [request_path: request_path, selected_view: selected_view] ++ return_params
           )
       end
     end
@@ -1552,16 +1722,16 @@ defmodule OliWeb.Components.Delivery.Layouts do
     end
   end
 
-  defp logo_link_path(preview_mode, section, user, sidebar_expanded, is_admin, preview_return) do
+  defp logo_link_path(instructor_view, section, user, sidebar_expanded, is_admin, preview_return) do
     cond do
-      section && preview_mode ->
-        path_for(:index, section, preview_mode, sidebar_expanded, preview_return)
+      section && instructor_view ->
+        path_for(:index, section, instructor_view, sidebar_expanded, preview_return)
 
       is_admin ->
         ~p"/workspaces/course_author"
 
       is_open_and_free_section?(section) or is_independent_learner?(user) ->
-        path_for(:index, section, preview_mode, sidebar_expanded, preview_return)
+        path_for(:index, section, instructor_view, sidebar_expanded, preview_return)
 
       true ->
         Routes.static_page_path(OliWeb.Endpoint, :index)
@@ -1591,7 +1761,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
        when is_binary(section_slug) and section_slug != "",
        do: PreviewReturn.fallback_context(section_slug)
 
-  defp preview_fallback_context(_), do: %{path: "#", label: "Return to Customize Content"}
+  defp preview_fallback_context(_), do: %{path: "#", label: "Exit to Instructor Dashboard"}
 
   defp section_has_assignments?(section_id) do
     section_id |> SectionResourceDepot.graded_pages(hidden: false) |> Enum.any?()
@@ -1612,7 +1782,10 @@ defmodule OliWeb.Components.Delivery.Layouts do
   defp preview_navigation_return_path(request_path, section_slug, resource_id, selected_view) do
     case URI.parse(request_path || "") do
       %URI{path: path} ->
-        if path in ["/sections/#{section_slug}/preview/learn", "/sections/#{section_slug}/learn"] do
+        if path in [
+             "/sections/#{section_slug}/instructor/learn",
+             "/sections/#{section_slug}/learn"
+           ] do
           OliWeb.Delivery.Instructor.PreviewRoutes.update_learn_path(
             request_path,
             section_slug,

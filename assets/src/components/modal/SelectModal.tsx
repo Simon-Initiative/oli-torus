@@ -65,6 +65,13 @@ export const SelectModal = function <T extends Option>({
 
   // Focus trap handler
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
+    if (e.key === 'Escape' && modal.current?.contains(e.target as Node)) {
+      e.preventDefault();
+      e.stopPropagation();
+      (window as any).$(modal.current).modal('hide');
+      return;
+    }
+
     if (e.key !== 'Tab' || !modal.current) return;
 
     const focusableElements = modal.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);

@@ -24,4 +24,10 @@ defmodule OliWeb.LiveSessionPlugs.SetRequireCertificationCheck do
       {:cont, socket}
     end
   end
+
+  # Instructor View is never a learner context, so posts made there must not
+  # trigger certification checks for the instructor.
+  def on_mount(:instructor_view, _params, _session, socket) do
+    {:cont, assign(socket, require_certification_check: false)}
+  end
 end

@@ -98,7 +98,7 @@ defmodule OliWeb.Delivery.Remix.ActionsTest do
           resource_type: ResourceType.id_for_container(),
           hidden: false,
           is_used_as_source_page: false,
-          edit_url: "/sections/test/preview/lesson/page-slug"
+          edit_url: "/sections/test/instructor/lesson/page-slug"
         })
 
       refute html =~ "Edit"

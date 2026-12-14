@@ -41,7 +41,7 @@ defmodule OliWeb.Dev.IconsLive do
         <div :for={icon_name <- @icons} class="flex flex-col gap-4">
           <span>{icon_name}</span>
           <div class="w-min min-w-[48px] h-12 flex justify-center items-center">
-            <span>{apply(OliWeb.Icons, icon_name, [%{}])}</span>
+            <span>{apply(OliWeb.Icons, icon_name, [%{__changed__: nil}])}</span>
           </div>
         </div>
       </div>

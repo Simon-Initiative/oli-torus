@@ -171,6 +171,13 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLiveTest do
       {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}/manage")
 
       assert has_element?(view, "div", "Overview of course section details")
+
+      # Student Preview opened from Manage returns to Manage.
+      assert has_element?(
+               view,
+               ~s|a[href="/sections/#{section.slug}?return_to=%2Fsections%2F#{section.slug}%2Fmanage"]|,
+               "Preview Course as Student"
+             )
     end
 
     test "if enrolled, can access the discussion activity page", %{

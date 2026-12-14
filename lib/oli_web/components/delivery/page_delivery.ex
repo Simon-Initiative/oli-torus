@@ -11,7 +11,7 @@ defmodule OliWeb.Components.Delivery.PageDelivery do
   attr(:review_mode, :boolean, required: true)
   attr(:next_page, :map)
   attr(:previous_page, :map)
-  attr(:preview_mode, :boolean, default: false)
+  attr(:instructor_view, :boolean, default: false)
   attr(:section_slug, :string, required: true)
   attr(:numbered_revisions, :list, default: [])
   attr(:previous_url, :string, default: nil)
@@ -33,7 +33,7 @@ defmodule OliWeb.Components.Delivery.PageDelivery do
             page_number={@page_number}
             next_page={assigns[:next_page]}
             previous_page={assigns[:previous_page]}
-            preview_mode={@preview_mode}
+            instructor_view={@instructor_view}
             section_slug={@section_slug}
             numbered_revisions={assigns[:numbered_revisions]}
             previous_url={assigns[:previous_url]}

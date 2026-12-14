@@ -198,7 +198,7 @@ from `master` with a PR targeting `master`. No feature-branch naming format is
 required, but direct-to-master branches should avoid integration naming conventions
 (`integ-*`, `integration/**`, `story/*`, `bug/*`, and `task/*`).
 Use integration branches for work expected to span multiple implementation PRs.
-Every PR to `master` requires one Development (`development`) and one QA (`torus-qa`) approval; developer
+Every PR to `master` requires one Development (`torus-dev`) and one QA (`torus-qa`) approval; developer
 review comes first by convention. Required checks and the merge queue still apply.
 
 ## UI Workflow

@@ -26,6 +26,7 @@ defmodule OliWeb.Delivery.Content.SelectDropdown do
   # When true, the trigger renders at a reduced height (h-7) to fit alongside
   # plain text rows in dense displays (e.g. debug panes). Default keeps h-9.
   attr :compact, :boolean, default: false
+  attr :label, :string, default: nil
 
   def render(assigns) do
     effective_value =
@@ -47,14 +48,21 @@ defmodule OliWeb.Delivery.Content.SelectDropdown do
       )
 
     ~H"""
-    <div class={"flex flex-col relative rounded #{@border_class} #{@height_class}"}>
-      <div
+    <div
+      id={"#{@id}-filter-dropdown"}
+      phx-hook="AccessibleFilterDropdown"
+      class={"flex flex-col relative rounded #{@border_class} #{@height_class}"}
+    >
+      <button
+        type="button"
+        data-filter-trigger
+        disabled={@disabled}
+        aria-label={accessible_label(@label, @effective_value, @options)}
+        aria-expanded="false"
+        aria-controls={"#{@id}-options-container"}
         phx-click={
           if(!@disabled,
-            do:
-              JS.toggle(to: "##{@id}-options-container")
-              |> JS.toggle(to: "##{@id}-down-icon")
-              |> JS.toggle(to: "##{@id}-up-icon")
+            do: JS.toggle(to: "##{@id}-options-container")
           )
         }
         class={[
@@ -76,15 +84,14 @@ defmodule OliWeb.Delivery.Content.SelectDropdown do
           </span>
         </div>
         <.toggle_chevron id={@id} map_values={%{@effective_value => ""}} />
-      </div>
+      </button>
 
       <div class="relative">
         <div
+          data-filter-panel
           class="py-2 px-2 hidden z-50 absolute dark:bg-gray-800 bg-white w-48 border overflow-y-auto top-1 rounded"
           id={"#{@id}-options-container"}
-          phx-click-away={
-            JS.hide() |> JS.hide(to: "##{@id}-up-icon") |> JS.show(to: "##{@id}-down-icon")
-          }
+          phx-click-away={JS.hide()}
         >
           <.form for={%{}} phx-change={@phx_change} phx-target={@target}>
             <div class="flex flex-col gap-2">
@@ -117,8 +124,7 @@ defmodule OliWeb.Delivery.Content.SelectDropdown do
   defp option_click_js(id, phx_change, push_on_select) do
     close_js =
       JS.hide(to: "##{id}-options-container")
-      |> JS.hide(to: "##{id}-up-icon")
-      |> JS.show(to: "##{id}-down-icon")
+      |> JS.focus(to: "##{id}-selected-options-container")
 
     if push_on_select, do: JS.push(close_js, phx_change), else: close_js
   end
@@ -139,5 +145,11 @@ defmodule OliWeb.Delivery.Content.SelectDropdown do
       %{label: label} -> label
       _ -> selected_str
     end
+  end
+
+  defp accessible_label(nil, selected, options), do: selected_option_label(selected, options)
+
+  defp accessible_label(label, selected, options) do
+    "#{label}: #{selected_option_label(selected, options)}"
   end
 end

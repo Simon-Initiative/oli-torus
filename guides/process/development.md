@@ -17,7 +17,7 @@ Feature leads should scope tickets small enough to use the single-PR process whe
 | Into an integration branch, including implementation and sync PRs | Developer code review | All required status checks | Create a merge commit for every PR |
 | Completed integration branch into `master` | Development and QA, one approval from each team | All required status checks and merge-queue checks | Submit to the `master` merge queue |
 
-Every PR to `master` requires two approvals, one from Development (`development`) and one from QA (`torus-qa`). By convention, developer review comes first, then QA acceptance testing and approval. GitHub requires both approvals but does not enforce their order. For integration work, developer review also occurs on each implementation and sync PR. See [Development and QA approvals](pull-request-approvals.md) for ruleset configuration.
+Every PR to `master` requires two approvals, one from Development (`torus-dev`) and one from QA (`torus-qa`). By convention, developer review comes first, then QA acceptance testing and approval. GitHub requires both approvals but does not enforce their order. For integration work, developer review also occurs on each implementation and sync PR. See [Development and QA approvals](pull-request-approvals.md) for ruleset configuration. To find the next PR to review, see [PR review labels](pull-request-review-labels.md).
 
 Every PR must pass the required Elixir and TypeScript status checks, including builds, unit tests, and TypeScript lint checks. These checks start automatically when a PR is created. Coveralls and GitGuardian provide additional information; developers and reviewers decide whether their findings block the PR.
 

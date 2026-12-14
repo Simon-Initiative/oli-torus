@@ -74,13 +74,12 @@ defmodule OliWeb.Components.Modal do
         aria-describedby={"#{@id}-description"}
         role="dialog"
         aria-modal="true"
-        tabindex="0"
+        tabindex="-1"
       >
         <div class="flex min-h-full items-center justify-center">
           <div class={[@wrapper_class, @class]}>
             <.focus_wrap
               id={"#{@id}-container"}
-              phx-mounted={@show && show_modal(@id)}
               phx-window-keydown={hide_modal(@on_cancel, @id)}
               phx-key="escape"
               phx-click-away={!@disable_click_away && hide_modal(@on_cancel, @id)}
@@ -116,7 +115,7 @@ defmodule OliWeb.Components.Modal do
                 <button
                   :if={@show_close}
                   type="button"
-                  class="text-gray-400 bg-transparent hover:bg-gray-200 hover:text-gray-900 rounded-lg text-sm w-8 h-8 ml-auto inline-flex justify-center items-center dark:hover:bg-gray-600 dark:hover:text-white"
+                  class="text-gray-500 bg-transparent hover:bg-gray-200 hover:text-gray-900 rounded-lg text-sm w-8 h-8 ml-auto inline-flex justify-center items-center focus:outline-none focus:ring-2 focus:ring-primary-400 dark:text-gray-400 dark:hover:bg-gray-600 dark:hover:text-white dark:focus:ring-primary-300"
                   phx-click={hide_modal(@on_cancel, @id)}
                   aria-label={gettext("close")}
                 >
@@ -205,13 +204,12 @@ defmodule OliWeb.Components.Modal do
         aria-describedby={"#{@id}-description"}
         role="dialog"
         aria-modal="true"
-        tabindex="0"
+        tabindex="-1"
       >
         <div class="flex min-h-full items-start sm:items-center justify-center">
           <div class={["w-full h-full sm:h-auto p-0 sm:p-4 sm:p-6 lg:py-8", @class]}>
             <.focus_wrap
               id={"#{@id}-container"}
-              phx-mounted={@show && show_modal(@id)}
               phx-window-keydown={hide_modal(@on_cancel, @id)}
               phx-key="escape"
               phx-click-away={hide_modal(@on_cancel, @id)}
@@ -313,6 +311,12 @@ defmodule OliWeb.Components.Modal do
   ## JS Commands
 
   def show_modal(js \\ %JS{}, id) when is_binary(id) do
+    js
+    |> JS.push_focus()
+    |> show_modal_without_focus(id)
+  end
+
+  def show_modal_without_focus(js \\ %JS{}, id) when is_binary(id) do
     js
     |> JS.show(to: "##{id}")
     |> JS.show(

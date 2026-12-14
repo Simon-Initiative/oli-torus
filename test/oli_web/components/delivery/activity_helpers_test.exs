@@ -3230,7 +3230,7 @@ defmodule OliWeb.Delivery.ActivityHelpersTest do
       assert html =~ "Loading screen preview..."
 
       assert html =~
-               "/sections/adaptive_section/preview/page/adaptive_page/adaptive_screen/welcome_screen"
+               "/sections/adaptive_section/instructor/page/adaptive_page/adaptive_screen/welcome_screen"
 
       assert html =~ "adaptive_section"
       assert html =~ "adaptive_page"

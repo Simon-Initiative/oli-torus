@@ -195,7 +195,34 @@ const SampleActivityPreview: React.FC<{
   );
 };
 
+// Returning from bank-selection management lands on `#<selection wrapper id>`; focus goes back to
+// the "Manage questions" control that opened it, or to the selection card when it is unavailable.
+const useRestoreOpenerFocus = (
+  articleRef: React.RefObject<HTMLElement>,
+  openerRef: React.RefObject<HTMLAnchorElement>,
+) => {
+  React.useEffect(() => {
+    const wrapper = articleRef.current?.closest<HTMLElement>('[id]');
+    if (!wrapper || window.location.hash !== `#${wrapper.id}`) return;
+
+    if (openerRef.current) {
+      openerRef.current.focus({ preventScroll: true });
+    } else {
+      wrapper.setAttribute('tabindex', '-1');
+      wrapper.focus({ preventScroll: true });
+    }
+
+    // Restore only once: drop the hash so a later remount of this card doesn't take focus again.
+    const { pathname, search } = window.location;
+    window.history.replaceState(window.history.state, '', pathname + search);
+  }, []);
+};
+
 export const ActivityBankSelectionPreview: React.FC<Props> = ({ payload }) => {
+  const articleRef = React.useRef<HTMLElement>(null);
+  const manageQuestionsRef = React.useRef<HTMLAnchorElement>(null);
+  useRestoreOpenerFocus(articleRef, manageQuestionsRef);
+
   const { state, begin } = usePreviewCustomizationState(payload.customizationTarget, {
     disposition:
       payload.actions?.[0]?.kind === 'restore' || payload.visualState === 'removed'
@@ -246,6 +273,7 @@ export const ActivityBankSelectionPreview: React.FC<Props> = ({ payload }) => {
 
   const manageQuestionsAction = payload.manageQuestionsUrl ? (
     <a
+      ref={manageQuestionsRef}
       href={payload.manageQuestionsUrl}
       className="inline-flex items-center justify-center gap-2 rounded-[6px] bg-Fill-Buttons-fill-primary px-4 py-2 font-open-sans text-[14px] font-semibold leading-4 !text-Text-text-white no-underline shadow-[0px_2px_4px_rgba(0,52,99,0.10)] transition-colors visited:!text-Text-text-white hover:bg-Fill-Buttons-fill-primary-hover hover:!text-Text-text-white hover:no-underline focus-visible:!text-Text-text-white focus-visible:no-underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-Fill-Buttons-fill-primary"
     >
@@ -259,6 +287,7 @@ export const ActivityBankSelectionPreview: React.FC<Props> = ({ payload }) => {
 
   return (
     <article
+      ref={articleRef}
       className={`relative p-[25px] font-open-sans ${cardClasses}`}
       data-preview-visual-state={visualState}
     >

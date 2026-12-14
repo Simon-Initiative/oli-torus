@@ -31,17 +31,34 @@
             template_preview_exit_path={assigns[:template_preview_exit_path]}
           />
           <div class="sticky top-0 z-[999]">
+            <Components.Delivery.Layouts.instructor_preview_header
+              :if={assigns[:preview_view] in [:instructor, :student]}
+              view={@preview_view}
+              switch_path={assigns[:preview_switch_path]}
+              return_context={preview_return_context(assigns)}
+            />
             <Components.Delivery.Layouts.header
               :if={@section}
               ctx={@ctx}
               is_admin={@is_admin}
               section={@section}
-              preview_mode={@preview_mode}
+              instructor_view={@instructor_view}
+              preview_header={assigns[:preview_view] in [:instructor, :student]}
               instructor_preview_return={assigns[:instructor_preview_return]}
               include_logo
             />
           </div>
-          <div id="live_flash_container" class="sticky top-14 w-full mx-auto z-40">
+          <div
+            id="live_flash_container"
+            class={[
+              "sticky",
+              if(assigns[:preview_view] in [:instructor, :student],
+                do: "top-[136px]",
+                else: "top-14"
+              ),
+              "w-full mx-auto z-40"
+            ]}
+          >
             <%= if Phoenix.Flash.get(@flash, :info) do %>
               <div class="alert alert-info flex flex-row" role="alert">
                 <div class="flex-1">
@@ -99,7 +116,14 @@
               </button>
             </div>
           </div>
-          <div class="sticky top-[40px] z-[60] md:h-20 2xl:h-28">
+          <div class={[
+            "sticky",
+            if(assigns[:preview_view] in [:instructor, :student],
+              do: "top-[120px]",
+              else: "top-[40px]"
+            ),
+            "z-[60] md:h-20 2xl:h-28"
+          ]}>
             <% back_url =
               if assigns[:request_path] in [nil, ""] and @current_page != nil,
                 do:
@@ -236,6 +260,11 @@
                 pages_progress={@pages_progress}
                 request_path={assigns[:request_path]}
                 selected_view={assigns[:selected_view]}
+                navigation_params={
+                  OliWeb.Delivery.Instructor.PreviewReturn.return_to_params(
+                    assigns[:instructor_preview_return]
+                  )
+                }
               />
             </div>
           </div>

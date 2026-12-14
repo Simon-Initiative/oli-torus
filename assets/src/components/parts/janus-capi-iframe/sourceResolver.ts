@@ -59,9 +59,9 @@ export const resolveAdaptiveIframeSource = (href?: string, pathname?: string): s
     return `/authoring/project/${workspaceAuthorMatch[1]}/preview/${pageSlug}${suffix}`;
   }
 
-  const instructorPreviewMatch = path.match(/^\/sections\/([^/]+)\/preview\/page\/[^/]+/);
+  const instructorPreviewMatch = path.match(/^\/sections\/([^/]+)\/instructor\/page\/[^/]+/);
   if (instructorPreviewMatch?.[1]) {
-    return `/sections/${instructorPreviewMatch[1]}/preview/page/${pageSlug}${suffix}`;
+    return `/sections/${instructorPreviewMatch[1]}/instructor/page/${pageSlug}${suffix}`;
   }
 
   const sectionMatch = path.match(/^\/sections\/([^/]+)/);
