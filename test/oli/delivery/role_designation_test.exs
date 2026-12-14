@@ -88,6 +88,18 @@ defmodule Oli.Delivery.RoleDesignationTest do
       admin = insert(:user, independent_learner: false, lti_institution_id: home.institution_id)
       {:ok, admin} = Accounts.update_user_platform_roles(admin, [@platform_role])
 
+      # Simulate existing sections whose institution differs from their deployment's owner.
+      home |> change(institution_id: other.institution_id) |> Repo.update!()
+      other |> change(institution_id: admin.lti_institution_id) |> Repo.update!()
+      section_without_deployment = insert(:section, type: :enrollable, lti_1p3_deployment: nil)
+
+      section_without_deployment
+      |> change(institution_id: admin.lti_institution_id)
+      |> Repo.update!()
+
+      assert Sections.is_admin?(admin, home.slug)
+      refute Sections.is_admin?(admin, other.slug)
+      refute Sections.is_admin?(admin, section_without_deployment.slug)
       assert RoleDesignation.can_manage?(admin, home)
       refute RoleDesignation.can_manage?(admin, other)
       refute RoleDesignation.can_manage?(%{admin | is_preview: true}, home)
