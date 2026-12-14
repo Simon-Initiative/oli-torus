@@ -153,6 +153,34 @@ defmodule Oli.Delivery.Sections.SectionResourceDepot do
   end
 
   @doc """
+  Returns the SectionResource records for a section and a list of resource ids only when this
+  node already holds the section, without loading it.
+
+  `:not_cached` means the section is not in this node's depot. Unlike
+  `get_resources_by_ids/2`, this never loads a section, so occasional readers of arbitrary
+  sections (such as the Audit Log) do not keep inactive sections in memory. The resource ID is
+  the table's key, so each one is read directly instead of scanning the section.
+  """
+  @spec get_cached_resources_by_ids(integer(), [integer()]) ::
+          {:ok, [%SectionResource{}]} | :not_cached
+  def get_cached_resources_by_ids(section_id, resource_ids) do
+    # `Depot.table_exists?/2` would create the table's name atom, and atoms are never freed,
+    # so checking arbitrary sections uses the existing name only.
+    with {:ok, table} <- DepotDesc.existing_table_name(@depot_desc, section_id),
+         true <- :ets.info(table) != :undefined do
+      {:ok,
+       resource_ids
+       |> Enum.uniq()
+       |> Enum.flat_map(fn id -> List.wrap(Depot.get(@depot_desc, section_id, id)) end)}
+    else
+      _ -> :not_cached
+    end
+  rescue
+    # The table can be dropped between the check and the read.
+    ArgumentError -> :not_cached
+  end
+
+  @doc """
   Return the SectionResource records for a given section and a list of resource ids.
   """
   def get_resources_by_ids(section_id, resource_ids) do

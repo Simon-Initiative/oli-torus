@@ -16,10 +16,10 @@ defmodule Oli.Accounts.Audited do
 
     * `system_role_id` - `author_role_changed`
     * `is_internal` - `account_internal_flag_changed`
-    * `can_create_sections` - `account_creation_rights_changed`
+    * `can_create_sections` - `section_creation_rights_changed`
     * `independent_learner`, `hidden`, `guest`, platform roles - `account_permissions_changed`
     * `locked_at` - `account_locked` or `account_unlocked`
-    * `author_id` - `account_linked`
+    * `author_id` - `author_account_link_changed`
     * every other audited field - `account_updated`
 
   A command whose write changes nothing writes no event.
@@ -66,12 +66,12 @@ defmodule Oli.Accounts.Audited do
   @routed_fields %{
     "system_role_id" => :author_role_changed,
     "is_internal" => :account_internal_flag_changed,
-    "can_create_sections" => :account_creation_rights_changed,
+    "can_create_sections" => :section_creation_rights_changed,
     "independent_learner" => :account_permissions_changed,
     "hidden" => :account_permissions_changed,
     "guest" => :account_permissions_changed,
     "platform_roles" => :account_permissions_changed,
-    "author_id" => :account_linked
+    "author_id" => :author_account_link_changed
   }
 
   @event_keys %{
@@ -79,9 +79,9 @@ defmodule Oli.Accounts.Audited do
     account_credential_recovered: "credential_recovered",
     account_locked: "locked",
     account_unlocked: "unlocked",
-    account_linked: "linked",
+    author_account_link_changed: "author_link_changed",
     account_permissions_changed: "permissions_changed",
-    account_creation_rights_changed: "creation_rights_changed",
+    section_creation_rights_changed: "section_creation_rights_changed",
     author_role_changed: "author_role_changed",
     account_internal_flag_changed: "account_internal_flag_changed",
     preferences_changed: "preferences_changed"
@@ -291,7 +291,7 @@ defmodule Oli.Accounts.Audited do
 
   @doc """
   Links the user with ID `user_id` to the author with ID `author_id` and records
-  `account_linked` with the previous and resulting `author_id`. `context` is the person who
+  `author_account_link_changed` with the previous and resulting `author_id`. `context` is the person who
   links (the signed-in user or author) or the provisioning actor. Linking to the same author
   again writes nothing.
   """
@@ -300,7 +300,7 @@ defmodule Oli.Accounts.Audited do
   def link_accounts(context, user_id, author_id),
     do: run(:account, &link_accounts_multi(&1, :account, context, {user_id, author_id}))
 
-  @doc "Removes the user's author link and records `account_linked` with `author_id` cleared."
+  @doc "Removes the user's author link and records `author_account_link_changed` with `author_id` cleared."
   @spec unlink_accounts(Context.t(), pos_integer()) :: {:ok, %User{}} | {:error, command_error()}
   def unlink_accounts(context, user_id),
     do: run(:account, &link_accounts_multi(&1, :account, context, {user_id, nil}))
@@ -610,7 +610,7 @@ defmodule Oli.Accounts.Audited do
 
   `attrs` may contain `given_name`, `family_name`, `email`, `can_create_sections`, and
   `is_internal`; any other user field returns `{:error, :protected}`. Writes `account_updated`,
-  `account_creation_rights_changed`, and `account_internal_flag_changed` for the fields that
+  `section_creation_rights_changed`, and `account_internal_flag_changed` for the fields that
   changed. `context` must belong to an author; callers authorize the action and decide which
   fields the administrator may submit.
   """
