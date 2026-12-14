@@ -3,7 +3,8 @@ defmodule Oli.Delivery.RoleDesignationTest do
 
   import Oli.Factory
 
-  alias Lti_1p3.Roles.ContextRoles
+  alias Lti_1p3.Roles.{ContextRoles, PlatformRoles}
+  alias Oli.Accounts
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.RoleDesignation
 
@@ -78,18 +79,54 @@ defmodule Oli.Delivery.RoleDesignationTest do
              RoleDesignation.change_role(admin, dd.id, target.id, :clear_override)
   end
 
-  test "an LMS administrator can manage their own institution's LTI section" do
+  for role <- [:institution_administrator, :system_administrator] do
+    @platform_role PlatformRoles.get_role(role)
+
+    test "LMS #{role} authority stays within its issuing institution, including after enrollment" do
+      home = insert(:section, type: :enrollable)
+      other = insert(:section, type: :enrollable)
+      admin = insert(:user, independent_learner: false, lti_institution_id: home.institution_id)
+      {:ok, admin} = Accounts.update_user_platform_roles(admin, [@platform_role])
+
+      assert RoleDesignation.can_manage?(admin, home)
+      refute RoleDesignation.can_manage?(admin, other)
+      refute RoleDesignation.can_manage?(%{admin | is_preview: true}, home)
+
+      {:ok, _} = Sections.enroll(admin.id, home.id, [@learner])
+      {:ok, _} = Sections.enroll(admin.id, other.id, [@learner])
+      assert RoleDesignation.can_manage?(admin, home)
+      refute RoleDesignation.can_manage?(admin, other)
+
+      student = insert(:user)
+      {:ok, _} = Sections.enroll(student.id, other.id, [@learner])
+
+      assert {:error, :not_allowed} =
+               RoleDesignation.change_role(admin, other.id, student.id, @instructor.id)
+
+      assert {:error, changeset} =
+               Sections.update_section_details(other, %{"uses_facilitator" => true}, admin)
+
+      assert changeset.errors[:uses_facilitator]
+
+      {:ok, _} = Sections.enroll(admin.id, other.id, [@instructor])
+      assert RoleDesignation.can_manage?(admin, other)
+    end
+  end
+
+  test "an open session rechecks the administrator's current institution" do
     section = insert(:section, type: :enrollable)
     admin = insert(:user, independent_learner: false, lti_institution_id: section.institution_id)
 
     {:ok, admin} =
-      Oli.Accounts.update_user_platform_roles(admin, [
-        Lti_1p3.Roles.PlatformRoles.get_role(:institution_administrator)
+      Accounts.update_user_platform_roles(admin, [
+        PlatformRoles.get_role(:institution_administrator)
       ])
 
+    {:ok, _} = Sections.enroll(admin.id, section.id, [@learner])
     assert RoleDesignation.can_manage?(admin, section)
-    refute RoleDesignation.can_manage?(admin, insert(:section, type: :enrollable))
-    refute RoleDesignation.can_manage?(%{admin | is_preview: true}, section)
+
+    admin |> change(lti_institution_id: nil) |> Repo.update!()
+    refute RoleDesignation.can_manage?(admin, section)
   end
 
   test "reconciliation provisions once and preserves the entire overridden role set" do

@@ -54,9 +54,7 @@ defmodule Oli.Delivery.Sections.RoleDesignation do
   def can_manage?(%User{} = user, %Section{type: :enrollable} = section) do
     case Sections.get_enrollment(section.slug, user.id) |> Repo.preload(:context_roles) do
       nil ->
-        lti?(section) and not is_nil(section.institution_id) and
-          user.lti_institution_id == section.institution_id and
-          Sections.is_institution_admin?(Repo.preload(user, :platform_roles, force: true))
+        lti?(section) and admin_of_institution?(user.id, section.institution_id)
 
       enrollment ->
         ids = Enum.map(enrollment.context_roles, & &1.id)
@@ -64,12 +62,21 @@ defmodule Oli.Delivery.Sections.RoleDesignation do
         cond do
           facilitator?(section, enrollment.context_roles) -> false
           Enum.any?(ids, &(&1 in @manager_ids)) -> true
-          true -> Sections.is_institution_admin?(Repo.preload(user, :platform_roles, force: true))
+          true -> admin_of_institution?(user.id, section.institution_id)
         end
     end
   end
 
   def can_manage?(_, _), do: false
+
+  defp admin_of_institution?(_user_id, nil), do: false
+
+  defp admin_of_institution?(user_id, institution_id) do
+    case Accounts.get_user_with_roles(user_id) do
+      %User{lti_institution_id: ^institution_id} = user -> Sections.is_institution_admin?(user)
+      _ -> false
+    end
+  end
 
   @doc "Replaces all assigned roles with the chosen role, or clears only the LTI override."
   def change_role(actor, section_id, user_id, choice) do
