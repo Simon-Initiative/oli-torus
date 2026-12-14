@@ -357,7 +357,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   end
 
   def handle_event("survey_submitted", _params, socket) do
-    send(self(), {:refresh_required_survey_completion, 20})
+    Process.send_after(self(), :refresh_required_survey_completion, 500)
     {:noreply, socket}
   end
 
@@ -892,23 +892,17 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     {:noreply, push_event(socket, "disable_question_inputs", %{"question_id" => question_id})}
   end
 
-  def handle_info({:refresh_required_survey_completion, remaining}, socket) do
+  def handle_info(:refresh_required_survey_completion, socket) do
     completed? =
       Utils.required_survey_completed?(socket.assigns.section, socket.assigns.page_context)
 
-    cond do
-      completed? ->
-        {:noreply,
-         socket
-         |> assign(required_survey_completed?: true)
-         |> assign_html()}
-
-      remaining > 0 ->
-        Process.send_after(self(), {:refresh_required_survey_completion, remaining - 1}, 100)
-        {:noreply, socket}
-
-      true ->
-        {:noreply, assign(socket, required_survey_completed?: false)}
+    if completed? do
+      {:noreply,
+       socket
+       |> assign(required_survey_completed?: true)
+       |> assign_html()}
+    else
+      {:noreply, socket}
     end
   end
 
