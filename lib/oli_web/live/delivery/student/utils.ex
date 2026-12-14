@@ -907,7 +907,7 @@ defmodule OliWeb.Delivery.Student.Utils do
       submitted_surveys:
         submitted_surveys_for(
           attempt_content,
-          Map.get(assigns, :required_survey_completed?, false)
+          page_context.activities
         ),
       resource_attempt: hd(page_context.resource_attempts),
       page_link_params: page_link_params,
@@ -941,10 +941,25 @@ defmodule OliWeb.Delivery.Student.Utils do
     )
   end
 
-  defp submitted_surveys_for(content, submitted) do
+  defp submitted_surveys_for(content, activities) do
     content
     |> PageContent.survey_activities()
-    |> Map.new(fn {survey_id, _activity_ids} -> {survey_id, submitted} end)
+    |> Map.new(fn {survey_id, activity_ids} ->
+      {survey_id, survey_submitted?(activity_ids, activities)}
+    end)
+  end
+
+  defp survey_submitted?(activity_ids, activities) do
+    Enum.reduce_while(activity_ids, true, fn activity_id, _submitted ->
+      case Map.get(activities, activity_id) do
+        %{lifecycle_state: lifecycle_state}
+        when lifecycle_state in [:submitted, :evaluated] ->
+          {:cont, true}
+
+        _ ->
+          {:halt, false}
+      end
+    end)
   end
 
   def required_survey_completed?(

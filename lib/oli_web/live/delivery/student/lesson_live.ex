@@ -357,7 +357,8 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   end
 
   def handle_event("survey_submitted", _params, socket) do
-    {:noreply, assign(socket, required_survey_completed?: true)}
+    send(self(), {:refresh_required_survey_completion, 20})
+    {:noreply, socket}
   end
 
   def handle_event("survey_reset", _params, socket) do
@@ -891,6 +892,26 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     {:noreply, push_event(socket, "disable_question_inputs", %{"question_id" => question_id})}
   end
 
+  def handle_info({:refresh_required_survey_completion, remaining}, socket) do
+    completed? =
+      Utils.required_survey_completed?(socket.assigns.section, socket.assigns.page_context)
+
+    cond do
+      completed? ->
+        {:noreply,
+         socket
+         |> assign(required_survey_completed?: true)
+         |> assign_html()}
+
+      remaining > 0 ->
+        Process.send_after(self(), {:refresh_required_survey_completion, remaining - 1}, 100)
+        {:noreply, socket}
+
+      true ->
+        {:noreply, assign(socket, required_survey_completed?: false)}
+    end
+  end
+
   # handle assigns directly from async tasks
   def handle_info({ref, result}, socket) do
     Process.demonitor(ref, [:flush])
@@ -1001,6 +1022,15 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       </div>
 
       <div class="flex w-full flex-col items-center">
+        <div id="required_survey_status" role="status" aria-live="polite" class="sr-only">
+          <span :if={
+            not SecureAssessment.restrict_navigation?(@user_session) &&
+              Utils.required_survey_page?(@section, @page_context) &&
+              Map.get(assigns, :required_survey_completed?, false)
+          }>
+            Your response has been submitted. Go to Course is now available.
+          </span>
+        </div>
         <.go_to_course_button
           :if={
             not SecureAssessment.restrict_navigation?(@user_session) &&
@@ -1142,6 +1172,15 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       </div>
 
       <div class="flex w-full flex-col items-center">
+        <div id="required_survey_status" role="status" aria-live="polite" class="sr-only">
+          <span :if={
+            not SecureAssessment.restrict_navigation?(@user_session) &&
+              Utils.required_survey_page?(@section, @page_context) &&
+              Map.get(assigns, :required_survey_completed?, false)
+          }>
+            Your response has been submitted. Go to Course is now available.
+          </span>
+        </div>
         <.go_to_course_button
           :if={
             not SecureAssessment.restrict_navigation?(@user_session) &&
