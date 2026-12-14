@@ -128,6 +128,7 @@ defmodule OliWeb.Sections.EditView do
       as={:section}
       for={@form}
       phx-change="validate"
+      phx-auto-recover="recover_details"
       phx-submit="save"
       autocomplete="off"
     >
@@ -184,6 +185,11 @@ defmodule OliWeb.Sections.EditView do
       </Group.render>
     </Groups.render>
     """
+  end
+
+  def handle_event("recover_details", %{"section" => params}, socket) do
+    # A reconnect mounts the latest section before LiveView replays the old form values.
+    handle_event("validate", %{"section" => Map.delete(params, "uses_facilitator")}, socket)
   end
 
   def handle_event("validate", %{"section" => params}, socket) do

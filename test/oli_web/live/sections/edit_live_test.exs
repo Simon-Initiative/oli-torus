@@ -137,6 +137,53 @@ defmodule OliWeb.Sections.EditLiveTest do
         render_submit(form, section: %{uses_facilitator: "false"})
         refute Repo.reload!(section).uses_facilitator
       end
+
+      test "#{mode} rejects a stale Facilitator checkbox when saving an unrelated edit", %{
+        conn: conn,
+        instructor: instructor
+      } do
+        section = insert(:section, type: :enrollable, open_and_free: @open_and_free)
+        Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
+        route = live_view_edit_route(section.slug)
+        {:ok, first_view, _} = live(conn, route)
+        {:ok, second_view, _} = live(conn, route)
+
+        first_view
+        |> element("#section-edit-form")
+        |> render_submit(section: %{uses_facilitator: "true"})
+
+        assert second_view
+               |> element("#section-edit-form")
+               |> render_submit(section: %{title: "Updated title", uses_facilitator: "false"}) =~
+                 "The Facilitator setting has changed. Reload the page before saving."
+
+        assert %{uses_facilitator: true, title: title} = Repo.reload!(section)
+        assert title == section.title
+
+        {:ok, reloaded_view, _} = live(conn, route)
+
+        reloaded_view
+        |> element("#section-edit-form")
+        |> render_submit(section: %{title: "Updated title", uses_facilitator: "true"})
+
+        assert %{uses_facilitator: true, title: "Updated title"} = Repo.reload!(section)
+      end
+    end
+
+    test "recovering section edits after a reconnect uses the current Facilitator setting", %{
+      conn: conn,
+      instructor: instructor
+    } do
+      section = insert(:section, type: :enrollable, uses_facilitator: true)
+      Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      {:ok, view, _} = live(conn, live_view_edit_route(section.slug))
+
+      render_change(view, "recover_details", %{
+        "section" => %{"title" => "Recovered title", "uses_facilitator" => "false"}
+      })
+
+      assert has_element?(view, "#section_title[value='Recovered title']")
+      assert has_element?(view, "#section_uses_facilitator[checked]")
     end
   end
 
@@ -413,8 +460,29 @@ defmodule OliWeb.Sections.EditLiveTest do
              |> has_element?()
     end
 
+    test "saving LTI section details restores the deployment institution", %{conn: conn} do
+      section = insert(:section, type: :enrollable)
+      mismatched_institution = insert(:institution)
+
+      section
+      |> Ecto.Changeset.change(institution_id: mismatched_institution.id)
+      |> Repo.update!()
+
+      {:ok, view, _} = live(conn, live_view_edit_route(section.slug))
+
+      view
+      |> element("#section-edit-form")
+      |> render_submit(section: %{title: "Updated title"})
+
+      saved = Repo.reload!(section)
+      assert saved.title == "Updated title"
+      assert saved.institution_id == section.lti_1p3_deployment.institution_id
+      assert saved.lti_1p3_deployment_id == section.lti_1p3_deployment_id
+    end
+
     test "institution dropdown is enabled for non LTI sections", %{conn: conn} do
-      section = insert(:section, lti_1p3_deployment: nil)
+      section = insert(:section, type: :enrollable, open_and_free: true, lti_1p3_deployment: nil)
+      institution = insert(:institution)
 
       {:ok, view, _html} = live(conn, live_view_edit_route(section.slug))
 
@@ -425,6 +493,12 @@ defmodule OliWeb.Sections.EditLiveTest do
       assert view
              |> element("select[id=section_institution_id]")
              |> has_element?()
+
+      view
+      |> element("#section-edit-form")
+      |> render_submit(section: %{institution_id: to_string(institution.id)})
+
+      assert Repo.reload!(section).institution_id == institution.id
     end
 
     test "loads open and free section datetimes correctly using the local timezone", context do

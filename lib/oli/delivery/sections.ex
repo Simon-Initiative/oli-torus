@@ -649,7 +649,7 @@ defmodule Oli.Delivery.Sections do
   def is_independent_instructor?(_), do: false
 
   @doc """
-  Checks for an LMS administrator of the section's institution or a section context administrator.
+  Checks for an LMS administrator of the section's deployment institution or a section context administrator.
   """
   def is_admin?(%User{} = user, section_slug) do
     platform_admin_for_section?(user, section_slug) ||
@@ -660,13 +660,14 @@ defmodule Oli.Delivery.Sections do
     false
   end
 
-  @doc "Checks the user's current LMS administrator role and institution against the section."
+  @doc "Checks the user's current LMS administrator role and institution against the section's deployment."
   def platform_admin_for_section?(%User{id: user_id}, section_slug) do
     Repo.exists?(
-      from u in User,
+      from section in Section,
+        join: deployment in assoc(section, :lti_1p3_deployment),
+        join: u in User,
+        on: u.lti_institution_id == deployment.institution_id,
         join: role in assoc(u, :platform_roles),
-        join: section in Section,
-        on: section.institution_id == u.lti_institution_id,
         where:
           u.id == ^user_id and section.slug == ^section_slug and
             role.id in ^@platform_admin_role_ids
@@ -1818,47 +1819,76 @@ defmodule Oli.Delivery.Sections do
     |> Repo.insert()
   end
 
-  @doc "Builds the Edit Section Details form, including its restricted Facilitator checkbox."
+  @doc "Builds the section details form, excluding ownership fields managed by LTI."
   def change_section_details(section, attrs) do
+    attrs = Map.drop(attrs, [:lti_1p3_deployment_id, "lti_1p3_deployment_id"])
+
+    attrs =
+      case section.lti_1p3_deployment_id do
+        nil -> attrs
+        _ -> Map.drop(attrs, [:institution_id, "institution_id"])
+      end
+
     section
     |> change_section(attrs)
     |> Ecto.Changeset.cast(attrs, [:uses_facilitator])
     |> Ecto.Changeset.validate_required(:uses_facilitator)
   end
 
-  @doc "Saves section details after checking permission and active Facilitators under the section lock."
-  def update_section_details(section, attrs, actor)
-      when is_map_key(attrs, "uses_facilitator") or is_map_key(attrs, :uses_facilitator) do
+  @doc "Saves section details using the deployment's institution and checks for stale Facilitator changes."
+  def update_section_details(section, attrs, actor) do
     Repo.transact(fn ->
       current = Repo.one!(from s in Section, where: s.id == ^section.id, lock: "FOR UPDATE")
-      changeset = change_section_details(current, attrs)
 
-      changeset =
-        cond do
-          !RoleDesignation.can_manage?(actor, current) ->
-            Ecto.Changeset.add_error(
-              changeset,
-              :uses_facilitator,
-              "You cannot change this setting."
-            )
-
-          Ecto.Changeset.fetch_change(changeset, :uses_facilitator) == {:ok, false} and
-              RoleDesignation.mentor_only_enrollment?(current.id) ->
-            Ecto.Changeset.add_error(
-              changeset,
-              :uses_facilitator,
-              "Assign another role to every enrolled Facilitator before disabling this setting."
-            )
-
-          true ->
-            changeset
-        end
-
-      persist_section_update(changeset)
+      current
+      |> change_section_details(attrs)
+      |> put_deployment_institution(current.lti_1p3_deployment_id)
+      |> validate_facilitator_update(actor, section.uses_facilitator)
+      |> persist_section_update()
     end)
   end
 
-  def update_section_details(section, attrs, _actor), do: update_section(section, attrs)
+  defp put_deployment_institution(changeset, nil), do: changeset
+
+  defp put_deployment_institution(changeset, deployment_id) do
+    institution_id =
+      Repo.one!(from d in Deployment, where: d.id == ^deployment_id, select: d.institution_id)
+
+    Ecto.Changeset.put_change(changeset, :institution_id, institution_id)
+  end
+
+  defp validate_facilitator_update(
+         %{params: %{"uses_facilitator" => _}} = changeset,
+         actor,
+         original_value
+       ) do
+    current = changeset.data
+    facilitator_change = Ecto.Changeset.fetch_change(changeset, :uses_facilitator)
+
+    cond do
+      !RoleDesignation.can_manage?(actor, current) ->
+        Ecto.Changeset.add_error(changeset, :uses_facilitator, "You cannot change this setting.")
+
+      facilitator_change != :error and current.uses_facilitator != original_value ->
+        Ecto.Changeset.add_error(
+          changeset,
+          :uses_facilitator,
+          "The Facilitator setting has changed. Reload the page before saving."
+        )
+
+      facilitator_change == {:ok, false} and RoleDesignation.mentor_only_enrollment?(current.id) ->
+        Ecto.Changeset.add_error(
+          changeset,
+          :uses_facilitator,
+          "Assign another role to every enrolled Facilitator before disabling this setting."
+        )
+
+      true ->
+        changeset
+    end
+  end
+
+  defp validate_facilitator_update(changeset, _actor, _original_value), do: changeset
 
   @doc """
   Updates a section.
