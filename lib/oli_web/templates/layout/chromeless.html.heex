@@ -2,7 +2,7 @@
 <html
   lang="en"
   xmlns:m="http://www.w3.org/1998/Math/MathML"
-  class={if @preview_mode, do: "preview", else: "delivery"}
+  class={if assigns[:instructor_view] || assigns[:preview_mode], do: "preview", else: "delivery"}
 >
   <head>
     <OliWeb.Components.Analytics.gtm_head conn={@conn} />

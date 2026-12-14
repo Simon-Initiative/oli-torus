@@ -23,6 +23,7 @@ defmodule OliWeb.GenAI.ServiceConfigsView do
     socket =
       socket
       |> assign(editing: false, testing: false, test_results: "")
+      |> assign(form_control_classes: AdminComponents.form_control_classes())
       |> assign(selected: selected)
       |> assign(service_configs: all)
       |> assign(registered_models: registered_models)
@@ -83,6 +84,7 @@ defmodule OliWeb.GenAI.ServiceConfigsView do
           registered_models={@registered_models}
           selected={@selected}
           form={@form}
+          form_control_classes={@form_control_classes}
           health={@health}
           issues={@issues}
           editing={@editing}
@@ -159,16 +161,13 @@ defmodule OliWeb.GenAI.ServiceConfigsView do
 
   attr(:selected, ServiceConfig)
   attr :form, :any
+  attr :form_control_classes, :string, required: true
   attr :health, :list, default: []
   attr :issues, :list, default: []
   attr :editing, :boolean, default: false
   attr :registered_models, :list, required: true
 
   def selected_item(assigns) do
-    assigns =
-      assigns
-      |> assign_new(:form_control_classes, fn -> AdminComponents.form_control_classes() end)
-
     ~H"""
     <div class="w-full p-4 lg:w-1/2">
       <.form for={@form} id="service-config-form" phx-submit="save">
@@ -281,8 +280,7 @@ defmodule OliWeb.GenAI.ServiceConfigsView do
          [],
          config.primary_model,
          service_config: config,
-         total_timeout_ms: 10_000,
-         provider_opts: [max_tokens: 8]
+         total_timeout_ms: 10_000
        )
      end)}
   end

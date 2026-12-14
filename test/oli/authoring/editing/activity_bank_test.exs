@@ -433,6 +433,190 @@ defmodule Oli.Authoring.Editing.ActivityBankTest do
     end
   end
 
+  describe "preview_activity/3" do
+    setup [:project_with_metadata]
+
+    test "renders a banked activity that is not used by any page", %{
+      author: author,
+      project: project,
+      publication: publication
+    } do
+      %{revision: banked} =
+        create_preview_activity(%{scope: :banked}, publication, project, author)
+
+      assert {:ok, %{revision: revision, content_html: content_html, bib_revisions: []}} =
+               ActivityBank.preview_activity(project.slug, author, "#{banked.resource_id}")
+
+      assert revision.resource_id == banked.resource_id
+
+      html = IO.iodata_to_binary(content_html)
+      assert html =~ ~s(id="activity-#{banked.resource_id}")
+      assert html =~ ~s(mode="author_preview")
+    end
+
+    test "includes the question's bibliography and skips missing, deleted, and non-bibliography references",
+         %{
+           author: author,
+           project: project,
+           publication: publication
+         } do
+      bib_entry_attrs = fn attrs ->
+        Map.merge(
+          %{
+            resource_type_id: Oli.Resources.ResourceType.id_for_bibentry(),
+            activity_type_id: nil,
+            content: %{"data" => []}
+          },
+          attrs
+        )
+      end
+
+      %{revision: bib_entry} =
+        Seeder.create_activity(
+          bib_entry_attrs.(%{title: "Smith 2020"}),
+          publication,
+          project,
+          author
+        )
+
+      %{revision: deleted_bib_entry} =
+        Seeder.create_activity(
+          bib_entry_attrs.(%{title: "Deleted 2019", deleted: true}),
+          publication,
+          project,
+          author
+        )
+
+      %{revision: other_activity} =
+        create_preview_activity(%{scope: :banked}, publication, project, author)
+
+      bibrefs = [
+        bib_entry.resource_id,
+        999_999_999,
+        deleted_bib_entry.resource_id,
+        other_activity.resource_id,
+        9_223_372_036_854_775_808,
+        "not-an-id"
+      ]
+
+      %{revision: banked} =
+        create_preview_activity(
+          %{
+            scope: :banked,
+            content: Map.put(activity_content(), "bibrefs", bibrefs)
+          },
+          publication,
+          project,
+          author
+        )
+
+      assert {:ok, %{bib_revisions: [bib_revision]}} =
+               ActivityBank.preview_activity(project.slug, author, banked.resource_id)
+
+      assert %{id: id, title: "Smith 2020", ordinal: 1} = bib_revision
+      assert id == bib_entry.resource_id
+    end
+
+    test "renders a question whose bibliography references are not a list", %{
+      author: author,
+      project: project,
+      publication: publication
+    } do
+      for bibrefs <- [nil, "not-a-list"] do
+        %{revision: banked} =
+          create_preview_activity(
+            %{
+              scope: :banked,
+              content: Map.put(activity_content(), "bibrefs", bibrefs)
+            },
+            publication,
+            project,
+            author
+          )
+
+        assert {:ok, %{bib_revisions: []}} =
+                 ActivityBank.preview_activity(project.slug, author, banked.resource_id)
+      end
+    end
+
+    test "accepts an integer activity id", %{
+      author: author,
+      project: project,
+      publication: publication
+    } do
+      %{revision: banked} =
+        create_preview_activity(%{scope: :banked}, publication, project, author)
+
+      assert {:ok, %{revision: %{resource_id: resource_id}}} =
+               ActivityBank.preview_activity(project.slug, author, banked.resource_id)
+
+      assert resource_id == banked.resource_id
+    end
+
+    test "rejects authors without access to the project", %{
+      author: author,
+      project: project,
+      publication: publication
+    } do
+      %{revision: banked} =
+        create_preview_activity(%{scope: :banked}, publication, project, author)
+
+      unauthorized_author =
+        author_fixture(%{
+          email: "unauthorized#{System.unique_integer([:positive])}@test.com",
+          system_role_id: Oli.Accounts.SystemRole.role_id().author
+        })
+
+      assert {:error, {:not_authorized}} =
+               ActivityBank.preview_activity(
+                 project.slug,
+                 unauthorized_author,
+                 "#{banked.resource_id}"
+               )
+    end
+
+    test "returns not found for activities that are not previewable banked questions", %{
+      author: author,
+      project: project,
+      publication: publication,
+      revision1: page_revision,
+      tag: tag
+    } do
+      %{revision: embedded} =
+        create_preview_activity(%{scope: :embedded}, publication, project, author)
+
+      %{revision: deleted} =
+        create_preview_activity(%{scope: :banked, deleted: true}, publication, project, author)
+
+      {:ok, other} = project_with_metadata(%{})
+
+      %{revision: other_project_banked} =
+        create_preview_activity(%{scope: :banked}, other.publication, other.project, other.author)
+
+      for activity_id <- [
+            "#{embedded.resource_id}",
+            "#{deleted.resource_id}",
+            "#{other_project_banked.resource_id}",
+            "#{tag.resource_id}",
+            "#{page_revision.resource_id}",
+            "0",
+            "-1",
+            "12abc",
+            "not-an-id",
+            "999999999",
+            "9223372036854775808"
+          ] do
+        assert {:error, {:not_found}} =
+                 ActivityBank.preview_activity(project.slug, author, activity_id)
+      end
+    end
+
+    test "returns not found for an unknown project", %{author: author} do
+      assert {:error, {:not_found}} =
+               ActivityBank.preview_activity("missing-project", author, "1")
+    end
+  end
+
   describe "context/2" do
     setup [:project_with_activity_bank]
 
@@ -524,6 +708,18 @@ defmodule Oli.Authoring.Editing.ActivityBankTest do
       })
 
     {:ok, Map.merge(map, %{objective: map.objective.revision, tag: tag})}
+  end
+
+  defp create_preview_activity(attrs, publication, project, author) do
+    Seeder.create_activity(
+      Map.merge(
+        %{title: "Preview question", content: activity_content()},
+        attrs
+      ),
+      publication,
+      project,
+      author
+    )
   end
 
   defp activity_content do

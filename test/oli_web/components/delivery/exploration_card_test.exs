@@ -15,7 +15,7 @@ defmodule OliWeb.Components.Delivery.ExplorationCardTest do
       assigns = %{
         exploration: exploration,
         section_slug: "test-section",
-        preview_mode: false,
+        instructor_view: false,
         dark: false
       }
 
@@ -36,7 +36,7 @@ defmodule OliWeb.Components.Delivery.ExplorationCardTest do
       assigns = %{
         exploration: exploration,
         section_slug: "test-section",
-        preview_mode: false,
+        instructor_view: false,
         dark: true
       }
 
@@ -57,14 +57,14 @@ defmodule OliWeb.Components.Delivery.ExplorationCardTest do
       assigns = %{
         exploration: exploration,
         section_slug: "test-section",
-        preview_mode: true,
+        instructor_view: true,
         dark: false
       }
 
       html = render_component(&ExplorationCard.render/1, assigns)
 
-      assert html =~ "/sections/test-section/preview/page/test-exploration"
-      assert html =~ "request_path=%2Fsections%2Ftest-section%2Fpreview%2Fexplorations"
+      assert html =~ "/sections/test-section/instructor/page/test-exploration"
+      assert html =~ "request_path=%2Fsections%2Ftest-section%2Finstructor%2Fexplorations"
     end
 
     test "generates correct delivery mode URL" do
@@ -76,7 +76,7 @@ defmodule OliWeb.Components.Delivery.ExplorationCardTest do
       assigns = %{
         exploration: exploration,
         section_slug: "test-section",
-        preview_mode: false,
+        instructor_view: false,
         dark: false
       }
 
@@ -94,7 +94,7 @@ defmodule OliWeb.Components.Delivery.ExplorationCardTest do
       assigns = %{
         exploration: exploration,
         section_slug: "test-section",
-        preview_mode: false,
+        instructor_view: false,
         dark: false
       }
 
@@ -123,7 +123,7 @@ defmodule OliWeb.Components.Delivery.ExplorationCardTest do
       assigns = %{
         exploration: exploration,
         section_slug: "test-section",
-        preview_mode: false,
+        instructor_view: false,
         dark: false
       }
 
@@ -144,7 +144,7 @@ defmodule OliWeb.Components.Delivery.ExplorationCardTest do
       assigns = %{
         exploration: exploration,
         section_slug: "test-section",
-        preview_mode: false,
+        instructor_view: false,
         dark: false
       }
 

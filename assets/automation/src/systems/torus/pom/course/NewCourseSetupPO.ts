@@ -1,10 +1,8 @@
-import { Locator, Page } from '@playwright/test';
-import { Utils } from '@core/Utils';
+import { expect, Locator, Page } from '@playwright/test';
 import { Verifier } from '@core/verify/Verifier';
 import { Waiter } from '@core/wait/Waiter';
 
 export class NewCourseSetupPO {
-  private readonly utils: Utils;
   private readonly stepperContent: Locator;
   private readonly searchInput: Locator;
   private readonly courseNameInput: Locator;
@@ -13,10 +11,8 @@ export class NewCourseSetupPO {
   private readonly startDateInput: Locator;
   private readonly endDateInput: Locator;
   private readonly createSectionButton: Locator;
-  private readonly alertMessage: Locator;
 
   constructor(private readonly page: Page) {
-    this.utils = new Utils(page);
     this.stepperContent = page.locator('#stepper_content');
     this.searchInput = page.getByRole('textbox', { name: 'Search course sources', exact: true });
     this.courseNameInput = page.locator('#section_title');
@@ -25,18 +21,25 @@ export class NewCourseSetupPO {
     this.startDateInput = page.locator('#section_start_date');
     this.endDateInput = page.locator('#section_end_date');
     this.createSectionButton = page.getByRole('button', { name: 'Create section' });
-    this.alertMessage = page.locator('#flash');
   }
 
   get step1() {
     return {
       searchProject: async (name: string) => {
-        await this.utils.writeWithDelay(this.searchInput, name);
-        await this.searchInput.press('Enter');
+        await Waiter.waitForLiveView(this.page);
+        await this.searchInput.fill(name);
+        await expect(this.page).toHaveURL((url) => url.searchParams.get('query') === name);
       },
       clickOnCardProject: async (projectName: string) => {
-        const projectLink = this.page.getByRole('heading', { name: projectName, exact: true });
-        await projectLink.click();
+        const projectCard = this.page.getByRole('button', {
+          name: `Select ${projectName} to create this course section`,
+          exact: true,
+        });
+        const templateCard = this.page.getByRole('button', {
+          name: `Select Template ${projectName} to create this course section`,
+          exact: true,
+        });
+        await projectCard.or(templateCard).click();
       },
     };
   }
@@ -46,6 +49,8 @@ export class NewCourseSetupPO {
       fillCourseName: async (courseName: string) => await this.courseNameInput.fill(courseName),
       fillCourseSectionNumber: async (sectionNumber: string) =>
         await this.sectionNumberInput.fill(sectionNumber),
+      selectSelfPaced: async () =>
+        await this.page.getByText("Never, it's a self paced course", { exact: true }).click(),
       goToNextStep: async () => await this.nextStepButton.click(),
     };
   }
@@ -58,8 +63,9 @@ export class NewCourseSetupPO {
         await this.endDateInput.fill(dateTime.toISOString().slice(0, 16)),
       submitSection: async () => {
         await this.createSectionButton.click();
-        const l = this.alertMessage.getByText('Section successfully created.');
-        await Waiter.waitFor(l, 'visible');
+        await expect(
+          this.page.getByRole('heading', { name: 'Section created successfully!', exact: true }),
+        ).toBeVisible();
       },
     };
   }

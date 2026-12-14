@@ -4,7 +4,7 @@
       ctx={@ctx}
       is_admin={@is_admin}
       active_workspace={assigns[:active_workspace] || :student}
-      preview_mode={@preview_mode}
+      instructor_view={@instructor_view}
       sidebar_expanded={@sidebar_expanded}
       sidebar_enabled={!@disable_sidebar?}
       resource_title={assigns[:resource_title]}
@@ -18,7 +18,7 @@
         active_workspace={assigns[:active_workspace] || :student}
         active_view={assigns[:active_view]}
         project={assigns[:project]}
-        preview_mode={@preview_mode}
+        instructor_view={@instructor_view}
         sidebar_expanded={@sidebar_expanded}
         resource_title={assigns[:resource_title]}
         resource_slug={assigns[:resource_slug]}

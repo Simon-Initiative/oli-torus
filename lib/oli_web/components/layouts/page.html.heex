@@ -19,11 +19,20 @@
       template_preview_mode={assigns[:template_preview_mode]}
       template_preview_exit_path={assigns[:template_preview_exit_path]}
     />
+    <Components.Delivery.Layouts.instructor_preview_header
+      :if={assigns[:preview_view] in [:instructor, :student]}
+      view={@preview_view}
+      switch_path={assigns[:preview_switch_path]}
+      return_context={preview_return_context(assigns)}
+      static
+    />
     <Components.Delivery.Layouts.header
       ctx={@ctx}
       is_admin={@is_admin}
       section={@section}
-      preview_mode={@preview_mode}
+      instructor_view={@instructor_view}
+      preview_header={assigns[:preview_view] in [:instructor, :student]}
+      instructor_preview_return={assigns[:instructor_preview_return]}
     />
 
     <main role="main" class="flex-1 flex flex-col relative md:flex-row">
@@ -33,7 +42,9 @@
         is_admin={@is_admin}
         section={@section}
         active_tab={:content}
-        preview_mode={@preview_mode}
+        instructor_view={@instructor_view}
+        preview_header={assigns[:preview_view] in [:instructor, :student]}
+        instructor_preview_return={assigns[:instructor_preview_return]}
         has_scheduled_resources?={@has_scheduled_resources?}
       />
       <div class="flex-1 flex flex-col">
@@ -111,7 +122,7 @@
             current_page: @current_page,
             page_number: @page_number,
             section: @section,
-            preview_mode: @preview_mode,
+            instructor_view: @instructor_view,
             revision: @revision,
             resource_slug: @resource_slug,
             numbered_revisions: assigns[:numbered_revisions]

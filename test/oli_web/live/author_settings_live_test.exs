@@ -1,8 +1,13 @@
 defmodule OliWeb.AuthorSettingsLiveTest do
   use OliWeb.ConnCase
 
-  alias Oli.Accounts
+  import Ecto.Query, only: [from: 2]
+  import ExUnit.CaptureLog, only: [with_log: 1]
   import Phoenix.LiveViewTest
+
+  alias Oli.Accounts
+  alias Oli.Accounts.{PreviewUsers, User}
+  alias Oli.Repo
 
   describe "Settings page" do
     test "renders settings page", %{conn: conn} do
@@ -329,6 +334,143 @@ defmodule OliWeb.AuthorSettingsLiveTest do
         |> render_submit()
 
       assert result =~ "Account details successfully updated."
+    end
+  end
+
+  describe "reset preview user" do
+    setup %{conn: conn} do
+      author = author_fixture()
+      %{conn: log_in_author(conn, author), author: author}
+    end
+
+    test "renders the reset action and its confirmation dialog", %{conn: conn} do
+      {:ok, lv, _html} = live(conn, ~p"/authors/settings")
+
+      assert has_element?(
+               lv,
+               "button#reset_preview_user_button[type=button][aria-describedby=reset_preview_user_description]",
+               "Reset Preview User"
+             )
+
+      assert has_element?(lv, "#reset_preview_user_description")
+
+      assert has_element?(
+               lv,
+               "#reset_preview_user_modal [role=dialog][aria-labelledby=reset_preview_user_modal-title]"
+             )
+
+      assert has_element?(lv, "h2#reset_preview_user_modal-title", "Reset Preview User")
+      assert has_element?(lv, "#reset_preview_user_modal-confirm", "Reset Preview User")
+    end
+
+    test "replaces the author's preview user and shows a success message", %{
+      conn: conn,
+      author: author
+    } do
+      {:ok, old_user} = PreviewUsers.resolve_preview_user(author)
+      {:ok, lv, _html} = live(conn, ~p"/authors/settings")
+
+      assert has_element?(lv, "#reset_preview_user_result[role=status][aria-live=polite]")
+      refute has_element?(lv, "#reset_preview_user_result p")
+
+      lv |> element("#reset_preview_user_modal-confirm") |> render_click()
+
+      assert has_element?(
+               lv,
+               "#reset_preview_user_result",
+               "Preview user reset. Your next preview will use a new preview user."
+             )
+
+      {:ok, new_user} = PreviewUsers.resolve_preview_user(author)
+      refute new_user.id == old_user.id
+      refute is_nil(Repo.get!(User, old_user.id).preview_superseded_at)
+    end
+
+    test "ignores ids sent by the client and resets only the signed-in author's preview user", %{
+      conn: conn,
+      author: author
+    } do
+      other_author = author_fixture()
+      {:ok, other_user} = PreviewUsers.resolve_preview_user(other_author)
+      {:ok, lv, _html} = live(conn, ~p"/authors/settings")
+
+      render_click(lv, "reset_preview_user", %{"author_id" => other_author.id})
+
+      assert {:ok, ^other_user} = PreviewUsers.resolve_preview_user(other_author)
+
+      assert Repo.exists?(
+               from u in User,
+                 where:
+                   u.preview_owner_author_id == ^author.id and is_nil(u.preview_superseded_at)
+             )
+    end
+
+    test "shows an error message when the reset fails", %{conn: conn, author: author} do
+      {:ok, lv, _html} = live(conn, ~p"/authors/settings")
+      Repo.delete!(author)
+
+      {_html, log} =
+        with_log(fn -> lv |> element("#reset_preview_user_modal-confirm") |> render_click() end)
+
+      assert has_element?(
+               lv,
+               "#reset_preview_user_result",
+               "Couldn't reset your preview user. Please try again."
+             )
+
+      assert log =~ "Preview user reset failed for author #{author.id}: :author_not_found"
+
+      refute Repo.exists?(
+               from u in User, where: u.is_preview and u.preview_owner_author_id == ^author.id
+             )
+    end
+
+    test "keeps the email change notice visible when the reset succeeds", %{conn: conn} do
+      password = valid_author_password()
+      author = author_fixture(%{password: password})
+      {:ok, lv, _html} = conn |> log_in_author(author) |> live(~p"/authors/settings")
+      email_notice = "A link to confirm your email change has been sent to the new address."
+
+      lv
+      |> form("#email_form", %{
+        "author" => %{"email" => unique_author_email(), "current_password" => password}
+      })
+      |> render_submit()
+
+      lv |> element("#reset_preview_user_button") |> render_click()
+      html = lv |> element("#reset_preview_user_modal-confirm") |> render_click()
+
+      assert html =~ email_notice
+
+      assert has_element?(
+               lv,
+               "#reset_preview_user_result",
+               "Preview user reset. Your next preview will use a new preview user."
+             )
+    end
+
+    test "opening the reset dialog clears the previous reset result", %{conn: conn} do
+      {:ok, lv, _html} = live(conn, ~p"/authors/settings")
+      lv |> element("#reset_preview_user_modal-confirm") |> render_click()
+
+      lv |> element("#reset_preview_user_button") |> render_click()
+
+      refute has_element?(lv, "#reset_preview_user_result p")
+    end
+
+    test "replaces an earlier error message with the success message", %{
+      conn: conn,
+      author: author
+    } do
+      {:ok, lv, _html} = live(conn, ~p"/authors/settings")
+      Repo.delete!(author)
+      with_log(fn -> lv |> element("#reset_preview_user_modal-confirm") |> render_click() end)
+      Repo.insert!(author |> Ecto.put_meta(state: :built))
+
+      lv |> element("#reset_preview_user_modal-confirm") |> render_click()
+
+      assert has_element?(lv, "#reset_preview_user_result", "Preview user reset.")
+      refute has_element?(lv, "#reset_preview_user_result", "Couldn't reset")
     end
   end
 end

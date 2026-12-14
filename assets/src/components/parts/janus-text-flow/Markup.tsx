@@ -138,7 +138,7 @@ const Markup: React.FC<any> = ({
     const path = window.location.pathname;
     const sectionMatch = path.match(/\/sections\/([^/]+)/);
     const authorPreviewMatch = path.match(/\/authoring\/project\/([^/]+)\/preview\/[^/]+/);
-    const instructorPreviewMatch = path.match(/\/sections\/([^/]+)\/preview\/page\/[^/]+/);
+    const instructorPreviewMatch = path.match(/\/sections\/([^/]+)\/instructor\/page\/[^/]+/);
 
     if (!sectionMatch?.[1]) {
       if (!authorPreviewMatch?.[1] && !instructorPreviewMatch?.[1]) {
@@ -156,7 +156,7 @@ const Markup: React.FC<any> = ({
     }
 
     if (instructorPreviewMatch?.[1]) {
-      return `/sections/${instructorPreviewMatch[1]}/preview/page/${pageSlug}`;
+      return `/sections/${instructorPreviewMatch[1]}/instructor/page/${pageSlug}`;
     }
 
     const sectionSlug = sectionMatch?.[1];

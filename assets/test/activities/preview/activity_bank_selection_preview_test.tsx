@@ -204,4 +204,52 @@ describe('ActivityBankSelectionPreview', () => {
     hosts.forEach((host) => host.remove());
     await act(async () => Promise.resolve());
   });
+
+  describe('returning from bank-selection management', () => {
+    const renderInWrapper = (payload: ActivityBankSelectionPreviewPayload) =>
+      render(
+        <div id="jump-selection-first">
+          <ActivityBankSelectionPreview payload={payload} />
+        </div>,
+      );
+
+    afterEach(() => {
+      window.location.hash = '';
+    });
+
+    test('focuses the Manage questions control that opened it', () => {
+      window.location.hash = '#jump-selection-first';
+
+      renderInWrapper({ ...includedSelection('first'), manageQuestionsUrl: '/manage' });
+
+      expect(screen.getByRole('link', { name: /Manage questions/ })).toHaveFocus();
+    });
+
+    test('falls back to the selection wrapper when Manage questions is unavailable', () => {
+      window.location.hash = '#jump-selection-first';
+
+      const { container } = renderInWrapper(includedSelection('first'));
+      const wrapper = container.querySelector('#jump-selection-first');
+
+      expect(wrapper).toHaveAttribute('tabindex', '-1');
+      expect(wrapper).toHaveFocus();
+    });
+
+    test('restores focus only once, so a remounted card does not take it again', () => {
+      window.location.hash = '#jump-selection-first';
+      const payload = { ...includedSelection('first'), manageQuestionsUrl: '/manage' };
+
+      renderInWrapper(payload).unmount();
+      expect(window.location.hash).toBe('');
+
+      renderInWrapper(payload);
+      expect(screen.getByRole('link', { name: /Manage questions/ })).not.toHaveFocus();
+    });
+
+    test('leaves focus alone when the page was not opened from that selection', () => {
+      renderInWrapper({ ...includedSelection('first'), manageQuestionsUrl: '/manage' });
+
+      expect(screen.getByRole('link', { name: /Manage questions/ })).not.toHaveFocus();
+    });
+  });
 });

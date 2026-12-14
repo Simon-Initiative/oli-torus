@@ -30,7 +30,7 @@ defmodule OliWeb.Components.Delivery.AssignmentsListTest do
         assignments: assignments,
         section_slug: "test-section",
         format_datetime_fn: fn _ -> "Jan 15, 2024" end,
-        preview_mode: false
+        instructor_view: false
       }
 
       html = render_component(&AssignmentsList.render/1, assigns)
@@ -49,7 +49,7 @@ defmodule OliWeb.Components.Delivery.AssignmentsListTest do
         assignments: [],
         section_slug: "test-section",
         format_datetime_fn: fn _ -> "Jan 15, 2024" end,
-        preview_mode: false
+        instructor_view: false
       }
 
       html = render_component(&AssignmentsList.render/1, assigns)
@@ -78,7 +78,7 @@ defmodule OliWeb.Components.Delivery.AssignmentsListTest do
         assignments: assignments,
         section_slug: "test-section",
         format_datetime_fn: fn _ -> "Jan 15, 2024" end,
-        preview_mode: true
+        instructor_view: true
       }
 
       html = render_component(&AssignmentsList.render/1, assigns)

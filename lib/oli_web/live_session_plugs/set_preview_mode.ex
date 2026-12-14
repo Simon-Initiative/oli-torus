@@ -7,7 +7,7 @@ defmodule OliWeb.LiveSessionPlugs.SetPreviewMode do
     do: on_mount(:default, %{}, session, socket)
 
   def on_mount(:default, _params, session, socket) do
-    preview_mode = socket.assigns[:live_action] == :preview
+    instructor_view = socket.assigns[:live_action] == :preview
     section_slug = section_slug(socket)
 
     template_preview_mode =
@@ -16,7 +16,7 @@ defmodule OliWeb.LiveSessionPlugs.SetPreviewMode do
 
     {:cont,
      assign(socket,
-       preview_mode: preview_mode,
+       instructor_view: instructor_view,
        template_preview_mode: template_preview_mode,
        template_preview_exit_path:
          if(template_preview_mode, do: ~p"/authoring/template_preview/exit", else: nil)

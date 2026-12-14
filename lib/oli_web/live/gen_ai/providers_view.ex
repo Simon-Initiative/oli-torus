@@ -17,6 +17,7 @@ defmodule OliWeb.GenAI.ProvidersView do
         model_names: Map.new(GenAI.registered_models(), &{&1.id, &1.name}),
         selected: %{provider | api_key: nil, organization_key: nil},
         editing: false,
+        form_control_classes: AdminComponents.form_control_classes(),
         diagnostics: Diagnostics.snapshot(),
         breadcrumbs: [
           Breadcrumb.new(%{link: ~p"/admin/gen_ai/providers", full_title: "GenAI Providers"})
@@ -34,8 +35,6 @@ defmodule OliWeb.GenAI.ProvidersView do
 
   @doc "Renders connection configuration separately from independently observed health."
   def render(assigns) do
-    assigns = assign(assigns, :form_control_classes, AdminComponents.form_control_classes())
-
     ~H"""
     <div class="flex flex-col">
       <h1 class="text-xl font-semibold">GenAI Providers</h1>

@@ -8,43 +8,43 @@ defmodule OliWeb.Delivery.Instructor.PreviewRoutes do
   def lesson_path(section_slug, revision_slug, params \\ [])
 
   def lesson_path(section_slug, revision_slug, params) when params in [[], %{}],
-    do: ~p"/sections/#{section_slug}/preview/lesson/#{revision_slug}"
+    do: ~p"/sections/#{section_slug}/instructor/lesson/#{revision_slug}"
 
   def lesson_path(section_slug, revision_slug, params),
-    do: ~p"/sections/#{section_slug}/preview/lesson/#{revision_slug}?#{params}"
+    do: ~p"/sections/#{section_slug}/instructor/lesson/#{revision_slug}?#{params}"
 
   def learn_path(section_slug, params \\ [])
 
   def learn_path(section_slug, params) when params in [[], %{}],
-    do: ~p"/sections/#{section_slug}/preview/learn"
+    do: ~p"/sections/#{section_slug}/instructor/learn"
 
   def learn_path(section_slug, params),
-    do: ~p"/sections/#{section_slug}/preview/learn?#{params}"
+    do: ~p"/sections/#{section_slug}/instructor/learn?#{params}"
 
   def adaptive_page_path(section_slug, revision_slug, params \\ [])
 
   def adaptive_page_path(section_slug, revision_slug, params) when params in [[], %{}],
-    do: ~p"/sections/#{section_slug}/preview/page/#{revision_slug}"
+    do: ~p"/sections/#{section_slug}/instructor/page/#{revision_slug}"
 
   def adaptive_page_path(section_slug, revision_slug, params),
-    do: ~p"/sections/#{section_slug}/preview/page/#{revision_slug}?#{params}"
+    do: ~p"/sections/#{section_slug}/instructor/page/#{revision_slug}?#{params}"
 
   def selection_path(section_slug, revision_slug, selection_id, params \\ [])
 
   def selection_path(section_slug, revision_slug, selection_id, params) when params in [[], %{}],
-    do: ~p"/sections/#{section_slug}/preview/lesson/#{revision_slug}/selection/#{selection_id}"
+    do: ~p"/sections/#{section_slug}/instructor/lesson/#{revision_slug}/selection/#{selection_id}"
 
   def selection_path(section_slug, revision_slug, selection_id, params),
     do:
-      ~p"/sections/#{section_slug}/preview/lesson/#{revision_slug}/selection/#{selection_id}?#{params}"
+      ~p"/sections/#{section_slug}/instructor/lesson/#{revision_slug}/selection/#{selection_id}?#{params}"
 
   def container_path(section_slug, revision_slug, params \\ [])
 
   def container_path(section_slug, revision_slug, params) when params in [[], %{}],
-    do: ~p"/sections/#{section_slug}/preview/container/#{revision_slug}"
+    do: ~p"/sections/#{section_slug}/instructor/container/#{revision_slug}"
 
   def container_path(section_slug, revision_slug, params),
-    do: ~p"/sections/#{section_slug}/preview/container/#{revision_slug}?#{params}"
+    do: ~p"/sections/#{section_slug}/instructor/container/#{revision_slug}?#{params}"
 
   def resource_path(section_slug, descriptor, params \\ [])
 
@@ -65,7 +65,10 @@ defmodule OliWeb.Delivery.Instructor.PreviewRoutes do
 
     case URI.parse(request_path || "") do
       %URI{path: path, query: query} ->
-        if path in ["/sections/#{section_slug}/preview/learn", "/sections/#{section_slug}/learn"] do
+        if path in [
+             "/sections/#{section_slug}/instructor/learn",
+             "/sections/#{section_slug}/learn"
+           ] do
           current_params = Plug.Conn.Query.decode(query || "")
           learn_path(section_slug, Map.merge(current_params, stringify_keys(params)))
         else

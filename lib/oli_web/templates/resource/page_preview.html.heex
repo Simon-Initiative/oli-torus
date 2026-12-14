@@ -4,7 +4,7 @@
     <Components.Delivery.Layouts.header
       ctx={@ctx}
       is_admin={@is_admin}
-      preview_mode={@preview_mode}
+      instructor_view={@preview_mode}
     />
     <div class="container mx-auto max-w-[880px] py-20">
       {render(
@@ -28,7 +28,7 @@
     <Components.Delivery.Layouts.header
       ctx={@ctx}
       is_admin={@is_admin}
-      preview_mode={@preview_mode}
+      instructor_view={@preview_mode}
     />
 
     <div class="flex-1 flex flex-col overflow-hidden">
@@ -82,6 +82,15 @@
               >
                 {raw(@content_html)}
               </div>
+
+              <section
+                :if={@collab_space_enabled}
+                aria-label="Collaborative space"
+                data-preview-collab-space-placeholder
+                class="mt-8 rounded-md border border-dashed border-Border-border-default px-4 py-3 text-sm leading-6 text-Text-text-high"
+              >
+                Collaborative spaces are not available in page preview.
+              </section>
 
               {render(OliWeb.BibliographyView, "_references.html",
                 conn: @conn,

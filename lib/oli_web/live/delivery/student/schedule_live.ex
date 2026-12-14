@@ -86,11 +86,11 @@ defmodule OliWeb.Delivery.Student.ScheduleLive do
         current_week={@current_week}
         current_month={@current_month}
         historical_graded_attempt_summary={@historical_graded_attempt_summary}
-        preview_mode={@preview_mode}
+        instructor_view={@instructor_view}
         request_path={
           schedule_request_path(
             @section_slug,
-            @preview_mode,
+            @instructor_view,
             @sidebar_expanded,
             assigns[:instructor_preview_return]
           )
@@ -117,11 +117,11 @@ defmodule OliWeb.Delivery.Student.ScheduleLive do
             section_slug={@section_slug}
             display_curriculum_item_numbering={@section.display_curriculum_item_numbering}
             historical_graded_attempt_summary={@historical_graded_attempt_summary}
-            preview_mode={@preview_mode}
+            instructor_view={@instructor_view}
             request_path={
               schedule_request_path(
                 @section_slug,
-                @preview_mode,
+                @instructor_view,
                 @sidebar_expanded,
                 assigns[:instructor_preview_return]
               )
@@ -142,7 +142,7 @@ defmodule OliWeb.Delivery.Student.ScheduleLive do
   attr(:current_month, :integer, required: true)
   attr(:display_curriculum_item_numbering, :boolean, required: true)
   attr(:historical_graded_attempt_summary, HistoricalGradedAttemptSummary)
-  attr(:preview_mode, :boolean, default: false)
+  attr(:instructor_view, :boolean, default: false)
   attr(:request_path, :string, required: false)
   attr(:instructor_preview_return, :map, default: nil)
 
@@ -186,7 +186,7 @@ defmodule OliWeb.Delivery.Student.ScheduleLive do
                   section_slug={@section_slug}
                   display_curriculum_item_numbering={@display_curriculum_item_numbering}
                   historical_graded_attempt_summary={@historical_graded_attempt_summary}
-                  preview_mode={@preview_mode}
+                  instructor_view={@instructor_view}
                   request_path={@request_path}
                   instructor_preview_return={assigns[:instructor_preview_return]}
                 />
@@ -214,18 +214,19 @@ defmodule OliWeb.Delivery.Student.ScheduleLive do
     Timex.month_name(month)
   end
 
-  defp schedule_request_path(section_slug, true, sidebar_expanded, %{path: return_to})
+  # Instructor View and Student Preview keep the Return; learners never have a preview return.
+  defp schedule_request_path(section_slug, instructor_view, sidebar_expanded, %{path: return_to})
        when is_binary(return_to) and return_to != "" do
     StudentUtils.schedule_live_path(section_slug,
-      preview_mode: true,
+      instructor_view: instructor_view,
       sidebar_expanded: sidebar_expanded,
       return_to: return_to
     )
   end
 
-  defp schedule_request_path(section_slug, preview_mode, sidebar_expanded, _preview_return) do
+  defp schedule_request_path(section_slug, instructor_view, sidebar_expanded, _preview_return) do
     StudentUtils.schedule_live_path(section_slug,
-      preview_mode: preview_mode,
+      instructor_view: instructor_view,
       sidebar_expanded: sidebar_expanded
     )
   end

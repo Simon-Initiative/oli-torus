@@ -27,7 +27,7 @@ defmodule OliWeb.Components.Delivery.AdaptiveIFrameTest do
     assert iframe =~ ~s(height="672")
 
     assert iframe =~
-             ~s(src="/sections/adaptive_section/preview/page/adaptive-page/adaptive_screen/second-screen")
+             ~s(src="/sections/adaptive_section/instructor/page/adaptive-page/adaptive_screen/second-screen")
 
     assert iframe =~ ~s(class="bg-white border-0 block mx-auto")
     assert iframe =~ ~s(loading="eager")

@@ -411,7 +411,7 @@ defmodule OliWeb.Router do
 
     live_session :redirect_if_author_is_authenticated,
       on_mount: [
-        OliWeb.LiveSessionPlugs.SecureAssessment,
+        {OliWeb.LiveSessionPlugs.SecureAssessment, :author},
         {OliWeb.AuthorAuth, :redirect_if_author_is_authenticated}
       ] do
       live "/authors/register", AuthorRegistrationLive, :new
@@ -430,7 +430,7 @@ defmodule OliWeb.Router do
       root_layout: {OliWeb.LayoutView, :delivery},
       layout: {OliWeb.Layouts, :workspace},
       on_mount: [
-        OliWeb.LiveSessionPlugs.SecureAssessment,
+        {OliWeb.LiveSessionPlugs.SecureAssessment, :author},
         {OliWeb.AuthorAuth, :ensure_authenticated},
         OliWeb.LiveSessionPlugs.SetCtx,
         OliWeb.LiveSessionPlugs.SetSidebar,
@@ -448,7 +448,7 @@ defmodule OliWeb.Router do
 
     live_session :current_author,
       on_mount: [
-        OliWeb.LiveSessionPlugs.SecureAssessment,
+        {OliWeb.LiveSessionPlugs.SecureAssessment, :author},
         {OliWeb.AuthorAuth, :mount_current_author}
       ] do
       live "/authors/confirm/:token", AuthorConfirmationLive, :edit
@@ -576,7 +576,7 @@ defmodule OliWeb.Router do
 
     live_session :product_settings,
       on_mount: [
-        OliWeb.LiveSessionPlugs.SecureAssessment,
+        {OliWeb.LiveSessionPlugs.SecureAssessment, :author},
         {OliWeb.AuthorAuth, :ensure_authenticated},
         OliWeb.LiveSessionPlugs.SetCtx
       ] do
@@ -679,6 +679,12 @@ defmodule OliWeb.Router do
 
     # Activity Bank
     get("/:project_id/bank", ActivityBankController, :index)
+
+    get(
+      "/:project_id/bank/preview/:activity_id",
+      ActivityBankController,
+      :question_preview
+    )
 
     # Bibliography
     get("/:project_id/bibliography", BibliographyController, :index)
@@ -1117,7 +1123,7 @@ defmodule OliWeb.Router do
       root_layout: {OliWeb.LayoutView, :delivery},
       layout: {OliWeb.Layouts, :workspace},
       on_mount: [
-        OliWeb.LiveSessionPlugs.SecureAssessment,
+        {OliWeb.LiveSessionPlugs.SecureAssessment, :author},
         {OliWeb.AuthorAuth, :ensure_authenticated},
         OliWeb.LiveSessionPlugs.SetCtx,
         OliWeb.LiveSessionPlugs.AssignActiveMenu,
@@ -1139,7 +1145,7 @@ defmodule OliWeb.Router do
       root_layout: {OliWeb.LayoutView, :delivery},
       layout: {OliWeb.Layouts, :workspace},
       on_mount: [
-        OliWeb.LiveSessionPlugs.SecureAssessment,
+        {OliWeb.LiveSessionPlugs.SecureAssessment, :author},
         {OliWeb.AuthorAuth, :ensure_authenticated},
         OliWeb.LiveSessionPlugs.SetCtx,
         OliWeb.LiveSessionPlugs.AssignActiveMenu,
@@ -1157,7 +1163,7 @@ defmodule OliWeb.Router do
       root_layout: {OliWeb.LayoutView, :delivery},
       layout: {OliWeb.Layouts, :workspace},
       on_mount: [
-        OliWeb.LiveSessionPlugs.SecureAssessment,
+        {OliWeb.LiveSessionPlugs.SecureAssessment, :author},
         {OliWeb.AuthorAuth, :ensure_authenticated},
         OliWeb.LiveSessionPlugs.SetCtx,
         OliWeb.LiveSessionPlugs.AssignActiveMenu,
@@ -1505,6 +1511,7 @@ defmodule OliWeb.Router do
           OliWeb.LiveSessionPlugs.SetRequireCertificationCheck,
           OliWeb.LiveSessionPlugs.SetBrand,
           OliWeb.LiveSessionPlugs.SetPreviewMode,
+          OliWeb.LiveSessionPlugs.SetInstructorPreviewReturn,
           OliWeb.LiveSessionPlugs.SetSidebar,
           OliWeb.LiveSessionPlugs.SetAnnotations,
           OliWeb.LiveSessionPlugs.SetNotificationBadges,
@@ -1524,7 +1531,9 @@ defmodule OliWeb.Router do
 
     # TODO: Ensure that all these liveviews actually respect preview mode flag
     ### Instructor Preview Modes
-    scope "/preview" do
+    scope "/instructor" do
+      pipe_through([:authorize_section_preview])
+
       live_session :delivery_preview,
         root_layout: {OliWeb.LayoutView, :delivery},
         layout: {OliWeb.Layouts, :student_delivery},
@@ -1534,8 +1543,10 @@ defmodule OliWeb.Router do
           OliWeb.LiveSessionPlugs.SetCtx,
           OliWeb.LiveSessionPlugs.SetSection,
           OliWeb.LiveSessionPlugs.RequireEnrollment,
+          OliWeb.LiveSessionPlugs.AuthorizeSectionPreview,
           OliWeb.LiveSessionPlugs.EnsureResearchConsent,
           OliWeb.LiveSessionPlugs.SetScheduledResourcesFlag,
+          {OliWeb.LiveSessionPlugs.SetRequireCertificationCheck, :instructor_view},
           OliWeb.LiveSessionPlugs.SetBrand,
           OliWeb.LiveSessionPlugs.SetPreviewMode,
           OliWeb.LiveSessionPlugs.SetInstructorPreviewReturn,
@@ -1608,6 +1619,7 @@ defmodule OliWeb.Router do
           {OliWeb.LiveSessionPlugs.InitPage, :set_prologue_context},
           OliWeb.LiveSessionPlugs.SetBrand,
           OliWeb.LiveSessionPlugs.SetPreviewMode,
+          OliWeb.LiveSessionPlugs.SetInstructorPreviewReturn,
           OliWeb.LiveSessionPlugs.SetRequestPath,
           OliWeb.LiveSessionPlugs.SetPaywallSummary
         ] do
@@ -1630,6 +1642,7 @@ defmodule OliWeb.Router do
           {OliWeb.LiveSessionPlugs.InitPage, :set_page_context},
           OliWeb.LiveSessionPlugs.SetBrand,
           OliWeb.LiveSessionPlugs.SetPreviewMode,
+          OliWeb.LiveSessionPlugs.SetInstructorPreviewReturn,
           OliWeb.LiveSessionPlugs.SetRequestPath,
           OliWeb.LiveSessionPlugs.SetPaywallSummary
         ] do
@@ -1651,6 +1664,7 @@ defmodule OliWeb.Router do
           OliWeb.LiveSessionPlugs.SetScheduledResourcesFlag,
           OliWeb.LiveSessionPlugs.SetBrand,
           OliWeb.LiveSessionPlugs.SetPreviewMode,
+          OliWeb.LiveSessionPlugs.SetInstructorPreviewReturn,
           OliWeb.LiveSessionPlugs.SetPaywallSummary
         ] do
         live("/", Delivery.Student.ReviewLive)
@@ -1671,7 +1685,7 @@ defmodule OliWeb.Router do
   end
 
   ### Sections - Preview
-  scope "/sections/:section_slug/preview", OliWeb do
+  scope "/sections/:section_slug/instructor", OliWeb do
     pipe_through([
       :browser,
       :require_section,
@@ -1689,6 +1703,7 @@ defmodule OliWeb.Router do
         {OliWeb.UserAuth, :ensure_authenticated},
         OliWeb.LiveSessionPlugs.SetCtx,
         OliWeb.LiveSessionPlugs.SetSection,
+        OliWeb.LiveSessionPlugs.AuthorizeSectionPreview,
         OliWeb.LiveSessionPlugs.SetBrand,
         OliWeb.LiveSessionPlugs.SetToken,
         OliWeb.LiveSessionPlugs.SetPreviewMode,
@@ -1715,6 +1730,13 @@ defmodule OliWeb.Router do
 
       get("/page/:revision_slug/page/:page", PageDeliveryController, :page_preview)
     end
+  end
+
+  ### Sections - Legacy instructor preview links
+  scope "/sections/:section_slug/preview", OliWeb do
+    pipe_through([:browser, :require_section, :authorize_section_preview])
+
+    get("/*path", LegacyInstructorPreviewController, :redirect_to_instructor)
   end
 
   scope "/sections/:section_slug", OliWeb do
@@ -1970,160 +1992,172 @@ defmodule OliWeb.Router do
       :workspace
     ])
 
-    # General
-    get("/confidence.html", ConfidenceController, :index)
-    live("/", Admin.AdminView)
-    live("/vr_user_agents", Admin.VrUserAgentsView)
-    live("/products", Products.ProductsView)
-    live("/datasets", Workspaces.CourseAuthor.DatasetsLive)
-    live("/agent_monitor", Admin.AgentMonitorView)
-    live("/intelligent_dashboard", Admin.IntelligentDashboardLive)
+    live_session :admin, on_mount: [{OliWeb.AuthorAuth, :ensure_admin}] do
+      # General
+      get("/confidence.html", ConfidenceController, :index)
+      live("/", Admin.AdminView)
+      live("/products", Products.ProductsView)
+      live("/datasets", Workspaces.CourseAuthor.DatasetsLive)
+      live("/intelligent_dashboard", Admin.IntelligentDashboardLive)
 
-    # Gen AI
-    live("/gen_ai/providers", GenAI.ProvidersView)
-    live("/gen_ai/registered_models", GenAI.RegisteredModelsView)
-    live("/gen_ai/service_configs", GenAI.ServiceConfigsView)
-    live("/gen_ai/feature_configs", GenAI.FeatureConfigsView)
-
-    live("/products/:product_id/discounts", Products.Payments.Discounts.ProductsIndexView)
-
-    live(
-      "/products/:product_id/discounts/new",
-      Products.Payments.Discounts.ShowView,
-      :product_new,
-      as: :discount
-    )
-
-    live(
-      "/products/:product_id/discounts/:discount_id",
-      Products.Payments.Discounts.ShowView,
-      :product,
-      as: :discount
-    )
-
-    # Section Management (+ Open and Free)
-    get("/sections/export", SectionsController, :export_csv)
-    live("/sections", Sections.SectionsView)
-    live("/sections/create", Delivery.NewCourse, :admin, as: :select_source)
-
-    live("/open_and_free/:section_slug/remix", Delivery.RemixSection, as: :open_and_free_remix)
-
-    # Publishers
-    live("/publishers", PublisherLive.IndexView)
-    live("/publishers/new", PublisherLive.NewView)
-    live("/publishers/:publisher_id", PublisherLive.ShowView)
-
-    # Course Ingestion
-    get("/ingest/upload", IngestController, :index)
-    post("/ingest/ingest", IngestController, :upload)
-
-    get("/:project_slug/import/index", IngestController, :index_csv)
-    post("/:project_slug/import/upload_csv", IngestController, :upload_csv)
-    get("/:project_slug/import/download", IngestController, :download_current)
-    live("/:project_slug/import/csv", Import.CSVImportView)
-
-    live("/ingest/process", Admin.IngestV2)
-
-    # Branding
-    resources("/brands", BrandController)
-
-    # Account admin
-    scope "/" do
-      pipe_through([:require_authenticated_account_admin])
-      # Admin Author/User Account Management
-      live("/users", Users.UsersView)
-      live("/users/:user_id", Users.UsersDetailView)
-
-      live("/authors", Users.AuthorsView)
-      live("/authors/:author_id", Users.AuthorsDetailView)
-
-      # Institutions, LTI Registrations and Deployments
-      resources("/institutions", InstitutionController, except: [:index])
-      put("/approve_registration", InstitutionController, :approve_registration)
-      live("/institutions/", Admin.Institutions.IndexLive)
+      live("/products/:product_id/discounts", Products.Payments.Discounts.ProductsIndexView)
 
       live(
-        "/institutions/:institution_id/discount",
+        "/products/:product_id/discounts/new",
         Products.Payments.Discounts.ShowView,
-        :institution,
+        :product_new,
         as: :discount
       )
 
       live(
-        "/institutions/:institution_id/research_consent",
-        Admin.Institutions.ResearchConsentView,
-        as: :institution
+        "/products/:product_id/discounts/:discount_id",
+        Products.Payments.Discounts.ShowView,
+        :product,
+        as: :discount
       )
 
-      live(
-        "/institutions/:institution_id/sections_and_students/:selected_tab",
-        Admin.Institutions.SectionsAndStudentsView
-      )
+      # Section Management (+ Open and Free)
+      get("/sections/export", SectionsController, :export_csv)
+      live("/sections", Sections.SectionsView)
+      live("/sections/create", Delivery.NewCourse, :admin, as: :select_source)
 
-      get("/invite", InviteController, :index)
-      post("/invite", InviteController, :create)
+      live("/open_and_free/:section_slug/remix", Delivery.RemixSection, as: :open_and_free_remix)
 
-      # Communities
-      live("/communities/new", CommunityLive.NewView)
+      # Publishers
+      live("/publishers", PublisherLive.IndexView)
+      live("/publishers/new", PublisherLive.NewView)
+      live("/publishers/:publisher_id", PublisherLive.ShowView)
 
-      live("/registrations", Admin.RegistrationsView)
+      # Course Ingestion
+      get("/ingest/upload", IngestController, :index)
+      post("/ingest/ingest", IngestController, :upload)
 
-      resources("/registrations", RegistrationController, except: [:index]) do
-        resources("/deployments", DeploymentController, except: [:index, :show])
+      get("/:project_slug/import/index", IngestController, :index_csv)
+      post("/:project_slug/import/upload_csv", IngestController, :upload_csv)
+      get("/:project_slug/import/download", IngestController, :download_current)
+      live("/:project_slug/import/csv", Import.CSVImportView)
+
+      live("/ingest/process", Admin.IngestV2)
+
+      # Branding
+      resources("/brands", BrandController)
+    end
+
+    # Account admin
+    scope "/" do
+      pipe_through([:require_authenticated_account_admin])
+
+      live_session :account_admin, on_mount: [{OliWeb.AuthorAuth, :ensure_account_admin}] do
+        # Admin Author/User Account Management
+        live("/users", Users.UsersView)
+        live("/users/:user_id", Users.UsersDetailView)
+
+        live("/authors", Users.AuthorsView)
+        live("/authors/:author_id", Users.AuthorsDetailView)
+
+        # Institutions, LTI Registrations and Deployments
+        resources("/institutions", InstitutionController, except: [:index])
+        put("/approve_registration", InstitutionController, :approve_registration)
+        live("/institutions/", Admin.Institutions.IndexLive)
+
+        live(
+          "/institutions/:institution_id/discount",
+          Products.Payments.Discounts.ShowView,
+          :institution,
+          as: :discount
+        )
+
+        live(
+          "/institutions/:institution_id/research_consent",
+          Admin.Institutions.ResearchConsentView,
+          as: :institution
+        )
+
+        live(
+          "/institutions/:institution_id/sections_and_students/:selected_tab",
+          Admin.Institutions.SectionsAndStudentsView
+        )
+
+        get("/invite", InviteController, :index)
+        post("/invite", InviteController, :create)
+
+        # Communities
+        live("/communities/new", CommunityLive.NewView)
+
+        live("/registrations", Admin.RegistrationsView)
+
+        resources("/registrations", RegistrationController, except: [:index]) do
+          resources("/deployments", DeploymentController, except: [:index, :show])
+        end
+
+        # External tools
+        live("/external_tools", Admin.ExternalTools.ExternalToolsView)
+        live("/external_tools/new", Admin.ExternalTools.NewExternalToolView)
+        live("/external_tools/:platform_instance_id/details", Admin.ExternalTools.DetailsView)
+        live("/external_tools/:platform_instance_id/usage", Admin.ExternalTools.UsageView)
       end
-
-      # External tools
-      live("/external_tools", Admin.ExternalTools.ExternalToolsView)
-      live("/external_tools/new", Admin.ExternalTools.NewExternalToolView)
-      live("/external_tools/:platform_instance_id/details", Admin.ExternalTools.DetailsView)
-      live("/external_tools/:platform_instance_id/usage", Admin.ExternalTools.UsageView)
-
-      # MCP Bearer Tokens
-      live("/mcp_tokens", Admin.MCPTokens.MCPTokensView)
     end
 
     # System admin
     scope "/" do
       pipe_through([:require_authenticated_system_admin])
-      live("/audit_log", Admin.AuditLogLive)
-      live("/ai_recommendation_feedback", Admin.RecommendationFeedbackLive)
-      get("/activity_review", ActivityReviewController, :index)
 
-      live("/restore_progress", Admin.RestoreUserProgress)
+      live_session :system_admin, on_mount: [{OliWeb.AuthorAuth, :ensure_system_admin}] do
+        live("/vr_user_agents", Admin.VrUserAgentsView)
+        live("/agent_monitor", Admin.AgentMonitorView)
+        live("/mcp_tokens", Admin.MCPTokens.MCPTokensView)
 
-      live("/xapi", Admin.UploadPipelineView)
-      live("/clickhouse/backfill", Admin.ClickhouseBackfillLive)
-      live("/clickhouse", Admin.ClickHouseAnalyticsView)
-      get("/spot_check/:activity_attempt_id", SpotCheckController, :index)
+        # Gen AI
+        live("/gen_ai/providers", GenAI.ProvidersView)
+        live("/gen_ai/registered_models", GenAI.RegisteredModelsView)
+        live("/gen_ai/service_configs", GenAI.ServiceConfigsView)
+        live("/gen_ai/feature_configs", GenAI.FeatureConfigsView)
 
-      # Authoring Activity Management
-      get("/manage_activities", ActivityManageController, :index)
-      put("/manage_activities/make_global/:activity_slug", ActivityManageController, :make_global)
+        live("/audit_log", Admin.AuditLogLive)
+        live("/ai_recommendation_feedback", Admin.RecommendationFeedbackLive)
+        get("/activity_review", ActivityReviewController, :index)
 
-      put(
-        "/manage_activities/make_private/:activity_slug",
-        ActivityManageController,
-        :make_private
-      )
+        live("/restore_progress", Admin.RestoreUserProgress)
 
-      put(
-        "/manage_activities/make_globally_visible/:activity_slug",
-        ActivityManageController,
-        :make_globally_visible
-      )
+        live("/xapi", Admin.UploadPipelineView)
+        live("/clickhouse/backfill", Admin.ClickhouseBackfillLive)
+        live("/clickhouse", Admin.ClickHouseAnalyticsView)
+        get("/spot_check/:activity_attempt_id", SpotCheckController, :index)
 
-      put(
-        "/manage_activities/make_admin_visible/:activity_slug",
-        ActivityManageController,
-        :make_admin_visible
-      )
+        # Authoring Activity Management
+        get("/manage_activities", ActivityManageController, :index)
 
-      # System Message Banner
-      live("/system_messages", SystemMessageLive.IndexView)
+        put(
+          "/manage_activities/make_global/:activity_slug",
+          ActivityManageController,
+          :make_global
+        )
 
-      live("/features", Features.FeaturesLive)
-      live("/canary_rollouts", Admin.CanaryRolloutsLive)
-      live("/api_keys", ApiKeys.ApiKeysLive)
+        put(
+          "/manage_activities/make_private/:activity_slug",
+          ActivityManageController,
+          :make_private
+        )
+
+        put(
+          "/manage_activities/make_globally_visible/:activity_slug",
+          ActivityManageController,
+          :make_globally_visible
+        )
+
+        put(
+          "/manage_activities/make_admin_visible/:activity_slug",
+          ActivityManageController,
+          :make_admin_visible
+        )
+
+        # System Message Banner
+        live("/system_messages", SystemMessageLive.IndexView)
+
+        live("/features", Features.FeaturesLive)
+        live("/canary_rollouts", Admin.CanaryRolloutsLive)
+        live("/api_keys", ApiKeys.ApiKeysLive)
+      end
     end
   end
 

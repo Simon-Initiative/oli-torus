@@ -7,7 +7,7 @@ defmodule Oli.Rendering.Content.UrlHelpers do
     section_slug = encode_path_segment(section_slug)
     revision_slug = encode_path_segment(revision_slug)
 
-    append_query("/sections/#{section_slug}/preview/lesson/#{revision_slug}", params)
+    append_query("/sections/#{section_slug}/instructor/lesson/#{revision_slug}", params)
   end
 
   def preview_selection_path(section_slug, revision_slug, selection_id, params \\ nil) do
@@ -16,7 +16,7 @@ defmodule Oli.Rendering.Content.UrlHelpers do
     selection_id = encode_path_segment(selection_id)
 
     append_query(
-      "/sections/#{section_slug}/preview/lesson/#{revision_slug}/selection/#{selection_id}",
+      "/sections/#{section_slug}/instructor/lesson/#{revision_slug}/selection/#{selection_id}",
       params
     )
   end

@@ -82,6 +82,7 @@ the down migration reconstructs confidence using the active Hill parameters.
 - Deployment process: `guides/process/deployment.md`
 - Development and integration branch process: `guides/process/development.md`
 - Development and QA PR approvals: `guides/process/pull-request-approvals.md`
+- PR review labels workflow: `guides/process/pull-request-review-labels.md`
 - feature rollout and scoped flags: `docs/design-docs/scoped_feature_flags.md`
 - experiment reward-handoff monitoring: `docs/runbooks/appsignal/experiment-reward-handoff.md`
 - runtime configuration: `config/runtime.exs`

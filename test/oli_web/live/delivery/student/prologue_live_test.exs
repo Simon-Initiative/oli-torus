@@ -576,7 +576,7 @@ defmodule OliWeb.Delivery.Student.PrologueLiveTest do
       Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
       Sections.mark_section_visited_for_student(section, user)
 
-      conn = get(conn, "/sections/#{section.slug}/preview/prologue/#{page_3.slug}")
+      conn = get(conn, "/sections/#{section.slug}/instructor/prologue/#{page_3.slug}")
 
       assert html_response(conn, 404) =~ "Not Found"
     end
@@ -689,6 +689,26 @@ defmodule OliWeb.Delivery.Student.PrologueLiveTest do
       assert has_element?(view, "aside[id='attempts_summary']", "Attempts")
       assert has_element?(view, "aside[id='attempts_summary']", "0/5")
       assert has_element?(view, "button[id='begin_attempt_button']", "Begin 1st Attempt")
+    end
+
+    @tag isolation: "serializable"
+    test "Student Preview keeps the Return when starting an attempt", %{
+      conn: conn,
+      user: user,
+      section: section,
+      page_3: page_3
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      return_to = "/sections/#{section.slug}/manage"
+
+      {:ok, view, _html} =
+        live(conn, Utils.prologue_live_path(section.slug, page_3.slug, return_to: return_to))
+
+      view |> element("button[id='begin_attempt_button']") |> render_click()
+      {path, _flash} = assert_redirect(view)
+
+      assert path =~ "/sections/#{section.slug}/lesson/#{page_3.slug}"
+      assert path =~ URI.encode_query(%{"return_to" => return_to})
     end
 
     test "the enabled Begin button keeps the shared primary button colours", %{
