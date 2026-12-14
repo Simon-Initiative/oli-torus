@@ -60,6 +60,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   }
 
   @default_selected_view :gallery
+  @survey_completion_retry_delays [250, 500, 1_000, 2_000, 4_000]
 
   @decorate transaction_event()
   def mount(params, _session, %{assigns: %{view: :practice_page}} = socket) do
@@ -357,7 +358,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   end
 
   def handle_event("survey_submitted", _params, socket) do
-    Process.send_after(self(), :refresh_required_survey_completion, 500)
+    schedule_required_survey_completion_check(0)
     {:noreply, socket}
   end
 
@@ -892,17 +893,21 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     {:noreply, push_event(socket, "disable_question_inputs", %{"question_id" => question_id})}
   end
 
-  def handle_info(:refresh_required_survey_completion, socket) do
+  def handle_info({:refresh_required_survey_completion, attempt}, socket) do
     completed? =
       Utils.required_survey_completed?(socket.assigns.section, socket.assigns.page_context)
 
     if completed? do
-      {:noreply,
-       socket
-       |> assign(required_survey_completed?: true)
-       |> assign_html()}
+      {:noreply, assign(socket, required_survey_completed?: true)}
     else
-      {:noreply, socket}
+      case Enum.at(@survey_completion_retry_delays, attempt + 1) do
+        nil ->
+          {:noreply, socket}
+
+        delay ->
+          schedule_required_survey_completion_check(attempt + 1, delay)
+          {:noreply, socket}
+      end
     end
   end
 
@@ -1700,6 +1705,11 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       <% end %>
     <% end %>
     """
+  end
+
+  defp schedule_required_survey_completion_check(attempt, delay \\ nil) do
+    delay = delay || Enum.at(@survey_completion_retry_delays, attempt, 0)
+    Process.send_after(self(), {:refresh_required_survey_completion, attempt}, delay)
   end
 
   attr :show_sidebar, :boolean, default: false
