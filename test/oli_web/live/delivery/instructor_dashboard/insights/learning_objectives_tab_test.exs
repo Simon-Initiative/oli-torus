@@ -776,6 +776,42 @@ defmodule OliWeb.Delivery.InstructorDashboard.LearningObjectivesTabTest do
   describe "confidence filtering" do
     setup [:instructor_conn, :create_lkt_aoa_project_with_mixed_confidence_children]
 
+    test "counts a shared sub-objective once when neither parent is tagged", %{
+      conn: conn,
+      instructor: instructor,
+      section: section,
+      revisions: revisions
+    } do
+      Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
+      Repo.delete_all(
+        from(co in ContainedObjective,
+          where:
+            co.section_id == ^section.id and
+              co.objective_id == ^revisions.parent_revision.resource_id
+        )
+      )
+
+      params = %{
+        selected_card_value: "low_proficiency_skills",
+        subobjective_id: revisions.child_2_revision.resource_id,
+        navigation_source: "challenging_objectives_tile"
+      }
+
+      {:ok, view, html} = live(conn, live_view_learning_objectives_route(section.slug, params))
+      row_id = "row_#{revisions.child_2_revision.resource_id}"
+      assert [_row] = Floki.find(Floki.parse_document!(html), "tr[data-row-id='#{row_id}']")
+      assert_push_event(view, "learning-objectives-scroll", %{id: ^row_id})
+
+      for {card, count} <- [{"low_proficiency_outcomes", "1"}, {"low_proficiency_skills", "1"}] do
+        assert has_element?(
+                 view,
+                 "button[phx-value-selected='#{card}'] .font-bold",
+                 count
+               )
+      end
+    end
+
     # Regression test for a bug where filtering by Confidence could show a parent
     # objective whose OWN (displayed) confidence did not match the selected filter,
     # because the filter incorrectly promoted the parent into view whenever ANY of
@@ -1027,6 +1063,56 @@ defmodule OliWeb.Delivery.InstructorDashboard.LearningObjectivesTabTest do
   describe "linked activities controls" do
     setup [:instructor_conn, :create_full_project_with_objectives]
 
+    test "shows a sub-objective and its linked activities in a scope without its parent", %{
+      conn: conn,
+      instructor: instructor,
+      section: section,
+      resources: %{
+        obj_resource_c: parent,
+        obj_resource_c1: child,
+        module_resource_1: module
+      }
+    } do
+      Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      Oli.Delivery.Sections.PostProcessing.apply(section, [:related_activities])
+
+      Repo.delete_all(
+        from(co in ContainedObjective,
+          where:
+            co.section_id == ^section.id and co.objective_id == ^parent.id and
+              co.container_id == ^module.id
+        )
+      )
+
+      {:ok, view, _html} = live(conn, live_view_learning_objectives_route(section.slug))
+
+      assert has_element?(view, "tr[data-row-id='row_#{parent.id}']", "Objective C")
+      refute has_element?(view, "tr[data-row-id='row_#{child.id}']")
+
+      render_patch(
+        view,
+        live_view_learning_objectives_route(section.slug, %{
+          filter_by: module.id,
+          text_search: "Objective C1",
+          selected_proficiency_ids: Jason.encode!([4])
+        })
+      )
+
+      assert has_element?(
+               view,
+               "tr[data-row-id='row_#{child.id}'] .search-highlight",
+               "Objective C1"
+             )
+
+      refute has_element?(view, "tr[data-row-id='row_#{parent.id}']")
+
+      assert has_element?(
+               view,
+               "a[data-linked-activities-button][href*='/related_activities/#{child.id}']",
+               "View 1 Activity"
+             )
+    end
+
     test "renders a secondary navigation button for linked activities", %{
       conn: conn,
       instructor: instructor,
@@ -1069,8 +1155,11 @@ defmodule OliWeb.Delivery.InstructorDashboard.LearningObjectivesTabTest do
         child_2_resource.id
       ])
 
+    {other_parent_resource, other_parent_revision} =
+      create_objective("Other Parent", "other_parent", project, [child_2_resource.id])
+
     {page_1_resource, page_1_revision} =
-      create_page("Page 1", "page_1", project, [], [child_1_resource.id])
+      create_page("Page 1", "page_1", project, [], [parent_resource.id, child_1_resource.id])
 
     {page_2_resource, page_2_revision} =
       create_page("Page 2", "page_2", project, [], [child_2_resource.id])
@@ -1088,6 +1177,7 @@ defmodule OliWeb.Delivery.InstructorDashboard.LearningObjectivesTabTest do
       {child_1_resource, child_1_revision},
       {child_2_resource, child_2_revision},
       {parent_resource, parent_revision},
+      {other_parent_resource, other_parent_revision},
       {page_1_resource, page_1_revision},
       {page_2_resource, page_2_revision},
       {root_resource, root_revision}

@@ -53,15 +53,15 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
     params = decode_params(params)
     patch_url_type = assigns[:patch_url_type]
     confidence_supported? = Map.get(assigns, :confidence_supported?, false)
+    scoped_objectives = scoped_objectives(objectives_tab.objectives, params, patch_url_type)
 
     params =
       maybe_adjust_params_for_navigation(
-        objectives_tab.objectives,
+        scoped_objectives,
         params,
         patch_url_type
       )
 
-    scoped_objectives = scoped_objectives(objectives_tab.objectives, params)
     socket = maybe_handle_tile_navigation(socket, scoped_objectives, params)
 
     {total_count, rows, search_expanded_parent_ids} =
@@ -724,12 +724,10 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
   end
 
   defp maybe_adjust_params_for_navigation(
-         objectives,
+         scoped_objectives,
          %{navigation_source: "challenging_objectives_tile"} = params,
          :instructor_dashboard
        ) do
-    scoped_objectives = scoped_objectives(objectives, params)
-
     case resolve_deep_link_parent_id(scoped_objectives, params) do
       nil ->
         params
@@ -749,12 +747,10 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
   end
 
   defp maybe_adjust_params_for_navigation(
-         objectives,
+         scoped_objectives,
          %{navigation_source: "challenging_objectives_tile"} = params,
          _patch_url_type
        ) do
-    scoped_objectives = scoped_objectives(objectives, params)
-
     sorted_objectives =
       scoped_objectives
       |> filtered_objectives(params)
@@ -830,10 +826,49 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
     end
   end
 
-  # Unit/Module scope filter defines base set (unordered) of objectives/subobjectives for the view
-  defp scoped_objectives(objectives, params) do
-    objectives
-    |> maybe_filter_by_option(params.filter_by)
+  defp scoped_objectives(objectives, %{filter_by: filter_by}, :instructor_dashboard) do
+    objectives = maybe_filter_by_option(objectives, filter_by)
+    {parent_rows, child_rows} = Enum.split_with(objectives, &top_level_objective?/1)
+
+    # All includes inferred parents so their proficiency rollups remain available. Nest a
+    # sub-objective when one of its parents has objective tags in the selected scope.
+    tagged_parent_ids =
+      parent_rows
+      |> Enum.reject(&(&1.container_ids == []))
+      |> MapSet.new(& &1.resource_id)
+
+    {nested_rows, other_children} =
+      Enum.split_with(child_rows, &MapSet.member?(tagged_parent_ids, &1.objective_resource_id))
+
+    nested_child_ids = MapSet.new(nested_rows, & &1.resource_id)
+
+    # A shared sub-objective is shown once on its own when none of its parents is in scope.
+    standalone_rows =
+      other_children
+      |> Enum.reject(&MapSet.member?(nested_child_ids, &1.resource_id))
+      |> Enum.uniq_by(& &1.resource_id)
+      |> Enum.map(&standalone_subobjective_row/1)
+
+    parent_rows ++ nested_rows ++ standalone_rows
+  end
+
+  defp scoped_objectives(objectives, params, _patch_url_type),
+    do: maybe_filter_by_option(objectives, params.filter_by)
+
+  defp standalone_subobjective_row(row) do
+    Map.merge(row, %{
+      standalone_subobjective?: true,
+      objective: row.subobjective,
+      objective_resource_id: row.resource_id,
+      student_proficiency_obj: row.student_proficiency_subobj,
+      student_proficiency_obj_dist: row.student_proficiency_subobj_dist,
+      confidence_obj: row.confidence_subobj,
+      subobjective: nil,
+      subobjective_resource_id: nil,
+      student_proficiency_subobj: nil,
+      student_proficiency_subobj_dist: nil,
+      confidence_subobj: nil
+    })
   end
 
   @proficiency_rank ["High", "Medium", "Low", "Not enough data"]
@@ -1025,10 +1060,10 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
   end
 
   defp maybe_filter_by_card(objectives, :low_proficiency_outcomes),
-    do: Enum.filter(objectives, &(&1.student_proficiency_obj == "Low"))
+    do: Enum.filter(objectives, &low_proficiency_outcome?/1)
 
   defp maybe_filter_by_card(objectives, :low_proficiency_skills),
-    do: Enum.filter(objectives, &(&1.student_proficiency_subobj == "Low"))
+    do: Enum.filter(objectives, &low_proficiency_skill?/1)
 
   defp maybe_filter_by_card(objectives, _), do: objectives
 
@@ -1140,16 +1175,29 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
 
     %{
       low_proficiency_outcomes:
-        Enum.count(objectives, fn obj ->
-          obj.student_proficiency_obj == "Low" and top_level_objective?(obj)
-        end),
+        Enum.count(objectives, &(top_level_objective?(&1) and low_proficiency_outcome?(&1))),
       low_proficiency_skills:
-        Enum.count(objectives, fn obj ->
-          obj.student_proficiency_subobj == "Low" and
-            subobjective_with_in_scope_parent?(obj, in_scope_parent_ids)
+        objectives
+        |> Enum.filter(fn obj ->
+          low_proficiency_skill?(obj) and
+            (standalone_subobjective?(obj) or
+               subobjective_with_in_scope_parent?(obj, in_scope_parent_ids))
         end)
+        |> MapSet.new(& &1.resource_id)
+        |> MapSet.size()
     }
   end
+
+  defp low_proficiency_outcome?(objective),
+    do: objective.student_proficiency_obj == "Low" and not standalone_subobjective?(objective)
+
+  defp low_proficiency_skill?(%{standalone_subobjective?: true} = objective),
+    do: objective.student_proficiency_obj == "Low"
+
+  defp low_proficiency_skill?(objective), do: objective.student_proficiency_subobj == "Low"
+
+  defp standalone_subobjective?(objective),
+    do: Map.get(objective, :standalone_subobjective?, false)
 
   defp subobjective?(objective), do: not is_nil(objective.subobjective)
   defp top_level_objective?(objective), do: is_nil(objective.subobjective)
@@ -1259,7 +1307,10 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
   end
 
   defp resolve_deep_link_parent_id(scoped_objectives, %{subobjective_id: subobjective_id}) do
-    case Enum.find(scoped_objectives, &(&1.resource_id == subobjective_id and subobjective?(&1))) do
+    case Enum.find(scoped_objectives, fn objective ->
+           objective.resource_id == subobjective_id and
+             (subobjective?(objective) or standalone_subobjective?(objective))
+         end) do
       nil ->
         nil
 
@@ -1304,6 +1355,8 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
   # A subobjective deep link scrolls to the subobjective inside the expanded panel. That panel
   # loads asynchronously, so the parent row travels along as a fallback for the client to use if
   # the subobjective never renders.
+  defp deep_link_scroll_target(%{subobjective_id: id}, id), do: %{id: "row_#{id}"}
+
   defp deep_link_scroll_target(%{subobjective_id: subobjective_id}, parent_id)
        when is_integer(subobjective_id),
        do: %{id: "subobj-#{subobjective_id}", fallback_id: "row_#{parent_id}"}
