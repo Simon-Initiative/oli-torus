@@ -59,7 +59,7 @@ defmodule Oli.Auditing.ConstraintsTest do
         "audit_events_v2_actor_check" => %{row | author_id: 5},
         "audit_events_v2_learner_check" => %{row | affected_user_id: nil},
         "audit_events_v2_progress_restore_check" => %{
-          raw_row(:learner_progress_restored)
+          raw_row(:learner_progress_merged)
           | section_id: nil
         },
         "audit_events_v1_only_names_check" => %{row | event_type: :assessment_setting_changed}
@@ -77,6 +77,15 @@ defmodule Oli.Auditing.ConstraintsTest do
           %{row | actor_type: :system, actor_key: "Bad Key", user_id: nil}
         ])
       end)
+    end
+
+    test "require the affected learner on every learner intervention scoped to a page" do
+      for name <- ~w(resource_attempt_deleted learner_score_overridden manual_scoring_applied
+                     stale_attempt_resolved attempt_submitted_for_learner)a do
+        assert_check_violation("audit_events_v2_learner_check", fn ->
+          Repo.insert_all(LogEvent, [%{raw_row(name) | affected_user_id: nil}])
+        end)
+      end
     end
 
     test "reject an event name or JSON shape the application could not produce" do

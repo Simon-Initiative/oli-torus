@@ -29,7 +29,6 @@ defmodule Oli.Accounts do
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.Enrollment
   alias Oli.Delivery.Sections.{Section, Enrollment}
-  alias Lti_1p3.DataProviders.EctoProvider
 
   @spec browse_users(
           Oli.Repo.Paging.t(),
@@ -255,9 +254,10 @@ defmodule Oli.Accounts do
   end
 
   @doc """
-  Updates the unprotected fields of a user: the LTI launch `state`, `research_opt_out`, and
-  `preferences`. Any other user field in `attrs` returns an error changeset with a `:protected`
-  error and writes nothing; those fields change only through `Oli.Accounts.Audited`.
+  Updates the unprotected fields of a user: the LTI launch `state` and `research_opt_out`. Any
+  other user field in `attrs`, preferences included, returns an error changeset with a
+  `:protected` error and writes nothing; those fields change only through
+  `Oli.Accounts.Audited`.
   ## Examples
       iex> update_user(user, %{research_opt_out: true})
       {:ok, %User{}}
@@ -396,29 +396,6 @@ defmodule Oli.Accounts do
     do: provision({:user, id, &User.external_user_changeset(&1, changes), "sso"})
 
   @doc """
-    Updates the context role for a specific enrollment.
-  """
-
-  def update_user_context_role(enrollment, role) do
-    context_role = EctoProvider.Marshaler.to([role])
-
-    res =
-      enrollment
-      |> Repo.preload([:context_roles])
-      |> Enrollment.changeset(%{})
-      |> Ecto.Changeset.put_assoc(:context_roles, context_role)
-      |> Repo.update()
-
-    case res do
-      {:ok, %Enrollment{}} ->
-        res
-
-      error ->
-        error
-    end
-  end
-
-  @doc """
   Preloads the user's platform roles.
   """
   def preload_platform_roles(%User{} = user) do
@@ -508,22 +485,6 @@ defmodule Oli.Accounts do
   """
   def is_community_admin?(%Author{community_admin_count: community_admin_count}) do
     community_admin_count > 0
-  end
-
-  @doc """
-  Updates the preferences of an author. Any other author field in `attrs` returns an error
-  changeset with a `:protected` error and writes nothing; those fields change only through
-  `Oli.Accounts.Audited`.
-  ## Examples
-      iex> update_author(author, %{preferences: %{editor: "markdown"}})
-      {:ok, %Author{}}
-      iex> update_author(author, %{system_role_id: 2})
-      {:error, %Ecto.Changeset{}}
-  """
-  def update_author(%Author{} = author, attrs) do
-    author
-    |> Author.unprotected_changeset(attrs)
-    |> Repo.update()
   end
 
   @doc """
@@ -680,48 +641,6 @@ defmodule Oli.Accounts do
     preferences
     |> Map.get(key, default)
     |> value_or(default)
-  end
-
-  @doc """
-  Set's an author preference to the provided value at a given key
-
-  See AuthorPreferences for available key options
-  """
-  def set_author_preference(author_id, key, value) when is_integer(author_id) do
-    author_id
-    |> get_author!()
-    |> set_author_preference(key, value)
-  end
-
-  def set_author_preference(%Author{preferences: preferences} = author, key, value) do
-    updated_preferences =
-      preferences
-      |> value_or(%AuthorPreferences{})
-      |> Map.put(key, value)
-      |> Map.from_struct()
-
-    update_author(author, %{preferences: updated_preferences})
-  end
-
-  @doc """
-  Set's an user preference to the provided value at a given key
-
-  See UserPreferences for available key options
-  """
-  def set_user_preference(user_id, key, value) when is_integer(user_id) do
-    user_id
-    |> get_user!()
-    |> set_user_preference(key, value)
-  end
-
-  def set_user_preference(%User{preferences: preferences} = user, key, value) do
-    updated_preferences =
-      preferences
-      |> value_or(%UserPreferences{})
-      |> Map.put(key, value)
-      |> Map.from_struct()
-
-    update_user(user, %{preferences: updated_preferences})
   end
 
   @doc """
@@ -1049,7 +968,11 @@ defmodule Oli.Accounts do
   def accept_user_invitation(user, enrollment, attrs \\ %{}) do
     Multi.new()
     |> Oli.Accounts.Audited.accept_invitation_multi(:account, {:user, user, attrs, :password})
-    |> Multi.update(:enrollment, Enrollment.changeset(enrollment, %{status: :enrolled}))
+    |> Oli.Delivery.Sections.Audited.accept_invitation_multi(
+      :enrollment,
+      Oli.Auditing.Context.for_actor(user, source: :ui),
+      enrollment
+    )
     |> Repo.transaction()
     |> normalize_invitation_transaction(:enrollment)
   end
@@ -1062,12 +985,11 @@ defmodule Oli.Accounts do
   def accept_user_invitation_via_sso(user, enrollment, attrs \\ %{}) do
     Multi.new()
     |> Oli.Accounts.Audited.accept_invitation_multi(:account, {:user, user, attrs, :sso})
-    |> Multi.run(:enrollment, fn repo, _changes ->
-      case enrollment do
-        nil -> {:ok, nil}
-        enrollment -> enrollment |> Enrollment.changeset(%{status: :enrolled}) |> repo.update()
-      end
-    end)
+    |> Oli.Delivery.Sections.Audited.accept_invitation_multi(
+      :enrollment,
+      Oli.Auditing.Context.for_actor(user, source: :ui),
+      enrollment
+    )
     |> Repo.transaction()
     |> normalize_invitation_transaction(:account)
   end
@@ -1318,22 +1240,6 @@ defmodule Oli.Accounts do
     else
       _ -> nil
     end
-  end
-
-  @doc """
-  Deletes all the enrollment invitation tokens for a list of emails in a given section.
-  """
-
-  def delete_enrollment_invitation_tokens(section_slug, emails) do
-    from(
-      ut in UserToken,
-      join: u in User,
-      on: ut.user_id == u.id,
-      where:
-        ut.context == ^"enrollment_invitation:#{section_slug}" and
-          u.email in ^emails
-    )
-    |> Repo.delete_all()
   end
 
   @doc """

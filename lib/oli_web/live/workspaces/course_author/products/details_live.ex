@@ -9,6 +9,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.Products.DetailsLive do
   alias Oli.Delivery.TemplatePreview
   alias Oli.Delivery.Sections.Section
   alias Oli.Auditing.Context
+  alias Oli.Delivery.Paywall.Audited, as: PaywallAudited
   alias Oli.Delivery.Sections.Audited, as: SectionsAudited
   alias Oli.Inventories
   alias OliWeb.Live.Components.Sections.SectionDefaultsHelpers
@@ -571,11 +572,18 @@ defmodule OliWeb.Workspaces.CourseAuthor.Products.DetailsLive do
     socket = clear_flash(socket)
 
     socket =
-      case Paywall.transfer_payment_codes(socket.assigns.product.id, product_id) do
-        {0, _nil} ->
+      case PaywallAudited.transfer_payment_codes(
+             Context.for_actor(socket.assigns.current_author, source: :ui),
+             socket.assigns.product,
+             product_id
+           ) do
+        {:ok, 0} ->
           put_flash(socket, :error, "Could not transfer payment codes")
 
-        {_count, _} ->
+        {:error, _reason} ->
+          put_flash(socket, :error, "Could not transfer payment codes")
+
+        {:ok, _count} ->
           socket = put_flash(socket, :info, "Payment codes transferred successfully")
 
           redirect(socket,

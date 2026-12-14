@@ -12,7 +12,7 @@ defmodule Oli.Auditing.EventCatalog.Validation do
   alias Oli.Auditing.EventCatalog.Contract
 
   @outcomes ~w(succeeded initiated failed canceled partial unknown)a
-  @ref_roles ~w(scope source previous resulting linked provider)a
+  @ref_roles ~w(scope source previous resulting linked provider destination credential)a
   @event_key ~r/^[a-z0-9_]+(:[a-z0-9_\-]+)*$/
   @type_name ~r/^[a-z][a-z0-9_]{1,63}$/
   @scope_columns ~w(project_id section_id resource_id institution_id)a

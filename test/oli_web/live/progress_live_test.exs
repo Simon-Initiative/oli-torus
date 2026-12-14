@@ -70,6 +70,7 @@ defmodule OliWeb.ProgressLiveTest do
 
     test "system admins can delete an attempt with typed confirmation", %{
       conn: conn,
+      admin: admin,
       section: section,
       resource: resource,
       revision: revision,
@@ -126,6 +127,42 @@ defmodule OliWeb.ProgressLiveTest do
       refute Repo.get(ActivityAttempt, activity_attempt.id)
       refute Repo.get(PartAttempt, part_attempt.id)
       assert %{score: nil, out_of: nil} = Repo.get!(ResourceAccess, resource_access.id)
+
+      assert_audited(:resource_attempt_deleted,
+        section_id: section.id,
+        resource_id: resource.id,
+        entity_id: resource_attempt.attempt_guid,
+        affected_user_id: student.id,
+        actor: admin,
+        source: :ui
+      )
+    end
+
+    test "an attempt of another learner sent by the client is not deleted", %{
+      conn: conn,
+      section: section,
+      resource: resource,
+      revision: revision,
+      student: student
+    } do
+      insert(:resource_access, user: student, section: section, resource: resource)
+      other_access = insert(:resource_access, section: section, resource: resource)
+
+      other_attempt =
+        insert(:resource_attempt, resource_access: other_access, revision: revision)
+
+      {:ok, view, _html} =
+        live(conn, live_view_student_resource_route(section.slug, student.id, resource.id))
+
+      render_click(view, "delete_attempt", %{"guid" => other_attempt.attempt_guid})
+
+      view
+      |> element("#delete-attempt-dialog-form")
+      |> render_submit(%{"confirmation" => "delete this attempt"})
+
+      assert render(view) =~ "Unable to delete attempt."
+      assert Repo.get(ResourceAttempt, other_attempt.id)
+      assert audit_events(:resource_attempt_deleted, section_id: section.id) == []
     end
 
     scores_expected_format = %{

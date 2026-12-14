@@ -5,7 +5,6 @@ defmodule Oli.Delivery.Sections.SectionFieldsTest do
 
   @sets [
     audited: SectionFields.audited(),
-    open: SectionFields.open(),
     lms_supplied: SectionFields.lms_supplied(),
     system_derived: SectionFields.system_derived()
   ]
@@ -15,7 +14,7 @@ defmodule Oli.Delivery.Sections.SectionFieldsTest do
       sets = for {name, columns} <- @sets, column in columns, do: name
 
       assert length(sets) == 1,
-             "#{column} must be classified in exactly one of audited, open, lms_supplied, " <>
+             "#{column} must be classified in exactly one of audited, lms_supplied, " <>
                "or system_derived (found in #{inspect(sets)}); add it to a field policy of " <>
                "Oli.Auditing.EventCatalog.Fields or to the Section exclusions there"
     end
@@ -29,12 +28,9 @@ defmodule Oli.Delivery.Sections.SectionFieldsTest do
     end
   end
 
-  test "the generic writer accepts only open and system-derived fields" do
-    assert SectionFields.check(
-             %{"previous_next_index" => %{}, amount: nil},
-             SectionFields.generic()
-           ) ==
-             :ok
+  test "the generic writer accepts only system-derived fields" do
+    assert SectionFields.check(%{"previous_next_index" => %{}}, SectionFields.generic()) == :ok
+    assert :certificate_enabled in SectionFields.audited()
 
     for field <- SectionFields.audited() ++ SectionFields.lms_supplied() do
       assert SectionFields.check(%{field => nil}, SectionFields.generic()) == {:error, :protected}

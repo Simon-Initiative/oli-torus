@@ -6,7 +6,6 @@ defmodule Oli.Scenarios.LtiExternalTool.SectionConfigurationTest do
   import Mox
 
   alias Lti_1p3.Roles.ContextRoles
-  alias Oli.Delivery.Sections
   alias Oli.Lti.PlatformExternalTools
   alias Oli.Lti.SectionDeepLinkLaunch
   alias Oli.Repo
@@ -471,7 +470,7 @@ defmodule Oli.Scenarios.LtiExternalTool.SectionConfigurationTest do
     {_details, settings} = configuration_launch(state, section, id)
 
     assert {:ok, _} =
-             Sections.unenroll(state.users["instructor"].id, section.id, [
+             unenroll_fixture(state.users["instructor"].id, section.id, [
                ContextRoles.get_role(:context_instructor)
              ])
 
@@ -573,7 +572,7 @@ defmodule Oli.Scenarios.LtiExternalTool.SectionConfigurationTest do
     details = conn |> same_origin() |> post(details_path(section, id)) |> json_response(200)
 
     assert {:ok, _} =
-             Sections.unenroll(state.users["instructor"].id, section.id, [
+             unenroll_fixture(state.users["instructor"].id, section.id, [
                ContextRoles.get_role(:context_instructor)
              ])
 

@@ -329,22 +329,17 @@ defmodule OliWeb.LtiController do
             lti_params["https://purl.imsglobal.org/spec/lti/claim/roles"]
           )
 
-        existing_enrollment =
-          Sections.get_enrollment(section.slug, user.id, filter_by_status: false)
-
+        # Composed into the launch transaction. A suspended enrollment is left as it is, and a
+        # launch that changes nothing records nothing.
         with :ok <- Sections.ensure_enrollment_allowed(user, section) do
-          case existing_enrollment do
-            %{status: :suspended} ->
-              :ok
-
-            _ ->
-              case Sections.enroll(user.id, section.id, context_roles) do
-                {:ok, _enrollment} ->
-                  :ok
-
-                {:error, _changeset} ->
-                  {:error, :failed_to_enroll_user_in_section}
-              end
+          case Sections.Audited.provision_lti_enrollment(
+                 Context.for_system(:provider_provisioning),
+                 section,
+                 user,
+                 context_roles
+               ) do
+            {:ok, _enrollment_or_suspended} -> :ok
+            {:error, _reason} -> {:error, :failed_to_enroll_user_in_section}
           end
         end
     end

@@ -22,7 +22,7 @@ All implementation PRs target `story/MER-6066-audit-log-expansion`; the complete
 - PR-01 includes full contracts/insert tests, partitioning, existing central-history migration and same-PR/same-deployment retirement with safe rollback. It is large; internal review checkpoints do not create extra PRs.
 - PR-02 includes Boundary, CI and one real mutation pilot. User deletion is the proposed focused action. This is the only separately planned implementation pilot.
 - PR-03 through PR-06 are the four coverage PRs. PR-05 includes assessment settings and conversion/retirement of settings_changes. There is no separate settings-history PR.
-- Oban plus central history is the base for asynchronous work; no generic audit_operations table. Establish safeguards inside the first coverage workflow that runs as a durable job, and reuse them. ClickHouse belongs to PR-06 with no dedicated pilot/PR. Terminal capture versus pruning remains a required verification gate, not an assumed capability.
+- Oban plus central history is the base for asynchronous work; no generic audit_operations table. Asynchronous operations record their outcomes as central events, independent of how long the job row is kept. ClickHouse belongs to PR-06 with no dedicated pilot/PR.
 - PR-07 completes UI/search. PR-01 retains basic existing reader compatibility throughout integration.
 - Six-month UTC partitions, exact Boundary topology, proposed performance budgets, target privileges and maintenance/rollback capacity still require the technical evidence described in the FDD. Approval of packaging does not imply these experiments passed.
 - New writes use strict v2 contracts; migrated incomplete history uses v1. Any integration-only compatibility adapter has a removal/compliance gate before release; no permanent dual history or fabricated actor.
@@ -41,7 +41,7 @@ Every domain PR below inherits these tasks and gates; they are not deferred to f
 
 1. Complete a per-action/per-field caller matrix from the inventory: UI, API, MCP, bulk, worker, Scenario, internal composition, direct `Repo` writes and dynamic invocation. Assign every hit to migrated, internal/composed, or excluded with a reason and test reference. An empty lexical search is not evidence of absence.
 2. Close generic-update bypasses. For example, protecting `lock_user` is insufficient if unaudited `update_user` can still change the lock field. Move the raw write under the boundary and route protected attributes through an actor-aware command; restrict transitional APIs to explicitly unmigrated/derived fields, rejecting protected fields without trusted context. Mixed maps must compose the proper policies. If that cannot preserve behavior safely, pull the coupled callers into the same PR; only if execution demonstrates excessive size, discuss a split with the owner. Boundary alone cannot enforce field-level rules.
-3. Keep persisted before-state, raw mutation and required event writes in the correct transaction. Preserve each action's existing authorization where it already lives; coordinators add no new permission checks. Preserve locks, result shapes and post-commit cache/broadcast behavior. Define no-op, nested/bulk cardinality and safe errors per command. Synchronous commands rely on the transaction and target row locks to avoid duplicate evidence and need no replay protocol. For async work whose completion domain state cannot prove, establish the replay protocol inside the first coverage workflow that needs it and reuse it thereafter; classify partial/unknown outcomes truthfully. No separate pilot PR is planned.
+3. Keep persisted before-state, raw mutation and required event writes in the correct transaction. Preserve each action's existing authorization where it already lives; coordinators add no new permission checks. Preserve locks, result shapes and post-commit cache/broadcast behavior. Define no-op, nested/bulk cardinality and safe errors per command. Synchronous commands rely on the transaction and target row locks to avoid duplicate evidence and need no replay protocol. For async work whose completion domain state cannot prove, establish the replay protocol inside the first coverage workflow that needs it and reuse it thereafter; classify partial outcomes truthfully. No separate pilot PR is planned.
 4. Keep event-specific allowlists, deleted identities and actor-versus-subject assertions. Remove superseded manual captures in the same slice. Existing tests remain; adapt public behavior tests to audited operations, while narrowly scoped internal tests may exercise raw mutations. Factories remain suitable for unrelated fixtures and contract inserts.
 5. Migrate each affected Scenario directive in its owning domain PR. Use the build_scenario skill for actual scenario authoring and extend_scenario only if required capability is missing. Setup PW is the explicit bootstrap actor; publishing/section/enrollment use the represented author/instructor. Do not create a global Scenario bypass. Changes to shared test support/configuration require the full clean-output suite.
 6. Add meaningful success/failure/authorization/no-op/audit-failure rollback and duplicate/retry tests at application and supported transport boundaries, not just mocks of `capture`. Record tested revision and commands. Force Boundary checks, format, and run targeted tests before broader risk-driven checks. Full integration QA remains additive.
@@ -333,42 +333,38 @@ All Mix commands require scoped escalated permissions on the first attempt under
 
 - PR: **PR-06**; one proposed Sub-task.
 - Relative size: Large coverage group: implement and review by internal domain blocks within one PR. This is not a time estimate or a trigger to split.
-- Goal: Enrollment/invitations/instructor access, moderation/deletion, attempt/grade/progress interventions, payments/discounts/codes/manual entitlements, certificates, ClickHouse administrative outcomes and remaining persisted account preferences.
-- Requirements: FR-005, FR-014, FR-015, FR-019, FR-022, FR-023, FR-024, FR-027, FR-028, FR-029, FR-039, FR-040 plus the common invariants.
-- Risk: Administrative writes overlap normal learning and external processing; distinguish real outcomes, actors/subjects and routine activity.
+- Goal: Enrollment/invitations/instructor access, moderation/deletion, attempt/grade/progress interventions, payments/discounts/codes/manual entitlements, certificates, ClickHouse administration and backfill outcomes and remaining persisted account preferences.
+- Requirements: FR-005, FR-014, FR-015, FR-019, FR-023, FR-024, FR-027, FR-028, FR-029, FR-039, FR-040 plus the common invariants.
+- Risk: Administrative writes overlap normal learning and background processing; distinguish real outcomes, actors/subjects and routine activity.
 - Source/entry-point/test details: work areas W08, W12, W15, W18, W22, W27 in `coverage-inventory.md`; these are internal blocks, not extra PRs.
 
 ### Tasks
 
-- [ ] Replace Task.start execution with transactional initiated-event + Oban enqueue under domain orchestration, preserving admin capabilities and progress presentation.
-- [ ] Design and prove terminal capture for success, exhaustion, cancellation and crash, including safe evidence retention versus the configured Pruner. Reuse domain evidence before proposing new storage.
-- [ ] Specify external-effect reconciliation and explicit unknown outcomes; never blindly repeat destructive work after an uncertain response. Review the actual three ClickHouse kinds separately.
+- [ ] Move ClickHouse administration (setup, migrate up, migrate down) behind an audited command that records the initiation as today and a completed or failed outcome event when the operation ends, keeping the background execution, admin capabilities and progress presentation.
+- [ ] Record ClickHouse backfill administration: scheduling, cancellation and deletion of backfill and inventory runs, and each run's terminal outcome from its existing worker, with the initiating author. Pausing, resuming and retrying batches are operational control and record nothing. Never record AWS credentials, signed locations or SQL.
 - [ ] Relocate existing resource_attempt_deleted capture; introduce shared intervention operations for reset, restore, manual score and regrade.
 - [ ] Extract direct Repo updates from restore-user-progress orchestration; preserve source/target learner identity, grades and related attempt references.
-- [ ] Apply the async/partial protocol where actual workflows need it; keep ordinary scoring, student reset/retry flows and automatic recalculation outside administrative event categories.
-- [ ] Introduce audited deletion/moderation and configuration operations; migrate the actorless soft_delete_post overload and direct generic post-status changes.
-- [ ] Record actor versus post author and cascade/thread scope with minimal identity; route discussion and notes settings wherever their configuration is actually stored.
+- [ ] Keep ordinary scoring, student reset/retry flows and automatic recalculation outside administrative event categories.
+- [ ] Introduce audited deletion and moderation operations; migrate the actorless soft_delete_post overload and direct generic post-status changes.
+- [ ] Record actor versus post author and cascade/thread scope with minimal identity.
 - [ ] Compose account provisioning/invitation and enrollment operations without duplicate creation events; preserve existing invite and role semantics.
 - [ ] Migrate instructor-access and bulk roster callers, including Scenarios. Distinguish provider/system provisioning from a human administrative change.
+- [ ] Cover enrollments created by an LTI launch and by open-and-free self-enrollment: they record an event only when they create an enrollment or change its role; a launch or visit that changes nothing records nothing.
 - [ ] Group these two bounded section-admin contexts while keeping independent event contracts. Audit money/currency and beneficiary references without payment instruments or redeemable codes.
-- [ ] Protect certificate configuration and administrative decisions, separating them from automatic qualification, PDF generation and mail delivery. Route any durable administrative jobs through PR-8 semantics.
+- [ ] Audit administrative certificate decisions (grant, revoke, approve and deny) with the instructor or administrator as actor and the learner as the affected person. Automatic qualification by the qualification worker (earned, pending and distinction upgrades), PDF generation and certificate emails are routine outcomes and record nothing.
 - [ ] Own all certificate configuration on section and product targets, from every writer of `OliWeb.Certificates.CertificatesSettingsLive`: the `certificate_enabled` toggle, which writes through `Sections.update_section/2` (PR-05 keeps that key open in the generic path's allowlist, and this PR closes it), the thresholds tab (`OliWeb.Certificates.Components.ThresholdsTab`) and the design tab with its logo removal (`OliWeb.Certificates.Components.DesignTab`), which write with `Repo` directly, plus the certificate Scenario directive (`lib/oli/scenarios/directives/certificate_handler.ex`).
-- [ ] Finish account field ownership and route preference updates through audited operations, composing authentication-time preferences without duplicating session events.
-- [ ] Enumerate persisted keys and safe values; exclude local browser state and derived counters. Schedule this slice after the higher-priority access/destructive slices even where technical dependencies are fewer.
-- [ ] Migrate the actual ClickHouse operations here using the async pattern developed within prior coverage work; there is no separately planned ClickHouse pilot or PR.
-- [ ] Finish remaining persisted preferences after access/destructive work, including authentication composition. Keep individual consent preferences distinct from organization consent configuration.
+- [ ] Route persisted preference changes made by the account holder through audited operations; preferences the system writes on its own during sign-in record nothing. Exclude local browser state and derived counters. Schedule this slice after the higher-priority access/destructive slices.
 
 ### Testing Tasks
 
-- [ ] Inject enqueue/audit failures; test duplicate enqueue, retries, external success before local persistence, exhaustion and cancellation outside the worker.
-- [ ] Test an outage longer than the pruning interval and subsequent recovery; confirm evidence remains available after legitimate job pruning. Fixed retention or telemetry alone is not a passing solution.
+- [ ] Test ClickHouse administration and backfill outcomes: initiation with success and with failure, backfill cancellation and deletion, an audit failure at initiation that starts nothing, and no credentials in events or errors.
 - [ ] Test instructor/admin actor distinct from learner, rollback after partial local work, restored progress, manual grade values and regrade result classification.
 - [ ] Prove ordinary submissions/automatic scoring produce no new administrative event. Add focused restore tests if none exist for the extracted operation.
 - [ ] Cover self versus moderator deletion, whole threads, unauthorized moderation, no-op configuration and audit failure rollback; no copied message body or ordinary post/reaction audit.
 - [ ] Cover actor versus invited/student subject, secret-free invitation identity, already enrolled/no-op, mixed bulk targets, authorization and transaction rollback.
 - [ ] Exercise discounts, code batches/transfers and manual entitlement changes; verify actor versus recipient for certificate decisions and no secrets in events/errors.
-- [ ] Inject downstream job failure without turning a committed grant into a false failed grant; distinguish decision and delivery outcomes if delivery is in scope.
-- [ ] Test saved changes/no-ops, nested values and consent privacy; assert transient UI, ordinary page views/answers and automatic scoring stay excluded.
+- [ ] Verify that an approval or denial of a pending certificate names the instructor as actor and the learner as the affected person, and that automatic qualification, PDF generation and certificate emails record nothing.
+- [ ] Test saved preference changes and no-ops; assert transient UI, ordinary page views/answers and automatic scoring stay excluded.
 - [ ] Apply the common actor/privacy/authorization/atomicity/cardinality and supported-entry tests throughout the PR; update actual proof references.
 - Existing regression command (only after isolated DB verification): `mix test test/oli/clickhouse/admin_operations_test.exs test/oli/delivery/attempts/manual_grading_test.exs test/oli_web/live/manual_grading/manual_grading_view_test.exs test/oli/resources/collaboration_test.exs test/oli_web/live/collaboration_live_test.exs test/oli/sections_test.exs test/oli/delivery/sections/enrollment_guard_test.exs test/oli/delivery/sections/enrollments_browse_test.exs test/oli/delivery/paywall_test.exs test/oli/delivery/certificates_test.exs test/oli/delivery/granted_certificates_test.exs test/oli_web/controllers/granted_certificates_controller_test.exs test/oli/accounts_test.exs test/oli_web/user_auth_test.exs test/oli_web/author_auth_test.exs`. Add the new audit tests for each internal block.
 
@@ -379,7 +375,7 @@ All Mix commands require scoped escalated permissions on the first attempt under
 
 ### Gate
 
-- Learner/admin/ClickHouse/preferences blocks pass, routine learning remains excluded and final job outcomes survive pruning.
+- Learner/admin/ClickHouse/preferences blocks pass, routine learning remains excluded and asynchronous administrative operations record their outcomes.
 
 ### Dependencies
 
@@ -451,8 +447,8 @@ Idea to explore (not a requirement or acceptance criterion): filtering by event 
 ### Testing Tasks
 
 - [ ] Run the full backend suite on the verified isolated database, normal CI frontend/Playwright gates, and real Scenario flows: Setup PW creates accounts, author creates/publishes, instructor creates/enrolls/configures, student answers without new administrative audit.
-- [ ] Exercise central investigation for current/historical/deleted entities and async initiated/success/failed/partial/unknown outcomes; test unauthorized access and secret-marker absence across persisted/serialized sinks.
-- [ ] Collect final single/bulk write and search benchmarks, partition/replay plans, and terminal-event recovery evidence. Rehearse outage, job pruning and rollback while preserving new history.
+- [ ] Exercise central investigation for current/historical/deleted entities and async initiated/success/failed/partial outcomes; test unauthorized access and secret-marker absence across persisted/serialized sinks.
+- [ ] Collect final single/bulk write and search benchmarks and partition plans. Rehearse rollback while preserving new history.
 - Commands: `mix test` only after isolation verification; the repository's current required CI and Playwright workflow at the final revision. Repeat only when a new change/failure justifies it.
 
 ### Definition of Done
@@ -479,7 +475,7 @@ Prefer the sequential PR order while sharing Accounts, Course, Sections and Inst
 | Storage | Full payload model and insert cases; partition rationale; guarded migration, retirement and recovery | PR-01 |
 | Architecture | Static Boundary/CI proof and real action + audit transaction | PR-02 |
 | Domain coverage | Caller/field map, per-block tests, no duplicate events or unsafe bypass | Each of PR-03–PR-06 |
-| Async correctness | Actual job retries/terminal outcomes, crash recovery and pruning; no speculative registry | PR-05 publication updates (domain state under the section lock); PR-06 ClickHouse terminal outcomes |
+| Async correctness | Job retries and recorded outcomes; no speculative registry | PR-05 publication updates (domain state under the section lock); PR-06 ClickHouse administration and backfill outcomes |
 | Settings history | Sanitized conversion, effective settings intact, source retired safely | PR-05 |
 | Investigation | Search/display/access control and query evidence | PR-07 |
 | Parent acceptance | All criteria with proof at the actual integrated revision and deployment readiness | Phase 8 / MER-6066 |
@@ -494,7 +490,7 @@ Document status describes planning coverage, not implemented behavior. Phase 8 v
 | FR-002 | AC-005, AC-006, AC-007 | 1 | Every contract valid/invalid plus direct DB rejects |
 | FR-003 | AC-008, AC-009, AC-010 | 2 | Real mutation/audit failure injection and no-op tests |
 | FR-004 | AC-011, AC-012, AC-013, AC-014 | 2, 5, 6 | Supported callers, nested/bulk cardinality and retried operation tests |
-| FR-005 | AC-015, AC-016, AC-017, AC-018 | 4, 5, 6 | Job failure/cancel/crash/pruning and external reconciliation |
+| FR-005 | AC-015, AC-016, AC-017, AC-018 | 4, 5, 6 | Job success, failure, cancellation and retry outcome tests |
 | FR-006 | AC-019, AC-020, AC-021 | 3 | All auth adapters, server session boundaries and failed callback checks |
 | FR-007 | AC-022, AC-023, AC-024 | 2, 3 | Access/profile/link/provision/recovery/delete tests |
 | FR-008 | AC-025, AC-026, AC-027 | 4 | Lifecycle/publish/collaborator/import regressions |
@@ -511,7 +507,7 @@ Document status describes planning coverage, not implemented behavior. Phase 8 v
 | FR-019 | AC-049, AC-050 | 6 | Invite/role/status/bulk enrollment attribution |
 | FR-020 | AC-051, AC-052 | 5 | Manual/worker publication application and policy tests |
 | FR-021 | AC-053, AC-054 | 5 | Conditions/index atomicity and bulk/clear schedules |
-| FR-022 | AC-055 | 5, 6 | Configuration key coverage and composition |
+| FR-022 | AC-055 | 5 | Configuration key coverage and composition |
 | FR-023 | AC-056, AC-057 | 6 | Money/code/discount/entitlement privacy and rollback |
 | FR-024 | AC-058, AC-059 | 6 | Certificate configuration/decision attribution and job separation |
 | FR-025 | AC-060, AC-061, AC-062 | 3 | Organization/consent/integration typed scopes and secret exclusion |

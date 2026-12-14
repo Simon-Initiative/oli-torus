@@ -14,7 +14,6 @@ defmodule Oli.SectionsTest do
   alias Oli.Publishing.DeliveryResolver
   alias Oli.Delivery.Hierarchy
   alias Oli.Delivery.Remix
-  alias Oli.Delivery.Attempts.Core
   alias Oli.Delivery.Transfer
   alias Oli.Resources.ResourceType
   alias Oli.Publishing.AuthoringResolver
@@ -224,79 +223,6 @@ defmodule Oli.SectionsTest do
       Sections.enroll([user1.id, user2.id], section.id, [ContextRoles.get_role(:context_learner)])
       assert ContextRoles.has_role?(user1, section.slug, ContextRoles.get_role(:context_learner))
       assert ContextRoles.has_role?(user2, section.slug, ContextRoles.get_role(:context_learner))
-    end
-
-    test "unenroll/3 removes context roles", %{section: section, user1: user1} do
-      Sections.enroll(user1.id, section.id, [
-        ContextRoles.get_role(:context_instructor),
-        ContextRoles.get_role(:context_learner)
-      ])
-
-      Sections.unenroll(user1.id, section.id, [ContextRoles.get_role(:context_instructor)])
-
-      refute ContextRoles.has_role?(
-               user1,
-               section.slug,
-               ContextRoles.get_role(:context_instructor)
-             )
-
-      assert ContextRoles.has_role?(
-               user1,
-               section.slug,
-               ContextRoles.get_role(:context_learner)
-             )
-
-      # unenroll does not remove the enrollment if there are remaining
-      # context roles
-      assert length(Sections.list_enrollments(section.slug)) > 0
-    end
-
-    test "unenroll/3 soft delete an enrollment if all context roles are removed", %{
-      section: section,
-      user1: user1
-    } do
-      Sections.enroll(user1.id, section.id, [ContextRoles.get_role(:context_instructor)])
-
-      Sections.unenroll(user1.id, section.id, [ContextRoles.get_role(:context_instructor)])
-
-      assert Sections.list_enrollments(section.slug) == []
-    end
-
-    test "unenroll_learner/2 soft delete an enrollment if the user is only a student", %{
-      section: section,
-      user1: user1
-    } do
-      Sections.enroll(user1.id, section.id, [ContextRoles.get_role(:context_learner)])
-
-      Sections.unenroll_learner(user1.id, section.id)
-
-      assert Sections.list_enrollments(section.slug) == []
-    end
-
-    test "unenroll/3 changes enrollment status if all context roles are removed", %{
-      section: section,
-      user1: user1
-    } do
-      Sections.enroll(user1.id, section.id, [ContextRoles.get_role(:context_instructor)])
-
-      Sections.unenroll(user1.id, section.id, [ContextRoles.get_role(:context_instructor)])
-
-      [head | _] = Sections.enrolled_students(section.slug)
-
-      assert head.enrollment_status == :suspended
-    end
-
-    test "unenroll_learner/2 changes enrollment status if the user is only a student", %{
-      section: section,
-      user1: user1
-    } do
-      Sections.enroll(user1.id, section.id, [ContextRoles.get_role(:context_learner)])
-
-      Sections.unenroll_learner(user1.id, section.id)
-
-      [head | _] = Sections.enrolled_students(section.slug)
-
-      assert head.enrollment_status == :suspended
     end
   end
 
@@ -531,17 +457,11 @@ defmodule Oli.SectionsTest do
       assert {:error, %Ecto.Changeset{}} = Sections.create_section(@invalid_title)
     end
 
-    test "update_section/2 writes system-derived and not yet audited fields", %{
-      section: section
-    } do
+    test "update_section/2 writes system-derived fields", %{section: section} do
       assert {:ok, %Section{} = section} =
-               Sections.update_section(section, %{
-                 context_id: "some updated context_id",
-                 certificate_enabled: true
-               })
+               Sections.update_section(section, %{context_id: "some updated context_id"})
 
-      assert {section.context_id, section.certificate_enabled} ==
-               {"some updated context_id", true}
+      assert section.context_id == "some updated context_id"
     end
 
     test "update_section/2 rejects settings recorded in the Audit Log and LMS-supplied fields",
@@ -550,6 +470,7 @@ defmodule Oli.SectionsTest do
             @update_attrs,
             %{"title" => "Through raw params"},
             %{assistant_enabled: true},
+            %{certificate_enabled: true},
             %{collab_space_config: %{}},
             %{grade_passback_enabled: true}
           ] do
@@ -2617,43 +2538,13 @@ defmodule Oli.SectionsTest do
       assert target_section_2.title == section_2.title
     end
 
-    test "deletes attempts and resource accesses by section and user", %{
+    test "only a listed section is a transfer target", %{
       section_1: section_1,
-      user_1: user_1
+      section_2: section_2
     } do
-      # gets resource accesses, resource attempts, activity attempts and part attempts from target section
-      resource_accesses =
-        Core.get_resource_accesses(section_1.slug, user_1.id) |> Enum.map(& &1.id)
-
-      resource_attempts =
-        Core.get_resource_attempts_by_resource_accesses(resource_accesses) |> Enum.map(& &1.id)
-
-      activity_attempts =
-        Core.get_activity_attempts_by_resource_attempts(resource_attempts) |> Enum.map(& &1.id)
-
-      # assert that there are resource accesses, resource attempts, activity attempts and part attempts in target section
-
-      assert Core.get_resource_accesses(section_1.slug, user_1.id) |> length() == 1
-
-      assert Core.get_resource_attempts_by_resource_accesses(resource_accesses) |> length() == 1
-
-      assert Core.get_activity_attempts_by_resource_attempts(resource_attempts) |> length() == 1
-
-      assert Core.get_part_attempts_by_activity_attempts(activity_attempts) |> length() == 1
-
-      # delete resource accesses, resource attempts, activity attempts and part attempts for target section
-
-      Core.delete_resource_accesses_by_section_and_user(section_1.id, user_1.id)
-
-      # assert that there are no resource accesses, resource attempts, activity attempts and part attempts in target section
-
-      assert Core.get_resource_accesses(section_1.slug, user_1.id) |> length() == 0
-
-      assert Core.get_resource_attempts_by_resource_accesses(resource_accesses) |> length() == 0
-
-      assert Core.get_activity_attempts_by_resource_attempts(resource_attempts) |> length() == 0
-
-      assert Core.get_part_attempts_by_activity_attempts(activity_attempts) |> length() == 0
+      assert Transfer.transfer_target?(section_1, section_2)
+      refute Transfer.transfer_target?(section_1, section_1)
+      refute Transfer.transfer_target?(section_1, insert(:section))
     end
   end
 

@@ -56,4 +56,27 @@ defmodule OliWeb.WorkspaceControllerTest do
       assert html_response(conn, 200) =~ "Example Open and Free Course"
     end
   end
+
+  describe "update_preferences" do
+    test "records the author's preference change with source api", %{conn: conn} do
+      {:ok, conn: conn, author: author} = author_conn(%{conn: conn})
+
+      conn = post(conn, ~p"/api/v1/account/preferences", %{"editor" => "markdown"})
+
+      assert response(conn, 200) == "Ok"
+      assert Oli.Accounts.get_author_preference(author.id, :editor) == "markdown"
+
+      event = assert_audited(:preferences_changed, actor: author, source: :api)
+      assert event.changes["editor"]["after"] == "markdown"
+    end
+
+    test "an unknown preference writes nothing", %{conn: conn} do
+      {:ok, conn: conn, author: _author} = author_conn(%{conn: conn})
+
+      conn = post(conn, ~p"/api/v1/account/preferences", %{"curriculum_view" => "Full"})
+
+      assert response(conn, 500) == "Failed to update preferences"
+      assert audit_events(:preferences_changed) == []
+    end
+  end
 end

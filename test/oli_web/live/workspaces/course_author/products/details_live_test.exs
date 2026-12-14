@@ -88,6 +88,51 @@ defmodule OliWeb.Workspaces.CourseAuthor.Products.DetailsLiveTest do
       assert event.details["blueprint_id"] == product.id
     end
 
+    test "transferring payment codes records how many moved and to which template", ctx do
+      %{conn: conn, project: project, product: product, author: author} = ctx
+      target = insert(:section, type: :blueprint, base_project: project)
+
+      code =
+        insert(:payment, type: :deferred, section: product, enrollment: nil, code: 123_456_789)
+
+      {:ok, live, _html} = live(conn, live_view_route(project.slug, product.slug, %{}))
+
+      render_hook(live, "submit_transfer_payment_codes", %{"product_id" => "#{target.id}"})
+
+      assert {_path, %{"info" => "Payment codes transferred successfully"}} =
+               assert_redirect(live)
+
+      assert Oli.Repo.get!(Oli.Delivery.Paywall.Payment, code.id).section_id == target.id
+
+      event =
+        assert_audited(:payment_codes_transferred,
+          section_id: product.id,
+          actor: author,
+          source: :ui
+        )
+
+      assert event.details == %{"transferred_count" => 1}
+      assert [%{"role" => "destination", "id" => target_id}] = event.refs
+      assert target_id == target.id
+    end
+
+    test "payment codes are not transferred to a template of another project", ctx do
+      %{conn: conn, project: project, product: product} = ctx
+      foreign = insert(:section, type: :blueprint)
+
+      code =
+        insert(:payment, type: :deferred, section: product, enrollment: nil, code: 123_456_789)
+
+      {:ok, live, _html} = live(conn, live_view_route(project.slug, product.slug, %{}))
+
+      assert render_hook(live, "submit_transfer_payment_codes", %{
+               "product_id" => "#{foreign.id}"
+             }) =~ "Could not transfer payment codes"
+
+      assert Oli.Repo.get!(Oli.Delivery.Paywall.Payment, code.id).section_id == product.id
+      assert audit_events(:payment_codes_transferred) == []
+    end
+
     test "saving the details records the template settings that changed", ctx do
       %{conn: conn, project: project, product: product, author: author} = ctx
 

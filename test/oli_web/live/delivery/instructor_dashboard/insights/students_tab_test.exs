@@ -2019,7 +2019,7 @@ defmodule OliWeb.Delivery.InstructorDashboard.StudentsTabTest do
 
   defp update_granted_certificate(granted_certificate, attrs) do
     {:ok, granted_certificate} =
-      GrantedCertificates.update_granted_certificate(granted_certificate.id, attrs)
+      GrantedCertificates.update(granted_certificate, attrs)
 
     granted_certificate
   end

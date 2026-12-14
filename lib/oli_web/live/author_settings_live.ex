@@ -135,7 +135,8 @@ defmodule OliWeb.AuthorSettingsLive do
         </div>
       </Group.render>
       <Group.render label="Preferences" description="Adjust your authoring preferences">
-        <div>
+        <%!-- A new id after a failed save replaces the controls, so they show the saved values --%>
+        <div id={"author_preferences_#{@preferences_version}"}>
           <div class="mt-2">
             <input
               type="checkbox"
@@ -208,6 +209,7 @@ defmodule OliWeb.AuthorSettingsLive do
       |> assign(:password_form, to_form(password_changeset))
       |> assign(:editor, editor)
       |> assign(:show_relative_dates, show_relative_dates)
+      |> assign(:preferences_version, 0)
       |> assign(:trigger_submit, false)
       |> assign(:login_providers, login_providers_and_statuses(author))
       |> assign(:has_password, AuthorAssentAuth.has_password?(author))
@@ -368,19 +370,35 @@ defmodule OliWeb.AuthorSettingsLive do
       ) do
     %{current_author: current_author} = socket.assigns
 
-    {:ok, updated_author} =
-      Accounts.set_author_preference(current_author.id, :show_relative_dates, checked)
+    case update_preference(current_author, %{show_relative_dates: checked}) do
+      {:ok, updated_author} ->
+        {:noreply, assign(socket, current_author: updated_author, show_relative_dates: checked)}
 
-    {:noreply, assign(socket, current_author: updated_author, show_relative_dates: checked)}
+      {:error, _reason} ->
+        {:noreply, preference_not_saved(socket)}
+    end
   end
 
   def handle_event("update_preference", %{"id" => "editor", "value" => value}, socket) do
     %{current_author: current_author} = socket.assigns
 
-    {:ok, updated_author} = Accounts.set_author_preference(current_author.id, :editor, value)
+    case update_preference(current_author, %{editor: value}) do
+      {:ok, updated_author} ->
+        {:noreply, assign(socket, current_author: updated_author, editor: value)}
 
-    {:noreply, assign(socket, current_author: updated_author, editor: value)}
+      {:error, _reason} ->
+        {:noreply, preference_not_saved(socket)}
+    end
   end
+
+  defp preference_not_saved(socket) do
+    socket
+    |> update(:preferences_version, &(&1 + 1))
+    |> put_flash(:error, "We couldn't update your preference.")
+  end
+
+  defp update_preference(author, attrs),
+    do: Accounts.Audited.update_preferences(Context.for_actor(author, source: :ui), author, attrs)
 
   defp login_providers_and_statuses(%Author{} = author) do
     author_identity_providers_map =

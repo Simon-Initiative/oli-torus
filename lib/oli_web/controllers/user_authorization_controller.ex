@@ -329,23 +329,23 @@ defmodule OliWeb.UserAuthorizationController do
     user = conn.assigns.current_user
 
     if section_slug && user do
-      case Oli.Delivery.Sections.get_enrollment(section_slug, user.id, filter_by_status: false) do
-        nil ->
+      with %Oli.Delivery.Sections.Section{} = section <-
+             Oli.Delivery.Sections.get_section_by_slug(section_slug),
+           {:ok, %Oli.Delivery.Sections.Enrollment{}} <-
+             Oli.Delivery.Sections.Audited.accept_invitation(
+               Oli.Auditing.Context.for_actor(user, source: :ui),
+               section,
+               user
+             ) do
+        conn
+      else
+        {:error, reason} ->
+          Logger.error("Failed to accept enrollment invitation: #{inspect(reason)}")
+          conn
+
+        _no_section_or_enrollment ->
           Logger.warning("No enrollment found for #{user.email} in section #{section_slug}")
           conn
-
-        %{status: :enrolled} = _enrollment ->
-          conn
-
-        enrollment ->
-          case Oli.Delivery.Sections.update_enrollment(enrollment, %{status: :enrolled}) do
-            {:ok, _} ->
-              conn
-
-            {:error, changeset} ->
-              Logger.error("Failed to accept enrollment invitation: #{inspect(changeset)}")
-              conn
-          end
       end
     else
       conn

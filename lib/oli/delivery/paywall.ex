@@ -1,8 +1,6 @@
 defmodule Oli.Delivery.Paywall do
   import Ecto.Query, warn: false
 
-  require Logger
-
   alias Oli.Repo
   alias Oli.Repo.{Paging, Sorting}
   alias Oli.Accounts.User
@@ -11,11 +9,8 @@ defmodule Oli.Delivery.Paywall do
   alias Oli.Delivery.Sections.Section
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.Enrollment
-  alias Oli.Delivery.Sections.Blueprint
   alias Oli.Institutions.Institution
   alias Oli.Delivery.Paywall.AccessSummary
-
-  @maximum_batch_size 500
 
   @doc """
   Summarizes a users ability to access a course section, taking into account the paywall configuration
@@ -187,90 +182,6 @@ defmodule Oli.Delivery.Paywall do
 
       :relative_to_student ->
         -DateTime.diff(Oli.DateTime.utc_now(), DateTime.add(inserted_at, days * 24 * 60 * 60))
-    end
-  end
-
-  @doc """
-  Generates a batch of payment codes (aka deferred payments).
-
-  Returns {:ok, [%Payment{}]} on successful creation.
-
-  Can return one of the following specific error conditions:
-
-  {:error, {:invalid_batch_size}} - when the batch size is not valid
-  {:error, {:invalid_product}} - when the product slug does not reference a valid product
-  {:error, e} - on a database error encountered during creatinon of the payment
-
-  """
-  def create_payment_codes(_, number_of_codes) when number_of_codes <= 0,
-    do: {:error, {:invalid_batch_size}}
-
-  def create_payment_codes(_, number_of_codes) when number_of_codes > @maximum_batch_size,
-    do: {:error, {:invalid_batch_size}}
-
-  def create_payment_codes(product_slug, number_of_codes) do
-    case Blueprint.get_active_blueprint(product_slug) do
-      nil ->
-        {:error, {:invalid_product}}
-
-      %Section{} = section ->
-        create_codes_for_section(section, number_of_codes)
-    end
-  end
-
-  defp create_codes_for_section(%Section{id: id, amount: amount}, number_of_codes) do
-    now = Oli.DateTime.utc_now()
-
-    Repo.transaction(fn _ ->
-      case unique_codes(number_of_codes) do
-        {:ok, codes} ->
-          result =
-            Enum.reverse(codes)
-            |> Enum.reduce_while([], fn code, all ->
-              case create_payment(%{
-                     type: :deferred,
-                     code: code,
-                     generation_date: now,
-                     application_date: nil,
-                     amount: amount,
-                     section_id: id,
-                     enrollment_id: nil
-                   }) do
-                {:ok, payment} -> {:cont, [payment | all]}
-                {:error, e} -> {:halt, {:error, e}}
-              end
-            end)
-
-          case result do
-            {:error, e} -> Repo.rollback(e)
-            all -> all
-          end
-
-        {:error, e} ->
-          Repo.rollback(e)
-      end
-    end)
-  end
-
-  defp unique_codes(count) do
-    # Generate a batch of unique integer codes, in one query
-    query =
-      Ecto.Adapters.SQL.query(
-        Oli.Repo,
-        "SELECT * FROM (SELECT trunc(random() * (10000000000 - 100000000) + 100000000) AS new_id
-        FROM generate_series(1, #{count})) AS x
-        WHERE x.new_id NOT IN (SELECT code FROM payments WHERE type = \'deferred\')",
-        []
-      )
-
-    case query do
-      {:ok, %{num_rows: ^count, rows: rows}} ->
-        {:ok, List.flatten(rows) |> Enum.map(fn c -> trunc(c) end)}
-
-      {:error, e} ->
-        Logger.error("could not generate random codes: #{inspect(e)}")
-
-        {:error, "could not generate random codes"}
     end
   end
 
@@ -582,45 +493,8 @@ defmodule Oli.Delivery.Paywall do
     |> Repo.update()
   end
 
-  def update_payments_for_enrollment(
-        %Enrollment{id: current_enrollment_id},
-        %Enrollment{id: target_enrollment_id},
-        target_section_id
-      ) do
-    from(
-      p in Payment,
-      where: p.enrollment_id == ^current_enrollment_id
-    )
-    |> Repo.update_all(set: [enrollment_id: target_enrollment_id, section_id: target_section_id])
-  end
-
-  @doc """
-  Transfers payment codes from one product to another. This updates all payment codes for the current product.
-  """
-  def transfer_payment_codes(current_section_id, target_section_id) do
-    from(
-      p in Payment,
-      where: p.section_id == ^current_section_id
-    )
-    |> Repo.update_all(set: [section_id: target_section_id])
-  end
-
   # ------------------------------------------
   # Discounts
-
-  @doc """
-  Creates a discount.
-  ## Examples
-      iex> create_discount(%{field: value})
-      {:ok, %Discount{}}
-      iex> create_discount(%{field: bad_value})
-      {:error, %Ecto.Changeset{}}
-  """
-  def create_discount(attrs \\ %{}) do
-    %Discount{}
-    |> Discount.changeset(attrs)
-    |> Repo.insert()
-  end
 
   @doc """
   Returns an `%Ecto.Changeset{}` for tracking discount changes.
@@ -630,17 +504,6 @@ defmodule Oli.Delivery.Paywall do
   """
   def change_discount(%Discount{} = discount, attrs \\ %{}),
     do: Discount.changeset(discount, attrs)
-
-  @doc """
-  Deletes a discount.
-  ## Examples
-      iex> delete_discount(discount)
-      {:ok, %Discount{}}
-      iex> delete_discount(discount)
-      {:error, changeset}
-  """
-  def delete_discount(%Discount{} = discount),
-    do: Repo.delete(discount)
 
   @doc """
   Gets a discount by clauses. Will raise an error if
@@ -693,58 +556,6 @@ defmodule Oli.Delivery.Paywall do
         select: d
       )
     )
-  end
-
-  @doc """
-  Updates a discount.
-  ## Examples
-      iex> update_discount(discount, %{name: new_value})
-      {:ok, %Discount{}}
-      iex> update_discount(discount, %{name: bad_value})
-      {:error, %Ecto.Changeset{}}
-  """
-  def update_discount(%Discount{} = discount, attrs) do
-    discount
-    |> Discount.changeset(attrs)
-    |> Repo.update()
-  end
-
-  @doc """
-  Create or update (if exists) a discount.
-  ## Examples
-      iex> create_or_update_discount(discount, %{name: new_value})
-      {:ok, %Discount{}}
-      iex> create_or_update_discount(discount, %{name: bad_value})
-      {:error, %Ecto.Changeset{}}
-  """
-  def create_or_update_discount(%{institution_id: nil} = attrs),
-    do:
-      {:error,
-       Ecto.Changeset.add_error(
-         Discount.changeset(%Discount{}, attrs),
-         :institution,
-         "can't be blank"
-       )}
-
-  def create_or_update_discount(%{section_id: nil} = attrs) do
-    case get_institution_wide_discount!(attrs.institution_id) do
-      nil -> %Discount{}
-      discount -> discount
-    end
-    |> Discount.changeset(attrs)
-    |> Repo.insert_or_update()
-  end
-
-  def create_or_update_discount(attrs) do
-    case get_discount_by!(%{
-           section_id: attrs.section_id,
-           institution_id: attrs.institution_id
-         }) do
-      nil -> %Discount{}
-      discount -> discount
-    end
-    |> Discount.changeset(attrs)
-    |> Repo.insert_or_update()
   end
 
   @doc """

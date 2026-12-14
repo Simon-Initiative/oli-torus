@@ -3,7 +3,6 @@ defmodule Oli.AutomationSetup do
   Sets up data in a torus instance that is meant be used with automated e2e tests to
   enable testing of content in remote torus instances.
   """
-  alias Lti_1p3.Roles.ContextRoles
 
   alias Oli.Accounts.User
   alias Oli.Analytics.Summary.ResourcePartResponse
@@ -311,12 +310,10 @@ defmodule Oli.AutomationSetup do
                base_project_id: project.id,
                open_and_free: true,
                customizations: customizations
-             }
+             },
+             # The educator's enrollment is part of the creation, as in the course builder
+             enroll: educator
            ) do
-      Oli.Delivery.Sections.enroll(educator.id, section.id, [
-        ContextRoles.get_role(:context_instructor)
-      ])
-
       {:ok, section}
     end
   end
@@ -344,13 +341,18 @@ defmodule Oli.AutomationSetup do
 
     {:ok, user} = confirm_user_email(user)
 
-    if section do
-      Oli.Delivery.Sections.enroll(user.id, section.id, [
-        ContextRoles.get_role(:context_learner)
-      ])
+    with :ok <- enroll_learner(user, section) do
+      {:ok, {user, password}}
     end
+  end
 
-    {:ok, {user, password}}
+  defp enroll_learner(_user, nil), do: :ok
+
+  defp enroll_learner(user, section) do
+    case Oli.Delivery.Sections.Audited.enroll_users(setup_context(), section, [user.id], :student) do
+      {:ok, _enrollments} -> :ok
+      {:error, reason} -> {:error, reason}
+    end
   end
 
   defp create_educator(false, _) do

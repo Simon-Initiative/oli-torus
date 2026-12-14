@@ -264,6 +264,60 @@ defmodule Oli.TestHelpers do
   end
 
   @doc """
+  Test fixture: removes `context_roles` from the enrollment of `user_id` in `section_id` and
+  suspends it when no role is left, as `Oli.Delivery.Sections.unenroll/3` did, and records
+  nothing. Product code changes enrollments only through `Oli.Delivery.Sections.Audited`.
+  Returns `{:ok, enrollment}` or `{:error, :not_found}`.
+  """
+  def unenroll_fixture(user_id, section_id, context_roles) do
+    role_ids = Enum.map(context_roles, & &1.id)
+
+    Oli.Delivery.Sections.Enrollment
+    |> Oli.Repo.get_by(user_id: user_id, section_id: section_id)
+    |> Oli.Repo.preload(:context_roles)
+    |> case do
+      nil ->
+        {:error, :not_found}
+
+      enrollment ->
+        case Enum.reject(enrollment.context_roles, &(&1.id in role_ids)) do
+          [] ->
+            enrollment
+            |> Oli.Delivery.Sections.Enrollment.changeset(%{status: :suspended})
+            |> Oli.Repo.update()
+
+          remaining ->
+            enrollment
+            |> Oli.Delivery.Sections.Enrollment.changeset(%{})
+            |> Ecto.Changeset.put_assoc(:context_roles, remaining)
+            |> Oli.Repo.update()
+        end
+    end
+  end
+
+  @doc """
+  Test fixture: sets the status of the enrollments of `user_ids` in `section_id`, and records
+  nothing.
+  """
+  def put_enrollment_status_fixture(section_id, user_ids, status) do
+    from(e in Oli.Delivery.Sections.Enrollment,
+      where: e.section_id == ^section_id and e.user_id in ^user_ids
+    )
+    |> Oli.Repo.update_all(set: [status: status])
+  end
+
+  @doc """
+  Test fixture: marks `post`, its replies, and, for a root post, its thread deleted, as an
+  instructor's deletion does, and records nothing.
+  """
+  def delete_post_fixture(%Oli.Resources.Collaboration.Post{id: id}) do
+    from(p in Oli.Resources.Collaboration.Post,
+      where: p.id == ^id or p.parent_post_id == ^id or p.thread_root_id == ^id
+    )
+    |> Oli.Repo.update_all(set: [status: :deleted])
+  end
+
+  @doc """
   Test fixture: creates a student exception directly from `attrs` (with `section_id`,
   `resource_id`, and `user_id`), and records nothing.
   """
@@ -617,6 +671,12 @@ defmodule Oli.TestHelpers do
   def author_audit_context do
     Oli.Auditing.Context.for_actor(insert(:author), source: :ui)
   end
+
+  @doc """
+  Returns the number of stored audit events of every type, so that a test can check that a
+  routine action records none.
+  """
+  def audit_event_count, do: Repo.aggregate(Oli.Auditing.LogEvent, :count)
 
   @doc """
   Returns the audit events of `event_type` that match `filters`, oldest first.

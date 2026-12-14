@@ -71,11 +71,61 @@ defmodule Oli.Delivery.Sections.AuditedSettingsTest do
           source: :ui
         )
 
-      # Payment settings are written without an event until their own events exist
       assert Map.keys(event.changes) == ["title"]
 
       assert {event.entity_type, event.event_key} ==
                {:section, "section:#{section.id}:settings_changed"}
+
+      payment =
+        assert_audited(:payment_settings_changed,
+          section_id: section.id,
+          actor: instructor,
+          source: :ui
+        )
+
+      stored = Repo.get!(Section, section.id)
+
+      assert payment.changes == %{
+               "grace_period_days" => %{"operation" => "set", "before" => 0, "after" => 5}
+             }
+
+      assert stored.grace_period_days == 5
+    end
+
+    test "the price is recorded with its currency, and an unchanged price records nothing", %{
+      section: section
+    } do
+      allowed = [:amount, :requires_payment]
+
+      assert {:ok, priced} =
+               Audited.update_section_settings(
+                 audit_context(),
+                 section,
+                 %{"amount" => Money.new(:USD, "30"), "requires_payment" => "true"},
+                 allowed
+               )
+
+      assert %{changes: %{"amount" => %{"currency" => "USD", "after" => "30"}}} =
+               assert_audited(:pricing_changed, section_id: section.id)
+
+      assert %{changes: %{"requires_payment" => %{"before" => false, "after" => true}}} =
+               assert_audited(:payment_settings_changed, section_id: section.id)
+
+      assert {:ok, _} =
+               Audited.update_section_settings(
+                 audit_context(),
+                 priced,
+                 %{"amount" => Money.new(:USD, "30.00")},
+                 allowed
+               )
+
+      assert length(audit_events(:pricing_changed, section_id: section.id)) == 1
+    end
+
+    test "the generic writer refuses payment and price fields", %{section: section} do
+      for attrs <- [%{amount: Money.new(:USD, "5")}, %{requires_payment: true}] do
+        assert {:error, :protected} = Oli.Delivery.Sections.update_section(section, attrs)
+      end
     end
 
     test "a save that changes nothing records nothing", %{section: section} do
@@ -246,6 +296,47 @@ defmodule Oli.Delivery.Sections.AuditedSettingsTest do
 
       assert {:error, :invalid_request} =
                Audited.update_section_settings(audit_context(), section, %{}, [:triggers_enabled])
+    end
+  end
+
+  describe "certificates toggle" do
+    test "records turning certificates on and nothing when unchanged", %{section: section} do
+      assert {:ok, %Section{certificate_enabled: true} = enabled} =
+               Audited.set_certificate_enabled(audit_context(), section, true)
+
+      assert {:ok, _same} = Audited.set_certificate_enabled(audit_context(), enabled, true)
+
+      event =
+        assert_audited(:certificate_settings_changed,
+          entity_type: :section,
+          entity_id: "#{section.id}"
+        )
+
+      assert event.section_id == section.id
+
+      assert event.changes == %{
+               "certificate_enabled" => %{
+                 "operation" => "set",
+                 "before" => false,
+                 "after" => true
+               }
+             }
+
+      assert audit_events(:section_settings_changed, section_id: section.id) == []
+    end
+
+    test "a product records the product as entity" do
+      product = insert(:section, type: :blueprint, certificate_enabled: true)
+
+      assert {:ok, %Section{certificate_enabled: false}} =
+               Audited.set_certificate_enabled(audit_context(), product, false)
+
+      assert_audited(:certificate_settings_changed, entity_type: :product)
+    end
+
+    test "rejects a value that is not a boolean", %{section: section} do
+      assert {:error, :invalid_request} =
+               Audited.set_certificate_enabled(audit_context(), section, "on")
     end
   end
 

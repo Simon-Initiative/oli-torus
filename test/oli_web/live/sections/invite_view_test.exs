@@ -116,7 +116,8 @@ defmodule OliWeb.Sections.InviteViewTest do
                "Create new invite link expiring after"
     end
 
-    test "creates an invitation link expiring after one day", %{section: section} = context do
+    test "creates an invitation link expiring after one day",
+         %{section: section, admin: admin} = context do
       {:ok, conn: conn, ctx: ctx} = set_timezone(context)
 
       {:ok, view, _html} = live(conn, live_view_invite_route(section.slug))
@@ -131,6 +132,38 @@ defmodule OliWeb.Sections.InviteViewTest do
       assert html =~ "Invitation created"
       assert html =~ "Time remaining: 23 hours"
       assert html =~ "Expires: " <> Utils.render_precise_date(si, :date_expires, ctx)
+
+      event =
+        assert_audited(:invitation_created,
+          section_id: section.id,
+          entity_id: to_string(si.id),
+          actor: admin,
+          source: :ui
+        )
+
+      refute inspect(stored_audit_fields(event)) =~ si.slug
+    end
+
+    test "deletes an invitation link", %{conn: conn, section: section, admin: admin} do
+      {:ok, view, _html} = live(conn, live_view_invite_route(section.slug))
+
+      view
+      |> element("button[phx-value-option='one_day']")
+      |> render_click(%{option: "one_day"})
+
+      [si] = SectionInvites.list_section_invites(section.id)
+
+      render_click(view, "request_delete", %{"id" => to_string(si.id)})
+      assert render_click(view, "delete", %{}) =~ "Invitation deleted"
+
+      assert SectionInvites.list_section_invites(section.id) == []
+
+      assert_audited(:invitation_revoked,
+        section_id: section.id,
+        entity_id: to_string(si.id),
+        actor: admin,
+        source: :ui
+      )
     end
 
     test "creates an invitation link expiring after one week", %{section: section} = context do

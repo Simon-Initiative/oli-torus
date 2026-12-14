@@ -1,8 +1,8 @@
 defmodule Oli.Scenarios.BulkCreateEnrollUsers do
   @moduledoc "Creates retry-stable synthetic users and enrolls them through delivery contexts."
 
-  alias Lti_1p3.Roles.ContextRoles
   alias Oli.Accounts.User
+  alias Oli.Auditing.Context
   alias Oli.Delivery.Sections
   alias Oli.Repo
   alias Oli.Scenarios.DemoAccounts
@@ -93,7 +93,7 @@ defmodule Oli.Scenarios.BulkCreateEnrollUsers do
       |> Enum.reduce(0, fn batch, count ->
         {:ok, inserted} =
           Oli.Accounts.Audited.bulk_create_users(
-            Oli.Auditing.Context.for_system(:playwright_setup, source: :scenario),
+            Context.for_system(:playwright_setup, source: :scenario),
             batch,
             "scenario"
           )
@@ -171,23 +171,29 @@ defmodule Oli.Scenarios.BulkCreateEnrollUsers do
       |> Enum.filter(&(&1.role == role))
       |> Enum.map(&Map.fetch!(users_by_email, &1.email).id)
 
-    context_role = context_role(role)
-
     case ids do
-      [] -> :ok
-      ids -> normalize_enrollment(Sections.enroll(ids, section.id, [context_role]))
+      [] ->
+        :ok
+
+      ids ->
+        Sections.Audited.enroll_users(
+          Context.for_system(:playwright_setup, source: :scenario),
+          section,
+          ids,
+          enrollment_role(role)
+        )
+        |> normalize_enrollment()
     end
   end
 
   defp normalize_enrollment(result) do
     case result do
-      {:ok, {:ok, [_ | _]}} -> :ok
       {:ok, [_ | _]} -> :ok
       {:error, reason} -> {:error, reason}
       other -> {:error, {:unexpected_enrollment_result, other}}
     end
   end
 
-  defp context_role(:instructor), do: ContextRoles.get_role(:context_instructor)
-  defp context_role(:learner), do: ContextRoles.get_role(:context_learner)
+  defp enrollment_role(:instructor), do: :instructor
+  defp enrollment_role(:learner), do: :student
 end

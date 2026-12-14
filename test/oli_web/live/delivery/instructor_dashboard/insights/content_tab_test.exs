@@ -1416,7 +1416,10 @@ defmodule OliWeb.Delivery.InstructorDashboard.ContentTabTest do
         page_3.revision
       )
 
-      {:ok, _} = Sections.unenroll_learner(suspended_student.id, section.id)
+      {:ok, _} =
+        unenroll_fixture(suspended_student.id, section.id, [
+          ContextRoles.get_role(:context_learner)
+        ])
 
       params = %{container_filter_by: :modules}
       {:ok, view, _html} = live(conn, live_view_content_route(section.slug, params))

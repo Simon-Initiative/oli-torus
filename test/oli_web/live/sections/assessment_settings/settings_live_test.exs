@@ -784,6 +784,11 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsLiveTest do
 
       refute has_element?(view, "#assessment-settings-scoring-mode-warning")
 
+      event = assert_audited(:preferences_changed, source: :ui)
+
+      assert event.changes["assessment_settings_scoring_mode_warning_dismissed"]["after"] ==
+               true
+
       {:ok, reloaded_view, _html} =
         live(conn, live_view_overview_route(section.slug, "settings", "all"))
 

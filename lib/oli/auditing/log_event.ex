@@ -307,10 +307,6 @@ defmodule Oli.Auditing.LogEvent do
 
         "Updated internal flag for #{account_type} (#{status})"
 
-      :clickhouse_admin_operation_initiated ->
-        operation = get_in(event.details, ["operation_label"]) || "ClickHouse operation"
-        "#{operation} initiated"
-
       event_type ->
         EventCatalog.label(event_type)
     end

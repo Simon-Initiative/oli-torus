@@ -166,6 +166,41 @@ defmodule Oli.Accounts.Audited.Mutations do
     end
   end
 
+  # The stored value of the cookie that holds the consent choices, or nil.
+  @spec consent_choices(pos_integer()) :: String.t() | nil
+  def consent_choices(user_id) do
+    Repo.one(
+      from(c in Oli.Consent.CookiesConsent,
+        where: c.user_id == ^user_id and c.name == "_cky_opt_choices",
+        select: c.value
+      )
+    )
+  end
+
+  # Creates or updates each consent cookie of the user, as `Oli.Consent.insert_cookie/4` does,
+  # and returns how many were written.
+  @spec upsert_consent_cookies(pos_integer(), [map()]) ::
+          {:ok, non_neg_integer()} | {:error, Ecto.Changeset.t()}
+  def upsert_consent_cookies(user_id, cookies) do
+    Enum.reduce_while(cookies, {:ok, 0}, fn %{name: name, value: value, expiration: expiration},
+                                            {:ok, count} ->
+      %Oli.Consent.CookiesConsent{
+        name: name,
+        user_id: user_id,
+        value: value,
+        expiration: expiration
+      }
+      |> Repo.insert(
+        on_conflict: [set: [value: value, expiration: expiration]],
+        conflict_target: [:name, :user_id]
+      )
+      |> case do
+        {:ok, _cookie} -> {:cont, {:ok, count + 1}}
+        {:error, changeset} -> {:halt, {:error, changeset}}
+      end
+    end)
+  end
+
   # `roles` are platform role rows that already exist; `put_assoc` only rewrites the join rows.
   @spec put_platform_roles(%User{}, [struct()]) :: {:ok, %User{}} | {:error, Ecto.Changeset.t()}
   def put_platform_roles(%User{} = user, roles) do

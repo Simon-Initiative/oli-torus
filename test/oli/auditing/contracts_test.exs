@@ -389,14 +389,14 @@ defmodule Oli.Auditing.ContractsTest do
     end
 
     test "an async operation records initiation and a terminal outcome with one operation" do
-      initiated = EventExamples.example(:clickhouse_admin_operation_initiated)
-      terminal = EventExamples.example(:clickhouse_admin_operation_outcome)
+      initiated = EventExamples.example(:clickhouse_schema_change_requested)
+      terminal = EventExamples.example(:clickhouse_schema_change_finished)
 
       assert :ok = EventCatalog.validate(initiated)
       assert :ok = EventCatalog.validate(terminal)
       assert initiated.operation_id == terminal.operation_id
       assert initiated.outcome == :initiated
-      assert terminal.outcome in [:succeeded, :failed, :canceled, :partial, :unknown]
+      assert terminal.outcome in [:succeeded, :failed]
     end
   end
 

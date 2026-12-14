@@ -2,7 +2,20 @@ defmodule Oli.Delivery.Sections.Audited do
   @moduledoc """
   Application boundary for audited changes to sections and products (course section
   templates): their lifecycle, settings, discussion configuration, remixes, publication
-  updates, and schedules.
+  updates, schedules, and enrollments (invitations, invitation links, roles, suspension, LTI
+  provisioning, and self-enrollment).
+
+  Enrollment events name the enrolled person as the affected user; the actor is the
+  instructor or admin who made the change, the invitee for an acceptance or rejection, the
+  learner for a self-enrollment, and the system actor `provider_provisioning` for an LTI
+  launch. A launch or visit that changes nothing records nothing.
+
+  Enrollment commands that a person uses to give a role (`invite_to_section/4`,
+  `change_enrollment_role/4`, `enroll_users/4`) take `:student` or `:instructor` and map it
+  to the LTI context role, so no application path grants another context role. Granting
+  another role means extending these commands and deciding its event. LTI launches keep
+  the roles the platform sends (`provision_lti_enrollment/4`), and `Sections.enroll/4`
+  stays available for setup without recording.
 
   Each command writes its change and its audit events in one transaction, so a change is never
   committed without its events and a failed or rolled-back change records nothing. Sections of
@@ -12,7 +25,8 @@ defmodule Oli.Delivery.Sections.Audited do
   Settings commands write only the fields the caller allows, the fields its form renders for
   that user, and record one event per family that changed (`<kind>_settings_changed`,
   `publication_update_policy_changed`, the DOT events, `discussion_settings_changed`,
-  `notes_settings_changed`); a save that changes nothing records nothing.
+  `notes_settings_changed`, the payment and pricing events, and `certificate_settings_changed`
+  when certificates are turned on or off); a save that changes nothing records nothing.
 
   Commands do not authorize the actor: callers keep their existing authorization, and checks
   that already lived in a moved function (such as the course builder's creation rights) still
@@ -30,12 +44,13 @@ defmodule Oli.Delivery.Sections.Audited do
 
   alias Oli.Auditing.Context
   alias Oli.Delivery.SectionCreationRequest
-  alias Oli.Delivery.Sections.Section
-  alias Oli.Accounts.Author
+  alias Oli.Delivery.Sections.{Enrollment, Section, SectionInvite}
+  alias Oli.Accounts.{Author, User}
   alias Oli.Delivery.Remix.State, as: RemixState
 
   alias Oli.Delivery.Sections.Audited.{
     Discussions,
+    Enrollments,
     Lifecycle,
     PublicationUpdates,
     Remix,
@@ -193,14 +208,14 @@ defmodule Oli.Delivery.Sections.Audited do
   @doc """
   Writes the keys of `attrs` (atom or string keys, as a form submits them) named in `allowed`
   to `section` and records what changed: `<kind>_settings_changed` for the section settings,
-  `<kind>_archived` or `<kind>_deleted` when the status moves to that value, and
-  `publication_update_policy_changed` for `apply_major_updates`. Other keys of `attrs` are
-  ignored, so a form writes only the fields it renders.
+  `<kind>_archived` or `<kind>_deleted` when the status moves to that value,
+  `publication_update_policy_changed` for `apply_major_updates`, `payment_settings_changed` for
+  the payment requirements and grace period, `pricing_changed` for the price, with its
+  currency, and `certificate_settings_changed` for `certificate_enabled`. Other keys of `attrs`
+  are ignored, so a form writes only the fields it renders.
 
-  `allowed` lists the fields the caller's form offers to the user; it may include payment and
-  certificate fields, which are written without an event until their own events exist. Any
-  other field (LTI service fields, system-derived fields, DOT settings) returns
-  `:invalid_request`.
+  `allowed` lists the fields the caller's form offers to the user. Any other field (LTI service
+  fields, system-derived fields, DOT settings) returns `:invalid_request`.
   """
   @spec update_section_settings(Context.t(), Section.t(), map(), [atom()]) ::
           {:ok, Section.t()} | {:error, command_error()}
@@ -233,6 +248,26 @@ defmodule Oli.Delivery.Sections.Audited do
       do: SectionSettings.update(context, section, attrs, allowed, SectionSettings.dot_fields())
 
   def update_section_dot(_context, _section, _attrs, _allowed), do: {:error, :invalid_request}
+
+  @doc """
+  Turns certificates on or off for `section` (a section or a product) and records
+  `certificate_settings_changed` when the value changed. The certificate's requirements and
+  design are written by `Oli.Delivery.Certificates.Audited`.
+  """
+  @spec set_certificate_enabled(Context.t(), Section.t(), boolean()) ::
+          {:ok, Section.t()} | {:error, command_error()}
+  def set_certificate_enabled(%Context{} = context, %Section{} = section, enabled)
+      when is_boolean(enabled),
+      do:
+        SectionSettings.update(
+          context,
+          section,
+          %{certificate_enabled: enabled},
+          [:certificate_enabled],
+          [:certificate_enabled]
+        )
+
+  def set_certificate_enabled(_context, _section, _enabled), do: {:error, :invalid_request}
 
   @doc """
   Requires the students of `section` to take its base project's survey before starting, and
@@ -399,4 +434,170 @@ defmodule Oli.Delivery.Sections.Audited do
     do: Schedule.clear(context, section)
 
   def clear_schedule(_context, _section), do: {:error, :invalid_request}
+
+  ## Enrollment, invitations, and instructor access
+
+  @doc """
+  Invites `emails` to `section` as `role` (`:student` or `:instructor`) in one transaction:
+  creates accounts for unknown emails (`account_created`), enrolls people who are not enrolled
+  as pending, returns pending, rejected, and suspended enrollments to pending, and replaces
+  their invitation tokens, which invalidates earlier invitation emails. Records one
+  `invitation_created` per invited person; people already enrolled are left out. Invitation
+  tokens are never recorded.
+
+  Returns `{:ok, [%{sent_to: email, token: token}]}` so the caller sends the emails after the
+  commit.
+  """
+  @spec invite_to_section(Context.t(), Section.t(), [String.t()], :student | :instructor) ::
+          {:ok, [%{sent_to: String.t(), token: String.t()}]} | {:error, command_error()}
+  def invite_to_section(%Context{} = context, %Section{} = section, emails, role)
+      when is_list(emails) and role in [:student, :instructor],
+      do: Enrollments.invite(context, section, emails, role)
+
+  def invite_to_section(_context, _section, _emails, _role), do: {:error, :invalid_request}
+
+  @doc """
+  Accepts `user`'s invitation to `section`: sets the enrollment to enrolled and records
+  `invitation_accepted` with the invitee as actor when the status changed. Returns
+  `{:ok, nil}` when `user` has no enrollment in `section`.
+  """
+  @spec accept_invitation(Context.t(), Section.t(), User.t()) ::
+          {:ok, Enrollment.t() | nil} | {:error, command_error()}
+  def accept_invitation(%Context{} = context, %Section{} = section, %User{} = user),
+    do: Enrollments.accept_invitation(context, section, user)
+
+  def accept_invitation(_context, _section, _user), do: {:error, :invalid_request}
+
+  @doc """
+  Adds `accept_invitation/3` for `enrollment` to `multi` under `name`, for callers that accept
+  the invitation together with the account change (`Oli.Accounts.accept_user_invitation/3`). A
+  `nil` enrollment adds nothing but `name`.
+  """
+  @spec accept_invitation_multi(
+          Ecto.Multi.t(),
+          Ecto.Multi.name(),
+          Context.t(),
+          Enrollment.t() | nil
+        ) ::
+          Ecto.Multi.t()
+  def accept_invitation_multi(%Ecto.Multi{} = multi, name, %Context{} = context, enrollment)
+      when is_nil(enrollment) or is_struct(enrollment, Enrollment),
+      do: Enrollments.accept_invitation_multi(multi, name, context, enrollment)
+
+  def accept_invitation_multi(%Ecto.Multi{} = multi, name, _context, _enrollment),
+    do: Ecto.Multi.error(multi, name, :invalid_request)
+
+  @doc """
+  Rejects `user`'s invitation to `section`: sets the enrollment to rejected and records
+  `enrollment_changed` with the invitee as actor.
+  """
+  @spec reject_invitation(Context.t(), Section.t(), User.t()) ::
+          {:ok, Enrollment.t() | nil} | {:error, command_error()}
+  def reject_invitation(%Context{} = context, %Section{} = section, %User{} = user),
+    do: Enrollments.reject_invitation(context, section, user)
+
+  def reject_invitation(_context, _section, _user), do: {:error, :invalid_request}
+
+  @doc """
+  Creates an invitation link to `section` that expires at `date_expires` and records
+  `invitation_created`. The link's slug, which grants access, is never recorded.
+  """
+  @spec create_section_invite(Context.t(), Section.t(), DateTime.t() | NaiveDateTime.t()) ::
+          {:ok, SectionInvite.t()} | {:error, command_error()}
+  def create_section_invite(%Context{} = context, %Section{} = section, expires)
+      when is_struct(expires, DateTime) or is_struct(expires, NaiveDateTime),
+      do: Enrollments.create_link(context, section, expires)
+
+  def create_section_invite(_context, _section, _expires), do: {:error, :invalid_request}
+
+  @doc """
+  Deletes the invitation link with `invite_id` of `section` and records `invitation_revoked`.
+  A link of another section returns `:not_found`.
+  """
+  @spec delete_section_invite(Context.t(), Section.t(), pos_integer()) ::
+          {:ok, SectionInvite.t()} | {:error, command_error()}
+  def delete_section_invite(%Context{} = context, %Section{} = section, invite_id)
+      when is_integer(invite_id),
+      do: Enrollments.delete_link(context, section, invite_id)
+
+  def delete_section_invite(_context, _section, _invite_id), do: {:error, :invalid_request}
+
+  @doc """
+  Gives the enrollment of `user_id` in `section` the single `role` (`:student` or
+  `:instructor`). Records `instructor_access_changed` when the instructor role was granted or
+  removed and `enrollment_changed` for any other change; an unchanged role records nothing. A
+  person without an enrollment in `section` returns `:not_found`.
+  """
+  @spec change_enrollment_role(Context.t(), Section.t(), pos_integer(), :student | :instructor) ::
+          {:ok, Enrollment.t()} | {:error, command_error()}
+  def change_enrollment_role(%Context{} = context, %Section{} = section, user_id, role)
+      when is_integer(user_id) and role in [:student, :instructor],
+      do: Enrollments.change_role(context, section, user_id, role)
+
+  def change_enrollment_role(_context, _section, _user_id, _role), do: {:error, :invalid_request}
+
+  @doc """
+  Removes the learner role of `user_id` in `section`; an enrollment left without roles is
+  suspended. Records `enrollment_changed` when the enrollment changed.
+  """
+  @spec suspend_enrollment(Context.t(), Section.t(), pos_integer()) ::
+          {:ok, Enrollment.t()} | {:error, command_error()}
+  def suspend_enrollment(%Context{} = context, %Section{} = section, user_id)
+      when is_integer(user_id),
+      do: Enrollments.suspend(context, section, user_id)
+
+  def suspend_enrollment(_context, _section, _user_id), do: {:error, :invalid_request}
+
+  @doc """
+  Returns the suspended enrollment of `user_id` in `section` to enrolled and records
+  `enrollment_changed`. An enrollment that is not suspended returns `:not_found`.
+  """
+  @spec reinstate_enrollment(Context.t(), Section.t(), pos_integer()) ::
+          {:ok, Enrollment.t()} | {:error, command_error()}
+  def reinstate_enrollment(%Context{} = context, %Section{} = section, user_id)
+      when is_integer(user_id),
+      do: Enrollments.reinstate(context, section, user_id)
+
+  def reinstate_enrollment(_context, _section, _user_id), do: {:error, :invalid_request}
+
+  @doc """
+  Enrolls `user` in `section` with the `context_roles` of an LTI launch, in the launch's
+  transaction when there is one; `context` is `Context.for_system(:provider_provisioning)`.
+  The roles replace the enrollment's roles and the status becomes enrolled, except that a
+  suspended enrollment is left as it is (`{:ok, :suspended}`). Records an event only when the
+  enrollment was created or its roles or status changed, so a repeated launch records nothing.
+  """
+  @spec provision_lti_enrollment(Context.t(), Section.t(), User.t(), [map()]) ::
+          {:ok, Enrollment.t() | :suspended} | {:error, command_error()}
+  def provision_lti_enrollment(%Context{} = context, %Section{} = section, %User{} = user, roles)
+      when is_list(roles),
+      do: Enrollments.provision_lti(context, section, user, roles)
+
+  def provision_lti_enrollment(_context, _section, _user, _roles), do: {:error, :invalid_request}
+
+  @doc """
+  Enrolls `user` in `section` as a learner, as the open-and-free and guest enrollment pages
+  do, with `user` as actor, and records `enrollment_changed` when the enrollment was created or
+  changed.
+  """
+  @spec self_enroll(Context.t(), Section.t(), User.t()) ::
+          {:ok, Enrollment.t()} | {:error, command_error()}
+  def self_enroll(%Context{} = context, %Section{} = section, %User{} = user),
+    do: Enrollments.self_enroll(context, section, user)
+
+  def self_enroll(_context, _section, _user), do: {:error, :invalid_request}
+
+  @doc """
+  Adds `role` (`:student` or `:instructor`) to the enrollments of `user_ids` in `section`,
+  creating missing enrollments as enrolled and keeping the status of existing ones, and records
+  one event per enrollment created or changed. For Scenarios and automation setup; it runs in
+  the caller's transaction when there is one.
+  """
+  @spec enroll_users(Context.t(), Section.t(), [pos_integer()], :student | :instructor) ::
+          {:ok, [map()]} | {:error, command_error()}
+  def enroll_users(%Context{} = context, %Section{} = section, user_ids, role)
+      when is_list(user_ids) and role in [:student, :instructor],
+      do: Enrollments.enroll(context, section, user_ids, role)
+
+  def enroll_users(_context, _section, _user_ids, _role), do: {:error, :invalid_request}
 end

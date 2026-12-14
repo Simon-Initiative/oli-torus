@@ -135,6 +135,9 @@ defmodule OliWeb.StaticPageControllerTest do
 
       assert Accounts.get_author_preference(author.id, :timezone) == new_timezone
       assert redirected_to(conn, 302) == redirect_to
+
+      event = assert_audited(:preferences_changed, actor: author, source: :ui)
+      assert event.changes["timezone"]["after"] == new_timezone
     end
 
     test "updates the user timezone preference and redirects correctly", context do
@@ -155,6 +158,9 @@ defmodule OliWeb.StaticPageControllerTest do
 
       assert Accounts.get_user_preference(user.id, :timezone) == new_timezone
       assert redirected_to(conn, 302) == redirect_to
+
+      event = assert_audited(:preferences_changed, actor: user, source: :ui)
+      assert event.changes["timezone"]["after"] == new_timezone
     end
 
     test "updates the user timezone preference and redirects to the index page when the path is invalid",
@@ -197,6 +203,9 @@ defmodule OliWeb.StaticPageControllerTest do
 
       refute Accounts.get_user_preference(user.id, :show_math_previews?)
       assert redirected_to(conn, 302) == redirect_to
+
+      event = assert_audited(:preferences_changed, actor: user, source: :ui)
+      assert event.changes["show_math_previews?"]["after"] == false
     end
 
     test "redirects to the index page when the preference redirect path is invalid", context do

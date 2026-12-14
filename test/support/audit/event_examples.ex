@@ -506,34 +506,41 @@ defmodule Oli.Auditing.EventExamples do
       }
     ]
 
-  # Discussion
+  # Post
 
-  defp spec(:discussion_post_deleted),
+  defp spec(:post_deleted),
     do: [
       actor: :instructor,
       entity: {:post, %{id: 5501}},
-      scope: [section_id: 301],
+      scope: [section_id: 301, resource_id: 4512],
       affected: {:user, 77},
       key: "post:5501:deleted",
-      details: %{"cascade_count" => 2}
+      details: %{
+        "post_kind" => "discussion",
+        "cascade_count" => 2,
+        "reply_ids" => [5503, 5504],
+        "moderation" => "rejected"
+      }
     ]
 
-  defp spec(:discussion_thread_deleted),
+  defp spec(:thread_deleted),
     do: [
       actor: :instructor,
-      entity: {:thread, %{id: 5500, title: "Week 2 questions"}},
-      scope: [section_id: 301],
+      entity: {:thread, %{id: 5500}},
+      scope: [section_id: 301, resource_id: 4512],
+      affected: {:user, 77},
       key: "thread:5500:deleted",
-      details: %{"cascade_count" => 14}
+      details: %{"post_kind" => "note", "cascade_count" => 3, "reply_ids" => [5501, 5502, 5507]}
     ]
 
-  defp spec(:discussion_moderated),
+  defp spec(:post_moderated),
     do: [
       actor: :instructor,
       entity: {:post, %{id: 5502}},
-      scope: [section_id: 301],
+      scope: [section_id: 301, resource_id: 4512],
       affected: {:user, 77},
       key: "post:5502:moderated",
+      details: %{"post_kind" => "discussion"},
       changes: %{
         "status" => %{"operation" => "set", "before" => "submitted", "after" => "approved"}
       }
@@ -556,48 +563,118 @@ defmodule Oli.Auditing.EventExamples do
       }
     ]
 
-  defp spec(:learner_attempt_reset),
-    do: [
-      actor: :instructor,
-      entity: {:resource_access, "66010", %{}},
-      scope: [section_id: 301, resource_id: 4512],
-      affected: {:user, 77},
-      key: "access:66010:reset",
-      changes: %{"attempt_number" => %{"operation" => "reset", "before" => 3, "after" => 0}},
-      details: %{"reason" => "technical issue"}
-    ]
-
-  defp spec(:learner_progress_restored),
+  defp spec(:learner_progress_merged),
     do: [
       actor: :admin,
       entity: {:enrollment, "8812", %{}},
       scope: [section_id: 301],
       affected: {:user, 77},
-      key: "enrollment:8812:progress_restored",
-      outcome: :partial
+      key: "enrollment:8812:progress_merged:8840",
+      refs: [ref(:source, :user, 91, "Ana (second account)")],
+      details: %{
+        "source_enrollment_id" => 8840,
+        "page_count" => 2,
+        "pages" => %{
+          "4600" => %{
+            "action" => "reassigned",
+            "resource_access_id" => 66_020,
+            "score" => 8.0,
+            "out_of" => 10.0
+          },
+          "4700" => %{
+            "action" => "score_copied",
+            "from_access_id" => 66_030,
+            "to_access_id" => 66_005,
+            "score_before" => nil,
+            "score_after" => 7.0,
+            "out_of" => 10.0,
+            "attempts_moved" => 2
+          }
+        }
+      }
     ]
 
-  defp spec(:manual_grade_changed),
+  defp spec(:enrollment_transferred),
+    do: [
+      actor: :admin,
+      entity: {:enrollment, "9020", %{}},
+      scope: [section_id: 302],
+      affected: {:user, 77},
+      key: "enrollment:9020:enrollment_transferred:8812",
+      refs: [
+        ref(:source, :user, 77, "Ana"),
+        ref(:source, :section, 301, "Intro Biology, Fall")
+      ],
+      details: %{"moved_count" => 14, "deleted_count" => 3, "payment_moved" => true}
+    ]
+
+  defp spec(:learner_score_overridden),
     do: [
       actor: :instructor,
-      entity: {:resource_attempt, "attempt-3f9c2d", %{}},
+      entity: {:resource_access, "66010", %{}},
       scope: [section_id: 301, resource_id: 4512],
       affected: {:user, 77},
-      key: "attempt:attempt-3f9c2d:manual_grade_changed",
+      key: "access:66010:score_overridden",
       changes: %{
-        "score" => %{"operation" => "set", "before" => 6.0, "after" => 8.5},
+        "score" => %{"operation" => "set", "before" => 6.0, "after" => 8.0},
         "out_of" => %{"operation" => "set", "before" => 10.0, "after" => 10.0}
       }
     ]
 
-  defp spec(:learner_regraded),
+  defp spec(:manual_scoring_applied),
+    do: [
+      actor: :instructor,
+      entity: {:part_attempt, "part-attempt-81ad0e", %{}},
+      scope: [section_id: 301, resource_id: 4512],
+      affected: {:user, 77},
+      key: "part_attempt:part-attempt-81ad0e:manual_scoring_applied",
+      changes: %{
+        "score" => %{"operation" => "set", "before" => nil, "after" => 8.5},
+        "out_of" => %{"operation" => "set", "before" => nil, "after" => 10.0}
+      },
+      details: %{"attempt_guid" => "attempt-3f9c2d", "resource_access_id" => 66_010}
+    ]
+
+  defp spec(:stale_attempt_resolved),
     do: [
       actor: :instructor,
       entity: {:resource_attempt, "attempt-3f9c2d", %{}},
       scope: [section_id: 301, resource_id: 4512],
       affected: {:user, 77},
-      key: "attempt:attempt-3f9c2d:regraded",
-      changes: %{"score" => %{"operation" => "set", "before" => 7.0, "after" => 7.5}}
+      key: "attempt:attempt-3f9c2d:stale_attempt_resolved",
+      changes: %{
+        "score" => %{"operation" => "set", "before" => nil, "after" => 7.5},
+        "out_of" => %{"operation" => "set", "before" => nil, "after" => 10.0},
+        "lifecycle_state" => %{
+          "operation" => "set",
+          "before" => "submitted",
+          "after" => "evaluated"
+        }
+      },
+      details: %{
+        "attempt_guid" => "attempt-3f9c2d",
+        "attempt_number" => 2,
+        "resource_access_id" => 66_010
+      }
+    ]
+
+  defp spec(:attempt_submitted_for_learner),
+    do: [
+      actor: :instructor,
+      entity: {:resource_attempt, "attempt-3f9c2d", %{}},
+      scope: [section_id: 301, resource_id: 4512],
+      affected: {:user, 77},
+      key: "attempt:attempt-3f9c2d:attempt_submitted_for_learner",
+      changes: %{
+        "score" => %{"operation" => "set", "before" => nil, "after" => 7.5},
+        "out_of" => %{"operation" => "set", "before" => nil, "after" => 10.0},
+        "lifecycle_state" => %{"operation" => "set", "before" => "active", "after" => "evaluated"}
+      },
+      details: %{
+        "attempt_guid" => "attempt-3f9c2d",
+        "attempt_number" => 2,
+        "resource_access_id" => 66_010
+      }
     ]
 
   # Project settings
@@ -748,20 +825,34 @@ defmodule Oli.Auditing.EventExamples do
   defp spec(:invitation_created),
     do: [
       actor: :instructor,
-      entity: {:invitation, "1907", %{}},
+      entity: {:enrollment, "8812", %{}},
       scope: [section_id: 301],
       affected: {:user, 77},
-      key: "invitation:1907:created",
-      changes: %{"context_roles" => %{"operation" => "added", "after" => ["learner"]}}
+      key: "enrollment:8812:invitation_created",
+      changes: %{
+        "status" => %{"operation" => "set", "after" => "pending_confirmation"},
+        "context_roles" => %{"operation" => "set", "after" => ["learner"]}
+      }
+    ]
+
+  defp spec(:invitation_revoked),
+    do: [
+      actor: :instructor,
+      entity: {:invitation, "1907", %{}},
+      scope: [section_id: 301],
+      key: "invitation:1907:invitation_revoked",
+      changes: %{
+        "date_expires" => %{"operation" => "set", "before" => "2026-11-05T14:05:08Z"}
+      }
     ]
 
   defp spec(:invitation_accepted),
     do: [
       actor: :learner,
-      entity: {:invitation, "1907", %{}},
+      entity: {:enrollment, "8812", %{}},
       scope: [section_id: 301],
       affected: {:user, 77},
-      key: "invitation:1907:accepted",
+      key: "enrollment:8812:invitation_accepted",
       changes: %{
         "status" => %{
           "operation" => "set",
@@ -777,7 +868,7 @@ defmodule Oli.Auditing.EventExamples do
       entity: {:enrollment, "8812", %{}},
       scope: [section_id: 301],
       affected: {:user, 77},
-      key: "enrollment:8812:changed",
+      key: "enrollment:8812:enrollment_changed",
       changes: %{
         "status" => %{"operation" => "set", "before" => "enrolled", "after" => "suspended"}
       }
@@ -790,7 +881,13 @@ defmodule Oli.Auditing.EventExamples do
       scope: [section_id: 301],
       affected: {:user, 41},
       key: "enrollment:8813:instructor_access_changed",
-      changes: %{"context_roles" => %{"operation" => "added", "after" => ["instructor"]}}
+      changes: %{
+        "context_roles" => %{
+          "operation" => "set",
+          "before" => ["learner"],
+          "after" => ["instructor"]
+        }
+      }
     ]
 
   # Publication application
@@ -927,22 +1024,34 @@ defmodule Oli.Auditing.EventExamples do
       changes: %{"percentage" => %{"operation" => "set", "before" => 10.0, "after" => 20.0}}
     ]
 
-  defp spec(:payment_code_administered),
+  defp spec(:payment_codes_generated),
     do: [
-      actor: :admin,
+      actor: {:system, :api_client},
+      source: :api,
       entity: {:payment_code_batch, @operation_id, %{}},
-      scope: [section_id: 290],
-      key: "product:290:payment_codes:generated",
+      scope: [section_id: 290, project_id: 88],
+      key: "product:290:payment_codes_generated",
+      refs: [ref(:credential, :api_key, 7, "Bookstore integration")],
       details: %{"code_count" => 50}
     ]
 
-  defp spec(:entitlement_changed),
+  defp spec(:payment_codes_transferred),
+    do: [
+      actor: :admin,
+      entity: {:product, @product},
+      scope: [section_id: 290, project_id: 88],
+      key: "product:290:payment_codes_transferred:291",
+      refs: [ref(:destination, :product, 291, "Intro Biology (Fall)")],
+      details: %{"transferred_count" => 120}
+    ]
+
+  defp spec(:payment_status_changed),
     do: [
       actor: :admin,
       entity: {:enrollment, "8812", %{}},
       scope: [section_id: 301],
       affected: {:user, 77},
-      key: "enrollment:8812:entitlement_changed",
+      key: "enrollment:8812:payment_status_changed",
       changes: %{"type" => %{"operation" => "set", "before" => nil, "after" => "bypass"}}
     ]
 
@@ -959,24 +1068,14 @@ defmodule Oli.Auditing.EventExamples do
       }
     ]
 
-  defp spec(:certificate_granted),
+  defp spec(:certificate_decision_changed),
     do: [
       actor: :instructor,
       entity: {:granted_certificate, %{id: 3301}},
       scope: [section_id: 301],
       affected: {:user, 77},
-      key: "granted_certificate:3301:granted",
+      key: "granted_certificate:3301:decision_changed",
       changes: %{"state" => %{"operation" => "set", "before" => "pending", "after" => "earned"}}
-    ]
-
-  defp spec(:certificate_revoked),
-    do: [
-      actor: :instructor,
-      entity: {:granted_certificate, %{id: 3301}},
-      scope: [section_id: 301],
-      affected: {:user, 77},
-      key: "granted_certificate:3301:revoked",
-      changes: %{"state" => %{"operation" => "set", "before" => "earned", "after" => "denied"}}
     ]
 
   # Organizations
@@ -1220,41 +1319,88 @@ defmodule Oli.Auditing.EventExamples do
 
   # Administrative operations
 
-  defp spec(:administrative_operation),
-    do: [
-      actor: {:system, :scheduled_maintenance},
-      source: :job,
-      entity: {:administrative_operation, @operation_id, %{label: "Partition maintenance"}},
-      key: "admin_operation:partition_maintenance:finished",
-      details: %{"kind" => "partition_maintenance", "result_summary" => "1 partition created"}
-    ]
-
-  defp spec(:clickhouse_admin_operation_initiated),
+  defp spec(:clickhouse_schema_change_requested),
     do: [
       actor: :admin,
-      entity: {:clickhouse_operation, "512", %{label: "Run ClickHouse migrations"}},
-      key: "clickhouse:migrate_up:initiated",
+      entity: {:clickhouse_operation, @operation_id, %{label: "Migrate up"}},
+      key: "clickhouse:migrate_up:schema_change_requested",
       outcome: :initiated,
       details: %{
-        "operation_id" => 512,
+        "operation_id" => @operation_id,
         "kind" => "migrate_up",
-        "operation_label" => "Run ClickHouse migrations",
-        "message" => "Run ClickHouse migrations requested."
+        "operation_label" => "Migrate up",
+        "message" => "Migrate up requested.",
+        "actor_name" => "Ada Admin"
       }
     ]
 
-  defp spec(:clickhouse_admin_operation_outcome),
+  defp spec(:clickhouse_schema_change_finished),
     do: [
       actor: :admin,
       source: :job,
-      entity: {:clickhouse_operation, "512", %{label: "Run ClickHouse migrations"}},
-      key: "clickhouse:migrate_up:outcome",
+      entity: {:clickhouse_operation, @operation_id, %{label: "Migrate up"}},
+      key: "clickhouse:migrate_up:schema_change_finished",
       outcome: :failed,
       details: %{
-        "operation_id" => 512,
+        "operation_id" => @operation_id,
         "kind" => "migrate_up",
-        "result_summary" => "Migration 0042 timed out",
-        "job_ref" => 99_812
+        "operation_label" => "Migrate up",
+        "result_summary" => "migration_failed"
+      }
+    ]
+
+  defp spec(:clickhouse_backfill_scheduled),
+    do: [
+      actor: :admin,
+      entity: {:clickhouse_backfill_run, "inventory_run:42", %{}},
+      key: "clickhouse_backfill:inventory:scheduled",
+      details: %{
+        "run_kind" => "inventory",
+        "target_table" => "analytics.raw_events",
+        "format" => "JSONAsString",
+        "dry_run" => false
+      }
+    ]
+
+  defp spec(:clickhouse_backfill_canceled),
+    do: [
+      actor: :admin,
+      entity: {:clickhouse_backfill_run, "inventory_run:42", %{}},
+      key: "clickhouse_backfill:inventory:canceled",
+      details: %{
+        "run_kind" => "inventory",
+        "target_table" => "analytics.raw_events",
+        "format" => "JSONAsString",
+        "dry_run" => false
+      }
+    ]
+
+  defp spec(:clickhouse_backfill_deleted),
+    do: [
+      actor: :admin,
+      entity: {:clickhouse_backfill_run, "backfill_run:17", %{}},
+      key: "clickhouse_backfill:backfill:deleted",
+      details: %{
+        "run_kind" => "backfill",
+        "target_table" => "analytics.raw_events",
+        "format" => "JSONAsString",
+        "dry_run" => true
+      }
+    ]
+
+  defp spec(:clickhouse_backfill_finished),
+    do: [
+      actor: :admin,
+      source: :job,
+      entity: {:clickhouse_backfill_run, "backfill_run:17", %{}},
+      key: "clickhouse_backfill:backfill:finished",
+      outcome: :failed,
+      details: %{
+        "run_kind" => "backfill",
+        "target_table" => "analytics.raw_events",
+        "format" => "JSONAsString",
+        "dry_run" => false,
+        "error_code" => "query_failed"
       }
     ]
 

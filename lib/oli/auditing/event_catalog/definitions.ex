@@ -233,25 +233,28 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
           detail_keys:
             ~w(file_id_hash page_revision_id page_resource_id page_title warning_codes warning_count duration_ms duration_bucket download_bytes uploaded_media_count reused_media_count failed_media_count skipped_media_count media_bytes_uploaded)}
        ]},
-      {:discussion, "Discussion",
+      {:post, "Post",
        [
          entity_types: [:post, :thread],
          required: [:section_id],
          affected_kinds: [:user],
-         change_fields: Fields.discussion(),
-         detail_keys: ~w(cascade_count)
+         change_fields: Fields.post(),
+         detail_keys: ~w(post_kind cascade_count reply_ids reply_ids_truncated moderation)
        ],
        [
-         {:discussion_post_deleted, "Discussion post deleted",
-          "A discussion post was deleted; the message body is never recorded.", []},
-         {:discussion_thread_deleted, "Discussion thread deleted",
-          "A discussion thread and its replies were deleted.", []},
-         {:discussion_moderated, "Discussion moderated",
-          "A post was approved, hidden, or otherwise moderated.", no_op: :skip}
+         {:post_deleted, "Post deleted",
+          "A course discussion post or a page note was deleted (`post_kind`); the message body is never recorded.",
+          []},
+         {:thread_deleted, "Thread deleted",
+          "A course discussion thread or a page note thread and its replies were deleted (`post_kind`).",
+          []},
+         {:post_moderated, "Post moderated",
+          "A course discussion post or a page note was approved, hidden, or otherwise moderated (`post_kind`).",
+          no_op: :skip}
        ]},
       {:learner_intervention, "Learner intervention",
        [
-         entity_types: [:resource_attempt, :resource_access, :enrollment],
+         entity_types: [:resource_attempt, :resource_access, :part_attempt, :enrollment],
          required: [:section_id, :resource_id],
          affected_kinds: [:user],
          affected_required: true,
@@ -265,15 +268,29 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
           "An instructor or admin deleted one of a student's assessment attempts.",
           detail_keys:
             ~w(attempt_guid attempt_number resource_access_id resource_id user_id section_id grade_sync_triggered)},
-         {:learner_attempt_reset, "Attempt reset",
-          "A student's attempts at one resource were reset so they can start again.", []},
-         {:learner_progress_restored, "Progress restored",
-          "A student's progress in a section was restored from earlier records.",
-          required: [:section_id]},
-         {:manual_grade_changed, "Manual grade changed",
-          "An instructor set or changed a manually scored grade.", no_op: :skip},
-         {:learner_regraded, "Learner regraded",
-          "A student's attempt was re-evaluated and its score may have changed.", []}
+         {:learner_progress_merged, "Progress merged",
+          "An admin merged into a student's account the progress the student made in the " <>
+            "same section with another of their accounts.",
+          required: [:section_id],
+          ref_roles: [:source],
+          detail_keys: ~w(source_enrollment_id page_count pages pages_truncated)},
+         {:enrollment_transferred, "Enrollment transferred",
+          "An admin moved a student's progress and payment in one section to a student's " <>
+            "enrollment in another section, replacing that enrollment's progress.",
+          required: [:section_id],
+          ref_roles: [:source],
+          detail_keys: ~w(moved_count deleted_count payment_moved)},
+         {:learner_score_overridden, "Score overridden",
+          "An instructor or admin set a student's page score by hand.", no_op: :skip},
+         {:manual_scoring_applied, "Manual scoring applied",
+          "An instructor scored one part of a student's submitted activity by hand.",
+          no_op: :skip},
+         {:stale_attempt_resolved, "Stale attempt resolved",
+          "An instructor finalized a student's manual scoring item whose parts were already scored.",
+          []},
+         {:attempt_submitted_for_learner, "Attempt submitted for student",
+          "An instructor submitted a student's open page attempt on the student's behalf, and it was scored.",
+          []}
        ]},
       {:project_settings, "Project settings",
        [
@@ -313,14 +330,20 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
        [
          entity_types: [:invitation, :enrollment],
          required_one_of: [:section_id, :project_id],
+         # LTI launches enroll learners as `provider_provisioning`; automation setup as
+         # `playwright_setup`.
+         actor_kinds: [:user, :author, :system],
          affected_kinds: [:user, :author],
          affected_required: true,
          change_fields: Fields.enrollment()
        ],
        [
          {:invitation_created, "Invitation created",
-          "A person was invited to a section or project; the invitation token is never recorded.",
-          []},
+          "A person was invited to a section, or an invitation link to a section was created; " <>
+            "invitation tokens and link codes are never recorded.", affected_required: false},
+         {:invitation_revoked, "Invitation link deleted",
+          "An invitation link to a section was deleted; the link code is never recorded.",
+          affected_required: false},
          {:invitation_accepted, "Invitation accepted", "A pending invitation was accepted.",
           actor_kinds: [:user, :author]},
          {:enrollment_changed, "Enrollment changed",
@@ -386,7 +409,7 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
            :enrollment
          ],
          required_one_of: [:section_id, :institution_id],
-         detail_keys: ~w(code_count)
+         detail_keys: ~w(code_count transferred_count)
        ],
        [
          {:payment_settings_changed, "Payment settings changed",
@@ -396,29 +419,36 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
           no_op: :skip, change_fields: Fields.pricing()},
          {:discount_changed, "Discount changed",
           "An institution or section discount was created, changed, or removed.",
-          change_fields: Fields.discount()},
-         {:payment_code_administered, "Payment codes administered",
-          "A batch of payment codes was generated or invalidated; codes are never recorded.", []},
-         {:entitlement_changed, "Entitlement changed",
-          "A learner's paid access was granted, bypassed, or invalidated by an admin.",
+          no_op: :skip, change_fields: Fields.discount()},
+         # The payments API generates codes as the `api_client` system actor, with the API key
+         # as its `credential` reference.
+         {:payment_codes_generated, "Payment codes generated",
+          "A batch of payment codes was generated for a product; codes are never recorded.",
+          actor_kinds: [:user, :author, :system], ref_roles: [:credential]},
+         {:payment_codes_transferred, "Payment codes transferred",
+          "The payment codes of a product were moved to another product of the same project; " <>
+            "codes are never recorded.", ref_roles: [:destination]},
+         {:payment_status_changed, "Payment status changed",
+          "An instructor or admin marked a student as paid without a payment (bypass) or " <>
+            "invalidated the student's payment.",
           affected_kinds: [:user], affected_required: true, change_fields: Fields.entitlement()}
        ]},
       {:certificates, "Certificates",
        [
-         entity_types: [:certificate, :granted_certificate],
+         entity_types: [:section, :product, :certificate, :granted_certificate],
          required: [:section_id],
          affected_kinds: [:user]
        ],
        [
          {:certificate_settings_changed, "Certificate settings changed",
-          "Certificate requirements or design of a section were changed.",
+          "Certificates were turned on or off for a section or product, or its certificate " <>
+            "requirements or design were changed; logos record only that they changed.",
           no_op: :skip, change_fields: Fields.certificate_settings()},
-         {:certificate_granted, "Certificate granted",
-          "An instructor approved or granted a student's certificate.",
-          affected_required: true, change_fields: Fields.certificate_decision()},
-         {:certificate_revoked, "Certificate revoked",
-          "An instructor denied or revoked a student's certificate.",
-          affected_required: true, change_fields: Fields.certificate_decision()}
+         {:certificate_decision_changed, "Certificate decision changed",
+          "An instructor approved or denied a student's certificate, whether it was pending, " <>
+            "already decided, or not yet granted; certificates granted automatically record " <>
+            "nothing.",
+          affected_required: true, no_op: :skip, change_fields: Fields.certificate_decision()}
        ]},
       {:organizations, "Organizations",
        [
@@ -510,21 +540,38 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
        ]},
       {:administrative_operations, "Administrative operations",
        [
-         entity_types: [:administrative_operation, :clickhouse_operation],
+         entity_types: [:clickhouse_operation, :clickhouse_backfill_run],
          actor_kinds: [:user, :author, :system],
          detail_keys:
-           ~w(operation_id kind operation_label message actor_name result_summary job_ref)
+           ~w(operation_id kind operation_label message actor_name result_summary job_ref
+             run_kind target_table format dry_run error_code)
        ],
        [
-         {:administrative_operation, "Administrative operation",
-          "A maintenance operation run by an admin or the system finished with the recorded " <>
-            "outcome.", outcomes: [:succeeded, :failed, :canceled, :partial, :unknown]},
-         {:clickhouse_admin_operation_initiated, "ClickHouse operation initiated",
-          "An admin requested a ClickHouse setup or migration; initiation does not imply it " <>
-            "completed.", actor_kinds: [:author], outcomes: [:initiated]},
-         {:clickhouse_admin_operation_outcome, "ClickHouse operation finished",
-          "A requested ClickHouse operation reached a terminal outcome.",
-          outcomes: [:succeeded, :failed, :canceled, :partial, :unknown]}
+         {:clickhouse_schema_change_requested, "ClickHouse schema change requested",
+          "An admin requested a ClickHouse database setup or migration; the request does not " <>
+            "imply it completed.",
+          actor_kinds: [:author], entity_types: [:clickhouse_operation], outcomes: [:initiated]},
+         {:clickhouse_schema_change_finished, "ClickHouse schema change finished",
+          "A requested ClickHouse database setup or migration succeeded or failed; a failure " <>
+            "records a bounded code, never the error text.",
+          actor_kinds: [:author],
+          entity_types: [:clickhouse_operation],
+          outcomes: [:succeeded, :failed]},
+         {:clickhouse_backfill_scheduled, "ClickHouse backfill scheduled",
+          "An admin scheduled a ClickHouse backfill or inventory run; scheduling does not imply " <>
+            "it completed.", actor_kinds: [:author], entity_types: [:clickhouse_backfill_run]},
+         {:clickhouse_backfill_canceled, "ClickHouse backfill canceled",
+          "An admin canceled a ClickHouse inventory run.",
+          actor_kinds: [:author], entity_types: [:clickhouse_backfill_run]},
+         {:clickhouse_backfill_deleted, "ClickHouse backfill deleted",
+          "An admin deleted a finished ClickHouse backfill or inventory run.",
+          actor_kinds: [:author], entity_types: [:clickhouse_backfill_run]},
+         {:clickhouse_backfill_finished, "ClickHouse backfill finished",
+          "A ClickHouse backfill or inventory run succeeded or failed; a failure records a " <>
+            "bounded code, never the error text. Pausing, resuming, and retrying record nothing.",
+          actor_kinds: [:author, :system],
+          entity_types: [:clickhouse_backfill_run],
+          outcomes: [:succeeded, :failed]}
        ]},
       {:preferences, "Preferences",
        [

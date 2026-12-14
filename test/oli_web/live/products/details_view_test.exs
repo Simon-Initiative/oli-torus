@@ -382,6 +382,34 @@ defmodule OliWeb.Products.DetailsViewTest do
     end
   end
 
+  describe "product details page - paywall settings" do
+    setup [:setup_admin_conn, :create_product]
+
+    test "saving the paywall records the payment settings and the price", %{
+      conn: conn,
+      product: product,
+      admin: admin
+    } do
+      {:ok, view, _html} = live(conn, product_route(product.slug))
+
+      view
+      |> element("#template-details-form")
+      |> render_submit(%{
+        "section" => %{"title" => product.title, "requires_payment" => "true", "amount" => "50"}
+      })
+
+      assert %{changes: %{"requires_payment" => %{"after" => true}}} =
+               assert_audited(:payment_settings_changed,
+                 section_id: product.id,
+                 actor: admin,
+                 source: :ui
+               )
+
+      assert %{changes: %{"amount" => %{"after" => "50", "currency" => "USD"}}} =
+               assert_audited(:pricing_changed, section_id: product.id, actor: admin)
+    end
+  end
+
   describe "product details page - cover image upload" do
     setup [:setup_admin_conn, :create_product]
 

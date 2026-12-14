@@ -321,8 +321,8 @@ defmodule OliWeb.Delivery.Sections.EnrollmentsTableModel do
       platform_name={Oli.Branding.brand_name(@section)}
       course_name={@section.title}
       instructor_email={issued_by_email(@ctx)}
-      issued_by_type={issued_by_type(@ctx)}
-      issued_by_id={issued_by_id(@ctx)}
+      section={@section}
+      actor={issued_by(@ctx)}
     />
     """
   end
@@ -330,11 +330,8 @@ defmodule OliWeb.Delivery.Sections.EnrollmentsTableModel do
   defp issued_by_email(%{author: author} = _ctx) when not is_nil(author), do: author.email
   defp issued_by_email(ctx), do: ctx.user.email
 
-  defp issued_by_type(%{author: author} = _ctx) when not is_nil(author), do: :author
-  defp issued_by_type(_ctx), do: :user
-
-  defp issued_by_id(%{author: author} = _ctx) when not is_nil(author), do: author.id
-  defp issued_by_id(ctx), do: ctx.user.id
+  defp issued_by(%{author: author} = _ctx) when not is_nil(author), do: author
+  defp issued_by(ctx), do: ctx.user
 
   defp parse_progress(progress) do
     {progress, _} =
