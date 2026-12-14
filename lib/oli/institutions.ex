@@ -43,6 +43,13 @@ defmodule Oli.Institutions do
   def get_institution!(id),
     do: Repo.get!(Institution, id) |> Repo.preload([:deployments, :default_brand])
 
+  @doc "Returns the names of the institutions with the given IDs."
+  def institution_names(ids), do: Enum.map(ids, &Repo.get!(Institution, &1).name)
+
+  @doc "Returns the institutions whose name contains `name`."
+  def search_institutions(name),
+    do: Repo.query!("SELECT id, name FROM institutions WHERE name ILIKE '%#{name}%'")
+
   def get_students_by_institution(institution_id, text_search, limit, offset) do
     student_role_id = Lti_1p3.Roles.ContextRoles.get_role(:context_learner).id
 
