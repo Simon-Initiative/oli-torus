@@ -1153,7 +1153,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
 
         assert Floki.find(
                  document,
-                 "#bottom-bar-wrapper, #bottom_page_navigator, #sticky_panel, [data-role='prev_page'], [data-role='next_page']"
+                 "#bottom-bar-wrapper, #bottom_page_navigator, #sticky_panel, #go_to_course_button, [data-role='prev_page'], [data-role='next_page']"
                ) == []
 
         if unquote(page_key) == :graded_adaptive_page_revision do
@@ -1643,6 +1643,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, page_1.slug))
 
       refute has_element?(view, "button[id='reset_answers']", "Reset Answers")
+      refute has_element?(view, "#go_to_course_button", "Go to Course")
     end
 
     test "can see practice page references", %{

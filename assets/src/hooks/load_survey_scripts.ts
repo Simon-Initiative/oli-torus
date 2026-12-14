@@ -2,12 +2,19 @@ type LoadSurveyScriptsHook = {
   el: HTMLElement;
   pushEventTo: (selector: string, event: string, payload?: Record<string, unknown>) => void;
   handleEvent: (event: string, callback: (payload: { script_sources: string[] }) => void) => void;
+  surveySubmitHandler?: EventListener;
+  surveyResetHandler?: EventListener;
 };
 
 export const LoadSurveyScripts = {
   mounted(this: LoadSurveyScriptsHook) {
     const elem = this.el;
     const head = document.head;
+
+    this.surveySubmitHandler = () => this.pushEventTo(`#${elem.id}`, 'survey_submitted');
+    this.surveyResetHandler = () => this.pushEventTo(`#${elem.id}`, 'survey_reset');
+    document.addEventListener('oli-survey-submit', this.surveySubmitHandler);
+    document.addEventListener('oli-survey-reset', this.surveyResetHandler);
 
     const loadScriptsAndInit = (scriptSources: string[], notifyLoaded: boolean) => {
       const scriptPromises: Promise<void>[] = scriptSources.map(
@@ -64,5 +71,15 @@ export const LoadSurveyScripts = {
     this.handleEvent('load_survey_scripts', ({ script_sources }: { script_sources: string[] }) => {
       loadScriptsAndInit(script_sources, true);
     });
+  },
+
+  destroyed(this: LoadSurveyScriptsHook) {
+    if (this.surveySubmitHandler) {
+      document.removeEventListener('oli-survey-submit', this.surveySubmitHandler);
+    }
+
+    if (this.surveyResetHandler) {
+      document.removeEventListener('oli-survey-reset', this.surveyResetHandler);
+    }
   },
 };

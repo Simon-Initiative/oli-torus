@@ -91,6 +91,29 @@ defmodule OliWeb.Delivery.Student.UtilsTest do
     end
   end
 
+  describe "go_to_course_button/1" do
+    test "links to the student course home" do
+      html =
+        render_component(&Utils.go_to_course_button/1,
+          section_slug: "math"
+        )
+
+      assert html =~ ~s(id="go_to_course_button")
+      assert html =~ ~s(href="/sections/math")
+      assert html =~ "Go to Course"
+    end
+
+    test "links to the instructor course home in preview" do
+      html =
+        render_component(&Utils.go_to_course_button/1,
+          section_slug: "math",
+          instructor_view: true
+        )
+
+      assert html =~ ~s(href="/sections/math/instructor")
+    end
+  end
+
   describe "build_html/3" do
     test "renders Learning Objectives elements with objectives from the current container" do
       %{section: section, resources: resources, revisions: revisions, project: project} =

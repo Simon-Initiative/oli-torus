@@ -8,6 +8,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       scripts: 1,
       references: 1,
       reset_attempts_button: 1,
+      go_to_course_button: 1,
       emit_page_viewed_event: 1
     ]
 
@@ -51,6 +52,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
          :lti_1p3_deployment,
          :customizations,
          :open_and_free,
+         :required_survey_resource_id,
          :root_section_resource_id,
          :assistant_enabled
        ], %Sections.Section{}},
@@ -352,6 +354,14 @@ defmodule OliWeb.Delivery.Student.LessonLive do
 
   def handle_event("survey_scripts_loaded", _params, socket) do
     {:noreply, assign(socket, scripts_loaded: true)}
+  end
+
+  def handle_event("survey_submitted", _params, socket) do
+    {:noreply, assign(socket, required_survey_completed?: true)}
+  end
+
+  def handle_event("survey_reset", _params, socket) do
+    {:noreply, assign(socket, required_survey_completed?: false)}
   end
 
   def handle_event("finalize_attempt", _params, socket) do
@@ -979,7 +989,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
         phx-hook="PointMarkers"
       >
         {raw(@html)}
-        <div class="flex w-full justify-center">
+        <div class="flex w-full flex-col items-center">
           <.reset_attempts_button
             activity_count={@activity_count}
             advanced_delivery={@advanced_delivery}
@@ -988,6 +998,18 @@ defmodule OliWeb.Delivery.Student.LessonLive do
           />
         </div>
         <.references ctx={@ctx} bib_app_params={@bib_app_params} />
+      </div>
+
+      <div class="flex w-full flex-col items-center">
+        <.go_to_course_button
+          :if={
+            not SecureAssessment.restrict_navigation?(@user_session) &&
+              Utils.required_survey_page?(@section, @page_context) &&
+              Map.get(assigns, :required_survey_completed?, false)
+          }
+          section_slug={@section.slug}
+          instructor_view={@instructor_view}
+        />
       </div>
 
       <:point_markers :if={@active_sidebar_panel == :notes && @annotations.point_markers}>
@@ -1108,7 +1130,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
         aria-label="Page content"
       >
         {raw(@html)}
-        <div class="flex w-full justify-center">
+        <div class="flex w-full flex-col items-center">
           <.reset_attempts_button
             activity_count={@activity_count}
             advanced_delivery={@advanced_delivery}
@@ -1117,6 +1139,18 @@ defmodule OliWeb.Delivery.Student.LessonLive do
           />
         </div>
         <.references ctx={@ctx} bib_app_params={@bib_app_params} />
+      </div>
+
+      <div class="flex w-full flex-col items-center">
+        <.go_to_course_button
+          :if={
+            not SecureAssessment.restrict_navigation?(@user_session) &&
+              Utils.required_survey_page?(@section, @page_context) &&
+              Map.get(assigns, :required_survey_completed?, false)
+          }
+          section_slug={@section.slug}
+          instructor_view={@instructor_view}
+        />
       </div>
     </.page_content_with_sidebar_layout>
 
@@ -1699,6 +1733,10 @@ defmodule OliWeb.Delivery.Student.LessonLive do
 
   defp assign_html_and_scripts(socket) do
     socket
+    |> assign(
+      required_survey_completed?:
+        Utils.required_survey_completed?(socket.assigns.section, socket.assigns.page_context)
+    )
     |> assign_scripts()
     |> assign_html()
   end

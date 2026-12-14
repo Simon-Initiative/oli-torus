@@ -545,6 +545,21 @@ defmodule OliWeb.Delivery.Student.Utils do
   def reset_attempts_label(0), do: "Refresh Activities"
   def reset_attempts_label(_activity_count), do: "Reset Answers"
 
+  attr :instructor_view, :boolean, default: false
+  attr :section_slug, :string, required: true
+
+  def go_to_course_button(assigns) do
+    ~H"""
+    <.link
+      id="go_to_course_button"
+      class="btn btn-sm mb-10 rounded-md bg-Fill-Buttons-fill-primary px-4 py-2 text-sm font-semibold leading-none text-Text-text-white hover:bg-Fill-Buttons-fill-primary-hover"
+      navigate={section_home_path(@section_slug, @instructor_view)}
+    >
+      Go to Course
+    </.link>
+    """
+  end
+
   @doc """
   Generates a URL for the Learn view.
 
@@ -854,6 +869,8 @@ defmodule OliWeb.Delivery.Student.Utils do
         assigns.selected_view
       )
 
+    attempt_content = get_attempt_content(page_context)
+
     render_context = %Context{
       enrollment:
         Oli.Delivery.Sections.get_enrollment(
@@ -887,14 +904,16 @@ defmodule OliWeb.Delivery.Student.Utils do
       # when migrating from page_delivery_controller this key-values were found
       # to apparently not be used by the page template:
       #   project_slug: base_project_slug,
-      #   submitted_surveys: submitted_surveys,
+      submitted_surveys:
+        submitted_surveys_for(
+          attempt_content,
+          Map.get(assigns, :required_survey_completed?, false)
+        ),
       resource_attempt: hd(page_context.resource_attempts),
       page_link_params: page_link_params,
       internal_link_url: &lesson_live_path(section.slug, &1, page_link_params),
       is_liveview: opts[:is_liveview] || false
     }
-
-    attempt_content = get_attempt_content(page_context)
 
     render_context = %Context{
       render_context
@@ -921,6 +940,30 @@ defmodule OliWeb.Delivery.Student.Utils do
       Page.render(render_context, content, Page.Markdown) |> :erlang.iolist_to_binary()
     )
   end
+
+  defp submitted_surveys_for(content, submitted) do
+    content
+    |> PageContent.survey_activities()
+    |> Map.new(fn {survey_id, _activity_ids} -> {survey_id, submitted} end)
+  end
+
+  def required_survey_completed?(
+        %{required_survey_resource_id: required_survey_resource_id} = section,
+        %{page: %{resource_id: resource_id}, user: user}
+      )
+      when required_survey_resource_id == resource_id and not is_nil(user) do
+    Oli.Delivery.has_completed_survey?(section.slug, user.id)
+  end
+
+  def required_survey_completed?(_section, _page_context), do: false
+
+  def required_survey_page?(
+        %{required_survey_resource_id: required_survey_resource_id},
+        %{page: %{resource_id: resource_id}}
+      ),
+      do: required_survey_resource_id == resource_id
+
+  def required_survey_page?(_section, _page_context), do: false
 
   def get_required_activity_scripts(%{activities: activities} = _page_context)
       when activities != nil do
