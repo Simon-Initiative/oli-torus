@@ -258,6 +258,29 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
       assert_roles(section, student, [:context_learner], false)
     end
 
+    test "an instructor can enable Facilitator in direct delivery and assign only Mentor", %{
+      section: section,
+      conn: conn,
+      student: student
+    } do
+      {:ok, settings, _} = live(conn, ~p"/sections/#{section.slug}/edit")
+
+      settings
+      |> form("#section-edit-form", section: %{uses_facilitator: true})
+      |> render_submit()
+
+      {:ok, view, _} =
+        live(conn, live_view_students_actions_route(section.slug, student.id, :actions))
+
+      assert has_element?(view, "#enrollment-role option", "Facilitator")
+      select_role(view, :context_mentor)
+      view |> element("#change_role_modal-confirm") |> render_click()
+      assert_roles(section, student, [:context_mentor], false)
+      assert has_element?(view, "#enrollment-role option[selected]", "Facilitator")
+      refute has_element?(view, "button", "Override current role")
+      refute has_element?(view, "button", "Clear role override")
+    end
+
     test "LTI designates only Mentor and clearing releases the override without changing roles",
          %{section: section, conn: conn, student: student} do
       section =

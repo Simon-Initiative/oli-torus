@@ -1691,7 +1691,7 @@ defmodule Oli.Delivery.Sections do
 
       changeset =
         cond do
-          !RoleDesignation.lti?(current) or !RoleDesignation.can_manage?(actor, current) ->
+          !RoleDesignation.can_manage?(actor, current) ->
             Ecto.Changeset.add_error(
               changeset,
               :uses_facilitator,

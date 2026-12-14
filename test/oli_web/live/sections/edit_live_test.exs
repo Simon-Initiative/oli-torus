@@ -106,42 +106,37 @@ defmodule OliWeb.Sections.EditLiveTest do
   describe "Facilitator setting" do
     setup [:instructor_conn]
 
-    test "requires active Mentor-only enrollments to be reassigned before saving", %{
-      conn: conn,
-      instructor: instructor
-    } do
-      section = insert(:section, type: :enrollable)
-      mentor = ContextRoles.get_role(:context_mentor)
-      learner = ContextRoles.get_role(:context_learner)
-      Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
-      {:ok, view, _} = live(conn, live_view_edit_route(section.slug))
-      form = element(view, "#section-edit-form")
-      refute section.uses_facilitator
-      assert has_element?(view, "#section_uses_facilitator")
-      render_submit(form, section: %{uses_facilitator: "true"})
-      assert Repo.reload!(section).uses_facilitator
+    for {mode, open_and_free} <- [{"direct delivery", true}, {"LTI", false}] do
+      @open_and_free open_and_free
 
-      target = insert(:user)
-      Sections.enroll(target.id, section.id, [mentor])
-      assert render_submit(form, section: %{uses_facilitator: "false"}) =~ "Assign another role"
-      assert Repo.reload!(section).uses_facilitator
-      Sections.enroll(target.id, section.id, [learner, mentor])
-      Sections.enroll(insert(:user).id, section.id, [mentor], :suspended)
-      Sections.enroll(insert(:user).id, insert(:section).id, [mentor])
-      render_submit(form, section: %{uses_facilitator: "false"})
-      refute Repo.reload!(section).uses_facilitator
-    end
+      test "#{mode} requires active Mentor-only enrollments to be reassigned before disabling Facilitator",
+           %{
+             conn: conn,
+             instructor: instructor
+           } do
+        section = insert(:section, type: :enrollable, open_and_free: @open_and_free)
+        mentor = ContextRoles.get_role(:context_mentor)
+        learner = ContextRoles.get_role(:context_learner)
+        Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
+        {:ok, view, _} = live(conn, live_view_edit_route(section.slug))
+        form = element(view, "#section-edit-form")
+        refute section.uses_facilitator
+        assert has_element?(view, "label", "Enable Facilitators")
+        assert has_element?(view, "#section_uses_facilitator")
+        render_submit(form, section: %{uses_facilitator: "true"})
+        assert Repo.reload!(section).uses_facilitator
+        assert has_element?(view, "#section_uses_facilitator[checked]")
 
-    test "direct delivery omits the control and rejects a submitted opt-in", %{
-      conn: conn,
-      instructor: instructor
-    } do
-      section = insert(:section, type: :enrollable, open_and_free: true)
-      Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
-      {:ok, view, _} = live(conn, live_view_edit_route(section.slug))
-      refute has_element?(view, "#section_uses_facilitator")
-      view |> element("#section-edit-form") |> render_submit(section: %{uses_facilitator: "true"})
-      refute Repo.reload!(section).uses_facilitator
+        target = insert(:user)
+        Sections.enroll(target.id, section.id, [mentor])
+        assert render_submit(form, section: %{uses_facilitator: "false"}) =~ "Assign another role"
+        assert Repo.reload!(section).uses_facilitator
+        Sections.enroll(target.id, section.id, [learner, mentor])
+        Sections.enroll(insert(:user).id, section.id, [mentor], :suspended)
+        Sections.enroll(insert(:user).id, insert(:section).id, [mentor])
+        render_submit(form, section: %{uses_facilitator: "false"})
+        refute Repo.reload!(section).uses_facilitator
+      end
     end
   end
 

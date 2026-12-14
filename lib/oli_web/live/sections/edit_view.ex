@@ -94,8 +94,7 @@ defmodule OliWeb.Sections.EditView do
            is_blueprint: section.type == :blueprint,
            user_type: user_type,
            actor: actor,
-           can_edit_facilitator:
-             RoleDesignation.lti?(section) and RoleDesignation.can_manage?(actor, section),
+           can_edit_facilitator: RoleDesignation.can_manage?(actor, section),
            section: section,
            labels: labels,
            base_project: base_project
@@ -160,7 +159,13 @@ defmodule OliWeb.Sections.EditView do
         </Group.render>
         <%= if !@is_blueprint do %>
           <%= if @section.open_and_free do %>
-            <OpenFreeSettings.render is_admin={@is_admin} form={@form} disabled={false} ctx={@ctx} />
+            <OpenFreeSettings.render
+              is_admin={@is_admin}
+              form={@form}
+              disabled={false}
+              ctx={@ctx}
+              can_edit_facilitator={@can_edit_facilitator}
+            />
           <% else %>
             <LtiSettings.render
               section={@section}
