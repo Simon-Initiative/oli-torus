@@ -190,6 +190,7 @@ defmodule OliWeb.LtiController do
           destination =
             LtiRedirect.launch_destination(lti_params,
               target: target,
+              user: user,
               allow_new_section_creation: true,
               source: :current_launch,
               transport_method: :session_storage
@@ -295,36 +296,18 @@ defmodule OliWeb.LtiController do
     end
   end
 
+  defp enroll_user(_user, nil, _lti_params), do: :ok
+
   defp enroll_user(user, section, lti_params) do
-    case section do
-      nil ->
-        # No section to enroll in, return :ok
-        :ok
+    roles =
+      ContextRoles.get_roles_by_uris(
+        lti_params["https://purl.imsglobal.org/spec/lti/claim/roles"]
+      )
 
-      section ->
-        context_roles =
-          ContextRoles.get_roles_by_uris(
-            lti_params["https://purl.imsglobal.org/spec/lti/claim/roles"]
-          )
-
-        existing_enrollment =
-          Sections.get_enrollment(section.slug, user.id, filter_by_status: false)
-
-        with :ok <- Sections.ensure_enrollment_allowed(user, section) do
-          case existing_enrollment do
-            %{status: :suspended} ->
-              :ok
-
-            _ ->
-              case Sections.enroll(user.id, section.id, context_roles) do
-                {:ok, _enrollment} ->
-                  :ok
-
-                {:error, _changeset} ->
-                  {:error, :failed_to_enroll_user_in_section}
-              end
-          end
-        end
+    case Sections.RoleDesignation.reconcile_lms_enrollment(user, section, roles) do
+      {:ok, _} -> :ok
+      {:error, %Ecto.Changeset{}} -> {:error, :failed_to_enroll_user_in_section}
+      error -> error
     end
   end
 

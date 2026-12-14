@@ -16,6 +16,7 @@ defmodule Oli.Delivery.Sections do
   alias Oli.Delivery.Sections.{
     Section,
     SectionCache,
+    RoleDesignation,
     ContainedPage,
     DisplayLabels,
     SectionResource,
@@ -1673,6 +1674,48 @@ defmodule Oli.Delivery.Sections do
     |> Repo.insert()
   end
 
+  @doc "Builds the Edit Section Details form, including its restricted Facilitator checkbox."
+  def change_section_details(section, attrs) do
+    section
+    |> change_section(attrs)
+    |> Ecto.Changeset.cast(attrs, [:uses_facilitator])
+    |> Ecto.Changeset.validate_required(:uses_facilitator)
+  end
+
+  @doc "Saves section details after checking permission and active Facilitators under the section lock."
+  def update_section_details(section, attrs, actor)
+      when is_map_key(attrs, "uses_facilitator") or is_map_key(attrs, :uses_facilitator) do
+    Repo.transact(fn ->
+      current = Repo.one!(from s in Section, where: s.id == ^section.id, lock: "FOR UPDATE")
+      changeset = change_section_details(current, attrs)
+
+      changeset =
+        cond do
+          !RoleDesignation.lti?(current) or !RoleDesignation.can_manage?(actor, current) ->
+            Ecto.Changeset.add_error(
+              changeset,
+              :uses_facilitator,
+              "You cannot change this setting."
+            )
+
+          Ecto.Changeset.fetch_change(changeset, :uses_facilitator) == {:ok, false} and
+              RoleDesignation.mentor_only_enrollment?(current.id) ->
+            Ecto.Changeset.add_error(
+              changeset,
+              :uses_facilitator,
+              "Assign another role to every enrolled Facilitator before disabling this setting."
+            )
+
+          true ->
+            changeset
+        end
+
+      persist_section_update(changeset)
+    end)
+  end
+
+  def update_section_details(section, attrs, _actor), do: update_section(section, attrs)
+
   @doc """
   Updates a section.
   ## Examples
@@ -1682,10 +1725,11 @@ defmodule Oli.Delivery.Sections do
       {:error, %Ecto.Changeset{}}
   """
   def update_section(%Section{} = section, attrs) do
-    attrs = normalize_unnumbered_unit_ids_param(attrs)
+    section |> change_section(attrs) |> persist_section_update()
+  end
 
-    section
-    |> Section.changeset(attrs)
+  defp persist_section_update(changeset) do
+    changeset
     |> validate_unnumbered_unit_ids()
     |> Repo.update()
     |> case do

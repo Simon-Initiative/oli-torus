@@ -46,6 +46,34 @@ defmodule OliWeb.LtiRedirectTest do
       refute redirected_to(conn) == "/sections/#{first_section.slug}"
     end
 
+    test "saved launch roles cannot restore instructor routing after designation or clearing", %{
+      conn: conn
+    } do
+      section = insert(:section, type: :enrollable)
+      user = insert(:user, independent_learner: false)
+      admin = insert(:author, system_role_id: Oli.Accounts.SystemRole.role_id().system_admin)
+      learner = Lti_1p3.Roles.ContextRoles.get_role(:context_learner)
+      {:ok, _} = Oli.Delivery.Sections.enroll(user.id, section.id, [learner])
+      claims = lti_params(section, "Instructor", %{})
+
+      for choice <- [learner.id, :clear_override] do
+        assert {:ok, _} =
+                 Oli.Delivery.Sections.RoleDesignation.change_role(
+                   admin,
+                   section.id,
+                   user.id,
+                   choice
+                 )
+
+        response =
+          conn
+          |> assign(:current_user, user)
+          |> LtiRedirect.redirect_from_lti_params(claims, source: :latest_user_lti_params)
+
+        assert redirected_to(response) == "/sections/#{section.slug}"
+      end
+    end
+
     test "emits redirect resolution telemetry with transport method", %{conn: conn} do
       handler_id = attach_handler([@telemetry_prefix ++ [:redirect_resolution]])
 
@@ -274,6 +302,12 @@ defmodule OliWeb.LtiRedirectTest do
         user = insert(:user, independent_learner: false)
         section = insert(:section)
 
+        role = if @role == "Instructor", do: :context_instructor, else: :context_learner
+
+        Oli.Delivery.Sections.enroll(user.id, section.id, [
+          Lti_1p3.Roles.ContextRoles.get_role(role)
+        ])
+
         claims =
           lti_params(section, @role, %{
             "torus_resource_type" => "page",
@@ -289,8 +323,8 @@ defmodule OliWeb.LtiRedirectTest do
 
         assert redirected_to(response) == "/sections/#{section.slug}#{@suffix}"
 
-        assert LtiRedirect.launch_destination(claims) ==
-                 LtiRedirect.launch_destination(lti_params(section, @role, %{}))
+        assert LtiRedirect.launch_destination(claims, user: user) ==
+                 LtiRedirect.launch_destination(lti_params(section, @role, %{}), user: user)
       end
     end
 
