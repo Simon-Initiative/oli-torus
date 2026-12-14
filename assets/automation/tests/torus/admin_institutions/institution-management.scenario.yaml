@@ -1,0 +1,110 @@
+- user:
+    name: institutions_admin
+    type: author
+    system_role: system_admin
+    email: '${ADMIN_EMAIL}'
+    given_name: Playwright
+    family_name: Admin
+    password: '${PASSWORD}'
+
+- institution:
+    name: '${EDIT_INSTITUTION}'
+    institution_url: '${EDIT_INSTITUTION_URL}'
+    institution_email: '${EDIT_INSTITUTION_EMAIL}'
+    country_code: '${EDIT_INSTITUTION_COUNTRY}'
+
+- institution:
+    name: '${INSTITUTION}'
+    institution_url: 'https://sections.example.edu'
+    institution_email: 'sections-${RUN_ID}@example.edu'
+    country_code: 'US'
+
+- project:
+    name: life_sciences
+    title: '${PROJECT}'
+    root:
+      children:
+        - page: Lab Notes
+
+- section:
+    name: botany
+    title: '${BOTANY}'
+    from: life_sciences
+    institution: '${INSTITUTION}'
+
+- section:
+    name: chemistry
+    title: '${CHEMISTRY}'
+    from: life_sciences
+    institution: '${INSTITUTION}'
+
+- project:
+    name: night_sky
+    title: 'Night Sky Curriculum ${RUN_ID}'
+    root:
+      children:
+        - page: Observation Notes
+
+- product:
+    name: celestial
+    title: '${TEMPLATE}'
+    from: night_sky
+
+- section:
+    name: astronomy
+    title: '${ASTRONOMY}'
+    from: celestial
+    institution: '${INSTITUTION}'
+
+- user:
+    name: robin
+    type: instructor
+    email: 'robin-calder-${RUN_ID}@example.edu'
+    given_name: Robin
+    family_name: Calder
+
+- user:
+    name: dana
+    type: instructor
+    email: 'dana-mercer-${RUN_ID}@example.edu'
+    given_name: Dana
+    family_name: Mercer
+
+- user:
+    name: sofia
+    type: student
+    email: '${STUDENT_EMAIL}'
+    given_name: Sofia
+    family_name: Patel
+
+- user:
+    name: jonah
+    type: student
+    email: 'jonah-miller-${RUN_ID}@example.edu'
+    given_name: Jonah
+    family_name: Miller
+
+- enroll:
+    user: robin
+    section: botany
+    role: instructor
+
+- enroll:
+    user: robin
+    section: astronomy
+    role: instructor
+
+- enroll:
+    user: dana
+    section: chemistry
+    role: instructor
+
+- enroll:
+    user: sofia
+    section: botany
+    role: student
+
+- enroll:
+    user: jonah
+    section: chemistry
+    role: student

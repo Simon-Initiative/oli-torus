@@ -72,6 +72,7 @@ defmodule OliWeb.Users.UsersDetailViewTest do
         |> get(Routes.live_path(OliWeb.Endpoint, OliWeb.Users.UsersDetailView, user.id))
 
       {:ok, view, _html} = live(conn)
+      render_async(view)
 
       assert has_element?(view, "#user_pending_invitations", "Pending Section")
 
@@ -86,6 +87,7 @@ defmodule OliWeb.Users.UsersDetailViewTest do
       |> render_click()
 
       assert Oli.Repo.get!(Oli.Delivery.Sections.Enrollment, enrollment.id).status == :enrolled
+      render_async(view)
       refute has_element?(view, "#user_pending_invitations")
     end
 

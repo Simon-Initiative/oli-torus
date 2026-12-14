@@ -31,6 +31,7 @@ defmodule Oli.Authoring.Editing.ActivityBank do
   alias Oli.Repo
   alias Oli.Resources.Revision
   alias Oli.Resources.ResourceType
+  alias Oli.Utils.BibUtils
 
   @default_query_source_section_slug ""
 
@@ -234,6 +235,37 @@ defmodule Oli.Authoring.Editing.ActivityBank do
   end
 
   @doc """
+  Resolves and renders a banked activity for a standalone author preview.
+
+  The activity is read from the project's working publication and rendered in
+  author-preview mode inside a transient one-activity page; nothing is persisted.
+  Only non-deleted banked activities of a project the author can access are
+  previewable. Any other identifier, including one that is malformed or belongs to
+  another project, returns `{:error, {:not_found}}` so callers can render a safe
+  not-found response.
+
+  On success returns the revision, the rendered activity HTML and the serialized
+  bibliography entries the activity references.
+  """
+  @spec preview_activity(String.t(), Oli.Accounts.Author.t(), String.t() | integer()) ::
+          {:ok, %{revision: Revision.t(), content_html: iodata(), bib_revisions: [map()]}}
+          | {:error, {:not_authorized}}
+          | {:error, {:not_found}}
+  def preview_activity(project_slug, author, activity_id) do
+    with {:ok, _project} <- authorize_project(project_slug, author),
+         {:ok, activity_resource_id} <- parse_activity_id(activity_id),
+         {:ok, %Revision{deleted: false} = revision} <-
+           get_banked_activity(project_slug, activity_resource_id),
+         {:ok, content_html, bib_revisions} <-
+           render_activity_preview(project_slug, author, revision) do
+      {:ok, %{revision: revision, content_html: content_html, bib_revisions: bib_revisions}}
+    else
+      {:error, {:not_authorized}} = error -> error
+      _ -> {:error, {:not_found}}
+    end
+  end
+
+  @doc """
   Serializes a banked activity revision in the shape expected by the Activity Bank UI.
   """
   def serialize_revision(%Revision{} = revision) do
@@ -259,6 +291,75 @@ defmodule Oli.Authoring.Editing.ActivityBank do
          {:ok} <- authorize_user(author, project) do
       {:ok, project}
     end
+  end
+
+  # Resource ids are Postgres bigints; larger values would raise in the query layer.
+  @max_resource_id 9_223_372_036_854_775_807
+
+  defp parse_activity_id(activity_id)
+       when is_integer(activity_id) and activity_id > 0 and activity_id <= @max_resource_id,
+       do: {:ok, activity_id}
+
+  defp parse_activity_id(activity_id) when is_binary(activity_id) do
+    case Integer.parse(activity_id) do
+      {id, ""} -> parse_activity_id(id)
+      _ -> {:error, {:not_found}}
+    end
+  end
+
+  defp parse_activity_id(_activity_id), do: {:error, {:not_found}}
+
+  # Renders the activity inside a transient, in-memory page so the existing author
+  # preview pipeline (activity summaries, delivery elements, bibliography) can be
+  # reused without persisting a page.
+  defp render_activity_preview(project_slug, author, %Revision{} = revision) do
+    content = %{
+      "model" => [
+        %{
+          "type" => "activity-reference",
+          "id" => "bank-question-preview",
+          "activity_id" => revision.resource_id
+        }
+      ],
+      "bibrefs" => []
+    }
+
+    bib_revisions =
+      revision.content
+      |> Map.get("bibrefs")
+      |> List.wrap()
+      |> Enum.filter(&(is_integer(&1) and &1 > 0 and &1 <= @max_resource_id))
+      |> Enum.uniq()
+      |> preview_bib_entries(project_slug)
+
+    case PageEditor.render_page_html(project_slug, content, author,
+           preview: true,
+           graded: false,
+           bib_app_params: bib_revisions
+         ) do
+      {:error, _} -> {:error, {:not_found}}
+      content_html -> {:ok, content_html, bib_revisions}
+    end
+  end
+
+  # Serializes the bibliography entries the question cites, in citation order. References
+  # that are missing from the working publication, deleted, or not bibliography entries are
+  # skipped, and no query runs when the question cites nothing.
+  defp preview_bib_entries([], _project_slug), do: []
+
+  defp preview_bib_entries(bib_ids, project_slug) do
+    bib_entry_type_id = ResourceType.id_for_bibentry()
+
+    project_slug
+    |> AuthoringResolver.from_resource_id(bib_ids)
+    |> Enum.filter(fn
+      %Revision{resource_type_id: ^bib_entry_type_id, deleted: false} -> true
+      _ -> false
+    end)
+    |> Enum.with_index(1)
+    |> Enum.map(fn {bib_revision, ordinal} ->
+      BibUtils.serialize_revision(bib_revision, ordinal)
+    end)
   end
 
   defp get_banked_activities(project_slug, activity_resource_ids) do

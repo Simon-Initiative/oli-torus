@@ -251,7 +251,17 @@ const EmbeddedDelivery = (props: DeliveryElementProps<OliEmbeddedModelSchema>) =
 
   return (
     <>
-      {previewError ? (
+      {previewError && mode === 'author_preview' ? (
+        <div
+          className="mb-3 rounded-md border border-dashed border-Border-border-default px-4 py-3 text-Text-text-high"
+          role="alert"
+        >
+          <div className="font-bold">{model.title || 'OLI embedded activity'}</div>
+          <div>
+            Unable to load this embedded activity in page preview. Reload the page to try again.
+          </div>
+        </div>
+      ) : previewError ? (
         <div className="alert alert-warning" role="alert">
           {previewError}
         </div>

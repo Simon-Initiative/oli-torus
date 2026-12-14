@@ -1,0 +1,41 @@
+# Seed a published source, an instructor-owned section with no student activity,
+# and role accounts. Each workflow uses its own RUN_ID.
+- user:
+    name: lifecycle_instructor
+    type: instructor
+    email: 'section-instructor-${RUN_ID}@example.com'
+    given_name: Section
+    family_name: Instructor
+    password: 'changeme123456'
+    can_create_sections: true
+
+- user:
+    name: lifecycle_admin
+    type: author
+    system_role: system_admin
+    email: 'section-admin-${RUN_ID}@example.com'
+    given_name: Section
+    family_name: Admin
+    password: 'changeme123456'
+
+- project:
+    name: lifecycle_project
+    title: 'Section Lifecycle Source ${RUN_ID}'
+    visibility: global
+    root:
+      children:
+        - page: Introduction
+
+- publish:
+    to: lifecycle_project
+
+- section:
+    name: lifecycle_section
+    title: 'Section Lifecycle Fixture ${RUN_ID}'
+    from: lifecycle_project
+    open_and_free: true
+
+- enroll:
+    user: lifecycle_instructor
+    section: lifecycle_section
+    role: instructor
