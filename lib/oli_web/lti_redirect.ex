@@ -120,11 +120,10 @@ defmodule OliWeb.LtiRedirect do
 
       enrollment ->
         roles = enrollment.context_roles
-        user = Repo.preload(user, :platform_roles, force: true)
-        assigned_roles = MapSet.new(Marshaler.from(roles ++ user.platform_roles))
 
         !RoleDesignation.facilitator?(section, roles) and
-          LtiParams.can_configure_section?(assigned_roles)
+          (LtiParams.can_configure_section?(MapSet.new(Marshaler.from(roles))) or
+             Sections.platform_admin_for_section?(user, section.slug))
     end
   end
 

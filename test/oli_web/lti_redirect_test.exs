@@ -3,6 +3,9 @@ defmodule OliWeb.LtiRedirectTest do
 
   import Oli.Factory
 
+  alias Lti_1p3.Roles.{ContextRoles, PlatformRoles}
+  alias Oli.Accounts
+  alias Oli.Delivery.Sections
   alias OliWeb.LtiRedirect
 
   @telemetry_prefix [:oli, :lti]
@@ -71,6 +74,31 @@ defmodule OliWeb.LtiRedirectTest do
           |> LtiRedirect.redirect_from_lti_params(claims, source: :latest_user_lti_params)
 
         assert redirected_to(response) == "/sections/#{section.slug}"
+      end
+    end
+
+    for role <- [:institution_administrator, :system_administrator] do
+      @admin_role PlatformRoles.get_role(role)
+
+      test "an enrolled LMS #{role} lands on Manage only within its institution" do
+        home = insert(:section, type: :enrollable)
+        other = insert(:section, type: :enrollable)
+        admin = insert(:user, independent_learner: false, lti_institution_id: home.institution_id)
+        {:ok, admin} = Accounts.update_user_platform_roles(admin, [@admin_role])
+        learner = ContextRoles.get_role(:context_learner)
+        {:ok, _} = Sections.enroll(admin.id, home.id, [learner])
+        {:ok, _} = Sections.enroll(admin.id, other.id, [learner])
+
+        assert LtiRedirect.launch_destination(lti_params(home, "Learner", %{}), user: admin) ==
+                 {:redirect, "/sections/#{home.slug}/manage"}
+
+        assert LtiRedirect.launch_destination(lti_params(other, "Learner", %{}), user: admin) ==
+                 {:redirect, "/sections/#{other.slug}"}
+
+        {:ok, _} = Sections.enroll(admin.id, home.id, [learner], :suspended)
+
+        assert LtiRedirect.launch_destination(lti_params(home, "Learner", %{}), user: admin) ==
+                 {:redirect, "/sections/#{home.slug}"}
       end
     end
 

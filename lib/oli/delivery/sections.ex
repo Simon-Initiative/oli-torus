@@ -81,6 +81,11 @@ defmodule Oli.Delivery.Sections do
 
   @instructor_role_ids Enum.map(@instructor_roles, & &1.id)
   @context_administrator_role_id ContextRoles.get_role(:context_administrator).id
+  @platform_admin_roles [
+    PlatformRoles.get_role(:system_administrator),
+    PlatformRoles.get_role(:institution_administrator)
+  ]
+  @platform_admin_role_ids Enum.map(@platform_admin_roles, & &1.id)
 
   @doc """
   Returns whether a section participates in at least one native experiment.
@@ -549,17 +554,10 @@ defmodule Oli.Delivery.Sections do
   def is_independent_instructor?(_), do: false
 
   @doc """
-  Determines if a user is an administrator in a given section.
+  Checks for an LMS administrator of the section's institution or a section context administrator.
   """
   def is_admin?(%User{} = user, section_slug) do
-    PlatformRoles.has_roles?(
-      user,
-      [
-        PlatformRoles.get_role(:system_administrator),
-        PlatformRoles.get_role(:institution_administrator)
-      ],
-      :any
-    ) ||
+    platform_admin_for_section?(user, section_slug) ||
       ContextRoles.has_role?(user, section_slug, ContextRoles.get_role(:context_administrator))
   end
 
@@ -567,18 +565,24 @@ defmodule Oli.Delivery.Sections do
     false
   end
 
+  @doc "Checks the user's current LMS administrator role and institution against the section."
+  def platform_admin_for_section?(%User{id: user_id}, section_slug) do
+    Repo.exists?(
+      from u in User,
+        join: role in assoc(u, :platform_roles),
+        join: section in Section,
+        on: section.institution_id == u.lti_institution_id,
+        where:
+          u.id == ^user_id and section.slug == ^section_slug and
+            role.id in ^@platform_admin_role_ids
+    )
+  end
+
   @doc """
   Determines if a user is a platform (institution) administrator.
   """
   def is_institution_admin?(%User{} = user) do
-    PlatformRoles.has_roles?(
-      user,
-      [
-        PlatformRoles.get_role(:system_administrator),
-        PlatformRoles.get_role(:institution_administrator)
-      ],
-      :any
-    )
+    PlatformRoles.has_roles?(user, @platform_admin_roles, :any)
   end
 
   @doc """
