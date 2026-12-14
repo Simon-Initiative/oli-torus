@@ -3,6 +3,7 @@ defmodule OliWeb.Delivery.Student.Utils do
   Common functions for student delivery pages.
   """
   use Phoenix.Component
+  use Gettext, backend: OliWeb.Gettext
   use OliWeb, :verified_routes
   use Appsignal.Instrumentation.Decorators
 
@@ -555,8 +556,20 @@ defmodule OliWeb.Delivery.Student.Utils do
       class="btn btn-sm mb-10 rounded-md bg-Fill-Buttons-fill-primary px-4 py-2 text-sm font-semibold leading-none text-Text-text-white hover:bg-Fill-Buttons-fill-primary-hover"
       navigate={section_home_path(@section_slug, @instructor_view)}
     >
-      Go to Course
+      {gettext("Go to Course")}
     </.link>
+    """
+  end
+
+  attr :available?, :boolean, required: true
+
+  def required_survey_status(assigns) do
+    ~H"""
+    <div id="required_survey_status" role="status" aria-live="polite" class="sr-only">
+      <span :if={@available?}>
+        {gettext("Your response has been submitted. Go to Course is now available.")}
+      </span>
+    </div>
     """
   end
 

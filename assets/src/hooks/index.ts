@@ -44,7 +44,7 @@ import { KeepInViewport } from './keep_in_viewport';
 import { KeepScrollAtBottom } from './keep_scroll_at_bottom';
 import { ListNavigatorDropdown } from './list_navigator_dropdown';
 import { LiveModal } from './live_modal';
-import { LoadSurveyScripts } from './load_survey_scripts';
+import { LoadSurveyScripts, StudentLessonSurveyEvents } from './load_survey_scripts';
 import { LtiConnectInstructions } from './lti_connect_instructions';
 import { ManualGradingMobileFocus } from './manual_grading_mobile_focus';
 import { MathPrototype } from './math_prototype';
@@ -166,6 +166,7 @@ export const Hooks = {
   LiveReact,
   SubmitForm,
   LoadSurveyScripts,
+  StudentLessonSurveyEvents,
   LiveModal,
   ListNavigatorDropdown,
   PreviewViewSelector,

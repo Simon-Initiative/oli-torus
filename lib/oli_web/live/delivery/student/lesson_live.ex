@@ -9,6 +9,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       references: 1,
       reset_attempts_button: 1,
       go_to_course_button: 1,
+      required_survey_status: 1,
       emit_page_viewed_event: 1
     ]
 
@@ -60,7 +61,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   }
 
   @default_selected_view :gallery
-  @survey_completion_retry_delays [250, 500, 1_000, 2_000, 4_000]
+  @survey_completion_retry_delays [500, 1_500, 3_500]
 
   @decorate transaction_event()
   def mount(params, _session, %{assigns: %{view: :practice_page}} = socket) do
@@ -1028,6 +1029,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     # For practice page the activity scripts and activity_bridge script are needed as soon as the page loads.
     ~H"""
     <div id="fire_page_trigger" phx-hook="FirePageTrigger"></div>
+    <div id="student_lesson_survey_events" phx-hook="StudentLessonSurveyEvents"></div>
     <.page_content_with_sidebar_layout active_sidebar_panel={@active_sidebar_panel}>
       <.page_header
         page_context={@page_context}
@@ -1065,15 +1067,11 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       </div>
 
       <div class="flex w-full flex-col items-center">
-        <div id="required_survey_status" role="status" aria-live="polite" class="sr-only">
-          <span :if={
-            not SecureAssessment.restrict_navigation?(@user_session) &&
-              @required_survey_completed? &&
-              @required_survey_submitted?
-          }>
-            Your response has been submitted. Go to Course is now available.
-          </span>
-        </div>
+        <.required_survey_status available?={
+          not SecureAssessment.restrict_navigation?(@user_session) &&
+            @required_survey_completed? &&
+            @required_survey_submitted?
+        } />
         <.go_to_course_button
           :if={
             not SecureAssessment.restrict_navigation?(@user_session) &&
@@ -1179,6 +1177,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     # For practice page the activity scripts and activity_bridge script are needed as soon as the page loads.
     ~H"""
     <div id="fire_page_trigger" phx-hook="FirePageTrigger"></div>
+    <div id="student_lesson_survey_events" phx-hook="StudentLessonSurveyEvents"></div>
     <.page_content_with_sidebar_layout active_sidebar_panel={@active_sidebar_panel}>
       <.page_header
         page_context={@page_context}
@@ -1215,15 +1214,11 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       </div>
 
       <div class="flex w-full flex-col items-center">
-        <div id="required_survey_status" role="status" aria-live="polite" class="sr-only">
-          <span :if={
-            not SecureAssessment.restrict_navigation?(@user_session) &&
-              @required_survey_completed? &&
-              @required_survey_submitted?
-          }>
-            Your response has been submitted. Go to Course is now available.
-          </span>
-        </div>
+        <.required_survey_status available?={
+          not SecureAssessment.restrict_navigation?(@user_session) &&
+            @required_survey_completed? &&
+            @required_survey_submitted?
+        } />
         <.go_to_course_button
           :if={
             not SecureAssessment.restrict_navigation?(@user_session) &&
@@ -1753,7 +1748,8 @@ defmodule OliWeb.Delivery.Student.LessonLive do
 
   defp schedule_required_survey_completion_check(attempt, delay \\ nil) do
     delay = delay || Enum.at(@survey_completion_retry_delays, attempt, 0)
-    Process.send_after(self(), {:refresh_required_survey_completion, attempt}, delay)
+    jitter = :rand.uniform(250) - 1
+    Process.send_after(self(), {:refresh_required_survey_completion, attempt}, delay + jitter)
   end
 
   attr :show_sidebar, :boolean, default: false
@@ -1820,21 +1816,35 @@ defmodule OliWeb.Delivery.Student.LessonLive do
 
   defp assign_html_and_scripts(socket) do
     %{section: section, page_context: page_context} = socket.assigns
+    required_survey_page? = required_survey_page?(section, page_context)
 
     socket =
       socket
       |> assign(
         required_survey_completed?: false,
-        required_survey_submitted?: Utils.required_survey_submitted?(page_context),
+        required_survey_submitted?:
+          required_survey_page? && Utils.required_survey_submitted?(page_context),
         required_survey_completion_refresh_pending?: false
       )
       |> assign_scripts()
       |> assign_html()
 
-    start_async(socket, :required_survey_completion, fn ->
-      {:ok, Utils.required_survey_completed_for_page?(section, page_context)}
-    end)
+    if required_survey_page? && not is_nil(page_context.user) do
+      start_async(socket, :required_survey_completion, fn ->
+        {:ok, Utils.required_survey_completed_for_page?(section, page_context)}
+      end)
+    else
+      socket
+    end
   end
+
+  defp required_survey_page?(
+         %{required_survey_resource_id: required_survey_resource_id},
+         %{page: %{resource_id: resource_id}}
+       ),
+       do: required_survey_resource_id == resource_id
+
+  defp required_survey_page?(_section, _page_context), do: false
 
   defp assign_experiment_decisions(socket) do
     %{section: section, page_context: page_context} = socket.assigns
