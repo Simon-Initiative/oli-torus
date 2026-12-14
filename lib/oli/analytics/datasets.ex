@@ -23,11 +23,8 @@ defmodule Oli.Analytics.Datasets do
   %DatasetJob{} records, which can be used to display a list of jobs in the UI - particularly in
   tabular form.
 
-  Jobs executing in the current EMR serverless environment generate and store result files
-  in an S3 bucket.  These result sets typically are comprised of several files.  A manifest file
-  in JSON format is generated for each job, which contains metadata about the job and the URL locations
-  of all of the result files. This manifest file can be fetched from S3 and decoded into a map
-  by `fetch_manifest/1`.
+  Each successful job writes a manifest identifying its result files. `fetch_result_files/1`
+  reads the manifest and returns the files available for download.
 
   """
 
@@ -40,6 +37,7 @@ defmodule Oli.Analytics.Datasets do
     JobConfig,
     JobShortcuts,
     Runner,
+    RunnerArtifacts,
     RunnerRequest,
     Settings,
     Utils
@@ -87,44 +85,90 @@ defmodule Oli.Analytics.Datasets do
     Repo.one(query)
   end
 
-  @doc """
-  For a succesfully completed job, fetches the JSON manifest file from S3
-  and decodes it into a map.
-  """
-  def fetch_manifest(%DatasetJob{job_id: job_id, status: :success}) do
-    file_path = "#{job_id}/manifest.json"
+  @doc "Returns filenames with EMR URLs or verified Runner keys for a completed job."
+  def fetch_result_files(%DatasetJob{status: :success} = job) do
+    provider = artifact_provider(job)
 
-    Logger.info("Fetching manifest for job #{job_id}")
+    case result_files(job, provider) do
+      {:ok, _files} = result ->
+        result
 
-    case S3.get_object(Settings.context_bucket(), file_path)
-         |> ExAws.request() do
-      {:ok, result} ->
-        Logger.debug("Manifest fetched for job #{job_id}")
-        {:ok, Poison.decode!(result.body)}
+      {:error, reason} = result ->
+        Logger.warning(
+          "Dataset artifact fetch failed for job #{job.id} (#{provider}, manifest): #{reason}"
+        )
 
-      {:error, e} ->
-        Logger.error("Failed to fetch manifest for job #{job_id}: #{format_error(e)}")
-        {:error, e}
+        result
     end
   end
 
-  @doc """
-  Returns the full URL for the dataset job's lookup JSON file in S3.
-  """
-  def lookup_url(%DatasetJob{job_id: job_id}) do
-    file_path = "contexts/#{job_id}.json"
-
-    {:ok, url} =
-      :s3
-      |> ExAws.Config.new([])
-      |> ExAws.S3.presigned_url(:get, Settings.context_bucket(), file_path, [])
-
-    # Now parse off the query string, as we don't want to expose the signed URL
-    case String.split(url, "?") do
-      [url | _rest] -> url
-      _ -> url
+  defp result_files(job, :oli_dataset_runner) do
+    with {:ok, keys} <- RunnerArtifacts.manifest_keys(job) do
+      {:ok, Enum.map(keys, &runner_file/1)}
     end
   end
+
+  defp result_files(job, :aws_emr) do
+    with {:ok, %{body: body}} <-
+           S3.get_object(Settings.context_bucket(), "#{job.job_id}/manifest.json")
+           |> ExAws.request(),
+         {:ok, %{"chunks" => chunks}} when is_list(chunks) <- Poison.decode(body),
+         true <- Enum.all?(chunks, &is_binary/1) do
+      {:ok, Enum.map(chunks, &{download_filename(&1), &1})}
+    else
+      _ -> {:error, :manifest_unavailable}
+    end
+  end
+
+  defp download_filename(url) do
+    case URI.parse(url).path do
+      nil -> url
+      path -> Path.basename(path)
+    end
+  end
+
+  @doc "Returns the lookup filename and download source when available."
+  def lookup_file(%DatasetJob{} = job) do
+    case artifact_provider(job) do
+      :oli_dataset_runner ->
+        case RunnerArtifacts.lookup_key(job) do
+          nil -> nil
+          key -> runner_file(key)
+        end
+
+      :aws_emr ->
+        case emr_lookup_url(job) do
+          nil -> nil
+          url -> {"#{job.job_id}.json", url}
+        end
+    end
+  end
+
+  @doc "Generates a short-lived URL for a Runner file returned by this context."
+  def generate_download_url({:runner, key}), do: RunnerArtifacts.sign_download(key)
+
+  defp runner_file(key), do: {Path.basename(key), {:runner, key}}
+
+  defp emr_lookup_url(job) do
+    :s3
+    |> ExAws.Config.new([])
+    |> S3.presigned_url(:get, Settings.context_bucket(), "contexts/#{job.job_id}.json", [])
+    |> case do
+      {:ok, url} -> url |> String.split("?", parts: 2) |> hd()
+      {:error, _} -> nil
+    end
+  end
+
+  # EMR output IDs have a timestamp prefix, including failed jobs without an application ID.
+  defp artifact_provider(%DatasetJob{application_id: nil, job_id: output_id})
+       when byte_size(output_id) == 36 do
+    case Ecto.UUID.cast(output_id) do
+      {:ok, ^output_id} -> :oli_dataset_runner
+      _ -> :aws_emr
+    end
+  end
+
+  defp artifact_provider(_job), do: :aws_emr
 
   @doc """
   Submits a new dataset job to the configured provider, AWS EMR Serverless or Dataset Runner,

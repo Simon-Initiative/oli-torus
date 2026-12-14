@@ -95,10 +95,10 @@ requirements:
       and its lookup JSON through the job details page. A successful export with no
       files shows the empty state, and an unavailable result shows a retriable error.
   - id: AC-021
-    title: Runner download links expire and can be renewed through an authorized visit.
-      Requests outside the job's project or the allowed bucket and output prefix cannot
-      obtain a link. Context, credentials, and signed URLs stay out of logs and notification
-      messages.
+    title: Authorized authors generate or renew each Runner download link on demand from
+      the job details page. Links expire after 15 minutes. Requests outside the job's
+      project or the allowed bucket and output prefix cannot obtain a link. Context,
+      credentials, and signed URLs stay out of logs and notification messages.
   - id: AC-022
     title: Completed jobs remain visible after a provider change. Their earlier
       results and lookup links may be unavailable or return 404.
