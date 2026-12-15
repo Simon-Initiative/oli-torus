@@ -120,4 +120,4 @@ None of these paths has a hidden-user guard today. They are recorded as pre-exis
 | LMS grade passback (`Grading.send_score_to_lms`, `GradeUpdateWorker`) | no hidden/preview guard | follows (pre-existing, unchanged) |
 | Certificate granting and emails (`CertificationEligibility`, `GrantedCertificates`) | no guard | follows (pre-existing, unchanged) |
 | xAPI (`XAPI.emit`) | no guard; datasets exclude `research_opt_out` | follows (open roster/analytics question) |
-| GenAI (LLM feedback, dialogue) | hidden admins excluded only by accident, because `:current_user_id` was never set | follows the section configuration (open question) |
+| GenAI (LLM feedback, dialogue) | hidden admins excluded only by accident, because `:current_user_id` was never set | follows the section configuration (confirmed by product) |

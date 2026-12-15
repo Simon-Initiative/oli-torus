@@ -14,7 +14,7 @@ MER-6225 is delivered as one ticket and one PR to `master`, built in dependency-
 ## Clarifications & Default Assumptions
 - **Per-tab context (option A):** chosen 2026-12-10 to follow the ticket literally. A tab without a token keeps the real learner identity.
 - **Learner-role preview users stay visible** in rosters and analytics. This is an open product question; only the section overview instructor list filters `is_preview`.
-- **GenAI dialogue and triggers** follow the section configuration for preview users. This is an open product question and is not blocking.
+- **GenAI dialogue and triggers** follow the section configuration for preview users. Confirmed by product (Jess, 2026-12-15).
 - **`Oli.Accounts.PreviewUsers` API stays as on `master`.** `PreviewContext.validate/3` loads the user directly so it can tell `:author_mismatch` from `:stale_preview_user`; no helper is added. If MER-6277 changes the API, rebase and adapt in Phase 1.
 - **Coordination with Gastón (MER-6235/6236/6241):** if his reply changes the entry points, revisit Phase 2 before it starts. Otherwise proceed.
 - **Tests:** each phase runs targeted test files. The full `mix test` suite runs in Phase 7, or earlier only when Santiago asks.

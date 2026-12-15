@@ -66,7 +66,7 @@ The shared hidden-instructor helpers and every branch that depends on them are t
   - **Code that branches on `hidden`:** remix (`RemixSection`, `Remix.init/2`), template preview, products exit, section overview instructor list, instructor workspace panel, `Oli.Scenarios.SectionOps`.
   - **Data that leaves Torus with no preview or hidden guard:** LMS grade passback (`Grading.send_score_to_lms`), certificate emails, xAPI, GenAI.
 - Unknowns to confirm:
-  - Whether `GenAI` dialogue and triggers should run for preview users. The design allows them, because they follow the section's configuration like any learner. Confirm with product if needed.
+  - GenAI dialogue and triggers run for preview users and follow the section's configuration like any learner. Confirmed by product (Jess, 2026-12-15).
   - Whether MER-6235/6236 touch the same entry points (question sent to Gastón).
 
 ## 4. Proposed Design
@@ -257,7 +257,7 @@ The shared hidden-instructor helpers and every branch that depends on them are t
 
 ## 16. Open Questions & Follow-ups
 - Product: should learner-role preview users be hidden from rosters and analytics? Parked; ask Jess or Eli.
-- Product: are GenAI dialogue and triggers acceptable for preview users? The design allows them by section configuration.
+- Decided (Jess, 2026-12-15): GenAI dialogue and triggers stay available in previews, following the section configuration, so Student Preview shows what a learner sees. Pinned by the lesson LiveView test "AI assistant in an admin preview".
 - Coordination: the MER-6241 interface (`PreviewContext.authorize/2` clause for project preview sections) and any overlap with MER-6235/6236 (pending reply from Gastón).
 - Follow-up (out of scope): cleaning up the legacy hidden users and the instructor workspace hidden-session panel once old sessions have expired.
 

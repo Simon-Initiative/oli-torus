@@ -3540,6 +3540,38 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
     end
   end
 
+  describe "AI assistant in an admin preview" do
+    setup [:user_conn, :create_elixir_project]
+
+    test "runs the dialogue as the preview user, not the session's learner", %{
+      conn: conn,
+      user: user,
+      section: section,
+      page_1: page_1
+    } do
+      admin = insert(:author, system_role_id: SystemRole.role_id().system_admin)
+      {:ok, context} = PreviewContext.establish(admin, section)
+      Sections.mark_section_visited_for_student(section, context.preview_user)
+      token = OliWeb.PreviewContext.sign(context)
+
+      path =
+        section.slug
+        |> Utils.lesson_live_path(page_1.slug)
+        |> OliWeb.PreviewContext.with_token(token)
+
+      {:ok, view, _html} = conn |> log_in_author(admin) |> live(path)
+      ensure_content_is_visible(view)
+
+      assert has_element?(view, "div[id=ai_bot_collapsed]")
+
+      dialogue = find_live_child(view, "dialogue-window")
+      dialogue_user = :sys.get_state(dialogue.pid).socket.assigns.current_user
+
+      assert dialogue_user.id == context.preview_user.id
+      refute dialogue_user.id == user.id
+    end
+  end
+
   describe "pages configured with :one_at_a_time assessment mode" do
     setup [:user_conn, :create_elixir_project]
 
