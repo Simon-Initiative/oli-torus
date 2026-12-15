@@ -1,5 +1,6 @@
 import { Verifier } from '@core/verify/Verifier';
-import { Page, Locator } from '@playwright/test';
+import { Waiter } from '@core/wait/Waiter';
+import { expect, Page, Locator } from '@playwright/test';
 
 export class CourseManagePO {
   private readonly titlePage: Locator;
@@ -38,6 +39,25 @@ export class CourseManagePO {
 
   async enterManage() {
     await this.page.getByRole('link', { name: 'Manage', exact: true }).click();
+  }
+
+  async deleteSection() {
+    await Waiter.waitForLiveView(this.page);
+    await this.clickOnButton('Delete Section');
+    await this.page
+      .locator('#delete_section_modal')
+      .getByRole('button', {
+        name: 'Delete this section',
+        exact: true,
+      })
+      .click();
+    await expect(
+      this.page.getByText('Section successfully deleted.', { exact: true }),
+    ).toBeVisible();
+  }
+
+  async openSectionDetails() {
+    await this.clickOnLink('Edit Section Details');
   }
 
   async createInviteLinkExpiringAfter(

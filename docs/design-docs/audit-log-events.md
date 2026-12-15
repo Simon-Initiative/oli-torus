@@ -18,7 +18,7 @@ columns an event sets; omitted columns are `NULL`, `{}`, or `[]`.
 | `event_type` | What happened. One of the catalog names below. |
 | `outcome` | Result: `succeeded`, `initiated`, `failed`, `canceled`, `partial`, `unknown`. |
 | `actor_type` | Who acted: `user`, `author`, `system`; `unknown` only on migrated rows without an actor. |
-| `actor_key` | System actor key when `actor_type` is `system`: `api_client`, `dev_seeds`, `playwright_setup`, `playwright_teardown`, `provider_provisioning`, `scheduled_maintenance`, `unauthenticated_request`. |
+| `actor_key` | System actor key when `actor_type` is `system`: `api_client`, `dev_seeds`, `payment_code_backfill`, `playwright_setup`, `playwright_teardown`, `provider_provisioning`, `scheduled_maintenance`, `unauthenticated_request`. |
 | `user_id` | Acting user, when the actor is a user. |
 | `author_id` | Acting author, when the actor is an author. |
 | `actor_snapshot` | Actor identity at the time: `id`, `name`, `email` for accounts; `key`, `label` for system actors. |
@@ -64,7 +64,7 @@ columns an event sets; omitted columns are `NULL`, `{}`, or `[]`.
 | Publication application | `publication_applied`, `publication_update_policy_changed` |
 | Gating and scheduling | `gating_changed`, `prerequisite_changed`, `curriculum_schedule_changed` |
 | Support configuration | `discussion_settings_changed`, `notes_settings_changed` |
-| Payments | `payment_settings_changed`, `pricing_changed`, `discount_changed`, `payment_codes_generated`, `payment_codes_transferred`, `payment_status_changed` |
+| Payments | `payment_settings_changed`, `pricing_changed`, `discount_changed`, `payment_codes_generated`, `payment_codes_transferred`, `payment_code_owner_inferred`, `payment_status_changed` |
 | Certificates | `certificate_settings_changed`, `certificate_decision_changed` |
 | Organizations | `institution_settings_changed`, `community_settings_changed`, `publisher_settings_changed`, `research_consent_settings_changed` |
 | Integrations | `lms_settings_changed`, `lms_registration_declined`, `sso_settings_changed`, `lti_settings_changed`, `external_tool_settings_changed`, `roster_settings_changed`, `grade_passback_settings_changed` |
@@ -3365,14 +3365,14 @@ Example:
 | Rule | Value |
 | --- | --- |
 | Actors | `user`, `author` |
-| Entity types | `product`, `section`, `institution`, `discount`, `payment_code_batch`, `enrollment` |
+| Entity types | `product`, `section`, `institution`, `discount`, `payment_code_batch`, `payment`, `enrollment` |
 | Required columns | none |
 | At least one of | `section_id`, `institution_id` |
 | Affected person | none |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
 | Change fields | `grace_period_days`, `grace_period_strategy`, `has_grace_period`, `pay_by_institution`, `payment_options`, `requires_payment` |
-| Detail keys | `code_count`, `transferred_count` |
+| Detail keys | `code_count`, `transferred_count`, `transferred_batch_count` |
 | Reference roles | none |
 | Status | active |
 
@@ -3407,14 +3407,14 @@ Example:
 | Rule | Value |
 | --- | --- |
 | Actors | `user`, `author` |
-| Entity types | `product`, `section`, `institution`, `discount`, `payment_code_batch`, `enrollment` |
+| Entity types | `product`, `section`, `institution`, `discount`, `payment_code_batch`, `payment`, `enrollment` |
 | Required columns | none |
 | At least one of | `section_id`, `institution_id` |
 | Affected person | none |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
 | Change fields | `amount` |
-| Detail keys | `code_count`, `transferred_count` |
+| Detail keys | `code_count`, `transferred_count`, `transferred_batch_count` |
 | Reference roles | none |
 | Status | active |
 
@@ -3449,14 +3449,14 @@ Example:
 | Rule | Value |
 | --- | --- |
 | Actors | `user`, `author` |
-| Entity types | `product`, `section`, `institution`, `discount`, `payment_code_batch`, `enrollment` |
+| Entity types | `product`, `section`, `institution`, `discount`, `payment_code_batch`, `payment`, `enrollment` |
 | Required columns | none |
 | At least one of | `section_id`, `institution_id` |
 | Affected person | none |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
 | Change fields | `amount`, `bypass_paywall`, `percentage`, `type` |
-| Detail keys | `code_count`, `transferred_count` |
+| Detail keys | `code_count`, `transferred_count`, `transferred_batch_count` |
 | Reference roles | none |
 | Status | active |
 
@@ -3492,14 +3492,14 @@ Example:
 | Rule | Value |
 | --- | --- |
 | Actors | `user`, `author`, `system` |
-| Entity types | `product`, `section`, `institution`, `discount`, `payment_code_batch`, `enrollment` |
+| Entity types | `product`, `section`, `institution`, `discount`, `payment_code_batch`, `payment`, `enrollment` |
 | Required columns | none |
 | At least one of | `section_id`, `institution_id` |
 | Affected person | none |
 | Outcomes | `succeeded` |
 | No-op policy | `lifecycle` (written without changes) |
 | Change fields | none |
-| Detail keys | `code_count`, `transferred_count` |
+| Detail keys | `code_count`, `transferred_count`, `transferred_batch_count` |
 | Reference roles | `credential` |
 | Status | active |
 
@@ -3516,7 +3516,8 @@ Example:
   "actor_key": "api_client",
   "actor_snapshot": {"key":"api_client","label":"API client"},
   "entity_type": "payment_code_batch",
-  "entity_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "entity_id": "512",
+  "entity_snapshot": {"id":512,"name":"API codes created 2026-10-29 14:05 UTC"},
   "project_id": 88,
   "section_id": 290,
   "refs": [{"id":7,"label":"Bookstore integration","role":"credential","type":"api_key"}],
@@ -3524,7 +3525,7 @@ Example:
   "source": "api",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "product:290:payment_codes_generated",
-  "search_text": "API client api_client Bookstore integration"
+  "search_text": "API client api_client API codes created 2026-10-29 14:05 UTC Bookstore integration"
 }
 ```
 
@@ -3535,14 +3536,14 @@ Example:
 | Rule | Value |
 | --- | --- |
 | Actors | `user`, `author` |
-| Entity types | `product`, `section`, `institution`, `discount`, `payment_code_batch`, `enrollment` |
+| Entity types | `product`, `section`, `institution`, `discount`, `payment_code_batch`, `payment`, `enrollment` |
 | Required columns | none |
 | At least one of | `section_id`, `institution_id` |
 | Affected person | none |
 | Outcomes | `succeeded` |
 | No-op policy | `lifecycle` (written without changes) |
 | Change fields | none |
-| Detail keys | `code_count`, `transferred_count` |
+| Detail keys | `code_count`, `transferred_count`, `transferred_batch_count` |
 | Reference roles | `destination` |
 | Status | active |
 
@@ -3564,11 +3565,52 @@ Example:
   "project_id": 88,
   "section_id": 290,
   "refs": [{"id":291,"label":"Intro Biology (Fall)","role":"destination","type":"product"}],
-  "details": {"transferred_count":120},
+  "details": {"transferred_batch_count":3,"transferred_count":120},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "product:290:payment_codes_transferred:291",
   "search_text": "Alan Admin alan.admin@example.edu Intro Biology Product intro_bio_product Intro Biology (Fall)"
+}
+```
+
+### `payment_code_owner_inferred`
+
+**Payment code owner inferred.** A data migration assigned an existing payment code to the template it inferred as its owner; the inference may need review.
+
+| Rule | Value |
+| --- | --- |
+| Actors | `system` |
+| Entity types | `payment` |
+| Required columns | none |
+| At least one of | none |
+| Affected person | none |
+| Outcomes | `succeeded` |
+| No-op policy | `lifecycle` (written without changes) |
+| Change fields | none |
+| Detail keys | `migration`, `payment_id`, `section_id`, `generation_date`, `template_id`, `rule` |
+| Reference roles | none |
+| Status | active |
+
+Example:
+
+```json
+{
+  "inserted_at": "2026-10-29T14:05:08.123456Z",
+  "occurred_at": "2026-10-29T14:05:08.123456Z",
+  "schema_version": 2,
+  "event_type": "payment_code_owner_inferred",
+  "outcome": "succeeded",
+  "actor_type": "system",
+  "actor_key": "payment_code_backfill",
+  "actor_snapshot": {"key":"payment_code_backfill","label":"Payment code backfill"},
+  "entity_type": "payment",
+  "entity_id": "4242",
+  "section_id": 310,
+  "details": {"generation_date":"2024-03-04T15:20:00","migration":"20261201193540","payment_id":4242,"rule":"same_second","section_id":310,"template_id":290},
+  "source": "system",
+  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "event_key": "payment:4242:owner_inferred",
+  "search_text": "Payment code backfill payment_code_backfill"
 }
 ```
 
@@ -3579,14 +3621,14 @@ Example:
 | Rule | Value |
 | --- | --- |
 | Actors | `user`, `author` |
-| Entity types | `product`, `section`, `institution`, `discount`, `payment_code_batch`, `enrollment` |
+| Entity types | `product`, `section`, `institution`, `discount`, `payment_code_batch`, `payment`, `enrollment` |
 | Required columns | none |
 | At least one of | `section_id`, `institution_id` |
 | Affected person | `user` (required) |
 | Outcomes | `succeeded` |
 | No-op policy | `lifecycle` (written without changes) |
 | Change fields | `application_date`, `type` |
-| Detail keys | `code_count`, `transferred_count` |
+| Detail keys | `code_count`, `transferred_count`, `transferred_batch_count` |
 | Reference roles | none |
 | Status | active |
 

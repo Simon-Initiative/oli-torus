@@ -571,6 +571,52 @@ defmodule Oli.Delivery.Attempts.AuditedTest do
       assert assert_audited(:enrollment_transferred).details["payment_moved"] == false
     end
 
+    test "a redeemed code moves to the target enrollment and stays in its batch", ctx do
+      batch = insert(:payment_code_batch)
+
+      code =
+        insert(:payment,
+          section: ctx.section_1,
+          enrollment: ctx.source,
+          payment_code_batch: batch,
+          code: 123_456_789,
+          application_date: DateTime.utc_now()
+        )
+
+      assert {:ok, _} = transfer(ctx, ctx.section_2, ctx.user_2)
+
+      moved = Repo.get!(Payment, code.id)
+
+      assert {moved.enrollment_id, moved.section_id, moved.payment_code_batch_id} ==
+               {ctx.target.id, ctx.section_2.id, batch.id}
+    end
+
+    test "locks both enrollments in id order, without blocking foreign-key checks", ctx do
+      handler = "transfer-locks-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        handler,
+        [:oli, :repo, :query],
+        fn _, _, %{query: query, params: params}, owner ->
+          case self() == owner and query =~ " FOR " do
+            true -> send(owner, {:locking_query, query, params})
+            false -> :ok
+          end
+        end,
+        self()
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      assert {:ok, _} = transfer(ctx, ctx.section_2, ctx.user_2)
+
+      assert_received {:locking_query, lock, _params}
+      refute_received {:locking_query, _, _}
+
+      assert lock =~ ~s(FROM "enrollments")
+      assert lock =~ ~r/ORDER BY \w+\."id" FOR NO KEY UPDATE OF \w+$/
+    end
+
     test "a section the source may not transfer to is not found and changes nothing", ctx do
       other = insert(:section)
       {:ok, _} = Sections.enroll(ctx.user_2.id, other.id, learner())

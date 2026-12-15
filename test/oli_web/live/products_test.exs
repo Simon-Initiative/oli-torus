@@ -60,7 +60,7 @@ defmodule OliWeb.ProductsLiveTest do
       insert(:section, type: :blueprint, requires_payment: true, amount: Money.new(10, "USD"))
 
     stub_real_current_time()
-    Oli.Delivery.Paywall.Audited.generate_payment_codes(audit_context(), product.slug, 20)
+    {:ok, _codes} = Paywall.create_payment_codes(product.slug, 20)
 
     [product: product]
   end
@@ -544,6 +544,19 @@ defmodule OliWeb.ProductsLiveTest do
     end
   end
 
+  describe "user requests the products page of a project that does not exist" do
+    setup [:author_conn]
+
+    test "redirects to the course author workspace saying the project does not exist", %{
+      conn: conn
+    } do
+      conn = get(conn, live_view_products_route("no-such-project"))
+
+      assert redirected_to(conn, 302) == "/workspaces/course_author"
+      assert Phoenix.Flash.get(conn.assigns.flash, :info) == "That project does not exist"
+    end
+  end
+
   describe "details live view" do
     setup [:admin_conn, :create_product]
 
@@ -889,7 +902,7 @@ defmodule OliWeb.ProductsLiveTest do
           source: :ui
         )
 
-      assert event.details == %{"transferred_count" => 20}
+      assert event.details == %{"transferred_count" => 20, "transferred_batch_count" => 1}
     end
 
     test "does not transfer payment codes to a product of another project", %{
@@ -908,6 +921,71 @@ defmodule OliWeb.ProductsLiveTest do
       assert Paywall.has_payment_codes?(product.id)
       refute Paywall.has_payment_codes?(foreign.id)
       assert audit_events(:payment_codes_transferred) == []
+    end
+
+    test "refuses a transfer submitted after the project stopped allowing transfers, and moves nothing",
+         %{conn: conn, product: product} do
+      product_2 =
+        insert(:section,
+          type: :blueprint,
+          requires_payment: true,
+          amount: Money.new(10, "USD"),
+          base_project: product.base_project,
+          base_project_id: product.base_project_id
+        )
+
+      allow_transfer_payment_codes(product.base_project)
+
+      {:ok, view, _html} = live(conn, ~p"/authoring/products/#{product.slug}")
+
+      view
+      |> element("button[phx-click='show_products_to_transfer']")
+      |> render_click()
+
+      Oli.Authoring.Course.get_project!(product.base_project_id)
+      |> Oli.TestHelpers.update_project_fixture(%{allow_transfer_payment_codes: false})
+
+      view
+      |> element("form[phx-submit='submit_transfer_payment_codes']")
+      |> render_submit(%{"product_id" => product_2.id})
+
+      assert Paywall.has_payment_codes?(product.id)
+      refute Paywall.has_payment_codes?(product_2.id)
+      assert render(view) =~ "Payment code transfers are disabled for this project."
+    end
+
+    test "shows an error when the transfer is confirmed without a destination", %{
+      conn: conn,
+      product: product
+    } do
+      allow_transfer_payment_codes(product.base_project)
+
+      {:ok, view, _html} = live(conn, ~p"/authoring/products/#{product.slug}")
+
+      view
+      |> element("button[phx-click='show_products_to_transfer']")
+      |> render_click()
+
+      view
+      |> element("form[phx-submit='submit_transfer_payment_codes']")
+      |> render_submit(%{})
+
+      assert Paywall.has_payment_codes?(product.id)
+      assert render(view) =~ "Could not transfer payment codes"
+    end
+
+    test "shows an error when the transfer names a destination id out of range", %{
+      conn: conn,
+      product: product
+    } do
+      allow_transfer_payment_codes(product.base_project)
+
+      {:ok, view, _html} = live(conn, ~p"/authoring/products/#{product.slug}")
+
+      render_hook(view, "submit_transfer_payment_codes", %{"product_id" => "9223372036854775808"})
+
+      assert Paywall.has_payment_codes?(product.id)
+      assert render(view) =~ "Could not transfer payment codes"
     end
   end
 

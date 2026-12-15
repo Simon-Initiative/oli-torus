@@ -1063,7 +1063,7 @@ defmodule Oli.Auditing.EventExamples do
     do: [
       actor: {:system, :api_client},
       source: :api,
-      entity: {:payment_code_batch, @operation_id, %{}},
+      entity: {:payment_code_batch, %{id: 512, name: "API codes created 2026-10-29 14:05 UTC"}},
       scope: [section_id: 290, project_id: 88],
       key: "product:290:payment_codes_generated",
       refs: [ref(:credential, :api_key, 7, "Bookstore integration")],
@@ -1077,7 +1077,24 @@ defmodule Oli.Auditing.EventExamples do
       scope: [section_id: 290, project_id: 88],
       key: "product:290:payment_codes_transferred:291",
       refs: [ref(:destination, :product, 291, "Intro Biology (Fall)")],
-      details: %{"transferred_count" => 120}
+      details: %{"transferred_count" => 120, "transferred_batch_count" => 3}
+    ]
+
+  defp spec(:payment_code_owner_inferred),
+    do: [
+      actor: {:system, :payment_code_backfill},
+      source: :system,
+      entity: {:payment, "4242", %{}},
+      scope: [section_id: 310],
+      key: "payment:4242:owner_inferred",
+      details: %{
+        "migration" => "20261201193540",
+        "payment_id" => 4242,
+        "section_id" => 310,
+        "generation_date" => "2024-03-04T15:20:00",
+        "template_id" => 290,
+        "rule" => "same_second"
+      }
     ]
 
   defp spec(:payment_status_changed),

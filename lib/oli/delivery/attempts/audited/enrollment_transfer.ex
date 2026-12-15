@@ -55,8 +55,9 @@ defmodule Oli.Delivery.Attempts.Audited.EnrollmentTransfer do
     end
   end
 
-  # The two enrollments, locked in ID order. As before the move to this facade, both must be
-  # enrolled in an active section.
+  # The two enrollments, locked in ID order before their payments are read, as code redemption
+  # locks an enrollment, and without blocking foreign-key checks on them. As before the move to
+  # this facade, both must be enrolled in an active section.
   defp lock_enrollments({source_section_id, source_user_id}, {target_section_id, target_user_id}) do
     from(e in Enrollment,
       join: s in Section,
@@ -66,7 +67,7 @@ defmodule Oli.Delivery.Attempts.Audited.EnrollmentTransfer do
           (e.section_id == ^target_section_id and e.user_id == ^target_user_id),
       where: e.status == :enrolled and s.status == :active,
       order_by: e.id,
-      lock: "FOR UPDATE OF e0"
+      lock: "FOR NO KEY UPDATE OF e0"
     )
     |> Repo.all()
     |> Enum.split_with(&(&1.section_id == source_section_id))

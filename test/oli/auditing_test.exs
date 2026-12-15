@@ -343,4 +343,33 @@ defmodule Oli.AuditingTest do
 
     Auditing.insert(changeset)
   end
+
+  describe "payment code owner inference events" do
+    test "are system events of the payment code backfill and load with their type" do
+      section = insert(:section)
+      context = Context.for_system(:payment_code_backfill)
+
+      {:ok, changeset} =
+        Auditing.build(context, %{
+          event_type: :payment_code_owner_inferred,
+          entity: {:payment, "4242", %{}},
+          scope: %{section_id: section.id},
+          event_key: "payment:4242:owner_inferred",
+          details: %{"rule" => "no_candidate"}
+        })
+
+      {:ok, %LogEvent{id: id, inserted_at: inserted_at}} = Auditing.insert(changeset)
+
+      assert %LogEvent{
+               event_type: :payment_code_owner_inferred,
+               actor_type: :system,
+               actor_key: "payment_code_backfill",
+               user_id: nil,
+               author_id: nil,
+               entity_type: :payment,
+               entity_id: "4242",
+               details: %{"rule" => "no_candidate"}
+             } = Auditing.get_event!(id, inserted_at)
+    end
+  end
 end

@@ -1,55 +1,55 @@
 defmodule Oli.Delivery.Paywall.Audited.Payments do
   @moduledoc false
   # Payment codes and manual payment status for `Oli.Delivery.Paywall.Audited`. Code generation
-  # and transfer moved here from `Oli.Delivery.Paywall` (`create_payment_codes/2` and
-  # `transfer_payment_codes/2`); the bypass and invalidation writes moved from
-  # `OliWeb.Components.Delivery.Actions`. A transfer now moves the product's payments only to
-  # another product of the same base project, as the product page lists. The bypass
-  # and invalidation change only an enrollment of the section received.
+  # and transfer run `Oli.Delivery.Paywall`'s batch-aware functions and record their events
+  # inside the same transaction; the bypass and invalidation writes moved from
+  # `OliWeb.Components.Delivery.Actions` and change only an enrollment of the section received.
 
   import Ecto.Query, only: [from: 2]
   import Oli.Delivery.Paywall.Audited.Support, only: [record: 2, transaction: 1]
 
-  require Logger
-
+  alias Oli.Accounts.Author
   alias Oli.Auditing.{Changes, Context}
   alias Oli.Delivery.Paywall
   alias Oli.Delivery.Paywall.Payment
-  alias Oli.Delivery.Sections.{Blueprint, Enrollment, Section}
+  alias Oli.Delivery.Sections.{Enrollment, Section}
   alias Oli.Interop.ApiKey
   alias Oli.Repo
 
-  @maximum_batch_size 500
-
-  def generate_codes(_context, _product_slug, number_of_codes, _opts)
-      when number_of_codes <= 0,
-      do: {:error, {:invalid_batch_size}}
-
-  def generate_codes(_context, _product_slug, number_of_codes, _opts)
-      when number_of_codes > @maximum_batch_size,
-      do: {:error, {:invalid_batch_size}}
-
   def generate_codes(%Context{} = context, product_slug, number_of_codes, opts) do
-    case Blueprint.get_active_blueprint(product_slug) do
-      nil ->
-        {:error, {:invalid_product}}
+    outside_transaction(fn ->
+      batch_opts = [
+        source: batch_source(context),
+        created_by_author_id: context.author_id,
+        after_insert: fn product, %{batch: batch, payments: payments} ->
+          record_generation(context, product, batch, length(payments), opts)
+        end
+      ]
 
-      %Section{} = section ->
-        create_codes_for_section(context, section, number_of_codes, opts)
-    end
+      case Paywall.create_payment_code_batch(product_slug, number_of_codes, batch_opts) do
+        {:ok, %{payments: payments}} -> {:ok, payments}
+        {:error, _} = error -> error
+      end
+    end)
   end
 
-  def transfer_codes(%Context{} = context, %Section{} = product, target_id) do
-    transaction(fn ->
-      with %Section{} = target <- target_product(product, target_id) || {:error, :not_found},
-           {count, _} <-
-             Repo.update_all(
-               from(p in Payment, where: p.section_id == ^product.id),
-               set: [section_id: target.id]
-             ),
-           :ok <- record_transfer(context, product, target, count) do
-        {:ok, count}
-      end
+  def generate_named_batch(%Context{} = context, scope, attrs, %Author{} = creator, request_id) do
+    outside_transaction(fn ->
+      Paywall.create_named_payment_code_batch(scope, attrs, creator, request_id,
+        after_insert: fn product, %{batch: batch, payments: payments} ->
+          record_generation(context, product, batch, length(payments), [])
+        end
+      )
+    end)
+  end
+
+  def transfer_codes(%Context{} = context, %Section{} = product, target_id, project_id) do
+    outside_transaction(fn ->
+      Paywall.transfer_payment_codes(product.id, target_id, project_id,
+        after_transfer: fn source, target, moved ->
+          record_transfer(context, source, target, moved)
+        end
+      )
     end)
   end
 
@@ -93,94 +93,17 @@ defmodule Oli.Delivery.Paywall.Audited.Payments do
     end)
   end
 
-  defp create_codes_for_section(
-         context,
-         %Section{id: id, amount: amount} = section,
-         number_of_codes,
-         opts
-       ) do
-    now = Oli.DateTime.utc_now()
-
-    transaction(fn ->
-      case unique_codes(number_of_codes) do
-        {:ok, codes} ->
-          result =
-            Enum.reverse(codes)
-            |> Enum.reduce_while([], fn code, all ->
-              case Paywall.create_payment(%{
-                     type: :deferred,
-                     code: code,
-                     generation_date: now,
-                     application_date: nil,
-                     amount: amount,
-                     section_id: id,
-                     enrollment_id: nil
-                   }) do
-                {:ok, payment} -> {:cont, [payment | all]}
-                {:error, e} -> {:halt, {:error, e}}
-              end
-            end)
-
-          with all when is_list(all) <- result,
-               :ok <- record_generation(context, section, length(all), opts) do
-            {:ok, all}
-          end
-
-        {:error, e} ->
-          {:error, e}
-      end
-    end)
-  end
-
-  defp unique_codes(count) do
-    # Generate a batch of unique integer codes, in one query
-    query =
-      Ecto.Adapters.SQL.query(
-        Oli.Repo,
-        "SELECT * FROM (SELECT trunc(random() * (10000000000 - 100000000) + 100000000) AS new_id
-        FROM generate_series(1, #{count})) AS x
-        WHERE x.new_id NOT IN (SELECT code FROM payments WHERE type = \'deferred\')",
-        []
-      )
-
-    case query do
-      {:ok, %{num_rows: ^count, rows: rows}} ->
-        {:ok, List.flatten(rows) |> Enum.map(fn c -> trunc(c) end)}
-
-      {:error, e} ->
-        Logger.error("could not generate random codes: #{inspect(e)}")
-
-        {:error, "could not generate random codes"}
+  # Code generation and transfers run their own transactions (see `Oli.Delivery.Paywall`), so
+  # their events are recorded inside them; like the other commands, they never join a caller's.
+  defp outside_transaction(fun) do
+    case Repo.in_transaction?() do
+      true -> {:error, :nested_transaction}
+      false -> fun.()
     end
   end
 
-  # Another product of the same base project, as the product page lists them
-  defp target_product(product, target_id) do
-    case to_id(target_id) do
-      nil ->
-        nil
-
-      id ->
-        Repo.one(
-          from(s in Section,
-            where:
-              s.id == ^id and s.id != ^product.id and s.type == :blueprint and
-                s.base_project_id == ^product.base_project_id
-          )
-        )
-    end
-  end
-
-  defp to_id(id) when is_integer(id), do: id
-
-  defp to_id(id) when is_binary(id) do
-    case Integer.parse(id) do
-      {id, ""} -> id
-      _ -> nil
-    end
-  end
-
-  defp to_id(_id), do: nil
+  defp batch_source(%Context{source: :api}), do: :api
+  defp batch_source(%Context{}), do: :admin
 
   defp lock_enrollment(section, enrollment_id) do
     from(e in Enrollment,
@@ -201,12 +124,12 @@ defmodule Oli.Delivery.Paywall.Audited.Payments do
     |> Repo.one()
   end
 
-  defp record_generation(context, section, count, opts) do
+  defp record_generation(context, product, batch, count, opts) do
     record(context, %{
       event_type: :payment_codes_generated,
-      entity: {:payment_code_batch, context.operation_id, %{}},
-      scope: scope(section),
-      event_key: "product:#{section.id}:payment_codes_generated",
+      entity: {:payment_code_batch, batch.id, %{name: batch.name}},
+      scope: scope(product),
+      event_key: "product:#{product.id}:payment_codes_generated",
       refs: credential_refs(Keyword.get(opts, :api_key)),
       details: %{"code_count" => count}
     })
@@ -217,16 +140,16 @@ defmodule Oli.Delivery.Paywall.Audited.Payments do
 
   defp credential_refs(nil), do: []
 
-  defp record_transfer(_context, _product, _target, 0), do: :ok
+  defp record_transfer(_context, _product, _target, %{batches: 0, payments: 0}), do: :ok
 
-  defp record_transfer(context, product, target, count) do
+  defp record_transfer(context, product, target, %{batches: batches, payments: payments}) do
     record(context, %{
       event_type: :payment_codes_transferred,
       entity: {:product, product.id, %{title: product.title, slug: product.slug}},
       scope: scope(product),
       event_key: "product:#{product.id}:payment_codes_transferred:#{target.id}",
       refs: [%{role: :destination, type: :product, id: target.id, label: target.title}],
-      details: %{"transferred_count" => count}
+      details: %{"transferred_count" => payments, "transferred_batch_count" => batches}
     })
   end
 

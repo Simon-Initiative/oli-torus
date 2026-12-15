@@ -21,6 +21,7 @@ defmodule Oli.Auditing.Context do
   @system_actors %{
     api_client: "API client",
     dev_seeds: "Development seeds",
+    payment_code_backfill: "Payment code backfill",
     playwright_setup: "Playwright setup",
     playwright_teardown: "Playwright teardown",
     provider_provisioning: "Identity provider provisioning",

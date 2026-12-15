@@ -10,9 +10,9 @@ defmodule Oli.Delivery.Paywall.Audited do
 
     * a discount saved or removed records `discount_changed` with its type, percentage, amount,
       and paywall bypass before and after; a save that changes nothing records nothing;
-    * a batch of codes records `payment_codes_generated` with the number of codes, and a
-      transfer records `payment_codes_transferred` with the number moved and the target
-      product; codes are never recorded;
+    * a batch of codes records `payment_codes_generated` with the batch and its number of
+      codes, and a transfer records `payment_codes_transferred` with the number of payments and
+      batches moved and the target product; codes are never recorded;
     * a bypass or invalidation records `payment_status_changed` with the payment type before
       and after, and the student as affected person.
 
@@ -31,9 +31,10 @@ defmodule Oli.Delivery.Paywall.Audited do
   # because this boundary calls into Oli, which depends on it; incoming checks stay on.
   use Boundary, top_level?: true, exports: [], check: [out: false]
 
+  alias Oli.Accounts.Author
   alias Oli.Auditing.Context
   alias Oli.Delivery.Paywall.Audited.{Discounts, Payments}
-  alias Oli.Delivery.Paywall.{Discount, Payment}
+  alias Oli.Delivery.Paywall.{Discount, Payment, PaymentCodeBatch}
   alias Oli.Interop.ApiKey
   alias Oli.Delivery.Sections.Section
   alias Oli.Institutions.Institution
@@ -84,8 +85,10 @@ defmodule Oli.Delivery.Paywall.Audited do
 
   @doc """
   Generates `count` payment codes (deferred payments) for the active product `product_slug`,
-  from 1 to 500, and records `payment_codes_generated`. The codes are returned to the caller
-  and never recorded.
+  from 1 to 500, in a new `PaymentCodeBatch` (`Oli.Delivery.Paywall.create_payment_code_batch/3`)
+  and records `payment_codes_generated` in the same transaction. The batch source is `:api` for
+  an API context and `:admin` otherwise, and its creator is the context's author, if any. The
+  codes are returned to the caller and never recorded.
 
   Options:
     * `:api_key` - the `%ApiKey{}` a payments API request was authenticated with, recorded as a
@@ -117,21 +120,58 @@ defmodule Oli.Delivery.Paywall.Audited do
     do: {:error, :invalid_request}
 
   @doc """
-  Moves the payments of `product`, its payment codes, to the product `target_id` and records
-  `payment_codes_transferred` with the number moved. The target must be another product
-  of the same base project (otherwise `:not_found`). Returns the number of payments moved; moving
-  none records nothing.
+  Creates a named batch of payment codes for the template in `scope` with
+  `Oli.Delivery.Paywall.create_named_payment_code_batch/5`, recording `creator` as the admin who
+  created it, and records `payment_codes_generated` in the same transaction. A batch replayed
+  for an earlier submission of `request_id` was already recorded and records nothing.
+
+  Returns what `Oli.Delivery.Paywall.create_named_payment_code_batch/5` returns.
   """
-  @spec transfer_payment_codes(Context.t(), %Section{}, pos_integer() | String.t()) ::
+  @spec create_named_payment_code_batch(
+          Context.t(),
+          {:template, integer()},
+          map(),
+          %Author{},
+          term()
+        ) ::
+          {:ok, %{batch: %PaymentCodeBatch{}, code_count: pos_integer()}}
+          | {:error, command_error()}
+  def create_named_payment_code_batch(
+        %Context{} = context,
+        {:template, template_id} = scope,
+        attrs,
+        %Author{} = creator,
+        request_id
+      )
+      when is_integer(template_id) and is_map(attrs),
+      do: Payments.generate_named_batch(context, scope, attrs, creator, request_id)
+
+  def create_named_payment_code_batch(_context, _scope, _attrs, _creator, _request_id),
+    do: {:error, :invalid_request}
+
+  @doc """
+  Moves the payment code batches and payments of `product` to the template `target_id` with
+  `Oli.Delivery.Paywall.transfer_payment_codes/4`, and records `payment_codes_transferred` in
+  the same transaction with the number of payments and batches moved. `project_id` is the
+  product's project as the caller saw it when it checked the actor's access. Moving nothing
+  records nothing.
+
+  Returns `{:ok, n}`, where `n` is the number of batches plus the number of payments moved, or
+  the errors of `Oli.Delivery.Paywall.transfer_payment_codes/4`.
+  """
+  @spec transfer_payment_codes(Context.t(), %Section{}, pos_integer(), integer()) ::
           {:ok, non_neg_integer()} | {:error, command_error()}
   def transfer_payment_codes(
         %Context{} = context,
         %Section{type: :blueprint} = product,
-        target_id
-      ),
-      do: Payments.transfer_codes(context, product, target_id)
+        target_id,
+        project_id
+      )
+      when is_integer(target_id) and is_integer(project_id),
+      do: Payments.transfer_codes(context, product, target_id, project_id)
 
-  def transfer_payment_codes(_context, _product, _target_id), do: {:error, :invalid_request}
+  def transfer_payment_codes(_context, _product, _target_id, _project_id),
+    do: {:error, :invalid_request}
 
   @doc """
   Grants the student of enrollment `enrollment_id` in `section` paid access without a payment

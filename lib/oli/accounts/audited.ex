@@ -918,9 +918,7 @@ defmodule Oli.Accounts.Audited do
   `{:ok, %User{}}` with the new preview user, `{:error, :author_not_found}` when the author no
   longer exists, or `{:error, reason}` when the audit insert fails.
 
-  This command replaces `Oli.Accounts.PreviewUsers.reset_preview_user/1`. Its caller on master,
-  `lib/oli_web/live/author_settings_live.ex` (#7082), is not in this branch and must be
-  rewired to this command on the next master sync.
+  This command replaces `Oli.Accounts.PreviewUsers.reset_preview_user/1`.
   """
   @spec reset_preview_user(Context.t(), %Author{}) :: {:ok, %User{}} | {:error, command_error()}
   def reset_preview_user(
@@ -987,7 +985,7 @@ defmodule Oli.Accounts.Audited do
         run(:account, fn multi ->
           update_multi(multi, :account, context, kind, id, fn account ->
             account
-            |> schema.noauth_changeset(Map.take(attrs, keys(@profile_fields)))
+            |> profile_changeset(Map.take(attrs, keys(@profile_fields)))
             |> restrict(attrs, @profile_fields)
           end)
         end)
@@ -998,6 +996,11 @@ defmodule Oli.Accounts.Audited do
   end
 
   def update_own_profile(_context, _account, _attrs), do: {:error, :invalid_request}
+
+  # Authors edit only their first and last name, trimmed, and the display name is derived from
+  # them (`Oli.Accounts.Author.settings_changeset/2`); users keep their full profile changeset.
+  defp profile_changeset(%Author{} = author, attrs), do: Author.settings_changeset(author, attrs)
+  defp profile_changeset(%User{} = user, attrs), do: User.noauth_changeset(user, attrs)
 
   ## Preferences
 
