@@ -5,6 +5,7 @@ defmodule Oli.Analytics.Datasets.Test do
 
   alias Oli.Analytics.Datasets
   alias Oli.Analytics.Datasets.DatasetJob
+  alias Oli.Analytics.Datasets.EmrServerless
   alias Oli.Analytics.Datasets.JobConfig
   alias Oli.Repo.{Paging, Sorting}
   alias Oli.Test.MockHTTP
@@ -73,6 +74,25 @@ defmodule Oli.Analytics.Datasets.Test do
 
       assert %DateTime{} = Repo.get!(DatasetJob, first.id).finished_on
       assert Repo.get!(DatasetJob, runner.id).status == :pending
+      verify!()
+    end
+
+    test "preserves the order of jobs within and across EMR pages" do
+      first = %{"id" => "first", "state" => "RUNNING"}
+      second = %{"id" => "second", "state" => "SUCCESS"}
+      third = %{"id" => "third", "state" => "PENDING"}
+
+      expect(MockHTTP, :get, 2, fn url, _headers ->
+        page =
+          case URI.decode_query(URI.parse(url).query)["nextToken"] do
+            nil -> %{"jobRuns" => [first, second], "nextToken" => "next"}
+            "next" -> %{"jobRuns" => [third]}
+          end
+
+        {:ok, %HTTPoison.Response{status_code: 200, body: Jason.encode!(page)}}
+      end)
+
+      assert {:ok, [^first, ^second, ^third]} = EmrServerless.get_jobs("app", DateTime.utc_now())
       verify!()
     end
 

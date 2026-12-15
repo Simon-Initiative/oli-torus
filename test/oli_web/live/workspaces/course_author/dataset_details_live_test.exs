@@ -92,7 +92,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.DatasetDetailsLiveTest do
 
     {:ok, view, _} = live(ctx.conn, details_path(ctx.project, job))
     html = render_async(view)
-    assert html =~ "2 file(s) total"
+    assert html =~ "2 files total"
     refute html =~ @manifest_endpoint
 
     refute html =~ "X-Amz-Signature"
@@ -135,7 +135,8 @@ defmodule OliWeb.Workspaces.CourseAuthor.DatasetDetailsLiveTest do
 
     expect_manifest(job, storage_response(Jason.encode!(manifest(job, [xml], "datashop"))))
     {:ok, view, _} = live(ctx.conn, details_path(ctx.project, job))
-    refute render_async(view) =~ "X-Amz-Signature"
+    assert render_async(view) =~ "1 file total"
+    refute render(view) =~ "X-Amz-Signature"
     assert_link(generate_link(view, "chunk_0.xml"), "chunk_0.xml", "#{job.job_id}/chunk_0.xml")
 
     expect_manifest(job, storage_response(Jason.encode!(manifest(job, [], "datashop"))))
@@ -201,6 +202,12 @@ defmodule OliWeb.Workspaces.CourseAuthor.DatasetDetailsLiveTest do
         html = render_async(view)
 
         assert html =~ "Please try again later."
+
+        assert has_element?(
+                 view,
+                 "[role=alert]",
+                 "A problem occurred while fetching the job results."
+               )
 
         assert_link(
           generate_link(view, "#{job.job_id}.json"),

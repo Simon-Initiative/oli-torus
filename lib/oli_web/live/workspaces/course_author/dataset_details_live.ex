@@ -147,7 +147,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.DatasetDetailsLive do
     <div class="card mt-5 mb-5">
       <div class="card-body">
         <p class="card-text">
-          <strong>{length(@files)} file(s) total:</strong>
+          <strong>{ngettext("%{count} file total:", "%{count} files total:", length(@files))}</strong>
         </p>
         <table class="table table-striped">
           <thead>
@@ -170,7 +170,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.DatasetDetailsLive do
 
   defp render_results(%{result_files: {:error, _error}} = assigns) do
     ~H"""
-    A problem occurred while fetching the job results. Please try again later.
+    <p role="alert">A problem occurred while fetching the job results. Please try again later.</p>
     """
   end
 

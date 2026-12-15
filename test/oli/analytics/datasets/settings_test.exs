@@ -129,6 +129,19 @@ defmodule Oli.Analytics.Datasets.SettingsTest do
     assert ExAws.Config.new(:s3) == shared
   end
 
+  test "requires HTTPS for the Runner API unless using Control Plane's internal service mesh" do
+    endpoint = "http://dataset-runner.rw-rise-staging.cpln.local:8080"
+
+    assert load(Map.put(@runner_env, "DATASET_RUNNER_API_URL", endpoint))[:runner].api_url ==
+             endpoint
+
+    for url <- ["http://runner.internal", "http://runner.staging.cpln.local.example.com"] do
+      assert_raise ArgumentError, ~r/DATASET_RUNNER_API_URL must use HTTPS/, fn ->
+        load(Map.put(@runner_env, "DATASET_RUNNER_API_URL", url))
+      end
+    end
+  end
+
   defp load(env), do: Settings.load_from_env!(&Map.get(env, &1))
 
   defp configure(env, defaults) do

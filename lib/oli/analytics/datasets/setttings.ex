@@ -96,7 +96,7 @@ defmodule Oli.Analytics.Datasets.Settings do
     ]
 
     %{
-      api_url: endpoint!(get_env, "DATASET_RUNNER_API_URL"),
+      api_url: runner_api_url!(get_env),
       api_token:
         required!(
           get_env,
@@ -111,6 +111,19 @@ defmodule Oli.Analytics.Datasets.Settings do
       s3_overrides: endpoint_overrides(storage_endpoint) ++ credentials,
       download_overrides: endpoint_overrides(download_endpoint) ++ credentials
     }
+  end
+
+  defp runner_api_url!(get_env) do
+    url = endpoint!(get_env, "DATASET_RUNNER_API_URL")
+    %URI{scheme: scheme, host: host} = URI.parse(url)
+
+    # Control Plane encrypts traffic to workload.gvc.cpln.local through its service mesh.
+    if scheme == "https" or Regex.match?(~r/\A[a-z0-9-]+\.[a-z0-9-]+\.cpln\.local\z/i, host) do
+      url
+    else
+      raise ArgumentError,
+            "DATASET_RUNNER_API_URL must use HTTPS or a Control Plane internal mutual-TLS endpoint"
+    end
   end
 
   defp endpoint_overrides(endpoint) do

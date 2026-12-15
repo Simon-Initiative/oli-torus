@@ -9,7 +9,7 @@ Set environment variables on every Torus web and worker instance and restart the
 | Torus setting | Value |
 | --- | --- |
 | `DATASET_PROVIDER` | `AWS_EMR` (default) or `OLI_DATASET_RUNNER` |
-| `DATASET_RUNNER_API_URL` | Private Runner API base URL reachable from Torus |
+| `DATASET_RUNNER_API_URL` | Private HTTPS Runner API base URL reachable from Torus. Control Plane workloads can use the mesh-encrypted `http://<workload>.<gvc>.cpln.local:<port>` endpoint. |
 | `DATASET_RUNNER_API_TOKEN` | Deployment secret reference for the bearer token configured as Runner's `DATASET_API_TOKEN` |
 | `DATASET_RUNNER_SOURCE_BUCKET`, `DATASET_RUNNER_RESULTS_BUCKET` | Match the Runner deployment's `DATASET_SOURCE_BUCKET` and `DATASET_RESULTS_BUCKET` |
 | `DATASET_RUNNER_CHUNK_CEILING` | Positive integer matching the Runner's `DATASET_CHUNK_CEILING` |

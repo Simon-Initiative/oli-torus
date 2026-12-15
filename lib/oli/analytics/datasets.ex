@@ -602,22 +602,35 @@ defmodule Oli.Analytics.Datasets do
   end
 
   defp poll_runner_jobs do
-    active_jobs_query()
-    |> where([j], is_nil(j.application_id))
-    |> Repo.all()
-    |> Enum.flat_map(fn job ->
-      case Runner.poll(job) do
-        {:ok, %{status: status, finished_on: finished_on}}
-        when status != job.status and not (job.status == :running and status == :queued) ->
-          [{job, status, finished_on}]
+    jobs = active_jobs_query() |> where([j], is_nil(j.application_id)) |> Repo.all()
 
-        {:ok, _} ->
-          []
+    Oli.TaskSupervisor
+    |> Task.Supervisor.async_stream_nolink(jobs, fn job -> {job, Runner.poll(job)} end,
+      max_concurrency: 4,
+      timeout: 10_000,
+      on_timeout: :kill_task,
+      zip_input_on_exit: true,
+      ordered: false
+    )
+    |> Enum.flat_map(fn
+      {:ok, {job, {:ok, %{status: status, finished_on: finished_on}}}}
+      when status != job.status and not (job.status == :running and status == :queued) ->
+        [{job, status, finished_on}]
 
-        {:error, reason} ->
-          Logger.warning("Dataset Runner status lookup failed for job #{job.id}: #{reason}")
-          []
-      end
+      {:ok, {_job, {:ok, _}}} ->
+        []
+
+      {:ok, {job, {:error, reason}}} ->
+        Logger.warning("Dataset Runner status lookup failed for job #{job.id}: #{reason}")
+        []
+
+      {:exit, {job, :timeout}} ->
+        Logger.warning("Dataset Runner status lookup timed out for job #{job.id}")
+        []
+
+      {:exit, {job, _reason}} ->
+        Logger.warning("Dataset Runner status lookup exited for job #{job.id}")
+        []
     end)
   end
 

@@ -67,9 +67,13 @@ defmodule Oli.Analytics.Datasets.EmrServerless do
 
   """
   def get_jobs(application_id, created_at_after),
-    do: get_jobs(application_id, created_at_after, [], nil)
+    do: fetch_job_pages(application_id, created_at_after, [], nil)
 
   def get_jobs(application_id, created_at_after, results, next_token) do
+    fetch_job_pages(application_id, created_at_after, Enum.reverse(results), next_token)
+  end
+
+  defp fetch_job_pages(application_id, created_at_after, reversed_results, next_token) do
     config =
       ExAws.Config.new(:s3) |> Map.put(:host, "emr-serverless.#{Settings.region()}.amazonaws.com")
 
@@ -105,12 +109,14 @@ defmodule Oli.Analytics.Datasets.EmrServerless do
       {:ok, %{status_code: 200, body: body}} ->
         with {:ok, %{"jobRuns" => jobs} = page} when is_list(jobs) <- Poison.decode(body),
              true <- Enum.all?(jobs, &is_map/1) do
+          reversed_results = Enum.reverse(jobs, reversed_results)
+
           case Map.get(page, "nextToken") do
             nil ->
-              {:ok, results ++ jobs}
+              {:ok, Enum.reverse(reversed_results)}
 
             token when is_binary(token) ->
-              get_jobs(application_id, created_at_after, results ++ jobs, token)
+              fetch_job_pages(application_id, created_at_after, reversed_results, token)
 
             _ ->
               {:error, :invalid_job_list}

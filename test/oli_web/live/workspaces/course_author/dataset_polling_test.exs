@@ -175,6 +175,47 @@ defmodule OliWeb.Workspaces.CourseAuthor.DatasetPollingTest do
     assert [] == all_enqueued(worker: SendEmailWorker)
   end
 
+  @tag capture_log: true
+  test "polls another active Runner job while a request is blocked", %{job: slow_job} do
+    other_job =
+      Repo.insert!(%DatasetJob{
+        project_id: slow_job.project_id,
+        initiated_by_id: slow_job.initiated_by_id,
+        job_id: Ecto.UUID.generate(),
+        job_run_id: String.duplicate("b", 32),
+        configuration: slow_job.configuration,
+        status: :queued
+      })
+
+    parent = self()
+    slow_url = @runner_url <> "/" <> slow_job.job_run_id
+    other_url = @runner_url <> "/" <> other_job.job_run_id
+
+    expect(MockHTTP, :get, 2, fn
+      ^slow_url, _headers ->
+        send(parent, {:slow_poll_started, self()})
+
+        receive do
+          :release_poll -> {:error, :timeout}
+        after
+          5_000 -> {:error, :timeout}
+        end
+
+      ^other_url, _headers ->
+        send(parent, :other_job_polled)
+        snapshot(other_job, "running", %{"id" => other_job.job_run_id})
+    end)
+
+    task = Task.async(&poll/0)
+    assert_receive {:slow_poll_started, slow_pid}, 2_000
+    assert_receive :other_job_polled, 2_000
+    send(slow_pid, :release_poll)
+
+    assert :ok = Task.await(task)
+    assert Repo.get!(DatasetJob, slow_job.id).status == :queued
+    assert Repo.get!(DatasetJob, other_job.id).status == :running
+  end
+
   defp expect_status(job, status, fields \\ %{}) do
     expect(MockHTTP, :get, fn "#{@runner_url}/" <> @run_id, headers ->
       assert {"authorization", "Bearer test-token"} in headers
