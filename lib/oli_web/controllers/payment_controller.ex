@@ -187,15 +187,17 @@ defmodule OliWeb.PaymentController do
   end
 
   @doc """
-  Downloads every code of payment code batch `batch_id` of the template `product_id` as a CSV
-  attachment named after the template and the batch, whatever the batch's size.
+  Downloads the codes of payment code batch `batch_id` of the template `product_id` as a CSV
+  attachment named after the template and the batch, whatever the batch's size: every code, or,
+  with a non-blank `text_search` parameter, every code that matches it (see
+  `Oli.Delivery.Paywall.PaymentCodeBatches.search_criteria/1`), on every page of the batch.
 
   Admins only (the route's pipeline). The batch is looked up within the template's scope, so an
-  id from another template finds nothing. The CSV is written in full to a temporary file, from
-  one consistent read of the batch, and is sent only when it holds every code of the batch, so a
-  download never succeeds with part of a batch. When the template or batch is not found, the file
-  cannot be created or written, or the export fails or is incomplete, nothing is sent: the admin
-  is sent back to `return` with an error and can retry. `return` must be a local path within the template's Manage Payments
+  id from another template finds nothing. The CSV is written in full to a temporary file and is
+  sent only when it is complete — for an unfiltered download, when it holds every code of the
+  batch — so a download never succeeds with part of what it exports. When the template or batch is
+  not found, the file cannot be created or written, or the export fails or is incomplete, nothing
+  is sent: the admin is sent back to `return` with an error and can retry. `return` must be a local path within the template's Manage Payments
   pages; any other value is replaced by the template's batch list.
   """
   def download_code_batch(conn, %{"product_id" => product_slug, "batch_id" => batch_id} = params) do
@@ -204,7 +206,7 @@ defmodule OliWeb.PaymentController do
     case Plug.Upload.random_file("payment_codes") do
       {:ok, path} ->
         try do
-          case export_code_batch_file(product_slug, batch_id, path) do
+          case export_code_batch_file(product_slug, batch_id, params["text_search"], path) do
             {:ok, filename} -> send_code_batch_file(conn, path, filename)
             :error -> code_batch_download_failed(conn, return_path)
           end
@@ -218,17 +220,20 @@ defmodule OliWeb.PaymentController do
     end
   end
 
-  # Writes the whole CSV of the batch to `path` and returns `{:ok, filename}` only when the file
-  # holds every code of the batch; any failure returns `:error`, before anything is sent.
-  defp export_code_batch_file(product_slug, batch_id, path) do
+  # Writes the CSV of the batch's codes that match `text_search` (every code when it is blank) to
+  # `path` and returns `{:ok, filename}` only when the file is complete; any failure returns
+  # `:error`, before anything is sent.
+  defp export_code_batch_file(product_slug, batch_id, text_search, path) do
+    criteria = PaymentCodeBatches.search_criteria(text_search)
+
     with %Section{type: :blueprint} = product <- Sections.get_section_by(slug: product_slug),
          {batch_id, ""} <- Integer.parse(batch_id),
          {:ok, {batch, {:ok, rows}}} <-
-           PaymentCodeBatches.stream_export({:template, product.id}, batch_id, %{}, fn batch,
-                                                                                       codes ->
+           PaymentCodeBatches.stream_export({:template, product.id}, batch_id, criteria, fn batch,
+                                                                                            codes ->
              {batch, PaymentCodeBatches.write_csv(path, batch, codes)}
            end),
-         :ok <- check_complete(batch, rows) do
+         :ok <- check_complete(criteria, batch, rows) do
       {:ok, code_batch_filename(product, batch)}
     else
       {:ok, {_batch, {:error, reason}}} ->
@@ -252,10 +257,13 @@ defmodule OliWeb.PaymentController do
       :error
   end
 
-  # The export reads the codes after the summary, so a change in between (e.g. a transfer of the
-  # batch) shows as a different count; such a file is never sent.
-  defp check_complete(%{total_codes: rows}, rows), do: :ok
-  defp check_complete(batch, rows), do: {:incomplete, rows, batch.total_codes}
+  # The summary and the codes are two reads, so a code deleted in between leaves an unfiltered file
+  # short of the summary's count. A filtered file has no count to compare.
+  defp check_complete(criteria, %{total_codes: total}, rows)
+       when criteria == %{} and rows != total,
+       do: {:incomplete, rows, total}
+
+  defp check_complete(_criteria, _batch, _rows), do: :ok
 
   # The file is complete: send it in chunks from this process, so it can be removed afterwards.
   defp send_code_batch_file(conn, path, filename) do

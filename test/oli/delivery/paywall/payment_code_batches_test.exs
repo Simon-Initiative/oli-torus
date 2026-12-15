@@ -415,6 +415,32 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
       assert micros < 30_000_000
     end
 
+    test "exports every matching code of a batch transferred to another template meanwhile" do
+      project = insert(:project, allow_transfer_payment_codes: true)
+
+      [source, target] =
+        insert_list(2, :section, type: :blueprint, base_project: project, requires_payment: true)
+
+      batch = legacy_batch(source)
+      [match, _other] = insert_code_values(batch, source.id, ["QP92QTAA", "ZA11MKTR"])
+
+      assert {:ok, exported} =
+               PaymentCodeBatches.stream_export(
+                 {:template, source.id},
+                 batch.id,
+                 %{text_search: "qp92qt"},
+                 fn _batch, codes ->
+                   assert {:ok, _moved} =
+                            Paywall.transfer_payment_codes(source.id, target.id, project.id)
+
+                   Enum.map(codes, & &1.id)
+                 end
+               )
+
+      assert Repo.get!(PaymentCodeBatch, batch.id).section_id == target.id
+      assert exported == [match.id]
+    end
+
     test "does not export a batch of another template", c do
       assert {:error, :not_found} =
                PaymentCodeBatches.stream_export(c.scope, c.other_batch.id, %{}, fn _, _ ->

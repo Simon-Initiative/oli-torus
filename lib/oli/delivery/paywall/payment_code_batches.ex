@@ -263,10 +263,11 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   `consume` returns. Returns `{:error, :not_found}`, without calling `consume`, when the batch does
   not belong to `scope`. Database errors raise.
 
-  The codes come from a single scoped query read through a cursor, #{@export_rows_per_fetch} rows at
-  a time, inside a transaction: the stream sees one consistent snapshot of the batch (a transfer
-  that commits meanwhile changes nothing in it) and exports batches of any size without holding
-  them in memory. `consume` must enumerate the stream before returning.
+  The batch is looked up within `scope`, and its codes are then read by batch alone, so a transfer
+  of the batch to another template that commits in between loses none of them. The codes come from
+  a single query read through a cursor, #{@export_rows_per_fetch} rows at a time, inside a
+  transaction: batches of any size are exported without holding them in memory. `consume` must
+  enumerate the stream before returning.
 
   Each code is a map with `:id`, `:code` (the formatted payment code), `:status` (see the module
   documentation), `:amount` (the code's original value, a `Money`), `:redeemed_on` (the
@@ -283,7 +284,7 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
         case get_batch(scope, batch_id) do
           {:ok, batch} ->
             codes =
-              codes_query(scope, batch.id, criteria)
+              codes_query(:global, batch.id, criteria)
               |> order_by([payment: p], asc: p.id)
               |> Repo.stream(max_rows: @export_rows_per_fetch)
               |> Stream.map(&finalize_code/1)
