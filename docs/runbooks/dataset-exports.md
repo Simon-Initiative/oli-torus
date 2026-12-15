@@ -18,7 +18,7 @@ Set environment variables on every Torus web and worker instance and restart the
 | `DATASET_RUNNER_MANIFEST_ENDPOINT` | Match the exporter's `DATASET_MANIFEST_ENDPOINT` when it writes path-style manifest URLs. Leave unset for the exporter's default AWS-style URLs. |
 | `DATASET_RUNNER_DOWNLOAD_ENDPOINT` | Browser-reachable HTTPS base URL for path-style MinIO downloads. The route must preserve the signed host, port, object path, and query string. |
 
-MinIO base URLs use no path prefix. Store references in deployment configuration and values in the environment's secret store. On Control Plane, Runner staging's API token is sourced from `dataset-runner-app.apiToken`. Give Torus access to its own secret containing the approved API token and its own MinIO credentials. The Runner driver, Spark worker, and Torus each use their own storage identity. Record the approved references with the deployment configuration.
+MinIO base URLs use no path prefix. Keep secret values in the target environment's secret store and record only their references in deployment configuration. Give Torus access to the approved Runner API token and its own MinIO credentials. The Runner driver, Spark worker, and Torus each use their own storage identity.
 
 EMR uses its existing application, execution role, entry point, log destination, Spark arguments, and AWS credentials. Keep `EMR_DATASET_SOURCE_BUCKET` for its inputs and `EMR_DATASET_CONTEXT_BUCKET` for lookup writes and artifact reads. Runner settings apply only to dataset export operations.
 

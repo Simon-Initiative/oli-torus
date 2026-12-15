@@ -16,20 +16,22 @@ The GitHub Actions [Package workflow](../../.github/workflows/package.yml) norma
 
 ### Local builds for development and QA
 
-For development and QA, you can build an image locally from a clean checkout of the intended commit and push it directly to the target Control Plane organization’s registry. This example builds a `linux/amd64` image for `cmu-staging`.
+For development and QA, build from a clean checkout of the intended commit and push directly to the target Control Plane organization’s registry. Set `org` to the target organization and `platform` to the workload’s architecture.
 
 ```bash
-cpln image docker-login --org cmu-staging
+org='REPLACE_WITH_ORG'
+platform='linux/amd64'
+cpln image docker-login --org "$org"
 revision=$(git rev-parse HEAD)
 app_version=$(awk -F '"' '/^[[:space:]]+version: "/ {print $2; exit}' mix.exs)
-tag="cmu-staging.registry.cpln.io/oli-torus:sha-${revision}"
-docker buildx build --platform linux/amd64 \
+tag="${org}.registry.cpln.io/oli-torus:sha-${revision}"
+docker buildx build --platform "$platform" \
   --build-arg "SHA=$revision" --build-arg "APP_VERSION=$app_version" \
   --tag "$tag" --push .
 docker buildx imagetools inspect "$tag"
 ```
 
-If the staging workload pins a platform-specific manifest, use the `linux/amd64` digest reported by the registry.
+If the target pins a platform-specific manifest, use the digest the registry reports for that platform.
 
 ## Run migrations separately
 
@@ -84,17 +86,17 @@ Run an on-demand migration using a dedicated [Control Plane cron workload](https
 
 ## Control Plane maintenance procedure
 
-This procedure was used for `oli-torus-app` in `cmu-staging/rw-rise-staging`. The app is unavailable once the old replica stops and until the new release passes readiness. If the deployment has separate web and worker workloads, stop all older processes before running the migration. Coordinate manual changes with any controller that reconciles the workload.
+The app is unavailable once the old replica stops and until the new release passes readiness. If the deployment has separate web and worker workloads, stop all older processes before running the migration. Coordinate manual changes with any controller that reconciles the workload.
 
-1. Save the original workload and prepare two patches. The first uses the new image, removes the original probes, and starts `sleep infinity`. The second uses the same image and restores the original container settings, including the default startup command and probes. Keep the snapshot private because it can contain runtime configuration.
+1. Set the target workload, container, and image values. Save the original workload and prepare two patches. The first uses the new image, removes the original probes, and starts `sleep infinity`. The second uses the same image and restores the original container settings, including the default startup command and probes. Keep the snapshot private because it can contain runtime configuration.
 
    ```bash
-   org=cmu-staging
-   gvc=rw-rise-staging
-   location=rwanda-central-1
-   workload=oli-torus-app
-   container=oli-torus-app
-   image='cmu-staging.registry.cpln.io/oli-torus@sha256:REPLACE_WITH_RELEASE_DIGEST'
+   org='REPLACE_WITH_ORG'
+   gvc='REPLACE_WITH_GVC'
+   location='REPLACE_WITH_LOCATION'
+   workload='REPLACE_WITH_WORKLOAD_NAME'
+   container='REPLACE_WITH_CONTAINER_NAME'
+   image='registry.example/oli-torus@sha256:REPLACE_WITH_RELEASE_DIGEST'
 
    umask 077
    workdir=$(mktemp -d)
