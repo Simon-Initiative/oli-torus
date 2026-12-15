@@ -1,5 +1,6 @@
 import React, { useCallback } from 'react';
 import { useSelector } from 'react-redux';
+import { htmlToPlainText } from '../../../../../utils/richOptionLabel';
 import { selectCurrentActivityTree } from '../../../../delivery/store/features/groups/selectors/deck';
 import { selectCurrentSelection } from '../../../store/parts/slice';
 
@@ -61,7 +62,7 @@ export const OptionsCorrectPicker: React.FC<CorrectOptionProps> = ({
       >
         {options.map((option: string, index: number) => (
           <option value={index + 1} key={index}>
-            {option}
+            {htmlToPlainText(option)}
           </option>
         ))}
       </select>

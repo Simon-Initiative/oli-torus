@@ -1,6 +1,11 @@
 import React, { CSSProperties, useEffect } from 'react';
 import { AuthorPartComponentProps } from 'components/parts/types/parts';
-import { sanitizeRichLabelHtml } from '../../../utils/richOptionLabel';
+import {
+  htmlToPlainText,
+  optionLabelsNeedRichDropdown,
+  sanitizeRichLabelHtml,
+} from '../../../utils/richOptionLabel';
+import { DropdownRichSelect } from './DropdownRichSelect';
 import { DropdownModel } from './schema';
 
 const DropdownAuthor: React.FC<AuthorPartComponentProps<DropdownModel>> = (props) => {
@@ -31,7 +36,7 @@ const DropdownAuthor: React.FC<AuthorPartComponentProps<DropdownModel>> = (props
       // If a prompt exists and the selectedIndex is not set or is set to -1, set prompt as disabled first option.
       options.push(
         <option key="-1" value="-1" style={{ display: 'none' }}>
-          {prompt}
+          {htmlToPlainText(prompt)}
         </option>,
       );
     }
@@ -39,30 +44,46 @@ const DropdownAuthor: React.FC<AuthorPartComponentProps<DropdownModel>> = (props
       for (let i = 0; i < optionLabels.length; i++) {
         options.push(
           <option key={i + 1} value={i + 1}>
-            {optionLabels[i]}
+            {htmlToPlainText(optionLabels[i])}
           </option>,
         );
       }
     }
     return options;
   };
+  // A native <select> cannot render markup, so rich labels (sup/sub/bold/italic) use the same
+  // custom control as delivery. On the authoring canvas it is read-only and never opens.
+  const needRich = optionLabelsNeedRichDropdown(optionLabels);
   return (
     <div data-janus-type={tagName} className="dropdown-input" style={styles}>
       <label
         htmlFor={`${id}-select`}
         dangerouslySetInnerHTML={{ __html: showLabel && label ? sanitizeRichLabelHtml(label) : '' }}
       />
-      <select
-        style={dropDownStyle}
-        id={`${id}-select`}
-        defaultValue="-1"
-        className={'dropdown '}
-        onMouseDown={(e) => {
-          e.preventDefault();
-        }}
-      >
-        {dropdownOptions()}
-      </select>
+      {needRich ? (
+        <DropdownRichSelect
+          id={id}
+          prompt={prompt}
+          optionLabels={optionLabels || []}
+          selectedIndex={-1}
+          disabled={false}
+          readOnly
+          onChange={() => undefined}
+          style={{ cursor: 'move' }}
+        />
+      ) : (
+        <select
+          style={dropDownStyle}
+          id={`${id}-select`}
+          defaultValue="-1"
+          className={'dropdown '}
+          onMouseDown={(e) => {
+            e.preventDefault();
+          }}
+        >
+          {dropdownOptions()}
+        </select>
+      )}
     </div>
   );
 };

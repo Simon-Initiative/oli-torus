@@ -66,6 +66,13 @@ janus-dropdown .dropdown-input::before {
   z-index: 10;
 }
 
+/*-- rich dropdown (options with sup/sub/bold/italic) --*/
+/* DropdownRichSelect draws its own gray chevron as an inline background image. In the simple
+   author (flowchart) theme the arrow above is the only one we want, so hide the built-in one. */
+janus-dropdown .janus-dropdown-rich-trigger {
+  background-image: none !important;
+}
+
 // /*-- dropdown focused --*/
 // janus-dropdown select:focus,
 // janus-dropdown select:active,

@@ -8,6 +8,8 @@ export interface DropdownRichSelectProps {
   /** 1-based index, or <= 0 when showing prompt / none */
   selectedIndex: number;
   disabled: boolean;
+  /** Render the closed control only (authoring canvas): the menu never opens. */
+  readOnly?: boolean;
   onChange: (oneBasedIndex: number) => void;
   style?: React.CSSProperties;
   className?: string;
@@ -64,6 +66,7 @@ export const DropdownRichSelect: React.FC<DropdownRichSelectProps> = ({
   optionLabels,
   selectedIndex,
   disabled,
+  readOnly = false,
   onChange,
   style,
   className,
@@ -173,7 +176,7 @@ export const DropdownRichSelect: React.FC<DropdownRichSelectProps> = ({
         id={`${id}-select`}
         className="janus-dropdown-rich-trigger"
         role="combobox"
-        style={triggerStyle}
+        style={readOnly ? { ...triggerStyle, cursor: 'inherit' } : triggerStyle}
         disabled={disabled}
         aria-haspopup="listbox"
         aria-expanded={open}
@@ -187,9 +190,9 @@ export const DropdownRichSelect: React.FC<DropdownRichSelectProps> = ({
             ? `${id}-option-prompt`
             : `${id}-option-${activeIndex}`
         }
-        onClick={() => !disabled && setOpen((o) => !o)}
+        onClick={() => !disabled && !readOnly && setOpen((o) => !o)}
         onKeyDown={(e) => {
-          if (disabled) {
+          if (disabled || readOnly) {
             return;
           }
 

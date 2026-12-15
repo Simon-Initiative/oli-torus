@@ -1,5 +1,6 @@
 import React, { useCallback } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
+import { sanitizeRichLabelHtml } from '../../../../../utils/richOptionLabel';
 import { selectCurrentActivityTree } from '../../../../delivery/store/features/groups/selectors/deck';
 import { selectCurrentSelection, setCurrentPartPropertyFocus } from '../../../store/parts/slice';
 
@@ -111,10 +112,14 @@ const OptionFeedback: React.FC<OptionFeedbackProps> = ({
   onChange,
   onFocusHandler,
 }) => {
-  const labelOption = option || `Option ${index + 1}`;
+  const labelHtml = sanitizeRichLabelHtml(option || '');
   return (
     <div className="form-group">
-      <label>{labelOption}</label>
+      {labelHtml ? (
+        <label dangerouslySetInnerHTML={{ __html: labelHtml }} />
+      ) : (
+        <label>{`Option ${index + 1}`}</label>
+      )}
       <textarea
         onBlur={onBlur}
         className="form-control"
