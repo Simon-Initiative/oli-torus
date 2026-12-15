@@ -55,7 +55,7 @@ defmodule Oli.Delivery.RosterSync.Worker do
   defp execute(section, run) do
     case run.step do
       :retrieve -> retrieve(section, run)
-      :apply -> apply_preview(section, run)
+      :apply -> apply_preview(run)
     end
   rescue
     error in Postgrex.Error ->
@@ -121,8 +121,7 @@ defmodule Oli.Delivery.RosterSync.Worker do
 
   defp retrieve(section, run) do
     with {:ok, _} <- Sync.authorized(Sync.actor(run.requester), section.id),
-         :ok <- Sync.scope(section),
-         true <- Sync.scope_fingerprint(section) == run.binding,
+         :ok <- same_binding(section, run),
          :ok <-
            Client.retrieve(
              section,
@@ -141,8 +140,6 @@ defmodule Oli.Delivery.RosterSync.Worker do
               "raw_memberships" => locked.counts["raw_memberships"],
               "duplicates" => locked.counts["raw_memberships"] - locked.retrieved
             })
-
-          locked = Sync.update!(locked, snapshot_hash: plan.snapshot_hash)
 
           case plan.changes do
             [] ->
@@ -164,9 +161,6 @@ defmodule Oli.Delivery.RosterSync.Worker do
           error -> error
         end
       end)
-    else
-      false -> {:error, :scope_changed}
-      error -> error
     end
   end
 
@@ -197,7 +191,7 @@ defmodule Oli.Delivery.RosterSync.Worker do
     end
   end
 
-  defp apply_preview(_section, run) do
+  defp apply_preview(run) do
     in_section(run, fn section, locked ->
       reviewer = Sync.actor(locked.approver)
 

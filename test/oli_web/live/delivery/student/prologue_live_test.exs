@@ -624,7 +624,7 @@ defmodule OliWeb.Delivery.Student.PrologueLiveTest do
       send(view.pid, {:roster_access_changed, MapSet.new()})
       assert has_element?(view, "#secure-assessment-content")
       {:ok, _} = Sections.update_enrollment(enrollment, %{status: :unenrolled})
-      send(view.pid, :roster_access_changed)
+      send(view.pid, {:roster_access_changed, MapSet.new([user.id])})
       {destination, _flash} = assert_redirect(view)
       assert destination in ["/workspaces/student", "/secure-assessment/restricted"]
     end

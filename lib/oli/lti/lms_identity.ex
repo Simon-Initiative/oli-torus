@@ -46,6 +46,8 @@ defmodule Oli.Lti.LmsIdentity do
   end
 
   @doc "Bulk-resolves known subjects. Ambiguous legacy evidence blocks the entire lookup."
+  def resolve(_registration, _institution_id, []), do: {:ok, %{}}
+
   def resolve(registration, institution_id, subjects) do
     # An established alias takes precedence over heuristic legacy matches.
     linked =

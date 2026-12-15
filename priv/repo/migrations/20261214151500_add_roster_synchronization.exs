@@ -43,7 +43,6 @@ defmodule Oli.Repo.Migrations.AddRosterSynchronization do
       add :fence, :integer, null: false, default: 0
       add :attempt, :integer, null: false, default: 0
       add :version, :bigint
-      add :snapshot_hash, :string
       add :preview_ref, :string
       add :reason, :string
       add :pages, :integer, null: false, default: 0

@@ -1,4 +1,5 @@
 defmodule Oli.Delivery.RosterSync.Run do
+  @moduledoc "Persists roster retrieval, review and application progress for a section."
   use Ecto.Schema
 
   @open [:queued, :running, :awaiting_confirmation]
@@ -13,7 +14,6 @@ defmodule Oli.Delivery.RosterSync.Run do
     field :fence, :integer, default: 0
     field :attempt, :integer, default: 0
     field :version, :integer
-    field :snapshot_hash, :string
     field :preview_ref, :string
     field :reason, :string
     field :pages, :integer, default: 0

@@ -21,13 +21,12 @@ defmodule OliWeb.SectionUserStateChannel do
     %{section_slug: slug, user_id: user_id} = socket.assigns
     PubSub.subscribe(Oli.PubSub, socket.topic)
 
-    case ExtrinsicState.read_section(user_id, slug) do
-      {:ok, state} ->
-        push(socket, "state", state)
-        {:noreply, socket}
-
-      _ ->
-        {:stop, :normal, socket}
+    with true <- Sections.is_enrolled?(user_id, slug),
+         {:ok, state} <- ExtrinsicState.read_section(user_id, slug) do
+      push(socket, "state", state)
+      {:noreply, socket}
+    else
+      _ -> {:stop, :normal, socket}
     end
   end
 

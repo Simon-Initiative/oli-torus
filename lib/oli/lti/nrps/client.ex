@@ -299,8 +299,7 @@ defmodule Oli.Lti.NRPS.Client do
     _ in [FunctionClauseError, MatchError, ArgumentError] -> {:error, :invalid_pagination}
   end
 
-  @doc "Validates identity, status and role facts without requiring optional profile fields."
-  def normalize(members) do
+  defp normalize(members) do
     Enum.reduce_while(members, {:ok, []}, fn
       %{"user_id" => sub, "roles" => roles} = raw, {:ok, acc}
       when is_binary(sub) and byte_size(sub) in 1..255 and is_list(roles) ->

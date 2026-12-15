@@ -41,7 +41,7 @@ defmodule Oli.Delivery.RosterSync.Maintenance do
       end)
 
     Enum.each(closed, &RosterSync.notify/1)
-    # Referenced run headers remain available for the lifetime of their audit entries.
+    # Keep run headers that are referenced by the enrollment transition ledger.
     cutoff = DateTime.add(now, -365, :day)
 
     Repo.delete_all(

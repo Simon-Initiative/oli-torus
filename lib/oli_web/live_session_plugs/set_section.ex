@@ -89,10 +89,6 @@ defmodule OliWeb.LiveSessionPlugs.SetSection do
                 {:halt, socket}
               end
 
-            :roster_access_changed, socket ->
-              {_, checked} = recheck.(socket)
-              {:halt, checked}
-
             _, socket ->
               {:cont, socket}
           end)

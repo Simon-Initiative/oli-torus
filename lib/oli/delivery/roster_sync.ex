@@ -14,6 +14,8 @@ defmodule Oli.Delivery.RosterSync do
   alias Oli.Repo
 
   @doc "Returns `:ok` when the authorized section can synchronize or an error explaining why."
+  @spec availability(%Author{} | %User{} | nil, pos_integer()) ::
+          :ok | {:error, :unauthorized | :scope_changed | :unavailable}
   def availability(actor, section_id) do
     with {:ok, section} <- authorized(actor, section_id), do: scope(section)
   end
@@ -404,39 +406,37 @@ defmodule Oli.Delivery.RosterSync do
     )
   end
 
-  @doc false
+  @doc "Checks approval safeguards for a preview that has passed `current_preview/2`."
   def reviewer(actor, section, run) do
-    with :ok <- scope(section) do
-      case run.reason do
-        "last_manager" ->
-          {:error, :last_manager}
+    case run.reason do
+      "last_manager" ->
+        {:error, :last_manager}
 
-        reason when reason in ["self_demotion", "empty_roster"] ->
-          admin =
-            case actor do
-              %Author{} ->
-                Accounts.is_system_admin?(actor)
+      reason when reason in ["self_demotion", "empty_roster"] ->
+        admin =
+          case actor do
+            %Author{} ->
+              Accounts.is_system_admin?(actor)
 
-              %User{} ->
-                Sections.platform_admin_for_section?(actor, section.slug) or
-                  Lti_1p3.Roles.ContextRoles.has_roles?(
-                    actor,
-                    section.slug,
-                    [Lti_1p3.Roles.ContextRoles.get_role(:context_administrator)],
-                    :any
-                  )
+            %User{} ->
+              Sections.platform_admin_for_section?(actor, section.slug) or
+                Lti_1p3.Roles.ContextRoles.has_roles?(
+                  actor,
+                  section.slug,
+                  [Lti_1p3.Roles.ContextRoles.get_role(:context_administrator)],
+                  :any
+                )
 
-              _ ->
-                false
-            end
+            _ ->
+              false
+          end
 
-          if admin and independent_reviewer?(actor, run.requester),
-            do: :ok,
-            else: {:error, :independent_admin_required}
+        if admin and independent_reviewer?(actor, run.requester),
+          do: :ok,
+          else: {:error, :independent_admin_required}
 
-        _ ->
-          :ok
-      end
+      _ ->
+        :ok
     end
   end
 
@@ -598,11 +598,13 @@ defmodule Oli.Delivery.RosterSync do
       update!(run,
         status: :queued,
         step: :retrieve,
-        snapshot_hash: nil,
         preview_ref: nil,
         approver: nil,
         expires_at: nil,
+        retry_at: nil,
         reason: nil,
+        pages: 0,
+        retrieved: 0,
         counts: %{}
       )
 

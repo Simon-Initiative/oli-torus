@@ -422,7 +422,7 @@ defmodule Oli.Delivery.RosterSyncTest do
 
     assert {:error, :unauthorized} = RosterSync.refresh_preview(insert(:user), s.id, old)
 
-    assert {:ok, %{status: :queued, approver: nil}} =
+    assert {:ok, %{status: :queued, approver: nil, pages: 0, retrieved: 0, retry_at: nil}} =
              RosterSync.refresh_preview(instructor, s.id, old)
 
     assert {:error, :stale_preview} = RosterSync.refresh_preview(admin, s.id, old)

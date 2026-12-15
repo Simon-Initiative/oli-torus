@@ -138,7 +138,7 @@ defmodule OliWeb.LiveSessionPlugs.SecureAssessment do
       case message do
         # These internal messages only recheck access. The normal token and
         # resource checks still run before the membership hook receives them.
-        event when event in [:gc, :roster_access_changed, :recheck_roster_membership] ->
+        event when event in [:gc, :recheck_roster_membership] ->
           true
 
         {:disable_question_inputs, _} ->
