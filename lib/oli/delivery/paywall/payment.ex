@@ -19,6 +19,8 @@ defmodule Oli.Delivery.Paywall.Payment do
   human readable string of the form: "XV7-JKR4", where the integer (big int) codes are expressed
   in Crockford Base 32 a variant of a standard base 32 encoding that substitutes potentially confusing
   characters in an aim towards maximizing human readability.
+
+  Every payment with a code belongs to a `Oli.Delivery.Paywall.PaymentCodeBatch`.
   """
 
   schema "payments" do
@@ -34,9 +36,11 @@ defmodule Oli.Delivery.Paywall.Payment do
     field :pending_section_id, :integer
     field :bypassed_by_user_id, :integer
     field :invalidated_by_user_id, :integer
+    field :code_enabled, :boolean, default: true
 
     belongs_to :section, Oli.Delivery.Sections.Section
     belongs_to :enrollment, Oli.Delivery.Sections.Enrollment
+    belongs_to :payment_code_batch, Oli.Delivery.Paywall.PaymentCodeBatch
 
     timestamps(type: :utc_datetime)
   end

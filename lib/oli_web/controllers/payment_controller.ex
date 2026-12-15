@@ -164,8 +164,20 @@ defmodule OliWeb.PaymentController do
   end
 
   @doc """
-  Endpoint that triggers download of a batch of payemnt codes.
+  Endpoint that downloads payment codes of a product. With a `batch` parameter it downloads the
+  codes of that batch when the batch belongs to the product, and an error file otherwise. Without
+  it, it downloads the product's newest `count` codes (50 when `count` is missing).
   """
+  def download_payment_codes(conn, %{"product_id" => product_slug, "batch" => batch}) do
+    with batch when is_binary(batch) <- batch,
+         {batch_id, ""} <- Integer.parse(batch),
+         {:ok, codes} <- Oli.Delivery.Paywall.list_code_batch_payments(product_slug, batch_id) do
+      create_payment_codes_file(conn, codes, product_slug)
+    else
+      _ -> send_codes_error_file(conn, product_slug)
+    end
+  end
+
   def download_payment_codes(conn, %{"product_id" => product_slug}) do
     codes = Oli.Delivery.Paywall.list_payments_by_count(product_slug, conn.params["count"] || 50)
     create_payment_codes_file(conn, codes, product_slug)
@@ -175,16 +187,22 @@ defmodule OliWeb.PaymentController do
   Endpoint that triggers creation and download of a batch of payemnt codes.
   """
   def download_codes(conn, %{"count" => count, "product_id" => product_slug}) do
-    case Oli.Delivery.Paywall.create_payment_codes(product_slug, String.to_integer(count)) do
-      {:ok, payments} ->
-        create_payment_codes_file(conn, payments, product_slug)
-
-      _ ->
-        conn
-        |> send_download({:binary, "Error in generating codes"},
-          filename: "ERROR_codes_#{product_slug}.txt"
-        )
+    with {count, ""} <- Integer.parse(count),
+         {:ok, %{payments: payments}} <-
+           Oli.Delivery.Paywall.create_payment_code_batch(product_slug, count,
+             source: :admin,
+             created_by_author_id: conn.assigns.current_author.id
+           ) do
+      create_payment_codes_file(conn, payments, product_slug)
+    else
+      _ -> send_codes_error_file(conn, product_slug)
     end
+  end
+
+  defp send_codes_error_file(conn, product_slug) do
+    send_download(conn, {:binary, "Error in generating codes"},
+      filename: "ERROR_codes_#{product_slug}.txt"
+    )
   end
 
   @doc """

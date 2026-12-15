@@ -6,7 +6,8 @@ defmodule Oli.Delivery.PaywallTest do
 
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Delivery.{Sections, Paywall}
-  alias Oli.Delivery.Paywall.{AccessSummary, Payment, Discount}
+  alias Oli.Delivery.Paywall.{AccessSummary, Payment, PaymentCodeBatch, Discount}
+  alias Oli.Delivery.Transfer
   alias Oli.Publishing
   alias Oli.Repo.{Paging, Sorting}
 
@@ -392,6 +393,58 @@ defmodule Oli.Delivery.PaywallTest do
 
       assert {:error, {:already_paid}} =
                Paywall.redeem_code(Enum.at(codes, 3) |> to_human(), user, section.slug)
+    end
+
+    test "redeem_code/3 fails when no payment holds a well-formed code", %{
+      section: section,
+      user1: user
+    } do
+      assert {:error, {:unknown_code}} ==
+               Paywall.redeem_code(Payment.to_human_readable(1), user, section.slug)
+    end
+
+    test "redeem_code/3 refuses a disabled code and leaves it unused", %{
+      section: section,
+      user1: user,
+      codes1: codes
+    } do
+      code = hd(codes)
+      Repo.update_all(from(p in Payment, where: p.id == ^code.id), set: [code_enabled: false])
+      disabled = Repo.get!(Payment, code.id)
+
+      assert {:error, {:invalid_code}} == Paywall.redeem_code(to_human(code), user, section.slug)
+      assert Repo.get!(Payment, code.id) == disabled
+    end
+
+    @tag capture_log: true
+    test "redeem_code/3 locks the student's enrollment before the code, without blocking foreign-key checks",
+         %{section: section, user1: user, codes1: codes} do
+      handler = "redeem-locks-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        handler,
+        [:oli, :repo, :query],
+        fn _, _, %{query: query}, owner ->
+          case self() == owner and query =~ " FOR " do
+            true -> send(owner, {:locking_query, query})
+            false -> :ok
+          end
+        end,
+        self()
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      assert {:ok, _} = Paywall.redeem_code(hd(codes) |> to_human(), user, section.slug)
+
+      assert_received {:locking_query, enrollment_lock}
+      assert_received {:locking_query, code_lock}
+      refute_received {:locking_query, _}
+
+      assert enrollment_lock =~ ~s(FROM "enrollments")
+      assert String.ends_with?(enrollment_lock, " FOR NO KEY UPDATE")
+      assert code_lock =~ ~s(FROM "payments")
+      assert String.ends_with?(code_lock, " FOR NO KEY UPDATE")
     end
   end
 
@@ -803,13 +856,17 @@ defmodule Oli.Delivery.PaywallTest do
         })
 
       %{
-        product: product
+        product: product,
+        batch: insert(:payment_code_batch, section: product)
       }
     end
 
-    test "get an amount of payment codes for a specific product", %{product: product} do
-      insert(:payment, section: product, code: 123_456_789)
-      insert(:payment, section: product, code: 987_654_321)
+    test "get an amount of payment codes for a specific product", %{
+      product: product,
+      batch: batch
+    } do
+      insert(:payment, section: product, payment_code_batch: batch, code: 123_456_789)
+      insert(:payment, section: product, payment_code_batch: batch, code: 987_654_321)
 
       codes = Paywall.list_payments_by_count(product.slug, 2)
       assert length(codes) == 2
@@ -817,10 +874,11 @@ defmodule Oli.Delivery.PaywallTest do
 
     test "request more payment codes than the total number of existing payment codes, returns the amount of total existing payment codes",
          %{
-           product: product
+           product: product,
+           batch: batch
          } do
-      insert(:payment, section: product, code: 123_456_789)
-      insert(:payment, section: product, code: 987_654_321)
+      insert(:payment, section: product, payment_code_batch: batch, code: 123_456_789)
+      insert(:payment, section: product, payment_code_batch: batch, code: 987_654_321)
 
       codes = Paywall.list_payments_by_count(product.slug, 3)
       assert length(codes) == 2
@@ -828,20 +886,22 @@ defmodule Oli.Delivery.PaywallTest do
 
     test "request less payment codes than the total number of existing payment codes, returns the amount of total existing payment codes",
          %{
-           product: product
+           product: product,
+           batch: batch
          } do
-      insert(:payment, section: product, code: 123_456_789)
-      insert(:payment, section: product, code: 987_654_321)
+      insert(:payment, section: product, payment_code_batch: batch, code: 123_456_789)
+      insert(:payment, section: product, payment_code_batch: batch, code: 987_654_321)
 
       codes = Paywall.list_payments_by_count(product.slug, 1)
       assert length(codes) == 1
     end
 
     test "has_payment_codes?/1 returns true if the product has payment codes created", %{
-      product: product
+      product: product,
+      batch: batch
     } do
-      insert(:payment, section: product, code: 123_456_789)
-      insert(:payment, section: product, code: 987_654_321)
+      insert(:payment, section: product, payment_code_batch: batch, code: 123_456_789)
+      insert(:payment, section: product, payment_code_batch: batch, code: 987_654_321)
       assert Paywall.has_payment_codes?(product.id)
     end
 
@@ -851,8 +911,19 @@ defmodule Oli.Delivery.PaywallTest do
       refute Paywall.has_payment_codes?(product.id)
     end
 
+    test "has_payment_codes?/1 is true while a payment is on the product, whatever batch owns its code",
+         %{product: product} do
+      other_product = insert(:section, type: :blueprint)
+      other_batch = insert(:payment_code_batch, section: other_product)
+
+      insert(:payment, section: product, payment_code_batch: other_batch, code: 123_456_789)
+
+      assert Paywall.has_payment_codes?(product.id)
+    end
+
     test "transfer payment codes works correctly", %{
-      product: product
+      product: product,
+      batch: batch
     } do
       product_2 =
         insert(:section, %{
@@ -863,18 +934,243 @@ defmodule Oli.Delivery.PaywallTest do
           base_project_id: product.base_project_id
         })
 
-      insert(:payment, section: product, code: 123_456_789)
-      insert(:payment, section: product, code: 987_654_321)
+      insert(:payment, section: product, payment_code_batch: batch, code: 123_456_789)
+      insert(:payment, section: product, payment_code_batch: batch, code: 987_654_321)
+
+      {:ok, _} =
+        Oli.Authoring.Course.update_project(product.base_project, %{
+          allow_transfer_payment_codes: true
+        })
 
       assert Paywall.has_payment_codes?(product.id)
       refute Paywall.has_payment_codes?(product_2.id)
 
-      {count, nil} = Paywall.transfer_payment_codes(product.id, product_2.id)
+      {:ok, count} =
+        Paywall.transfer_payment_codes(product.id, product_2.id, product.base_project_id)
 
-      assert count == 2
+      assert count == 3
       assert Paywall.has_payment_codes?(product_2.id)
       refute Paywall.has_payment_codes?(product.id)
     end
+  end
+
+  describe "create_payment_code_batch/3" do
+    setup do
+      product =
+        insert(:section,
+          type: :blueprint,
+          requires_payment: true,
+          amount: Money.new(100, "USD")
+        )
+
+      %{product: product, author: insert(:author)}
+    end
+
+    test "stores the batch and its codes together, each code in the batch", %{
+      product: product,
+      author: author
+    } do
+      assert {:ok, %{batch: batch, payments: payments}} =
+               Paywall.create_payment_code_batch(product.slug, 3,
+                 source: :admin,
+                 created_by_author_id: author.id
+               )
+
+      assert %PaymentCodeBatch{source: :admin} = batch
+      assert batch.section_id == product.id
+      assert batch.created_by_author_id == author.id
+      assert length(payments) == 3
+
+      for payment <- payments do
+        assert %Payment{type: :deferred, code_enabled: true} = payment
+        assert payment.payment_code_batch_id == batch.id
+        assert payment.section_id == product.id
+        assert payment.amount == product.amount
+        assert payment.generation_date == batch.created_at
+        assert is_integer(payment.code)
+      end
+
+      stored =
+        Repo.all(
+          from p in Payment,
+            where: p.payment_code_batch_id == ^batch.id,
+            select: p.id
+        )
+
+      assert Enum.sort(stored) == payments |> Enum.map(& &1.id) |> Enum.sort()
+      assert Repo.get!(PaymentCodeBatch, batch.id).name == batch.name
+
+      assert [batch.id] ==
+               Repo.all(
+                 from b in PaymentCodeBatch, where: b.section_id == ^product.id, select: b.id
+               )
+    end
+
+    test "generates a readable name from the source and the creation minute", %{
+      product: product,
+      author: author
+    } do
+      {:ok, %{batch: admin_batch}} =
+        Paywall.create_payment_code_batch(product.slug, 1,
+          source: :admin,
+          created_by_author_id: author.id
+        )
+
+      {:ok, %{batch: api_batch}} =
+        Paywall.create_payment_code_batch(product.slug, 1, source: :api)
+
+      assert admin_batch.name ==
+               "Codes created #{Calendar.strftime(admin_batch.created_at, "%Y-%m-%d %H:%M")} UTC"
+
+      assert api_batch.name ==
+               "API codes created #{Calendar.strftime(api_batch.created_at, "%Y-%m-%d %H:%M")} UTC"
+
+      assert %PaymentCodeBatch{source: :api, created_by_author_id: nil} = api_batch
+
+      {:ok, %{batch: named}} =
+        Paywall.create_payment_code_batch(product.slug, 1, name: "  Spring bookstore  ")
+
+      assert named.name == "Spring bookstore"
+    end
+
+    test "a product without a price returns the payment changeset error and stores nothing" do
+      free = insert(:section, type: :blueprint, requires_payment: false, amount: nil)
+
+      assert {:error, %Ecto.Changeset{valid?: false} = changeset} =
+               Paywall.create_payment_code_batch(free.slug, 2)
+
+      assert %{amount: ["can't be blank"]} = errors_on(changeset)
+      assert {:error, %Ecto.Changeset{valid?: false}} = Paywall.create_payment_codes(free.slug, 2)
+
+      assert [] = Repo.all(from b in PaymentCodeBatch, where: b.section_id == ^free.id)
+      assert [] = Repo.all(from p in Payment, where: p.section_id == ^free.id)
+    end
+
+    test "a number of codes that is not an integer from 1 to 500 is refused and stores nothing",
+         %{product: product} do
+      for count <- [0, 501, 1.5, "10", nil] do
+        assert {:error, {:invalid_batch_size}} =
+                 Paywall.create_payment_code_batch(product.slug, count)
+      end
+
+      assert product_batch_ids(product) == []
+    end
+
+    test "a slug that is not an active product template is refused" do
+      enrollable = insert(:section, type: :enrollable, amount: Money.new(100, "USD"))
+
+      archived =
+        insert(:section, type: :blueprint, status: :archived, amount: Money.new(100, "USD"))
+
+      for slug <- ["no-such-product", enrollable.slug, archived.slug] do
+        assert {:error, {:invalid_product}} = Paywall.create_payment_code_batch(slug, 1)
+      end
+
+      assert Repo.aggregate(PaymentCodeBatch, :count) == 0
+    end
+
+    test "a code held by an invalidated payment is never drawn again", %{product: product} do
+      {:error, [first_candidate, second_candidate]} =
+        Repo.transaction(fn ->
+          Repo.query!("SELECT setseed(0.42)")
+          {:ok, %{payments: drawn}} = Paywall.create_payment_code_batch(product.slug, 2)
+          Repo.rollback(Enum.map(drawn, & &1.code))
+        end)
+
+      insert(:payment,
+        type: :invalidated,
+        code: first_candidate,
+        section: product,
+        payment_code_batch: insert(:payment_code_batch, section: product)
+      )
+
+      fail_payment_inserts(0, "unique_violation")
+      Repo.query!("SELECT setseed(0.42)")
+
+      assert {:ok, %{payments: [payment]}} = Paywall.create_payment_code_batch(product.slug, 1)
+      assert payment.code == second_candidate
+      assert payment_insert_attempts() == 1
+    end
+
+    for error_code <- ["unique_violation", "deadlock_detected"] do
+      test "a #{error_code} on the first attempt is retried with new codes and leaves one batch",
+           %{product: product} do
+        fail_payment_inserts(1, unquote(error_code))
+
+        assert {:ok, %{batch: batch, payments: payments}} =
+                 Paywall.create_payment_code_batch(product.slug, 3)
+
+        assert payment_insert_attempts() == 2
+        assert length(payments) == 3
+        assert product_batch_ids(product) == [batch.id]
+        assert product_payment_ids(product) == payments |> Enum.map(& &1.id) |> Enum.sort()
+      end
+    end
+
+    test "after three colliding attempts the creation fails and stores nothing", %{
+      product: product
+    } do
+      fail_payment_inserts(1_000, "unique_violation")
+
+      assert {:error, {:code_generation_failed}} =
+               Paywall.create_payment_code_batch(product.slug, 3)
+
+      assert payment_insert_attempts() == 3
+      assert product_batch_ids(product) == []
+      assert product_payment_ids(product) == []
+    end
+
+    test "a database error other than a collision is raised without another attempt", %{
+      product: product
+    } do
+      fail_payment_inserts(1, "check_violation")
+
+      assert_raise Postgrex.Error, ~r/forced payment insert failure/, fn ->
+        Paywall.create_payment_code_batch(product.slug, 3)
+      end
+
+      assert payment_insert_attempts() == 1
+      assert product_batch_ids(product) == []
+    end
+  end
+
+  defp fail_payment_inserts(times, error_code) do
+    Repo.query!("CREATE SEQUENCE payment_insert_attempts")
+
+    Repo.query!("""
+    CREATE FUNCTION fail_payment_inserts() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF nextval('payment_insert_attempts') <= #{times} THEN
+        RAISE EXCEPTION 'forced payment insert failure' USING ERRCODE = '#{error_code}';
+      END IF;
+      RETURN NULL;
+    END
+    $$
+    """)
+
+    Repo.query!("""
+    CREATE TRIGGER fail_payment_inserts BEFORE INSERT ON payments
+    FOR EACH STATEMENT EXECUTE FUNCTION fail_payment_inserts()
+    """)
+  end
+
+  defp payment_insert_attempts do
+    %{rows: [[attempts]]} =
+      Repo.query!(
+        "SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM payment_insert_attempts"
+      )
+
+    attempts
+  end
+
+  defp product_batch_ids(product) do
+    Repo.all(
+      from b in PaymentCodeBatch, where: b.section_id == ^product.id, select: b.id, order_by: b.id
+    )
+  end
+
+  defp product_payment_ids(product) do
+    Repo.all(from p in Payment, where: p.section_id == ^product.id, select: p.id, order_by: p.id)
   end
 
   describe "payments" do
@@ -1174,12 +1470,25 @@ defmodule Oli.Delivery.PaywallTest do
           type: :blueprint
         })
 
-      [product: product]
+      [product: product, batch: insert(:payment_code_batch, section: product)]
     end
 
-    test "browse_payments/4 applies paging", %{product: product} do
-      payment_1_id = insert(:payment, section: product, code: 123_456_789, type: :bypass).id
-      _payment_2_id = insert(:payment, section: product, code: 987_654_321, type: :direct).id
+    test "browse_payments/4 applies paging", %{product: product, batch: batch} do
+      payment_1_id =
+        insert(:payment,
+          section: product,
+          payment_code_batch: batch,
+          code: 123_456_789,
+          type: :bypass
+        ).id
+
+      _payment_2_id =
+        insert(:payment,
+          section: product,
+          payment_code_batch: batch,
+          code: 987_654_321,
+          type: :direct
+        ).id
 
       [%{payment: %Payment{id: ^payment_1_id}}] =
         Paywall.browse_payments(product.slug, %Paging{limit: 1, offset: 0}, %Sorting{
@@ -1234,11 +1543,15 @@ defmodule Oli.Delivery.PaywallTest do
         })
     end
 
-    test "browse_payments/4 applies searching by code", %{product: product} do
+    test "browse_payments/4 applies searching by code", %{product: product, batch: batch} do
       code_1 = 123_456_789
       code_2 = 987_654_321
-      payment_1_id = insert(:payment, section: product, code: code_1).id
-      _payment_2_id = insert(:payment, section: product, code: code_2).id
+
+      payment_1_id =
+        insert(:payment, section: product, payment_code_batch: batch, code: code_1).id
+
+      _payment_2_id =
+        insert(:payment, section: product, payment_code_batch: batch, code: code_2).id
 
       human_code_1 = Paywall.Payment.to_human_readable(code_1)
 
@@ -1250,5 +1563,248 @@ defmodule Oli.Delivery.PaywallTest do
           text_search: human_code_1
         )
     end
+  end
+
+  describe "transfer_payment_codes/3" do
+    setup do
+      project = insert(:project, allow_transfer_payment_codes: true)
+
+      [source, target] =
+        for _ <- 1..2 do
+          insert(:section,
+            type: :blueprint,
+            requires_payment: true,
+            amount: Money.new(100, "USD"),
+            base_project: project
+          )
+        end
+
+      %{project: project, source: source, target: target}
+    end
+
+    test "transfer_payment_codes/3 moves each batch whole, keeping its name, creator, date and codes, including codes redeemed into a course",
+         %{source: source, target: target} do
+      author = insert(:author)
+
+      {:ok, %{batch: first_batch, payments: [redeemed, unused]}} =
+        Paywall.create_payment_code_batch(source.slug, 2, created_by_author_id: author.id)
+
+      {:ok, %{batch: second_batch, payments: [api_code]}} =
+        Paywall.create_payment_code_batch(source.slug, 1, source: :api)
+
+      course = redeem_into_transferred_enrollment(redeemed)
+
+      batch_ids = [first_batch.id, second_batch.id]
+      batches_before = batch_rows(batch_ids)
+      payment_ids = [redeemed.id, unused.id, api_code.id]
+      payments_before = payment_rows(payment_ids)
+
+      assert {:ok, _moved} =
+               Paywall.transfer_payment_codes(source.id, target.id, source.base_project_id)
+
+      assert batch_rows(batch_ids) == Enum.map(batches_before, &%{&1 | section_id: target.id})
+
+      assert Map.new(
+               Repo.all(
+                 from p in Payment,
+                   where: p.id in ^payment_ids,
+                   select: {p.id, {p.section_id, p.payment_code_batch_id}}
+               )
+             ) == %{
+               redeemed.id => {course.id, first_batch.id},
+               unused.id => {target.id, first_batch.id},
+               api_code.id => {target.id, second_batch.id}
+             }
+
+      assert payment_rows(payment_ids) ==
+               Enum.map(payments_before, fn
+                 %{section_id: section_id} = row when section_id == source.id ->
+                   %{row | section_id: target.id}
+
+                 row ->
+                   row
+               end)
+    end
+
+    test "transfer_payment_codes/3 reports a move when the only thing to move is a batch whose codes are all in courses",
+         %{source: source, target: target} do
+      {:ok, %{batch: batch, payments: [code]}} =
+        Paywall.create_payment_code_batch(source.slug, 1)
+
+      redeem_into_transferred_enrollment(code)
+
+      assert {:ok, moved} =
+               Paywall.transfer_payment_codes(source.id, target.id, source.base_project_id)
+
+      assert moved > 0
+      assert Repo.get!(PaymentCodeBatch, batch.id).section_id == target.id
+    end
+
+    test "has_payment_codes?/1 is true while the template owns a batch whose codes are all in courses",
+         %{source: source, target: target} do
+      {:ok, %{payments: [code]}} = Paywall.create_payment_code_batch(source.slug, 1)
+
+      course = redeem_into_transferred_enrollment(code)
+
+      assert Repo.get!(Payment, code.id).section_id == course.id
+      assert Paywall.has_payment_codes?(source.id)
+      refute Paywall.has_payment_codes?(target.id)
+    end
+
+    test "transfer_payment_codes/3 returns {:ok, 0} when the source holds no codes",
+         %{source: source, target: target} do
+      {:ok, _} = Paywall.create_payment_code_batch(target.slug, 1)
+
+      assert {:ok, 0} =
+               Paywall.transfer_payment_codes(source.id, target.id, source.base_project_id)
+    end
+
+    test "transfer_payment_codes/3 refuses a destination that is not another template of the source's project, and moves nothing",
+         %{source: source} do
+      {:ok, %{batch: batch, payments: [code]}} = Paywall.create_payment_code_batch(source.slug, 1)
+      course = insert(:section, type: :enrollable, base_project: source.base_project)
+      other_project_template = insert(:section, type: :blueprint)
+      missing_id = other_project_template.id + 1_000_000
+
+      for destination_id <- [course.id, other_project_template.id, missing_id] do
+        assert {:error, :invalid_destination} =
+                 Paywall.transfer_payment_codes(
+                   source.id,
+                   destination_id,
+                   source.base_project_id
+                 )
+
+        assert Repo.get!(PaymentCodeBatch, batch.id).section_id == source.id
+        assert Repo.get!(Payment, code.id).section_id == source.id
+      end
+    end
+
+    test "transfer_payment_codes/3 refuses a source that is not a template, and moves nothing",
+         %{source: source, target: target} do
+      {:ok, %{payments: [code]}} = Paywall.create_payment_code_batch(source.slug, 1)
+      course = redeem_into_transferred_enrollment(code)
+
+      Repo.update_all(from(s in Sections.Section, where: s.id == ^course.id),
+        set: [base_project_id: source.base_project_id]
+      )
+
+      assert {:error, :invalid_source} =
+               Paywall.transfer_payment_codes(course.id, target.id, source.base_project_id)
+
+      assert Repo.get!(Payment, code.id).section_id == course.id
+    end
+
+    test "transfer_payment_codes/3 refuses a source that is not in the project the caller authorized, and moves nothing",
+         %{source: source, target: target} do
+      {:ok, %{batch: batch, payments: [code]}} = Paywall.create_payment_code_batch(source.slug, 1)
+      authorized_project = insert(:project, allow_transfer_payment_codes: true)
+
+      assert {:error, :invalid_source} =
+               Paywall.transfer_payment_codes(source.id, target.id, authorized_project.id)
+
+      assert Repo.get!(PaymentCodeBatch, batch.id).section_id == source.id
+      assert Repo.get!(Payment, code.id).section_id == source.id
+    end
+
+    test "transfer_payment_codes/3 refuses a transfer to the same template", %{source: source} do
+      {:ok, %{batch: batch}} = Paywall.create_payment_code_batch(source.slug, 1)
+
+      assert {:error, :same_template} =
+               Paywall.transfer_payment_codes(source.id, source.id, source.base_project_id)
+
+      assert Repo.get!(PaymentCodeBatch, batch.id).section_id == source.id
+    end
+
+    test "transfer_payment_codes/3 refuses when the project does not allow code transfers, and moves nothing",
+         %{project: project, source: source, target: target} do
+      {:ok, %{batch: batch, payments: [code]}} = Paywall.create_payment_code_batch(source.slug, 1)
+
+      {:ok, _} =
+        Oli.Authoring.Course.update_project(project, %{allow_transfer_payment_codes: false})
+
+      assert {:error, :transfer_disabled} =
+               Paywall.transfer_payment_codes(source.id, target.id, source.base_project_id)
+
+      assert Repo.get!(PaymentCodeBatch, batch.id).section_id == source.id
+      assert Repo.get!(Payment, code.id).section_id == source.id
+    end
+
+    @tag capture_log: true
+    test "transfer_payment_codes/3 locks both templates in id order before moving anything, in one transaction",
+         %{source: source, target: target} do
+      handler = "transfer-codes-queries-#{System.unique_integer([:positive])}"
+
+      :telemetry.attach(
+        handler,
+        [:oli, :repo, :query],
+        fn _, _, %{query: query, params: params}, owner ->
+          case self() == owner do
+            true -> send(owner, {:query, query, params})
+            false -> :ok
+          end
+        end,
+        self()
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      assert {:ok, 0} =
+               Paywall.transfer_payment_codes(target.id, source.id, target.base_project_id)
+
+      assert [
+               {"begin", _},
+               {lock, [ids]},
+               {project_read, _},
+               {move_batches, _},
+               {move_payments, _},
+               {"commit", _}
+             ] = captured_queries()
+
+      assert lock =~ ~s(FROM "sections")
+      assert lock =~ ~r/ORDER BY \w+\."id" FOR UPDATE$/
+      assert Enum.sort(ids) == Enum.sort([source.id, target.id])
+      assert project_read =~ ~s(FROM "projects")
+      assert move_batches =~ ~s(UPDATE "payment_code_batches")
+      assert move_payments =~ ~s(UPDATE "payments")
+    end
+  end
+
+  defp captured_queries(queries \\ []) do
+    receive do
+      {:query, query, params} -> captured_queries([{query, params} | queries])
+    after
+      0 -> Enum.reverse(queries)
+    end
+  end
+
+  defp batch_rows(ids) do
+    Repo.all(
+      from b in PaymentCodeBatch,
+        where: b.id in ^ids,
+        order_by: b.id,
+        select: map(b, [:id, :section_id, :name, :source, :created_by_author_id, :created_at])
+    )
+  end
+
+  defp payment_rows(ids) do
+    Repo.all(from p in Payment, where: p.id in ^ids, order_by: p.id)
+    |> Enum.map(&Map.drop(Map.from_struct(&1), [:__meta__, :updated_at]))
+  end
+
+  defp redeem_into_transferred_enrollment(code) do
+    [course, next_course] =
+      for _ <- 1..2 do
+        insert(:section, type: :enrollable, requires_payment: true, amount: Money.new(100, "USD"))
+      end
+
+    student = insert(:user)
+    next_student = insert(:user)
+    insert(:enrollment, user: student, section: course)
+    insert(:enrollment, user: next_student, section: next_course)
+
+    {:ok, _} = Paywall.redeem_code(to_human(code), student, course.slug)
+    {:ok, _} = Transfer.transfer_enrollment(course, student.id, next_course, next_student.id)
+
+    next_course
   end
 end

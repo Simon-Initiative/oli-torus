@@ -6,7 +6,7 @@ defmodule OliWeb.Products.Payments.CreateCodes do
   attr(:create_codes, :any, required: true)
   attr(:change, :any, required: true)
   attr(:disabled, :boolean, required: true)
-  attr(:download_enabled, :boolean, default: false)
+  attr(:last_batch_id, :integer, default: nil)
 
   def render(assigns) do
     ~H"""
@@ -35,7 +35,7 @@ defmodule OliWeb.Products.Payments.CreateCodes do
         </div>
         <div>
           <a
-            class={"btn btn-outline-primary btn-sm ml-1 fs-button-download" <> if @download_enabled, do: "", else: " disabled"}
+            class={"btn btn-outline-primary btn-sm ml-1 fs-button-download" <> if @last_batch_id, do: "", else: " disabled"}
             href={route_or_disabled(assigns)}
           >
             Download last created
@@ -46,16 +46,14 @@ defmodule OliWeb.Products.Payments.CreateCodes do
     """
   end
 
+  defp route_or_disabled(%{last_batch_id: nil}), do: "#"
+
   defp route_or_disabled(assigns) do
-    if assigns.download_enabled do
-      Routes.payment_path(
-        OliWeb.Endpoint,
-        :download_payment_codes,
-        assigns.product_slug,
-        count: assigns.count
-      )
-    else
-      "#"
-    end
+    Routes.payment_path(
+      OliWeb.Endpoint,
+      :download_payment_codes,
+      assigns.product_slug,
+      batch: assigns.last_batch_id
+    )
   end
 end

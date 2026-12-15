@@ -7,6 +7,7 @@ defmodule OliWeb.Products.PaymentsView do
   alias Oli.Repo.{Paging, Sorting}
   alias OliWeb.Common.{Breadcrumb, Params, PagedTable, TextSearch}
   alias OliWeb.Common.Table.SortableTableModel
+  alias OliWeb.AuthorAuth
   alias OliWeb.Products.Payments.CreateCodes
   alias OliWeb.Router.Helpers, as: Routes
 
@@ -15,14 +16,14 @@ defmodule OliWeb.Products.PaymentsView do
   Search by payment code and section title.
   """
 
-  on_mount {OliWeb.AuthorAuth, :ensure_authenticated}
+  on_mount {OliWeb.AuthorAuth, :ensure_admin}
   on_mount OliWeb.LiveSessionPlugs.SetCtx
 
   def live_path(socket, params) do
     Routes.live_path(socket, OliWeb.Products.PaymentsView, socket.assigns.product_slug, params)
   end
 
-  def mount(%{"product_id" => product_slug}, _session, socket) do
+  def mount(%{"product_id" => product_slug}, session, socket) do
     ctx = socket.assigns.ctx
 
     payments =
@@ -48,7 +49,8 @@ defmodule OliWeb.Products.PaymentsView do
        limit: @limit,
        text_search: "",
        text_search_tooltip: @text_search_tooltip,
-       download_enabled: false
+       last_batch_id: nil,
+       author_session: Map.take(session, ["author_token"])
      )}
   end
 
@@ -59,7 +61,7 @@ defmodule OliWeb.Products.PaymentsView do
         disabled={!@product.requires_payment}
         count={@code_count}
         product_slug={@product_slug}
-        download_enabled={@download_enabled}
+        last_batch_id={@last_batch_id}
         create_codes="create"
         change="change_count"
       />
@@ -92,6 +94,13 @@ defmodule OliWeb.Products.PaymentsView do
   end
 
   def handle_params(params, _, socket) do
+    case AuthorAuth.reauthorize(socket, socket.assigns.author_session, :ensure_admin) do
+      {:cont, socket} -> browse(params, socket)
+      {:halt, socket} -> {:noreply, socket}
+    end
+  end
+
+  defp browse(params, socket) do
     table_model =
       SortableTableModel.update_from_params(
         socket.assigns.table_model,
@@ -145,15 +154,34 @@ defmodule OliWeb.Products.PaymentsView do
     end)
   end
 
-  def handle_event("create", _, %{assigns: assigns} = socket) do
+  def handle_event("create", _, socket) do
+    case AuthorAuth.reauthorize(socket, socket.assigns.author_session, :ensure_admin) do
+      {:cont, socket} -> create(socket)
+      {:halt, socket} -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("change_count", params, socket) do
+    {:noreply, assign(socket, code_count: parse_count(params), last_batch_id: nil)}
+  end
+
+  def handle_event(event, params, socket) do
+    {event, params, socket, &__MODULE__.patch_with/2}
+    |> delegate_to([
+      &TextSearch.handle_delegated/4,
+      &PagedTable.handle_delegated/4
+    ])
+  end
+
+  defp create(%{assigns: assigns} = socket) do
     create_payment_codes =
-      Paywall.create_payment_codes(
-        assigns.product_slug,
-        assigns.code_count
+      Paywall.create_payment_code_batch(assigns.product_slug, assigns.code_count,
+        source: :admin,
+        created_by_author_id: assigns.current_author.id
       )
 
     case create_payment_codes do
-      {:ok, _} ->
+      {:ok, %{batch: batch}} ->
         payments =
           browse_payments(
             assigns.product_slug,
@@ -175,7 +203,7 @@ defmodule OliWeb.Products.PaymentsView do
          |> assign(
            total_count: total_count,
            table_model: table_model,
-           download_enabled: true
+           last_batch_id: batch.id
          )}
 
       _ ->
@@ -183,24 +211,6 @@ defmodule OliWeb.Products.PaymentsView do
          socket
          |> put_flash(:error, "Code payments couldn't be added.")}
     end
-  end
-
-  def handle_event("change_count", %{"value" => count}, socket) do
-    count =
-      case String.to_integer(count) do
-        i when i > 0 -> i
-        _ -> 1
-      end
-
-    {:noreply, assign(socket, code_count: count, download_enabled: false)}
-  end
-
-  def handle_event(event, params, socket) do
-    {event, params, socket, &__MODULE__.patch_with/2}
-    |> delegate_to([
-      &TextSearch.handle_delegated/4,
-      &PagedTable.handle_delegated/4
-    ])
   end
 
   def patch_with(socket, changes) do
@@ -222,6 +232,16 @@ defmodule OliWeb.Products.PaymentsView do
        replace: true
      )}
   end
+
+  defp parse_count(%{"value" => value}) when is_binary(value) do
+    case Integer.parse(value) do
+      {i, ""} when i > 0 -> i
+      {_, ""} -> 1
+      _ -> nil
+    end
+  end
+
+  defp parse_count(_), do: nil
 
   defp determine_total(payments) do
     case payments do
