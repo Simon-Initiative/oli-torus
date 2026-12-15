@@ -36,11 +36,14 @@ defmodule Oli.Delivery.ProjectPreview do
   # treated as orphaned (for example, its node crashed), so it no longer counts as live.
   @executing_margin_minutes 5
 
+  @typedoc "The current preview section's id and slug, as returned by `status/1`."
+  @type section_ref :: %{id: integer(), slug: String.t()}
+
   @type status ::
           :unpublished
-          | {:ready, Section.t()}
-          | {:updating, Section.t() | nil}
-          | {:failed, Section.t() | nil}
+          | {:ready, section_ref()}
+          | {:updating, section_ref() | nil}
+          | {:failed, section_ref() | nil}
 
   @doc """
   Returns the project's current (active) preview section, or nil.
@@ -121,6 +124,8 @@ defmodule Oli.Delivery.ProjectPreview do
       it was never requested or because its creation failed.
     * `:unpublished`: the project has no publication.
 
+  The section is returned as `t:section_ref/0` (id and slug), read in the same statement.
+
   All inputs are read in a single SQL statement, so they come from one consistent snapshot.
   Publish commits a publication together with its preview job, and a job is marked
   complete only after its update commits and the section caches are cleared, so the
@@ -129,7 +134,7 @@ defmodule Oli.Delivery.ProjectPreview do
   """
   @spec status(integer()) :: status()
   def status(project_id) do
-    %{rows: [[latest_id, section_id, section_publication_id, live_job?]]} =
+    %{rows: [[latest_id, section_id, section_slug, section_publication_id, live_job?]]} =
       Repo.query!(
         """
         SELECT
@@ -137,6 +142,7 @@ defmodule Oli.Delivery.ProjectPreview do
              WHERE p.project_id = $1 AND p.published IS NOT NULL
              ORDER BY p.published DESC, p.id DESC LIMIT 1),
           s.id,
+          s.slug,
           spp.publication_id,
           EXISTS (
             SELECT 1 FROM oban_jobs j
@@ -156,7 +162,7 @@ defmodule Oli.Delivery.ProjectPreview do
         [project_id, inspect(Worker), executing_cutoff_minutes()]
       )
 
-    section = section_id && Repo.get(Section, section_id)
+    section = section_id && %{id: section_id, slug: section_slug}
 
     cond do
       is_nil(latest_id) -> :unpublished
