@@ -21,6 +21,7 @@ defmodule Oli.Authoring.Editing.PageEditor do
   alias Oli.Activities.State.ActivityState
   alias Oli.Authoring.Broadcaster
   alias Oli.Delivery.Page.ActivityContext
+  alias Oli.Delivery.LearningObjectives.IncludedObjective
   alias Oli.Authoring.LearningObjectives.PageElement, as: LearningObjectivesPageElement
   alias Oli.Authoring.LearningObjectives.ProjectClassifier
   alias Oli.Rendering.Activity.ActivitySummary
@@ -414,7 +415,7 @@ defmodule Oli.Authoring.Editing.PageEditor do
   defp learning_objectives_for_page(project_slug, revision, hierarchy, objectives) do
     # The page element stores only advisory author configuration. Each authoring
     # page load refreshes membership from the current container hierarchy so new
-    # or removed activity objective tags are reflected before the next normal save.
+    # or removed page and activity objective tags are reflected before the next normal save.
     if LearningObjectivesPageElement.has_learning_objectives_element?(revision.content) do
       resolve_learning_objectives_for_revision(project_slug, revision, hierarchy, objectives)
     else
@@ -454,6 +455,7 @@ defmodule Oli.Authoring.Editing.PageEditor do
     )
   end
 
+  @doc "Renders authoring page HTML with the resolved learning objectives when provided for preview."
   def render_page_html(project_slug, content, author, options \\ []) do
     mode =
       if Keyword.get(options, :preview, false) do
@@ -481,12 +483,32 @@ defmodule Oli.Authoring.Editing.PageEditor do
            project_slug: project_slug,
            section_slug: project_slug,
            bib_app_params: Keyword.get(options, :bib_app_params, []),
-           learning_language: attributes.learning_language
+           learning_language: attributes.learning_language,
+           learning_objectives: preview_objectives(Keyword.get(options, :learning_objectives, []))
          } do
       Rendering.Page.render(render_context, content, Rendering.Page.Html)
     else
       _ -> {:error, :not_found}
     end
+  end
+
+  defp preview_objectives([]), do: nil
+
+  defp preview_objectives(resolved_objectives) do
+    objectives =
+      Enum.map(resolved_objectives, fn objective ->
+        %IncludedObjective{
+          resource_id: objective.resource_id,
+          title: objective.title,
+          parent_resource_id: objective.parent_resource_id,
+          parent_resource_ids: objective.parent_resource_ids,
+          children: objective.children,
+          related_activity_ids: objective.related_activity_ids,
+          directly_matched?: objective.directly_matched
+        }
+      end)
+
+    %{objectives: objectives, objectives_by_id: Map.new(objectives, &{&1.resource_id, &1})}
   end
 
   defp create_activity_summary_map(publication_id, content, graded) do

@@ -39,15 +39,22 @@ defmodule Oli.Rendering.Content.LearningObjectives do
     config = normalize_element(element)
     objectives = visible_objectives(context.learning_objectives, config)
 
-    case objectives do
-      [] ->
+    case {objectives, config.mode, context.mode} do
+      {[], _, _} ->
         []
 
+      {_, "summary", :author_preview} ->
+        render_objective_list(
+          objectives,
+          config,
+          ~s|<p class="mb-4">Students see personalized proficiency and recommendations during course delivery.</p>|
+        )
+
+      {_, "summary", _} ->
+        render_summary(context, objectives, config, opts)
+
       _ ->
-        case config.mode do
-          "summary" -> render_summary(context, objectives, config, opts)
-          _ -> render_introduction(objectives, config)
-        end
+        render_objective_list(objectives, config, [])
     end
   end
 
@@ -86,12 +93,13 @@ defmodule Oli.Rendering.Content.LearningObjectives do
     end
   end
 
-  defp render_introduction(objectives, config) do
+  defp render_objective_list(objectives, config, description) do
     [
       ~s|<section class="learning-objectives-element my-6 rounded-[16px] border border-Border-border-default bg-Surface-surface-secondary p-4 shadow-[0px_2px_10px_0px_rgba(0,50,99,0.05)] md:p-6">|,
-      ~s|<h2 class="mb-4 font-open-sans text-[24px] font-medium leading-8 text-Text-text-high">Learning Objectives</h2>|,
+      ~s|<h2 class="mb-4 font-open-sans text-[24px] font-medium leading-8 text-Text-text-high">#{heading(config)}</h2>|,
+      description,
       ~s|<div class="space-y-3">|,
-      render_objective_hierarchy(objectives, config, :introduction),
+      render_objective_hierarchy(objectives, config),
       "</div>",
       proficiency_explanation(),
       "</section>"
@@ -144,7 +152,7 @@ defmodule Oli.Rendering.Content.LearningObjectives do
     ]
   end
 
-  defp render_objective_hierarchy(objectives, config, _mode) do
+  defp render_objective_hierarchy(objectives, config) do
     roots = root_objectives(objectives)
     objectives_by_id = Map.new(objectives, &{&1.resource_id, &1})
 

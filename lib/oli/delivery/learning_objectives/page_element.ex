@@ -61,8 +61,8 @@ defmodule Oli.Delivery.LearningObjectives.PageElement do
         container_resource_id =
           current_container_resource_id(section, current_page_resource_id, schedule)
 
-        # objectives_with_children (only fetched when there are any in-scope
-        # activities, see do_included_objectives/3) is reused by
+        # objectives_with_children (only fetched when there are in-scope
+        # activities or page objective tags) is reused by
         # maybe_proficiency/6 below for the same authoritative (not
         # page-scoped) hierarchy it needs to resolve a parent's Sub-LOs for
         # aggregation, instead of each independently re-fetching it.
@@ -95,11 +95,11 @@ defmodule Oli.Delivery.LearningObjectives.PageElement do
   @spec included_objectives(Section.t(), integer() | nil) ::
           {:ok, [IncludedObjective.t()]} | {:error, term()}
   @doc """
-  Returns the delivery-authoritative objectives attached to activities in a container scope.
+  Returns the delivery-authoritative objectives attached to pages or their activities in a container.
 
   The scan walks non-hidden descendant pages from `SectionResourceDepot`, reads page
-  `activity_refs` in one narrow query, and filters depot-backed objectives by
-  `related_activities`. Included ancestors are returned before their included children.
+  activity references and direct objective tags in one query, and matches depot-backed objectives.
+  Included ancestors are returned before their included children.
   """
   def included_objectives(section, container_resource_id) do
     included_objectives(section, container_resource_id, [])
@@ -116,20 +116,23 @@ defmodule Oli.Delivery.LearningObjectives.PageElement do
   # Returns `{:ok, objectives, objectives_with_children}`, where
   # `objectives_with_children` is the section's authoritative objective
   # hierarchy fetched to build `objectives` (empty, and the depot left
-  # unqueried, when there are no in-scope activities) — the caller can reuse
+  # unqueried, when there are no in-scope activities or page tags) — the caller can reuse
   # it (e.g. for proficiency aggregation) instead of re-fetching.
   defp do_included_objectives(%Section{} = section, container_resource_id, opts) do
     schedule = schedule(section.id, opts)
     container = container_section_resource(section, container_resource_id, schedule)
 
     pages = descendant_page_section_resources(container, schedule)
-    activity_ids = in_scope_activity_ids(pages, opts)
+    {activity_ids, page_objective_ids} = in_scope_references(pages, opts)
 
-    if MapSet.size(activity_ids) == 0 do
+    if MapSet.size(activity_ids) == 0 and MapSet.size(page_objective_ids) == 0 do
       {:ok, [], []}
     else
       objectives_with_children = objectives_with_effective_children(section.id, opts)
-      objectives = included_objectives_for_activity_ids(objectives_with_children, activity_ids)
+
+      objectives =
+        match_objectives(objectives_with_children, activity_ids, page_objective_ids)
+
       {:ok, objectives, objectives_with_children}
     end
   end
@@ -349,67 +352,63 @@ defmodule Oli.Delivery.LearningObjectives.PageElement do
     end
   end
 
-  defp in_scope_activity_ids([], _opts), do: MapSet.new()
-
-  defp in_scope_activity_ids(page_section_resources, opts) do
+  defp in_scope_references(page_section_resources, opts) do
     revision_ids =
       page_section_resources
       |> Enum.map(& &1.revision_id)
       |> Enum.reject(&is_nil/1)
       |> Enum.uniq()
 
-    activity_refs_fun =
-      Keyword.get(opts, :activity_refs_fun, &activity_refs_by_page_revision_ids/1)
+    page_refs_fun = Keyword.get(opts, :page_refs_fun, &refs_by_page_revision_ids/1)
 
-    # Page revisions maintain `activity_refs`, so one narrow query gets the activity boundary
-    # for all descendant pages without walking page JSON during delivery render.
-    revision_ids
-    |> activity_refs_fun.()
-    |> Enum.flat_map(&List.wrap/1)
-    |> MapSet.new()
+    refs = page_refs_fun.(revision_ids)
+
+    activity_ids = refs |> Enum.flat_map(fn {ids, _tags} -> List.wrap(ids) end) |> MapSet.new()
+
+    page_objective_ids =
+      refs
+      |> Enum.flat_map(fn {_ids, tags} -> Revision.page_objective_ids(tags) end)
+      |> MapSet.new()
+
+    {activity_ids, page_objective_ids}
   end
 
-  defp activity_refs_by_page_revision_ids([]), do: []
+  defp refs_by_page_revision_ids([]), do: []
 
-  defp activity_refs_by_page_revision_ids(revision_ids) do
+  defp refs_by_page_revision_ids(revision_ids) do
     from(r in Revision,
       where: r.id in ^revision_ids,
-      select: r.activity_refs
+      select: {r.activity_refs, r.objectives}
     )
     |> Repo.all()
   end
 
-  defp included_objectives_for_activity_ids(objectives, activity_ids) do
-    if MapSet.size(activity_ids) == 0 do
-      []
-    else
-      objectives_by_resource_id = Map.new(objectives, &{&1.resource_id, &1})
-      parent_ids_by_child_resource_id = parent_ids_by_child_resource_id(objectives)
+  defp match_objectives(objectives, activity_ids, page_objective_ids) do
+    objectives_by_resource_id = Map.new(objectives, &{&1.resource_id, &1})
+    parent_ids_by_child_resource_id = parent_ids_by_child_resource_id(objectives)
 
-      directly_matched_ids =
-        objectives
-        |> Enum.filter(fn objective ->
-          objective.related_activities
-          |> List.wrap()
-          |> Enum.any?(&MapSet.member?(activity_ids, &1))
-        end)
-        |> Enum.map(& &1.resource_id)
-        |> MapSet.new()
+    directly_matched_ids =
+      objectives
+      |> Enum.filter(fn objective ->
+        MapSet.member?(page_objective_ids, objective.resource_id) or
+          Enum.any?(List.wrap(objective.related_activities), &MapSet.member?(activity_ids, &1))
+      end)
+      |> Enum.map(& &1.resource_id)
+      |> MapSet.new()
 
-      included_ids =
-        directly_matched_ids
-        |> Enum.reduce(directly_matched_ids, fn objective_id, included_ids ->
-          include_ancestors(objective_id, parent_ids_by_child_resource_id, included_ids)
-        end)
+    included_ids =
+      directly_matched_ids
+      |> Enum.reduce(directly_matched_ids, fn objective_id, included_ids ->
+        include_ancestors(objective_id, parent_ids_by_child_resource_id, included_ids)
+      end)
 
-      order_objectives(
-        objectives_by_resource_id,
-        parent_ids_by_child_resource_id,
-        included_ids,
-        directly_matched_ids,
-        activity_ids
-      )
-    end
+    order_objectives(
+      objectives_by_resource_id,
+      parent_ids_by_child_resource_id,
+      included_ids,
+      directly_matched_ids,
+      activity_ids
+    )
   end
 
   defp include_ancestors(objective_id, parent_ids_by_child_resource_id, included_ids) do

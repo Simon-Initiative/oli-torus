@@ -36,10 +36,10 @@ type LearningObjectivesEditorProps = {
 type RecommendationKind = 'revisit_pages' | 'practice_pages';
 
 const INTRODUCTION_DESCRIPTION =
-  'Learners will be introduced to the learning objectives attached to activities in the container you place this page (ex. entire course, unit, module, or section).';
+  'Learners will be introduced to the learning objectives attached to pages or activities in the container you place this page (ex. entire course, unit, module, or section).';
 
 const SUMMARY_DESCRIPTION =
-  'Learners will receive a proficiency summary regarding the learning objectives attached to activities in the container you place this page (ex. entire course, unit, module, or section).';
+  'Learners will receive a proficiency summary regarding the learning objectives attached to pages or activities in the container you place this page (ex. entire course, unit, module, or section).';
 
 const SUMMARY_HELPER_TEXT =
   'Learners will see how their proficiency is on the objectives in this container. For objectives students have low and medium proficiency on, recommend pages to revisit and extra practice opportunities.';
@@ -402,7 +402,7 @@ const EmptyObjectivesWarning = ({ onDismiss }: { onDismiss: () => void }) => (
     </svg>
     <div className="learning-objectives-editor__empty-warning-copy">
       <strong>Warning</strong>
-      <span>There are no learning objectives attached to activities in this container.</span>
+      <span>There are no learning objectives attached to pages or activities in this container.</span>
     </div>
     <button
       type="button"

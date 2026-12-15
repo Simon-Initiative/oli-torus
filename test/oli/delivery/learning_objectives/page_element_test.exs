@@ -25,7 +25,7 @@ defmodule Oli.Delivery.LearningObjectives.PageElementTest do
                insert(:user),
                schedule_fun: fn _ -> flunk("schedule should not be loaded") end,
                objectives_fun: fn _ -> flunk("objectives should not be loaded") end,
-               activity_refs_fun: fn _ -> flunk("activity refs should not be loaded") end,
+               page_refs_fun: fn _ -> flunk("page references should not be loaded") end,
                raw_proficiency_fun: fn _, _, _ -> flunk("proficiency should not be loaded") end
              ) == nil
     end
@@ -70,6 +70,7 @@ defmodule Oli.Delivery.LearningObjectives.PageElementTest do
       assert payload.container_resource_id == resources.module_resource_1.id
 
       assert Enum.map(payload.objectives, & &1.resource_id) == [
+               resources.obj_resource_b.id,
                resources.obj_resource_c.id,
                resources.obj_resource_c1.id,
                resources.obj_resource_d.id
@@ -95,8 +96,8 @@ defmodule Oli.Delivery.LearningObjectives.PageElementTest do
       assert MapSet.member?(payload_ids, resources.obj_resource_e.id)
       assert MapSet.member?(payload_ids, resources.obj_resource_f.id)
 
-      refute MapSet.member?(payload_ids, resources.obj_resource_a.id)
-      refute MapSet.member?(payload_ids, resources.obj_resource_b.id)
+      assert MapSet.member?(payload_ids, resources.obj_resource_a.id)
+      assert MapSet.member?(payload_ids, resources.obj_resource_b.id)
     end
 
     test "tolerates stale advisory config and includes newly discovered objectives", %{
@@ -162,12 +163,13 @@ defmodule Oli.Delivery.LearningObjectives.PageElementTest do
 
       # obj_resource_c has obj_resource_c1 as its only Sub-LO, so its evidence
       # is fetched for both obj_resource_c's own resource_id and
-      # obj_resource_c1's; obj_resource_c1 and obj_resource_d are leaves, so
+      # obj_resource_c1's; B, C1, and D are leaves, so
       # each fetches only its own evidence. A parent's own resource_id is
       # always requested alongside its Sub-LOs' (Option B — see
       # Metrics.evidence_resource_ids/2).
       assert Enum.sort(resource_ids) ==
                Enum.sort([
+                 resources.obj_resource_b.id,
                  resources.obj_resource_c.id,
                  resources.obj_resource_c1.id,
                  resources.obj_resource_d.id
@@ -316,25 +318,30 @@ defmodule Oli.Delivery.LearningObjectives.PageElementTest do
   describe "included_objectives/3" do
     setup [:create_delivery_project]
 
-    test "returns activity-attached objectives from a container's non-hidden descendant pages", %{
+    test "returns page and activity objectives from a container's non-hidden descendant pages", %{
       seeds: %{section: section, resources: resources}
     } do
       assert {:ok, objectives} =
                PageElement.included_objectives(section, resources.module_resource_1.id)
 
       assert Enum.map(objectives, & &1.resource_id) == [
+               resources.obj_resource_b.id,
                resources.obj_resource_c.id,
                resources.obj_resource_c1.id,
                resources.obj_resource_d.id
              ]
 
       refute Enum.any?(objectives, &(&1.resource_id == resources.obj_resource_a.id))
-      refute Enum.any?(objectives, &(&1.resource_id == resources.obj_resource_b.id))
+      page_objective_id = resources.obj_resource_b.id
+
+      assert %IncludedObjective{directly_matched?: true, related_activity_ids: []} =
+               Enum.find(objectives, &(&1.resource_id == page_objective_id))
+
       refute Enum.any?(objectives, &(&1.resource_id == resources.obj_resource_e.id))
       refute Enum.any?(objectives, &(&1.resource_id == resources.obj_resource_f.id))
     end
 
-    test "loads page activity refs through one narrow revision boundary", %{
+    test "loads page tags and activity references in one revision query", %{
       seeds: %{section: section, resources: resources, revisions: revisions}
     } do
       parent = self()
@@ -343,36 +350,52 @@ defmodule Oli.Delivery.LearningObjectives.PageElementTest do
                PageElement.included_objectives(
                  section,
                  resources.module_resource_1.id,
-                 activity_refs_fun: fn revision_ids ->
-                   send(parent, {:activity_refs, revision_ids})
+                 page_refs_fun: fn revision_ids ->
+                   send(parent, {:page_refs, revision_ids})
 
                    [
-                     [resources.act_resource_y.id, resources.act_resource_z.id]
+                     {[resources.act_resource_y.id, resources.act_resource_z.id],
+                      %{"attached" => [resources.obj_resource_b.id]}}
                    ]
                  end
                )
 
-      assert_received {:activity_refs, [revision_id]}
+      assert_received {:page_refs, [revision_id]}
       assert revision_id == revisions.page_revision_2.id
-      refute_received {:activity_refs, _}
+      refute_received {:page_refs, _}
 
       assert Enum.map(objectives, & &1.resource_id) == [
+               resources.obj_resource_b.id,
                resources.obj_resource_c.id,
                resources.obj_resource_c1.id,
                resources.obj_resource_d.id
              ]
     end
 
-    test "skips objective depot lookup when descendant pages have no activity refs", %{
+    test "includes direct page tags when descendant pages have no activity references", %{
       seeds: %{section: section, resources: resources}
     } do
+      objective_id = resources.obj_resource_b.id
+
+      assert {:ok, [%IncludedObjective{resource_id: ^objective_id, directly_matched?: true}]} =
+               PageElement.included_objectives(
+                 section,
+                 resources.module_resource_1.id,
+                 page_refs_fun: fn _revision_ids -> [{[], %{"attached" => [objective_id]}}] end
+               )
+    end
+
+    test "skips objective depot lookup when descendant pages have no objective tags or activities",
+         %{
+           seeds: %{section: section, resources: resources}
+         } do
       assert {:ok, []} =
                PageElement.included_objectives(
                  section,
                  resources.module_resource_1.id,
-                 activity_refs_fun: fn _revision_ids -> [] end,
+                 page_refs_fun: fn _revision_ids -> [{[], %{"attached" => []}}] end,
                  objectives_fun: fn _section_id ->
-                   flunk("objectives should not be loaded without in-scope activity refs")
+                   flunk("objectives should not be loaded without tags or activities")
                  end
                )
     end
