@@ -54,6 +54,9 @@ const DropdownAuthor: React.FC<AuthorPartComponentProps<DropdownModel>> = (props
   // A native <select> cannot render markup, so rich labels (sup/sub/bold/italic) use the same
   // custom control as delivery. On the authoring canvas it is read-only and never opens.
   const needRich = optionLabelsNeedRichDropdown(optionLabels);
+  // Same closed-state text as the native select: the prompt when there is one, else the first option.
+  const hasPrompt = Boolean(htmlToPlainText(prompt || ''));
+  const closedSelectedIndex = hasPrompt || !optionLabels?.length ? -1 : 1;
   return (
     <div data-janus-type={tagName} className="dropdown-input" style={styles}>
       <label
@@ -65,7 +68,7 @@ const DropdownAuthor: React.FC<AuthorPartComponentProps<DropdownModel>> = (props
           id={id}
           prompt={prompt}
           optionLabels={optionLabels || []}
-          selectedIndex={-1}
+          selectedIndex={closedSelectedIndex}
           disabled={false}
           readOnly
           onChange={() => undefined}

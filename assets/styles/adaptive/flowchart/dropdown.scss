@@ -71,6 +71,9 @@ janus-dropdown .dropdown-input::before {
    author (flowchart) theme the arrow above is the only one we want, so hide the built-in one. */
 janus-dropdown .janus-dropdown-rich-trigger {
   background-image: none !important;
+  // Same height as the native select above, so the text is centered and lines up with the arrow.
+  height: 44px !important;
+  min-height: 44px !important;
 }
 
 // /*-- dropdown focused --*/

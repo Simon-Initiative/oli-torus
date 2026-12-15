@@ -87,6 +87,35 @@ describe('DropdownAuthor', () => {
   });
 });
 
+describe('DropdownAuthor closed canvas text', () => {
+  it('shows the first option, formatted, when there is rich text and no prompt', () => {
+    const { container } = renderAuthor({ prompt: '', optionLabels: [RICH, 'two'] });
+    const trigger = screen.getByRole('combobox');
+    expect(trigger.querySelector('sup')?.textContent).toBe('3');
+    expect(trigger.textContent).toBe('that3');
+    expect(container.innerHTML).not.toContain('&lt;');
+    expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
+  it('shows the prompt, not the first option, when a prompt is set', () => {
+    renderAuthor({ prompt: 'Select one', optionLabels: [RICH, 'two'] });
+    expect(screen.getByRole('combobox').textContent).toBe('Select one');
+  });
+
+  it('treats an empty rich prompt as no prompt', () => {
+    renderAuthor({ prompt: '<p></p>', optionLabels: [RICH, 'two'] });
+    expect(screen.getByRole('combobox').textContent).toBe('that3');
+  });
+
+  it('matches the native select for plain options with no prompt: first option shows', () => {
+    const { container } = renderAuthor({ prompt: '', optionLabels: ['one', 'two'] });
+    const select = container.querySelector('select') as HTMLSelectElement;
+    // no prompt option, defaultValue -1 matches nothing, so the browser shows the first option
+    expect(Array.from(select.options).map((o) => o.textContent)).toEqual(['one', 'two']);
+    expect(select.selectedIndex).toBe(0);
+  });
+});
+
 describe('OptionsCorrectPicker', () => {
   const mockPart = (optionLabels: string[]) =>
     (useSelector as jest.Mock).mockImplementation((selector: any) =>
