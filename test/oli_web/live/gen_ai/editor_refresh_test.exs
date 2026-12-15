@@ -3,8 +3,8 @@ defmodule OliWeb.GenAI.EditorRefreshTest do
 
   import Phoenix.LiveViewTest
 
-  alias Oli.GenAI
   alias Oli.GenAI.Completions.RegisteredModel
+  alias Oli.GenAI.TestProviders
   alias Oli.Repo
   alias Phoenix.LiveView.Diff
 
@@ -12,7 +12,7 @@ defmodule OliWeb.GenAI.EditorRefreshTest do
 
   test "provider health changes do not patch the editor inputs", %{conn: conn} do
     {:ok, provider} =
-      GenAI.create_provider(%{
+      TestProviders.create(%{
         name: "Editor refresh provider",
         adapter: :open_ai,
         base_url: "https://provider.example",
@@ -45,7 +45,7 @@ defmodule OliWeb.GenAI.EditorRefreshTest do
   end
 
   test "routing health changes do not patch the service config editor inputs", %{conn: conn} do
-    {:ok, provider} = GenAI.create_provider(%{name: "Editor refresh provider", adapter: :null})
+    {:ok, provider} = TestProviders.create(%{name: "Editor refresh provider", adapter: :null})
 
     model =
       Repo.insert!(%RegisteredModel{

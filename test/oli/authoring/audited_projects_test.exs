@@ -5,9 +5,11 @@ defmodule Oli.Authoring.AuditedProjectsTest do
   import ExUnit.CaptureLog
   import Oli.Factory
 
+  alias Oli.Activities.ActivityRegistrationProject
   alias Oli.Auditing.{Context, LogEvent}
   alias Oli.Authoring.Audited
   alias Oli.Authoring.Course.Project
+  alias Oli.Lti.PlatformExternalTools.LtiExternalToolProjectGrant
   alias Oli.Publishing
   alias Oli.Publishing.Publications.Publication
 
@@ -80,7 +82,13 @@ defmodule Oli.Authoring.AuditedProjectsTest do
 
       assert [duplicated] = events(copy, :project_duplicated)
       assert duplicated.affected_author_id == copier.id
-      assert duplicated.details["source_project_id"] == source.id
+
+      assert duplicated.details == %{
+               "project_title" => copy.title,
+               "source_project_id" => source.id,
+               "copied_lti_deployment_ids" => [],
+               "copied_activity_registration_statuses" => %{}
+             }
 
       assert duplicated.refs == [
                %{"role" => "source", "type" => "project", "id" => source.id, "label" => "Biology"}
@@ -133,6 +141,15 @@ defmodule Oli.Authoring.AuditedProjectsTest do
       context: context
     } do
       {:ok, %{project: source}} = Audited.create_project(context, "Biology", author)
+      tool = insert(:lti_external_tool_activity_deployment, availability: :private)
+
+      insert(:activity_registration_project,
+        activity_registration_id: tool.activity_registration_id,
+        project_id: source.id,
+        status: :disabled
+      )
+
+      {:ok, :granted} = Oli.Lti.Audited.grant_project(context, tool.deployment_id, source.id)
       projects = Repo.aggregate(Project, :count)
       reject_audit_inserts()
 
@@ -147,6 +164,23 @@ defmodule Oli.Authoring.AuditedProjectsTest do
                  Audited.import_project(context, "Imported", author, :naive, %{})
       end)
 
+      activity_project_ids =
+        Repo.all(
+          from(r in ActivityRegistrationProject,
+            where: r.activity_registration_id == ^tool.activity_registration_id,
+            select: r.project_id
+          )
+        )
+
+      grant_project_ids =
+        Repo.all(
+          from(g in LtiExternalToolProjectGrant,
+            where: g.deployment_id == ^tool.deployment_id,
+            select: g.project_id
+          )
+        )
+
+      assert {activity_project_ids, grant_project_ids} == {[source.id], [source.id]}
       assert Repo.aggregate(Project, :count) == projects
       assert Repo.get!(Project, source.id).status == :active
     end

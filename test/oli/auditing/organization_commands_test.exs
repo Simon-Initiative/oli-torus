@@ -8,6 +8,7 @@ defmodule Oli.Auditing.OrganizationCommandsTest do
   alias Ecto.Multi
   alias Oli.Auditing.{Context, Error, LogEvent}
   alias Oli.Groups
+  alias Oli.Groups.{Community, CommunityAccount, CommunityInstitution, CommunityVisibility}
   alias Oli.Institutions.{Institution, PendingRegistration}
   alias Oli.Inventories.Publisher
 
@@ -166,6 +167,52 @@ defmodule Oli.Auditing.OrganizationCommandsTest do
 
       assert events(:community_settings_changed) == []
     end
+
+    test "a hard delete removes a soft-deleted community and records it once" do
+      community = insert(:community, status: :deleted)
+      context = Context.for_system(:playwright_teardown, source: :api)
+
+      assert {:ok, %Community{}} =
+               Groups.Audited.hard_delete_community(context, community.id, community.name)
+
+      refute Repo.get(Community, community.id)
+      assert [deleted] = events(:community_settings_changed)
+      assert deleted.event_key == "community:#{community.id}:deleted"
+      assert deleted.changes["status"] == %{"operation" => "set", "before" => "deleted"}
+    end
+
+    test "a hard delete with a stale expected name deletes nothing" do
+      community = insert(:community, name: "Renamed community")
+      context = Context.for_system(:playwright_teardown, source: :api)
+
+      assert {:error, :not_found} =
+               Groups.Audited.hard_delete_community(context, community.id, "Original community")
+
+      assert Repo.get(Community, community.id)
+      assert events(:community_settings_changed) == []
+    end
+
+    test "a failing audit insert keeps the community and its associations" do
+      community = insert(:community)
+      insert(:community_project_visibility, community: community)
+      insert(:community_user_account, community: community)
+      insert(:community_institution, community: community)
+      context = Context.for_system(:playwright_teardown, source: :api)
+      reject_audit_inserts()
+
+      log =
+        capture_log(fn ->
+          assert {:error, %Error{code: :insert_failed}} =
+                   Groups.Audited.hard_delete_community(context, community.id, community.name)
+        end)
+
+      assert log =~ "Audit event write failed"
+      assert Repo.get(Community, community.id)
+
+      for schema <- [CommunityVisibility, CommunityAccount, CommunityInstitution] do
+        assert Repo.exists?(from(r in schema, where: r.community_id == ^community.id))
+      end
+    end
   end
 
   describe "publishers" do
@@ -235,6 +282,109 @@ defmodule Oli.Auditing.OrganizationCommandsTest do
                "before" => "enabled",
                "after" => "disabled"
              }
+    end
+
+    test "requesting the same tool availability again adds no audit event", %{context: context} do
+      deployment = insert(:lti_external_tool_activity_deployment, availability: :private)
+
+      for _ <- 1..2 do
+        assert {:ok, %{availability: :public}} =
+                 Oli.Lti.Audited.set_external_tool_availability(
+                   context,
+                   deployment.deployment_id,
+                   :public
+                 )
+      end
+
+      assert [_event] = events(:external_tool_settings_changed)
+    end
+
+    test "a failing audit insert rolls back the tool availability change", %{context: context} do
+      deployment = insert(:lti_external_tool_activity_deployment, availability: :private)
+      reject_audit_inserts()
+
+      log =
+        capture_log(fn ->
+          assert {:error, %Error{code: :insert_failed}} =
+                   Oli.Lti.Audited.set_external_tool_availability(
+                     context,
+                     deployment.deployment_id,
+                     :public
+                   )
+        end)
+
+      assert log =~ "Audit event write failed"
+      assert Repo.reload!(deployment).availability == :private
+    end
+  end
+
+  describe "external tool project grants" do
+    setup do
+      deployment = insert(:lti_external_tool_activity_deployment)
+      %{deployment: deployment, project: insert(:project)}
+    end
+
+    test "a repeated grant adds no event", %{
+      context: context,
+      deployment: deployment,
+      project: project
+    } do
+      id = deployment.deployment_id
+      {:ok, :granted} = Oli.Lti.Audited.grant_project(context, id, project.id)
+      [granted] = events(:external_tool_settings_changed)
+
+      {:ok, :unchanged} = Oli.Lti.Audited.grant_project(context, id, project.id)
+      assert events(:external_tool_settings_changed) == [granted]
+    end
+
+    test "a repeated revocation adds no event", %{
+      context: context,
+      deployment: deployment,
+      project: project
+    } do
+      id = deployment.deployment_id
+      {:ok, :granted} = Oli.Lti.Audited.grant_project(context, id, project.id)
+      {:ok, :revoked} = Oli.Lti.Audited.revoke_project(context, id, project.id)
+      [granted, revoked] = events(:external_tool_settings_changed)
+
+      {:ok, :unchanged} = Oli.Lti.Audited.revoke_project(context, id, project.id)
+      assert events(:external_tool_settings_changed) == [granted, revoked]
+    end
+
+    test "a failed audit insert rolls back a grant", %{
+      context: context,
+      deployment: deployment,
+      project: project
+    } do
+      reject_audit_inserts()
+
+      {result, _log} =
+        with_log(fn ->
+          Oli.Lti.Audited.grant_project(context, deployment.deployment_id, project.id)
+        end)
+
+      assert {{:error, %Error{code: :insert_failed}}, []} =
+               {result, Oli.Lti.PlatformExternalTools.list_granted_projects(deployment)}
+    end
+
+    test "a failed audit insert rolls back a revocation", %{
+      context: context,
+      deployment: deployment,
+      project: project
+    } do
+      id = deployment.deployment_id
+      {:ok, :granted} = Oli.Lti.Audited.grant_project(context, id, project.id)
+      reject_audit_inserts()
+
+      {result, _log} =
+        with_log(fn ->
+          Oli.Lti.Audited.revoke_project(context, id, project.id)
+        end)
+
+      project_id = project.id
+
+      assert {{:error, %Error{code: :insert_failed}}, [%{id: ^project_id}]} =
+               {result, Oli.Lti.PlatformExternalTools.list_granted_projects(deployment)}
     end
   end
 

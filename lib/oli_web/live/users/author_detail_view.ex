@@ -324,7 +324,14 @@ defmodule OliWeb.Users.AuthorsDetailView do
   def handle_event("accept_invitation", %{"id" => id}, socket) do
     case parse_id(id) do
       {project_id, ""} ->
-        case Accounts.admin_accept_author_invitation(socket.assigns.author, project_id) do
+        context = Context.for_actor(socket.assigns.current_author, source: :ui)
+
+        case Accounts.Audited.admin_respond_to_project_invitation(
+               context,
+               socket.assigns.author.id,
+               project_id,
+               :accepted
+             ) do
           {:ok, _author_project} ->
             {:noreply,
              socket
@@ -354,7 +361,14 @@ defmodule OliWeb.Users.AuthorsDetailView do
   def handle_event("decline_invitation", %{"id" => id}, socket) do
     case parse_id(id) do
       {project_id, ""} ->
-        case Accounts.admin_decline_author_invitation(socket.assigns.author, project_id) do
+        context = Context.for_actor(socket.assigns.current_author, source: :ui)
+
+        case Accounts.Audited.admin_respond_to_project_invitation(
+               context,
+               socket.assigns.author.id,
+               project_id,
+               :rejected
+             ) do
           {:ok, _author_project} ->
             {:noreply,
              socket

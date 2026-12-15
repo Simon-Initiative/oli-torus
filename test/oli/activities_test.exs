@@ -4,7 +4,6 @@ defmodule Oli.ActivitiesTest do
   import Oli.Factory
   alias Oli.Activities
   alias Oli.Activities.ActivityRegistrationProject
-  alias Oli.Lti.PlatformExternalTools.LtiExternalToolProjectGrant
 
   setup [:author_project_fixture]
 
@@ -1117,10 +1116,8 @@ defmodule Oli.ActivitiesTest do
   end
 
   defp grant(%{deployment: deployment}, project) do
-    Repo.insert!(%LtiExternalToolProjectGrant{
-      deployment_id: deployment.deployment_id,
-      project_id: project.id
-    })
+    {:ok, :granted} =
+      Oli.Lti.Audited.grant_project(audit_context(), deployment.deployment_id, project.id)
   end
 
   defp associate(%{registration: registration}, project, status) do

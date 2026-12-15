@@ -354,8 +354,10 @@ requirements:
       and other secrets, including nested values and errors. Negative tests cover authentication, API/MCP,
       integrations, and assessment passwords.
   - id: AC-073
-    title: Deleting or renaming an actor or affected entity does not erase or silently rewrite its recorded
-      event-time identity; historical events remain understandable and searchable using retained safe
+    title: Deleting or renaming an actor or entity does not erase or silently rewrite its recorded event-time
+      identity. An affected account recorded only by ID is shown by its current name; after deletion it shows
+      as deleted with its ID, and filtering by that ID finds all its events, including its deletion event,
+      which keeps its event-time name and email. Historical events remain understandable using retained safe
       identifiers/snapshots.
   - id: AC-074
     title: Neither event insertion errors, telemetry, nor the details UI exposes rejected secret values.
@@ -429,7 +431,8 @@ requirements:
   - id: AC-088
     title: An administrator can find events by retained actor or affected-entity identity, including deleted
       targets; existing actor name/email and project/section slug searches remain useful. Safe snapshots
-      participate where live records are unavailable.
+      participate where live records are unavailable. A deleted affected account recorded only by ID is found
+      by its ID filter, reachable from its deletion event.
   - id: AC-089
     title: Action, time-range, and applicable project/section constraints narrow results correctly, including
       at partition boundaries; combining filters, clearing filters, sorting, and pagination preserves

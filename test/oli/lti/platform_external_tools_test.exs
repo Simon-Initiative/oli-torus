@@ -3,7 +3,7 @@ defmodule Oli.Lti.PlatformExternalToolsTest do
 
   import Oli.Factory
 
-  alias Oli.Lti.PlatformExternalTools
+  alias Oli.Lti.{Audited, PlatformExternalTools}
   alias Oli.Lti.PlatformExternalTools.BrowseOptions
   alias Oli.Repo.{Paging, Sorting}
   alias Oli.Resources.ResourceType
@@ -264,15 +264,19 @@ defmodule Oli.Lti.PlatformExternalToolsTest do
 
   describe "availability and project grants" do
     test "availability and the enabled status change independently of each other" do
+      context = Oli.TestHelpers.audit_context()
+
       deployment =
         tool_deployment(status: :disabled, availability: :public)
 
-      assert {:ok, _} = PlatformExternalTools.set_availability(deployment, :private)
+      assert {:ok, _} =
+               Audited.set_external_tool_availability(context, deployment.deployment_id, :private)
+
       assert %{availability: :private, status: :disabled} = reload(deployment)
 
       assert {:ok, _} =
-               Oli.Lti.Audited.update_external_tool_deployment(
-                 Oli.TestHelpers.audit_context(),
+               Audited.update_external_tool_deployment(
+                 context,
                  deployment.deployment_id,
                  %{status: :enabled, availability: :public}
                )
@@ -280,7 +284,7 @@ defmodule Oli.Lti.PlatformExternalToolsTest do
       assert %{availability: :private, status: :enabled} = reload(deployment)
 
       assert {:error, %Ecto.Changeset{}} =
-               PlatformExternalTools.set_availability(reload(deployment), :global)
+               Audited.set_external_tool_availability(context, deployment.deployment_id, :global)
 
       assert %{availability: :private} = reload(deployment)
     end
@@ -303,8 +307,11 @@ defmodule Oli.Lti.PlatformExternalToolsTest do
         status: :disabled
       )
 
-      assert {:ok, _} = PlatformExternalTools.grant_project(deployment, not_added.id)
-      assert {:ok, _} = PlatformExternalTools.grant_project(deployment, added_disabled.id)
+      assert {:ok, _} =
+               Audited.grant_project(audit_context(), deployment.deployment_id, not_added.id)
+
+      assert {:ok, _} =
+               Audited.grant_project(audit_context(), deployment.deployment_id, added_disabled.id)
 
       assert granted_ids(deployment) == MapSet.new([not_added.id, added_disabled.id])
       refute association(deployment, not_added)
@@ -317,12 +324,16 @@ defmodule Oli.Lti.PlatformExternalToolsTest do
       active = insert(:project)
 
       assert {:error, :project_not_active} =
-               PlatformExternalTools.grant_project(deployment, deleted.id)
+               Audited.grant_project(audit_context(), deployment.deployment_id, deleted.id)
 
-      assert {:error, :project_not_active} = PlatformExternalTools.grant_project(deployment, -1)
+      assert {:error, :project_not_active} =
+               Audited.grant_project(audit_context(), deployment.deployment_id, -1)
 
-      assert {:ok, _} = PlatformExternalTools.grant_project(deployment, active.id)
-      assert {:ok, _} = PlatformExternalTools.grant_project(deployment, active.id)
+      assert {:ok, _} =
+               Audited.grant_project(audit_context(), deployment.deployment_id, active.id)
+
+      assert {:ok, _} =
+               Audited.grant_project(audit_context(), deployment.deployment_id, active.id)
 
       assert granted_ids(deployment) == MapSet.new([active.id])
     end
@@ -333,12 +344,19 @@ defmodule Oli.Lti.PlatformExternalToolsTest do
       revoked = insert(:project)
       kept = insert(:project)
 
-      {:ok, _} = PlatformExternalTools.grant_project(deployment, revoked.id)
-      {:ok, _} = PlatformExternalTools.grant_project(deployment, kept.id)
-      {:ok, _} = PlatformExternalTools.grant_project(other_deployment, revoked.id)
+      {:ok, _} =
+        Audited.grant_project(audit_context(), deployment.deployment_id, revoked.id)
+
+      {:ok, _} =
+        Audited.grant_project(audit_context(), deployment.deployment_id, kept.id)
+
+      {:ok, _} =
+        Audited.grant_project(audit_context(), other_deployment.deployment_id, revoked.id)
+
       add_enabled(deployment, revoked)
 
-      assert :ok = PlatformExternalTools.revoke_project(deployment, revoked.id)
+      assert {:ok, :revoked} =
+               Audited.revoke_project(audit_context(), deployment.deployment_id, revoked.id)
 
       assert granted_ids(deployment) == MapSet.new([kept.id])
       assert granted_ids(other_deployment) == MapSet.new([revoked.id])
@@ -347,18 +365,26 @@ defmodule Oli.Lti.PlatformExternalToolsTest do
     end
 
     test "a tool switched to Public and back to Private keeps its grants and its projects" do
+      context = Oli.TestHelpers.audit_context()
       deployment = tool_deployment(availability: :private)
       granted = insert(:project)
       ungranted = insert(:project)
-      {:ok, _} = PlatformExternalTools.grant_project(deployment, granted.id)
+
+      {:ok, _} =
+        Audited.grant_project(audit_context(), deployment.deployment_id, granted.id)
+
       add_enabled(deployment, granted)
 
-      {:ok, deployment} = PlatformExternalTools.set_availability(deployment, :public)
+      {:ok, deployment} =
+        Audited.set_external_tool_availability(context, deployment.deployment_id, :public)
+
       assert %{availability: :public, status: :enabled} = reload(deployment)
       assert granted_ids(deployment) == MapSet.new([granted.id])
       add_enabled(deployment, ungranted)
 
-      {:ok, deployment} = PlatformExternalTools.set_availability(deployment, :private)
+      {:ok, deployment} =
+        Audited.set_external_tool_availability(context, deployment.deployment_id, :private)
+
       assert %{availability: :private, status: :enabled} = reload(deployment)
       assert granted_ids(deployment) == MapSet.new([granted.id])
       assert association(deployment, granted).status == :enabled
@@ -372,9 +398,14 @@ defmodule Oli.Lti.PlatformExternalToolsTest do
       astronomy = insert(:project, title: "Astronomy")
       botany = insert(:project, title: "Botany")
 
-      {:ok, _} = PlatformExternalTools.grant_project(deployment, zoology.id)
-      {:ok, _} = PlatformExternalTools.grant_project(deployment, astronomy.id)
-      {:ok, _} = PlatformExternalTools.grant_project(other_deployment, botany.id)
+      {:ok, _} =
+        Audited.grant_project(audit_context(), deployment.deployment_id, zoology.id)
+
+      {:ok, _} =
+        Audited.grant_project(audit_context(), deployment.deployment_id, astronomy.id)
+
+      {:ok, _} =
+        Audited.grant_project(audit_context(), other_deployment.deployment_id, botany.id)
 
       assert Enum.map(PlatformExternalTools.list_granted_projects(deployment), & &1.id) ==
                [astronomy.id, zoology.id]
@@ -417,8 +448,15 @@ defmodule Oli.Lti.PlatformExternalToolsTest do
       insert(:project, title: "Photon Deleted", slug: "deleted_1", status: :deleted)
       insert(:project, title: "Electrons", slug: "electrons_1")
 
-      {:ok, _} = PlatformExternalTools.grant_project(deployment, granted.id)
-      {:ok, _} = PlatformExternalTools.grant_project(other_deployment, granted_elsewhere.id)
+      {:ok, _} =
+        Audited.grant_project(audit_context(), deployment.deployment_id, granted.id)
+
+      {:ok, _} =
+        Audited.grant_project(
+          audit_context(),
+          other_deployment.deployment_id,
+          granted_elsewhere.id
+        )
 
       assert titles(PlatformExternalTools.search_projects_to_grant(deployment, "PHOTON", 10)) ==
                ["Optics", "Photon Basics", "Photon Lab"]

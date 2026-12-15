@@ -6,7 +6,6 @@ defmodule OliWeb.Workspaces.CourseAuthor.AddActivitiesAndToolsModalTest do
   import Ecto.Query, only: [where: 2]
 
   alias Oli.Activities.ActivityRegistrationProject
-  alias Oli.Lti.PlatformExternalTools.LtiExternalToolProjectGrant
   alias Oli.Repo
 
   defp manually_trigger_show_modal_event(lcd) do
@@ -728,10 +727,12 @@ defmodule OliWeb.Workspaces.CourseAuthor.AddActivitiesAndToolsModalTest do
       deployment: deployment
     } do
       make_private(deployment)
-      grant = grant(deployment, project)
+      grant(deployment, project)
       {:ok, lcd, _html} = mount_modal(conn, project, author)
       open_tools_tab(lcd)
-      Repo.delete!(grant)
+
+      {:ok, :revoked} =
+        Oli.Lti.Audited.revoke_project(audit_context(), deployment.deployment_id, project.id)
 
       select_tools_and_apply(lcd, [lti_tool], intercept_flash(lcd))
 
@@ -911,10 +912,8 @@ defmodule OliWeb.Workspaces.CourseAuthor.AddActivitiesAndToolsModalTest do
   end
 
   defp grant(deployment, project) do
-    Repo.insert!(%LtiExternalToolProjectGrant{
-      deployment_id: deployment.deployment_id,
-      project_id: project.id
-    })
+    {:ok, :granted} =
+      Oli.Lti.Audited.grant_project(audit_context(), deployment.deployment_id, project.id)
   end
 
   defp open_tools_tab(lcd) do

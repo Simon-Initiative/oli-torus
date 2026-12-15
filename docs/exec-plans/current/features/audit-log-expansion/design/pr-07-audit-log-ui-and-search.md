@@ -185,12 +185,14 @@ Main flow: URL → `handle_params/3` → `Params.parse/1` → async rows (`brows
 | `event=not_an_event`, `family=x`, `actor=user:abc`, `offset=-5`, `limit=100000` | Each invalid value dropped or clamped; the page renders |
 | `q` with `(`, `&`, `!`, `<->`, quotes, backslashes, only punctuation, or 500 characters | No exception; punctuation-only input means no text filter |
 | Search by the current name of an account renamed after its events | Found through the identity match |
-| Search by the email of a deleted user | Found through snapshots on version 2 rows; legacy rows of a deleted account are found only by clicking a row filter, because nothing stores their identity |
+| Search by the email of a deleted user who is the actor or the entity | Found through snapshots on version 2 rows; legacy rows of a deleted account are found only by clicking a row filter, because nothing stores their identity |
+| Search by the email of a deleted user recorded only by ID as the affected account | Not found by name; found through its `user_deleted` or `author_deleted` event, whose entity snapshot keeps the email, then the affected-ID filter lists all its events |
 | Two events with the same `inserted_at` across a page boundary | Each appears once, ordered by `id` |
 | `from=2026-07-01&to=2026-07-01` | Only events with `inserted_at` in `[2026-07-01, 2026-07-02)` UTC; only the 2026 second-half partition is read |
 | Count above the cap | "of 10,000+"; pages beyond the cap are not offered |
 | Offset beyond the last page after a filter change | Offset resets to 0 on every filter change |
-| A deleted project, section, page, or account | Name from the snapshot or label, marked "deleted", no link |
+| A deleted project, section, page, or account shown as the actor, the entity, or a reference label | Name from the snapshot or label, marked "deleted", no link |
+| A deleted account recorded only by ID as the affected account | `User #<id>` (or `Author #<id>`), marked "deleted", no link; shown with its live name while it exists |
 | Migrated row without actor, entity, or scope | "Unknown" or an em dash; no crash |
 | Event type unknown to this binary | `EventCatalog.label/1`'s humanized fallback; tooltip shows "No description available" |
 | Secret field changes | "changed (hidden)"; never a value |

@@ -17,6 +17,7 @@ account_credential_recovered
 user_deleted
 author_deleted
 author_role_changed
+preview_user_reset
 account_internal_flag_changed
 project_created
 project_duplicated
@@ -35,6 +36,7 @@ instructor_ai_recommendation_changed
 section_remix_saved
 authoring_content_removed
 authoring_content_replaced
+authoring_activity_restored
 bank_question_deleted
 media_deleted
 google_doc_imported

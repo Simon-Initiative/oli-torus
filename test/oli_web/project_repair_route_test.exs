@@ -76,12 +76,26 @@ defmodule OliWeb.ProjectRepairRouteTest do
       assert has_element?(view, "#project-repair-show-confirmation")
       view |> element("#project-repair-show-confirmation") |> render_click()
       assert render(view) =~ "This will restore 1 deleted activity"
+
+      # The analysis and the confirmation record nothing
+      assert audit_events(:authoring_activity_restored, project_id: seed.project.id) == []
+
       view |> element("#project-repair-confirm-make-changes") |> render_click()
       html = render_async(view, 5_000)
       assert html =~ "Repair completed"
       assert html =~ "Restored 1 deleted activity"
       assert has_element?(view, "[aria-labelledby='deleted-activity-heading'] .alert-success")
       refute AuthoringResolver.from_resource_id(seed.project.slug, activity.resource.id).deleted
+
+      event =
+        assert_audited(:authoring_activity_restored,
+          project_id: seed.project.id,
+          actor: seed.system_admin,
+          source: :ui
+        )
+
+      assert event.resource_id == activity.resource.id
+      assert event.details == %{"reason" => "repair"}
     end
 
     test "requires confirmation before invoking repair and renders the async result", %{
@@ -164,6 +178,53 @@ defmodule OliWeb.ProjectRepairRouteTest do
 
       assert report.summary.repairable_shared_activity_resource_count == 0
       assert AuthoringResolver.from_resource_id(project.slug, activity.resource.id)
+    end
+
+    test "shows a page failure and leaves the page unchanged when its audit event cannot be written",
+         %{
+           author: author,
+           conn: conn,
+           project: project,
+           publication: publication,
+           system_admin: system_admin
+         } do
+      activity =
+        Seeder.create_activity(%{title: "Shared activity"}, publication, project, author)
+
+      pages =
+        for title <- ["Shared page one", "Shared page two"] do
+          Seeder.create_page(
+            title,
+            publication,
+            project,
+            author,
+            activity_reference_content(activity.resource.id)
+          )
+        end
+
+      conn = log_in_author(conn, system_admin)
+      {:ok, view, _html} = live(conn, repair_tool_path(project.slug))
+      render_async(view, 5_000)
+
+      view |> element("#project-repair-show-confirmation") |> render_click()
+      reject_audit_inserts()
+      view |> element("#project-repair-confirm-make-changes") |> render_click()
+      html = render_async(view, 10_000)
+
+      assert html =~ "Repair failed"
+      assert html =~ "updated 0 pages and cloned 0 activities"
+
+      [failed_page_id] =
+        Regex.run(~r/Reason: page update failed; page resource id: (\d+)/, html,
+          capture: :all_but_first
+        )
+
+      assert String.to_integer(failed_page_id) in Enum.map(pages, & &1.resource.id)
+
+      for %{resource: resource, revision: revision} <- pages do
+        assert AuthoringResolver.from_resource_id(project.slug, resource.id).content ==
+                 revision.content
+      end
     end
 
     test "keeps full shared page count visible when the display list is truncated", %{

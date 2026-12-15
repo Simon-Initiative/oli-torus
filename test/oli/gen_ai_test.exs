@@ -3,7 +3,7 @@ defmodule Oli.GenAITest do
 
   use Oli.DataCase
   alias Oli.Delivery.Sections
-  alias Oli.GenAI.FeatureConfig
+  alias Oli.GenAI.{FeatureConfig, TestProviders}
 
   @section_attrs %{
     open_and_free: true,
@@ -17,7 +17,7 @@ defmodule Oli.GenAITest do
 
   describe "registered models" do
     test "registered models crud" do
-      {:ok, provider} = GenAI.create_provider(%{name: "Test", adapter: :null})
+      {:ok, provider} = TestProviders.create(%{name: "Test", adapter: :null})
 
       {:ok, model} =
         Oli.GenAI.Audited.create(Oli.TestHelpers.audit_context(), :registered_model, %{
@@ -125,7 +125,7 @@ defmodule Oli.GenAITest do
     end
 
     test "feature config crud", %{section: section, section2: section2} do
-      {:ok, provider} = GenAI.create_provider(%{name: "Test", adapter: :null})
+      {:ok, provider} = TestProviders.create(%{name: "Test", adapter: :null})
 
       {:ok, model} =
         Oli.GenAI.Audited.create(Oli.TestHelpers.audit_context(), :registered_model, %{

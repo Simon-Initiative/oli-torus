@@ -1,8 +1,7 @@
 # Acceptance coverage: AC-008, AC-013.
 defmodule Oli.GenAI.RuntimeTest do
   use Oli.DataCase, async: false
-  alias Oli.GenAI
-  alias Oli.GenAI.{Configuration, PoolManager, Runtime}
+  alias Oli.GenAI.{Configuration, PoolManager, Runtime, TestProviders}
 
   test "independent node-local reconcilers apply committed settings and immediate pool replacement" do
     {provider, model, config} = configuration()
@@ -42,7 +41,7 @@ defmodule Oli.GenAI.RuntimeTest do
         eventually(fn -> PoolManager.snapshot(manager).pools[key].current.capacity == 7 end)
       end
 
-      assert {:ok, updated} = GenAI.update_provider(provider, %{api_key: "new-credential"})
+      assert {:ok, updated} = TestProviders.update(provider, %{api_key: "new-credential"})
 
       for {runtime, _} <- runtimes do
         assert :ok = Runtime.reconcile(runtime)
@@ -115,7 +114,7 @@ defmodule Oli.GenAI.RuntimeTest do
 
   defp configuration do
     {:ok, provider} =
-      GenAI.create_provider(%{
+      TestProviders.create(%{
         name: "Runtime provider",
         adapter: :open_ai,
         base_url: "http://127.0.0.1:9999",

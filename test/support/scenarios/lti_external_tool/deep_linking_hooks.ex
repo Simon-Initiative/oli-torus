@@ -14,7 +14,6 @@ defmodule Oli.Scenarios.LtiExternalTool.DeepLinkingHooks do
   alias Oli.Delivery.SectionCreationRequest
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.SectionSpecification
-  alias Oli.Lti.PlatformExternalTools
   alias Oli.Publishing
   alias Oli.Publishing.AuthoringResolver
   alias Oli.Scenarios.DirectiveTypes.ExecutionState
@@ -47,7 +46,11 @@ defmodule Oli.Scenarios.LtiExternalTool.DeepLinkingHooks do
              )
 
     assert {:ok, _} =
-             PlatformExternalTools.grant_project(deployment, state.projects[@project].project.id)
+             Oli.Lti.Audited.grant_project(
+               Oli.Auditing.Context.for_actor(state.current_author, source: :scenario),
+               deployment.deployment_id,
+               state.projects[@project].project.id
+             )
 
     %{state | params: Map.merge(state.params, %{platform: platform, deployment: deployment})}
   end

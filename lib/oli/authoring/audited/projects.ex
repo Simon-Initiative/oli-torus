@@ -7,6 +7,7 @@ defmodule Oli.Authoring.Audited.Projects do
   import Oli.Authoring.Audited.Support, only: [record: 2]
   import Oli.Authoring.Editing.Utils, only: [trap_nil: 1]
 
+  alias Oli.Accounts
   alias Oli.Accounts.Author
   alias Oli.Authoring.Audited.Collaborators
   alias Oli.Authoring.{Clone, Course, Locks}
@@ -40,9 +41,12 @@ defmodule Oli.Authoring.Audited.Projects do
 
   def duplicate_project(context, project_slug, author, opts) do
     Repo.transaction(fn ->
-      with {:ok, {base_project, project}} <- duplicate(project_slug, author, opts),
+      with {:ok, {base_project, project, copied_details}} <- duplicate(project_slug, author, opts),
            :ok <-
-             record(context, project_event(:project_duplicated, project, author, base_project)) do
+             record(
+               context,
+               project_event(:project_duplicated, project, author, base_project, copied_details)
+             ) do
         project
       else
         {:error, reason} -> Repo.rollback(reason)
@@ -87,7 +91,7 @@ defmodule Oli.Authoring.Audited.Projects do
     end)
   end
 
-  defp project_event(event_type, %Project{} = project, owner, source) do
+  defp project_event(event_type, %Project{} = project, owner, source, details \\ %{}) do
     key =
       case event_type do
         :project_created -> "created"
@@ -101,7 +105,7 @@ defmodule Oli.Authoring.Audited.Projects do
       entity: {:project, project.id, project},
       scope: %{project_id: project.id},
       event_key: "project:#{project.id}:#{key}",
-      details: %{project_title: project.title}
+      details: Map.put(details, :project_title, project.title)
     }
     |> put_owner(owner)
     |> put_source(source)
@@ -153,11 +157,7 @@ defmodule Oli.Authoring.Audited.Projects do
     end
   end
 
-  @doc """
-  Copies the project with `project_slug` for `author`, who becomes the owner of the copy.
-  Returns `{:ok, {base_project, cloned_project}}`. Must run inside a transaction.
-  """
-  def duplicate(project_slug, %Author{} = author, opts) do
+  defp duplicate(project_slug, %Author{} = author, opts) do
     title_suffix =
       if opts[:author_in_project_title], do: " <#{author.email}>", else: " Copy"
 
@@ -201,18 +201,50 @@ defmodule Oli.Authoring.Audited.Projects do
          _ <- Clone.clone_all_published_resources(base_publication.id, cloned_publication.id),
          _ <- Clone.clone_all_project_resources(base_project.id, cloned_project.id),
          _ <- Clone.clone_all_media_items(base_project.id, cloned_project.id),
-         _ <-
-           Clone.clone_all_project_activity_registrations(base_project.id, cloned_project.id),
-         _ <-
-           Clone.clone_all_lti_external_tool_project_grants(
-             base_project,
-             cloned_project.id,
-             author
-           ),
+         copied_statuses <- copy_activity_registrations(base_project.id, cloned_project.id),
+         copied_deployment_ids <- copy_lti_grants(base_project, cloned_project.id, author),
          Blueprint.get_blueprint_by_base_project(base_project)
          |> Enum.map(fn blueprint -> %{blueprint | base_project_id: cloned_project.id} end)
          |> Clone.clone_blueprints({base_project.id, cloned_publication.id}) do
-      {:ok, {base_project, cloned_project}}
+      copied_details = %{
+        copied_activity_registration_statuses: copied_statuses,
+        copied_lti_deployment_ids: copied_deployment_ids
+      }
+
+      {:ok, {base_project, cloned_project, copied_details}}
+    end
+  end
+
+  defp copy_activity_registrations(base_project_id, cloned_project_id) do
+    query = """
+      INSERT INTO activity_registration_projects(activity_registration_id, project_id, status, inserted_at, updated_at)
+      SELECT activity_registration_id, $1, status, now(), now()
+      FROM activity_registration_projects
+      WHERE project_id = $2
+      RETURNING activity_registration_id, status;
+    """
+
+    %{rows: rows} = Repo.query!(query, [cloned_project_id, base_project_id])
+    Map.new(rows, fn [id, status] -> {Integer.to_string(id), status} end)
+  end
+
+  # Source access is required to inherit grants, including grants for tools the source never added.
+  defp copy_lti_grants(base_project, cloned_project_id, author) do
+    case Accounts.can_access?(author, base_project) do
+      true ->
+        query = """
+          INSERT INTO lti_external_tool_project_grants(deployment_id, project_id, inserted_at, updated_at)
+          SELECT deployment_id, $1, now(), now()
+          FROM lti_external_tool_project_grants
+          WHERE project_id = $2
+          RETURNING deployment_id::text;
+        """
+
+        %{rows: rows} = Repo.query!(query, [cloned_project_id, base_project.id])
+        rows |> Enum.map(fn [id] -> id end) |> Enum.sort()
+
+      false ->
+        []
     end
   end
 

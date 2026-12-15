@@ -3,14 +3,14 @@ defmodule Oli.GenAI.ProviderDesignationConcurrencyTest do
   use ExUnit.Case, async: false
   import Ecto.Query
   alias Oli.{GenAI, Repo}
-  alias Oli.GenAI.{Configuration, Provider}
+  alias Oli.GenAI.{Configuration, Provider, TestProviders}
   alias Oli.GenAI.Completions.RegisteredModel
 
   test "fallback designation across connections cannot overwrite a later atomic administrator selection" do
     provider =
       unboxed(fn ->
         {:ok, provider} =
-          GenAI.create_provider(%{
+          TestProviders.create(%{
             name: "Concurrent designation",
             adapter: :open_ai,
             api_key: "dummy-key",

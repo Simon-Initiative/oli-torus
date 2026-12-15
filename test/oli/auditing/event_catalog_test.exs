@@ -13,7 +13,7 @@ defmodule Oli.Auditing.EventCatalogTest do
       ~w(account_created account_updated account_locked account_unlocked author_account_link_changed
         account_identity_linked account_identity_unlinked account_permissions_changed section_creation_rights_changed account_recovery_requested
         account_credential_recovered user_deleted author_deleted author_role_changed
-        account_internal_flag_changed)a,
+        preview_user_reset account_internal_flag_changed)a,
     project: ~w(project_created project_duplicated project_imported project_deleted
         project_collaborator_changed project_published)a,
     assessment_settings: ~w(assessment_settings_changed assessment_setting_changed)a,
@@ -22,9 +22,9 @@ defmodule Oli.Auditing.EventCatalogTest do
     dot_activation:
       ~w(dot_settings_changed activation_settings_changed instructor_ai_recommendation_changed)a,
     remix: ~w(section_remix_saved)a,
-    destructive_content:
-      ~w(authoring_content_removed authoring_content_replaced bank_question_deleted
-        media_deleted google_doc_imported)a,
+    authoring_content:
+      ~w(authoring_content_removed authoring_content_replaced authoring_activity_restored
+        bank_question_deleted media_deleted google_doc_imported)a,
     post: ~w(post_deleted thread_deleted post_moderated)a,
     learner_intervention:
       ~w(resource_attempt_deleted learner_progress_merged enrollment_transferred
@@ -82,7 +82,7 @@ defmodule Oli.Auditing.EventCatalogTest do
       end)
 
     assert actual == @expected
-    assert length(EventCatalog.names()) == 109
+    assert length(EventCatalog.names()) == 111
     assert length(EventCatalog.families()) == 25
   end
 

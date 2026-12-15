@@ -39,6 +39,8 @@ defmodule Oli.Accounts.Audited do
   alias Ecto.Multi
   alias Lti_1p3.DataProviders.EctoProvider.Marshaler
 
+  alias Oli.Accounts
+
   alias Oli.Accounts.{
     Author,
     AuthorPreferences,
@@ -53,13 +55,16 @@ defmodule Oli.Accounts.Audited do
   alias Oli.Auditing
   alias Oli.Auditing.{Changes, Command, Context}
   alias Oli.Auditing.EventCatalog.Fields
+  alias Oli.Authoring.Authors.AuthorProject
   alias Oli.Consent
+  alias Oli.Delivery.Sections.{Enrollment, Section}
   alias Oli.Repo
 
   @type kind :: :user | :author
 
   @type command_error ::
           :invalid_request
+          | :invalid_pending_invitation
           | :not_found
           | :delete_failed
           | :nested_transaction
@@ -70,6 +75,9 @@ defmodule Oli.Accounts.Audited do
   @admin_user_fields [:given_name, :family_name, :email, :can_create_sections, :is_internal]
   @admin_author_fields [:given_name, :family_name, :email, :system_role_id, :is_internal]
   @profile_fields [:name, :given_name, :family_name]
+
+  # Keeps `author_role_changed` within the event's detail size limit on large promotions.
+  @max_preview_enrollment_ids 1_000
 
   @max_consent_categories 10
   @consent_cookies ~w(_cky_opt_in _cky_opt_choices _cky_opt_in_dismiss)
@@ -248,6 +256,166 @@ defmodule Oli.Accounts.Audited do
 
   def accept_invitation_multi(%Multi{} = multi, name, _args),
     do: Multi.error(multi, name, :invalid_request)
+
+  @doc """
+  Accepts a pending section invitation on behalf of the invitee. Records
+  `invitation_accepted` and any account changes in one transaction with the administrator
+  as actor. The invitation token is retained so the issued link shows it was redeemed.
+  """
+  @spec admin_accept_user_invitation(Context.t(), pos_integer(), integer()) ::
+          {:ok, Enrollment.t()} | {:error, command_error()}
+  def admin_accept_user_invitation(
+        %Context{actor_type: :author} = context,
+        user_id,
+        enrollment_id
+      )
+      when is_integer(user_id) and user_id > 0 and is_integer(enrollment_id) do
+    run(:enrollment, fn multi ->
+      multi
+      |> Multi.run(:locked_invitee, fn repo, _ -> lock_row(repo, :user, user_id) end)
+      |> resolve_pending_user_invitation(user_id, enrollment_id, :enrolled)
+      |> Multi.merge(fn %{locked_invitee: user, invitation: {_, scope, now}} ->
+        field_policy = Map.merge(policy(:user), Fields.admin_invitation_account())
+
+        Multi.new()
+        |> Multi.put({:account, :before}, user)
+        |> update_locked_multi(
+          :account,
+          context,
+          :user,
+          fn user ->
+            Ecto.Changeset.change(user,
+              invitation_accepted_at: now,
+              email_confirmed_at: now,
+              email_verified: true,
+              independent_learner: true
+            )
+          end,
+          field_policy,
+          scope
+        )
+      end)
+      |> append_admin_invitation_event(context, :invitation_accepted)
+    end)
+  end
+
+  def admin_accept_user_invitation(_context, _user_id, _enrollment_id),
+    do: {:error, :invalid_request}
+
+  @doc """
+  Declines a pending section invitation on behalf of the invitee. Records
+  `enrollment_changed` with the administrator as actor. The invitation token is retained
+  so the issued link shows it was rejected.
+  """
+  @spec admin_decline_user_invitation(Context.t(), pos_integer(), integer()) ::
+          {:ok, Enrollment.t()} | {:error, command_error()}
+  def admin_decline_user_invitation(
+        %Context{actor_type: :author} = context,
+        user_id,
+        enrollment_id
+      )
+      when is_integer(user_id) and user_id > 0 and is_integer(enrollment_id) do
+    run(:enrollment, fn multi ->
+      multi
+      |> resolve_pending_user_invitation(user_id, enrollment_id, :rejected)
+      |> append_admin_invitation_event(context, :enrollment_changed)
+    end)
+  end
+
+  def admin_decline_user_invitation(_context, _user_id, _enrollment_id),
+    do: {:error, :invalid_request}
+
+  defp resolve_pending_user_invitation(multi, user_id, enrollment_id, status) do
+    multi
+    |> Multi.run(:invitation, fn repo, _ ->
+      # One query: locks only the enrollment row (`e0`), not the joined section, and loads the
+      # section. A concurrent change waits for the lock and is re-checked against the filters.
+      query =
+        from(e in Accounts.pending_user_invitation_query(user_id, enrollment_id),
+          lock: "FOR NO KEY UPDATE OF e0"
+        )
+
+      case repo.one(query) do
+        %Enrollment{section: %Section{} = section} = enrollment ->
+          scope = %{
+            section_id: section.id,
+            project_id: section.base_project_id,
+            institution_id: section.institution_id
+          }
+
+          {:ok, {enrollment, scope, Oli.DateTime.utc_now() |> DateTime.truncate(:second)}}
+
+        nil ->
+          {:error, :invalid_pending_invitation}
+      end
+    end)
+    |> Multi.run(:enrollment, fn _repo, %{invitation: {enrollment, _, now}} ->
+      Mutations.update_invitation_enrollment(enrollment, status, now)
+    end)
+  end
+
+  defp append_admin_invitation_event(multi, context, event_type) do
+    Auditing.append(multi, :enrollment_event, fn changes ->
+      %{invitation: {before, scope, _}, enrollment: after_state} = changes
+
+      changes =
+        Changes.diff(%{status: before.status}, %{status: after_state.status}, Fields.enrollment())
+
+      Auditing.build(context, %{
+        event_type: event_type,
+        entity: {:enrollment, after_state.id, %{}},
+        scope: scope,
+        affected: {:user, after_state.user_id},
+        event_key: "enrollment:#{after_state.id}:#{event_type}",
+        changes: changes
+      })
+    end)
+  end
+
+  @doc """
+  Accepts or declines a pending project invitation on behalf of the invitee. Records
+  `project_collaborator_changed` and, on acceptance, any account changes in the same transaction
+  with the administrator as actor. The invitation token is retained so the issued link shows
+  the response.
+  """
+  @spec admin_respond_to_project_invitation(
+          Context.t(),
+          pos_integer(),
+          integer(),
+          :accepted | :rejected
+        ) :: {:ok, %AuthorProject{}} | {:error, command_error()}
+  def admin_respond_to_project_invitation(
+        %Context{actor_type: :author} = context,
+        author_id,
+        project_id,
+        status
+      )
+      when is_integer(author_id) and author_id > 0 and is_integer(project_id) and
+             status in [:accepted, :rejected] do
+    now = Oli.DateTime.utc_now() |> DateTime.truncate(:second)
+
+    run(:author_project, fn multi ->
+      multi
+      |> confirm_project_invitee(context, author_id, status, now)
+      |> Oli.Authoring.Audited.admin_respond_to_invitation_multi(
+        :author_project,
+        context,
+        {author_id, project_id, status, now}
+      )
+    end)
+  end
+
+  def admin_respond_to_project_invitation(_context, _author_id, _project_id, _status),
+    do: {:error, :invalid_request}
+
+  # Acceptance locks the author before the collaboration, as self-service acceptance does.
+  defp confirm_project_invitee(multi, context, author_id, :accepted, now) do
+    update_multi(multi, :account, context, :author, author_id, fn author ->
+      Ecto.Changeset.change(author, invitation_accepted_at: now, email_confirmed_at: now)
+    end)
+  end
+
+  defp confirm_project_invitee(multi, _context, _author_id, :rejected, _now), do: multi
 
   ## Identity-provider provisioning
 
@@ -670,8 +838,10 @@ defmodule Oli.Accounts.Audited do
   `context` must belong to an author; callers authorize the action and decide which fields the
   administrator may submit (only system administrators change roles or the internal flag).
   When the author is promoted to an admin role, their current preview user's enrollments are
-  upgraded to instructor in the same transaction (see
-  `Oli.Accounts.PreviewUsers.upgrade_on_admin_promotion/2`).
+  upgraded to instructor in the same transaction. `author_role_changed` includes the preview
+  user ID, the number of enrollments whose roles changed (`preview_enrollment_count`), and
+  their IDs in order (`preview_enrollment_ids`), capped at 1,000 with
+  `preview_enrollment_ids_truncated` set when more changed. Every enrollment is upgraded.
   """
   @spec admin_update_author(Context.t(), pos_integer(), map()) ::
           {:ok, %Author{}} | {:error, command_error()}
@@ -681,26 +851,120 @@ defmodule Oli.Accounts.Audited do
   @doc "Adds the steps of `admin_update_author/3` to `multi`."
   @spec admin_update_author_multi(Multi.t(), Multi.name(), Context.t(), {pos_integer(), map()}) ::
           Multi.t()
-  def admin_update_author_multi(multi, name, %Context{actor_type: :author} = context, {id, attrs})
-      when is_map(attrs) do
+  def admin_update_author_multi(
+        %Multi{} = multi,
+        name,
+        %Context{actor_type: :author} = context,
+        {id, attrs}
+      )
+      when is_integer(id) and id > 0 and is_map(attrs) do
     multi
-    |> update_multi(name, context, :author, id, fn author ->
+    |> Multi.run({name, :before}, fn repo, _changes -> lock_row(repo, :author, id) end)
+    |> write_account_update(name, fn author ->
       author
       |> Author.noauth_changeset(Map.take(attrs, keys(@admin_author_fields)))
       |> Ecto.Changeset.validate_inclusion(:system_role_id, Map.values(SystemRole.role_id()))
       |> restrict(attrs, @admin_author_fields)
     end)
-    |> Multi.run({name, :preview_users}, fn _repo, changes ->
+    |> Multi.run({name, :preview_promotion}, fn _repo, changes ->
       previous = Map.fetch!(changes, {name, :before})
-      updated = Map.fetch!(changes, name)
+      updated = Map.fetch!(changes, {name, :after})
 
-      :ok = PreviewUsers.upgrade_on_admin_promotion(previous, updated)
-      {:ok, nil}
+      {:ok, preview_promotion_details(previous, updated)}
     end)
+    |> record_account_update(name, context, :author, policy(:author), %{})
   end
 
   def admin_update_author_multi(%Multi{} = multi, name, _context, _args),
     do: Multi.error(multi, name, :invalid_request)
+
+  # Every enrollment is upgraded, but only the first IDs fit the event's detail size limit.
+  defp preview_promotion_details(previous, updated) do
+    with false <- Accounts.is_admin?(previous),
+         true <- Accounts.is_admin?(updated),
+         %User{id: user_id} <- PreviewUsers.current_preview_user(updated.id),
+         [_ | _] = ids <- Mutations.upgrade_preview_enrollments(user_id) do
+      count = length(ids)
+
+      %{
+        "preview_user_id" => user_id,
+        "preview_enrollment_ids" => Enum.take(ids, @max_preview_enrollment_ids),
+        "preview_enrollment_count" => count
+      }
+      |> maybe_put("preview_enrollment_ids_truncated", count > @max_preview_enrollment_ids)
+    else
+      _ -> %{}
+    end
+  end
+
+  defp maybe_put(map, key, true), do: Map.put(map, key, true)
+  defp maybe_put(map, _key, false), do: map
+
+  ## Preview users
+
+  @doc """
+  Replaces the author's current preview user with a new one and records `preview_user_reset`
+  in the same transaction, so a failed audit insert rolls the reset back.
+
+  The author row is locked first, which serializes the reset with the other preview user
+  operations of the author (`Oli.Accounts.PreviewUsers`). The previous preview user is marked
+  as superseded and keeps its enrollments, attempts, and progress; it is no longer returned by
+  `Oli.Accounts.PreviewUsers.resolve_preview_user/1`. When the author has no current preview
+  user, a new one is created. The event's details hold the new `preview_user_id` and, when one
+  existed, the `previous_preview_user_id`.
+
+  `context` must be an author context of `author` itself (`Context.for_actor(author, source:
+  :ui)`); any other context returns `{:error, :invalid_request}` and writes nothing. Returns
+  `{:ok, %User{}}` with the new preview user, `{:error, :author_not_found}` when the author no
+  longer exists, or `{:error, reason}` when the audit insert fails.
+
+  This command replaces `Oli.Accounts.PreviewUsers.reset_preview_user/1`. Its caller on master,
+  `lib/oli_web/live/author_settings_live.ex` (#7082), is not in this branch and must be
+  rewired to this command on the next master sync.
+  """
+  @spec reset_preview_user(Context.t(), %Author{}) :: {:ok, %User{}} | {:error, command_error()}
+  def reset_preview_user(
+        %Context{actor_type: :author, author_id: author_id} = context,
+        %Author{id: author_id}
+      )
+      when is_integer(author_id) do
+    run(:preview_user, fn multi ->
+      multi
+      |> Multi.run({:preview_user, :author}, fn _repo, _changes ->
+        PreviewUsers.lock_author(author_id)
+      end)
+      |> Multi.run({:preview_user, :previous_id}, fn _repo, _changes ->
+        Mutations.supersede_preview_user(author_id)
+      end)
+      |> Multi.run(:preview_user, fn _repo, _changes ->
+        author_id |> PreviewUsers.new_preview_user_changeset() |> Mutations.insert_account()
+      end)
+      |> Auditing.append({:preview_user, :event}, fn changes ->
+        preview_user_reset_event(context, changes)
+      end)
+    end)
+  end
+
+  def reset_preview_user(_context, _author), do: {:error, :invalid_request}
+
+  defp preview_user_reset_event(context, changes) do
+    author = Map.fetch!(changes, {:preview_user, :author})
+    %User{id: preview_user_id} = Map.fetch!(changes, :preview_user)
+
+    details =
+      case Map.fetch!(changes, {:preview_user, :previous_id}) do
+        nil -> %{"preview_user_id" => preview_user_id}
+        id -> %{"previous_preview_user_id" => id, "preview_user_id" => preview_user_id}
+      end
+
+    Auditing.build(context, %{
+      event_type: :preview_user_reset,
+      entity: {:author, author.id, author},
+      affected: {:author, author.id},
+      event_key: "author:#{author.id}:preview_user_reset",
+      details: details
+    })
+  end
 
   ## Own profile
 
@@ -1365,15 +1629,33 @@ defmodule Oli.Accounts.Audited do
        when kind in [:user, :author] and is_integer(id) and id > 0 do
     multi
     |> Multi.run({name, :before}, fn repo, _changes -> lock_row(repo, kind, id) end)
-    |> Multi.run({name, :after}, fn _repo, changes ->
+    |> update_locked_multi(name, context, kind, change, policy(kind), %{})
+  end
+
+  defp update_multi(%Multi{} = multi, name, _context, _kind, _id, _change),
+    do: Multi.error(multi, name, :invalid_request)
+
+  defp update_locked_multi(multi, name, context, kind, change, field_policy, scope) do
+    multi
+    |> write_account_update(name, change)
+    |> record_account_update(name, context, kind, field_policy, scope)
+  end
+
+  defp write_account_update(multi, name, change) do
+    Multi.run(multi, {name, :after}, fn _repo, changes ->
       changes |> Map.fetch!({name, :before}) |> change.() |> update()
     end)
+  end
+
+  defp record_account_update(multi, name, context, kind, field_policy, scope) do
+    multi
     |> Multi.merge(fn changes ->
       before = Map.fetch!(changes, {name, :before})
       updated = Map.fetch!(changes, {name, :after})
+      promotion_details = Map.get(changes, {name, :preview_promotion}, %{})
 
       before
-      |> Changes.diff(updated, policy(kind))
+      |> Changes.diff(updated, field_policy)
       |> put_password_marker(before, updated)
       |> group_changes(updated)
       |> Enum.reduce(Multi.new(), fn {event_type, changes}, events ->
@@ -1384,16 +1666,14 @@ defmodule Oli.Accounts.Audited do
             kind,
             updated,
             changes,
-            event_details(event_type, context, kind, before, updated)
+            event_details(event_type, context, kind, before, updated, promotion_details),
+            scope
           )
         end)
       end)
     end)
     |> Multi.run(name, fn _repo, changes -> {:ok, Map.fetch!(changes, {name, :after})} end)
   end
-
-  defp update_multi(%Multi{} = multi, name, _context, _kind, _id, _change),
-    do: Multi.error(multi, name, :invalid_request)
 
   defp restrict(changeset, attrs, allowed), do: ProtectedKeys.validate(changeset, attrs, allowed)
 
@@ -1462,11 +1742,12 @@ defmodule Oli.Accounts.Audited do
     })
   end
 
-  defp account_event(context, event_type, kind, account, changes, details \\ %{}) do
+  defp account_event(context, event_type, kind, account, changes, details \\ %{}, scope \\ %{}) do
     Auditing.build(context, %{
       event_type: event_type,
       entity: {kind, account.id, account},
       affected: {kind, account.id},
+      scope: scope,
       event_key: "account:primary:" <> Map.fetch!(@event_keys, event_type),
       changes: changes,
       details: details
@@ -1509,7 +1790,7 @@ defmodule Oli.Accounts.Audited do
     })
   end
 
-  defp event_details(:author_role_changed, context, :author, before, updated) do
+  defp event_details(:author_role_changed, context, :author, before, updated, promotion_details) do
     %{
       "actor_name" => context.actor_snapshot["name"],
       "actor_email" => context.actor_snapshot["email"],
@@ -1521,9 +1802,17 @@ defmodule Oli.Accounts.Audited do
       "previous_role" => SystemRole.label(before.system_role_id),
       "new_role" => SystemRole.label(updated.system_role_id)
     }
+    |> Map.merge(promotion_details)
   end
 
-  defp event_details(:account_internal_flag_changed, _context, kind, before, updated) do
+  defp event_details(
+         :account_internal_flag_changed,
+         _context,
+         kind,
+         before,
+         updated,
+         _promotion_details
+       ) do
     %{
       "account_type" => Atom.to_string(kind),
       "#{kind}_id" => updated.id,
@@ -1532,7 +1821,7 @@ defmodule Oli.Accounts.Audited do
     }
   end
 
-  defp event_details(_event_type, _context, _kind, _before, _updated), do: %{}
+  defp event_details(_event_type, _context, _kind, _before, _updated, _promotion_details), do: %{}
 
   # Platform roles are an association, diffed separately by `sync_platform_roles_multi/4`.
   defp policy(:user), do: Map.delete(Fields.user_account(), :platform_roles)

@@ -2,7 +2,7 @@
 defmodule Oli.GenAI.ProviderConfigurationTest do
   use Oli.DataCase, async: false
   alias Oli.GenAI
-  alias Oli.GenAI.Configuration
+  alias Oli.GenAI.{Configuration, TestProviders}
   alias Oli.GenAI.Completions.{RegisteredModel, ServiceConfig}
 
   test "Provider secrets are encrypted and excluded from inspection" do
@@ -16,7 +16,7 @@ defmodule Oli.GenAI.ProviderConfigurationTest do
     refute ciphertext == "provider-secret"
 
     assert {:error, changeset} =
-             GenAI.create_provider(%{
+             TestProviders.create(%{
                name: "bad",
                adapter: :open_ai,
                api_key: "secret",
@@ -112,7 +112,7 @@ defmodule Oli.GenAI.ProviderConfigurationTest do
     provider = provider()
     assert {:ok, nil} = GenAI.reconcile_probe_model(provider.id)
     model(provider)
-    assert {:error, _changeset} = GenAI.delete_provider(provider)
+    assert {:error, _changeset} = TestProviders.delete(provider)
   end
 
   test "ServiceConfig validates Provider boundaries" do
@@ -190,9 +190,9 @@ defmodule Oli.GenAI.ProviderConfigurationTest do
     Phoenix.PubSub.subscribe(Oli.PubSub, Configuration.topic())
     provider = provider()
     assert_receive :genai_configuration_changed
-    assert {:error, _} = GenAI.update_provider(provider, %{base_url: "invalid"})
+    assert {:error, _} = TestProviders.update(provider, %{base_url: "invalid"})
     refute_receive :genai_configuration_changed
-    assert {:ok, updated} = GenAI.update_provider(provider, %{api_key: "rotated-secret"})
+    assert {:ok, updated} = TestProviders.update(provider, %{api_key: "rotated-secret"})
     assert updated.config_version == provider.config_version + 1
     assert_receive :genai_configuration_changed
     refute inspect(updated) =~ "rotated-secret"
@@ -263,14 +263,14 @@ defmodule Oli.GenAI.ProviderConfigurationTest do
         api_key: nil
       })
 
-    assert {:ok, disabled} = GenAI.update_provider(incomplete, %{enabled: false})
+    assert {:ok, disabled} = TestProviders.update(incomplete, %{enabled: false})
     refute disabled.enabled
-    assert {:error, invalid} = GenAI.update_provider(disabled, %{enabled: true})
+    assert {:error, invalid} = TestProviders.update(disabled, %{enabled: true})
     assert errors_on(invalid).api_key != []
     assert errors_on(invalid).base_url != []
 
     assert {:ok, repaired} =
-             GenAI.update_provider(disabled, %{
+             TestProviders.update(disabled, %{
                enabled: true,
                base_url: "http://127.0.0.1:9999",
                api_key: "repaired-key"
@@ -364,7 +364,7 @@ defmodule Oli.GenAI.ProviderConfigurationTest do
 
   defp provider do
     {:ok, provider} =
-      GenAI.create_provider(%{
+      TestProviders.create(%{
         name: "Test connection",
         adapter: :open_ai,
         base_url: "http://127.0.0.1:9999",
