@@ -165,6 +165,8 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
     %{section: section, adaptive_page: adaptive_page_revision}
   end
 
+  defp create_bank_selection_project(_), do: bank_selection_section_fixture()
+
   defp create_elixir_project(_) do
     author = insert(:author)
     project = insert(:project, authors: [author])
@@ -2805,6 +2807,57 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
 
       refute has_element?(view, "#instructor-preview-header")
       refute has_element?(view, "#preview-view-selector")
+    end
+  end
+
+  describe "instructor preview notes" do
+    setup [:user_conn, :create_bank_selection_project]
+
+    test "shows a note before each bank-selected question in Student Preview", %{
+      conn: conn,
+      section: section,
+      user: user,
+      bank_page: bank_page
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, bank_page.slug))
+
+      ensure_content_is_visible(view)
+
+      assert has_element?(view, "#instructor-preview-header[data-preview-view='student']")
+
+      notes =
+        view
+        |> render()
+        |> Floki.parse_document!()
+        |> Floki.find("[data-instructor-preview-note][role=note]")
+
+      assert length(notes) == 2
+
+      assert notes |> Floki.find("[id$='-message']") |> Floki.text(sep: "|") ==
+               "This is one example of a question students may receive from the activity bank.|" <>
+                 "This is one example of a question students may receive from the activity bank."
+
+      refute has_element?(view, "[data-instructor-preview-note] button")
+    end
+
+    test "does not show notes to learners", %{
+      conn: conn,
+      section: section,
+      user: user,
+      bank_page: bank_page
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+      Sections.mark_section_visited_for_student(section, user)
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, bank_page.slug))
+
+      ensure_content_is_visible(view)
+
+      assert has_element?(view, ".activity-container")
+      refute render(view) =~ "Instructor preview note"
+      refute has_element?(view, "[data-instructor-preview-note]")
     end
   end
 

@@ -6,12 +6,14 @@ defmodule OliWeb.PageDeliveryControllerTest do
   import Oli.Utils.Seeder.Utils
   import Phoenix.LiveViewTest
 
+  alias Lti_1p3.Roles.ContextRoles
   alias Oli.Seeder
   alias Oli.Accounts
   alias Oli.Activities
   alias Oli.Delivery.{Sections, Settings}
   alias Oli.Delivery.Attempts.{Core, PageLifecycle}
   alias Oli.Delivery.Attempts.Core.{ResourceAttempt, PartAttempt, ResourceAccess}
+  alias Oli.Delivery.Page.PageContext
   alias Oli.Resources.Collaboration
   alias OliWeb.Delivery.Instructor.PreviewRoutes
   alias OliWeb.Common.{FormatDateTime, Utils}
@@ -24,6 +26,18 @@ defmodule OliWeb.PageDeliveryControllerTest do
     |> element("#eventIntercept")
     |> render_hook("survey_scripts_loaded", %{"loaded" => true})
   end
+
+  # Visiting an ungraded page realizes its bank selection into a new page attempt.
+  defp visit_bank_page(section, bank_page, user) do
+    %PageContext{resource_attempts: [attempt | _]} =
+      PageContext.create_for_visit(section, bank_page.slug, user, UUID.uuid4())
+
+    attempt
+  end
+
+  defp review_path(section, bank_page, attempt),
+    do:
+      ~p"/sections/#{section.slug}/page/#{bank_page.slug}/attempt/#{attempt.attempt_guid}/review"
 
   defp create_attempt(student, section, revision, resource_attempt_data) do
     resource_access = get_or_insert_resource_access(student, section, revision)
@@ -2247,6 +2261,52 @@ defmodule OliWeb.PageDeliveryControllerTest do
 
       assert response(conn, 200) =~
                "Cost: Free\r\nDiscount By Institution: 10.0%\r\n\r\nStudent name,Student email,Enrolled on\r\n#{user.name},#{user.email},\"#{FormatDateTime.date(enrollment.inserted_at)}\"\r\n"
+    end
+  end
+
+  describe "instructor preview notes in review" do
+    setup [:user_conn]
+
+    setup do
+      bank_selection_section_fixture()
+    end
+
+    test "shows a note before each bank-selected question when instructors review their own attempt",
+         %{conn: conn, user: user, section: section, bank_page: bank_page} do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      attempt = visit_bank_page(section, bank_page, user)
+
+      html =
+        conn
+        |> get(review_path(section, bank_page, attempt))
+        |> html_response(200)
+
+      notes = html |> Floki.parse_document!() |> Floki.find("[data-instructor-preview-note]")
+
+      assert length(notes) == 2
+
+      assert html =~
+               "This is one example of a question students may receive from the activity bank."
+    end
+
+    test "does not show notes when instructors review a student's attempt", %{
+      conn: conn,
+      user: user,
+      section: section,
+      bank_page: bank_page
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      student = insert(:user)
+      Sections.enroll(student.id, section.id, [ContextRoles.get_role(:context_learner)])
+      attempt = visit_bank_page(section, bank_page, student)
+
+      html =
+        conn
+        |> get(review_path(section, bank_page, attempt))
+        |> html_response(200)
+
+      assert html =~ "activity-container"
+      refute html =~ "data-instructor-preview-note"
     end
   end
 
