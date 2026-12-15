@@ -916,7 +916,12 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       socket =
         start_async(socket, :required_survey_completion_refresh, fn ->
           %{
-            completed?: Utils.required_survey_completed?(section, page_context),
+            completed?:
+              Oli.Delivery.required_survey_completed?(
+                section,
+                page_context.page.resource_id,
+                page_context.user.id
+              ),
             attempt: attempt
           }
         end)
@@ -1842,13 +1847,15 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     %{section: section, page_context: page_context} = socket.assigns
     required_survey_page? = required_survey_page?(section, page_context)
 
+    required_survey_submitted? =
+      required_survey_page? && Utils.required_survey_submitted?(page_context)
+
     socket =
       socket
       |> assign(
         required_survey_completed?: false,
         required_survey_page?: required_survey_page?,
-        required_survey_submitted?:
-          required_survey_page? && Utils.required_survey_submitted?(page_context),
+        required_survey_submitted?: required_survey_submitted?,
         required_survey_completion_refresh_pending?: false
       )
       |> assign_scripts()
@@ -1856,7 +1863,11 @@ defmodule OliWeb.Delivery.Student.LessonLive do
 
     if required_survey_page? && not is_nil(page_context.user) do
       start_async(socket, :required_survey_completion, fn ->
-        Utils.required_survey_completed_for_page?(section, page_context)
+        Oli.Delivery.required_survey_completed?(
+          section,
+          page_context.page.resource_id,
+          page_context.user.id
+        ) and required_survey_submitted?
       end)
     else
       socket
