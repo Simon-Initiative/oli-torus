@@ -1,6 +1,10 @@
 import React, { useCallback } from 'react';
 import { useSelector } from 'react-redux';
-import { htmlToPlainText } from '../../../../../utils/richOptionLabel';
+import { DropdownRichSelect } from '../../../../../components/parts/janus-dropdown/DropdownRichSelect';
+import {
+  htmlToPlainText,
+  optionLabelsNeedRichDropdown,
+} from '../../../../../utils/richOptionLabel';
 import { selectCurrentActivityTree } from '../../../../delivery/store/features/groups/selectors/deck';
 import { selectCurrentSelection } from '../../../store/parts/slice';
 
@@ -50,6 +54,25 @@ export const OptionsCorrectPicker: React.FC<CorrectOptionProps> = ({
     },
     [onChange],
   );
+
+  // A native <select> cannot render markup, so options with rich formatting (sup/sub/bold/italic)
+  // use the same custom control as the dropdown part itself.
+  const needRich = optionLabelsNeedRichDropdown(options);
+
+  if (needRich) {
+    return (
+      <div className="d-flex justify-content-between flex-column" onBlur={() => onBlur(id, value)}>
+        <div className="form-label">{label}</div>
+        <DropdownRichSelect
+          id={`${id}-correct-answer`}
+          optionLabels={options}
+          selectedIndex={value === undefined ? -1 : value}
+          disabled={false}
+          onChange={onChange}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="d-flex justify-content-between flex-column">

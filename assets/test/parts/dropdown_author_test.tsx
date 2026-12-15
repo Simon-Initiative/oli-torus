@@ -87,26 +87,55 @@ describe('DropdownAuthor', () => {
 });
 
 describe('OptionsCorrectPicker', () => {
-  beforeEach(() => {
+  const mockPart = (optionLabels: string[]) =>
     (useSelector as jest.Mock).mockImplementation((selector: any) =>
       selector === 'selectCurrentSelection'
         ? 'dd1'
-        : [{ content: { partsLayout: [{ id: 'dd1', custom: { optionLabels: [RICH, 'two'] } }] } }],
+        : [{ content: { partsLayout: [{ id: 'dd1', custom: { optionLabels } }] } }],
     );
+
+  it('shows rich options formatted and keeps the selection behavior', () => {
+    mockPart([RICH, 'two']);
+    const onChange = jest.fn();
+    const onBlur = jest.fn();
+    const { container } = render(
+      <OptionsCorrectPicker label="Correct" id="x" value={1} onChange={onChange} onBlur={onBlur} />,
+    );
+    expect(container.querySelector('select')).toBeNull();
+
+    const trigger = screen.getByRole('combobox');
+    // current value (1-based) is shown formatted, without raw tags
+    expect(trigger.querySelector('sup')?.textContent).toBe('3');
+    expect(container.innerHTML).not.toContain('&lt;');
+
+    fireEvent.click(trigger);
+    const options = screen.getAllByRole('option');
+    expect(options).toHaveLength(2);
+    expect(options[0].querySelector('sup')?.textContent).toBe('3');
+    fireEvent.click(options[1]);
+    expect(onChange).toHaveBeenCalledWith(2);
+
+    fireEvent.blur(trigger);
+    expect(onBlur).toHaveBeenCalledWith('x', 1);
   });
 
-  it('shows option text without raw HTML tags', () => {
+  it('keeps the native select, with plain text, when no option is rich', () => {
+    mockPart([PLAIN_WRAPPED, 'two']);
+    const onChange = jest.fn();
     const { container } = render(
       <OptionsCorrectPicker
         label="Correct"
         id="x"
-        value={1}
-        onChange={jest.fn()}
+        value={2}
+        onChange={onChange}
         onBlur={jest.fn()}
       />,
     );
-    const texts = Array.from(container.querySelectorAll('option')).map((o) => o.textContent);
-    expect(texts).toEqual(['that3', 'two']);
+    const select = container.querySelector('select') as HTMLSelectElement;
+    expect(Array.from(select.options).map((o) => o.textContent)).toEqual(['plain', 'two']);
+    expect(select.value).toBe('2');
+    fireEvent.change(select, { target: { value: '1' } });
+    expect(onChange).toHaveBeenCalledWith(1);
   });
 });
 
