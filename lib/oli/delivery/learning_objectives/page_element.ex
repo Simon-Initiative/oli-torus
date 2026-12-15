@@ -352,6 +352,8 @@ defmodule Oli.Delivery.LearningObjectives.PageElement do
     end
   end
 
+  defp in_scope_references([], _opts), do: {MapSet.new(), MapSet.new()}
+
   defp in_scope_references(page_section_resources, opts) do
     revision_ids =
       page_section_resources

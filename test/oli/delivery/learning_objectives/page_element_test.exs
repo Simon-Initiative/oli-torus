@@ -400,6 +400,22 @@ defmodule Oli.Delivery.LearningObjectives.PageElementTest do
                )
     end
 
+    test "skips reference and objective lookup when all descendant pages are hidden", %{
+      seeds: %{section: section, resources: resources}
+    } do
+      page = SectionResourceDepot.get_section_resource(section.id, resources.page_resource_2.id)
+      {:ok, page} = Sections.update_section_resource(page, %{hidden: true})
+      SectionResourceDepot.update_section_resource(page)
+
+      assert {:ok, []} =
+               PageElement.included_objectives(
+                 section,
+                 resources.module_resource_1.id,
+                 page_refs_fun: fn _ -> flunk("page references should not be loaded") end,
+                 objectives_fun: fn _ -> flunk("objectives should not be loaded") end
+               )
+    end
+
     test "excludes objectives found only on hidden descendant pages", %{
       seeds: %{section: section, resources: resources}
     } do
