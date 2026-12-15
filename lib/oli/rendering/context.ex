@@ -47,6 +47,8 @@ defmodule Oli.Rendering.Context do
             is_liveview: false,
             is_annotation_level: true,
             assistant_available?: false,
+            # True only in an authorized Student Preview; renders instructor preview notes
+            show_instructor_preview_notes: false,
             page_link_params: [],
             student_responses: []
 end
