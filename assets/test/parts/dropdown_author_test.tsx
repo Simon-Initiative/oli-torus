@@ -149,6 +149,61 @@ describe('OptionsCorrectPicker', () => {
     expect(onBlur).toHaveBeenCalledWith('x', 1);
   });
 
+  it('gives the rich picker the label as its accessible name', () => {
+    mockPart([RICH, 'two']);
+    render(
+      <OptionsCorrectPicker
+        label="Correct Answer"
+        id="x"
+        value={1}
+        onChange={jest.fn()}
+        onBlur={jest.fn()}
+      />,
+    );
+    // named by the label, not just by the selected option text
+    expect(screen.getByRole('combobox', { name: 'Correct Answer' })).toBeTruthy();
+  });
+
+  it('gives the native picker the label as its accessible name', () => {
+    mockPart([PLAIN_WRAPPED, 'two']);
+    render(
+      <OptionsCorrectPicker
+        label="Correct Answer"
+        id="x"
+        value={1}
+        onChange={jest.fn()}
+        onBlur={jest.fn()}
+      />,
+    );
+    expect(screen.getByRole('combobox', { name: 'Correct Answer' })).toBeTruthy();
+  });
+
+  it('only reports blur when focus leaves the whole rich widget', () => {
+    mockPart([RICH, 'two']);
+    const onBlur = jest.fn();
+    render(
+      <OptionsCorrectPicker
+        label="Correct Answer"
+        id="x"
+        value={1}
+        onChange={jest.fn()}
+        onBlur={onBlur}
+      />,
+    );
+    const trigger = screen.getByRole('combobox');
+    const insideWidget = screen.getByText('Correct Answer'); // the label lives inside the widget wrapper
+
+    fireEvent.blur(trigger, { relatedTarget: insideWidget });
+    expect(onBlur).not.toHaveBeenCalled();
+
+    fireEvent.blur(trigger, { relatedTarget: document.body });
+    expect(onBlur).toHaveBeenCalledTimes(1);
+    expect(onBlur).toHaveBeenCalledWith('x', 1);
+
+    fireEvent.blur(trigger, { relatedTarget: null });
+    expect(onBlur).toHaveBeenCalledTimes(2);
+  });
+
   it('anchors the open menu to a positioned wrapper right under the toggle', () => {
     mockPart([RICH, 'two']);
     render(

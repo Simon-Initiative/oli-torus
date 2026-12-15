@@ -1,4 +1,4 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { useSelector } from 'react-redux';
 import { DropdownRichSelect } from '../../../../../components/parts/janus-dropdown/DropdownRichSelect';
 import {
@@ -57,12 +57,27 @@ export const OptionsCorrectPicker: React.FC<CorrectOptionProps> = ({
 
   // A native <select> cannot render markup, so options with rich formatting (sup/sub/bold/italic)
   // use the same custom control as the dropdown part itself.
-  const needRich = optionLabelsNeedRichDropdown(options);
+  const needRich = useMemo(() => optionLabelsNeedRichDropdown(options), [options]);
+  const plainOptions = useMemo(() => options.map((o: string) => htmlToPlainText(o)), [options]);
+
+  // The toggle's id is derived from the id prop below; the label points at it so the control is
+  // announced as "<label>" (not just as the selected option).
+  const controlId = `${id}-correct-answer-select`;
 
   if (needRich) {
     return (
-      <div className="d-flex justify-content-between flex-column" onBlur={() => onBlur(id, value)}>
-        <div className="form-label">{label}</div>
+      <div
+        className="d-flex justify-content-between flex-column"
+        onBlur={(e) => {
+          // Only report a blur when focus actually leaves the whole widget.
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            onBlur(id, value);
+          }
+        }}
+      >
+        <label className="form-label" htmlFor={controlId}>
+          {label}
+        </label>
         {/* The menu is absolutely positioned: give it a positioned ancestor of its own so it opens
             directly under the toggle instead of being placed relative to a distant container. */}
         <div data-testid="correct-answer-rich-anchor" style={{ position: 'relative' }}>
@@ -80,16 +95,19 @@ export const OptionsCorrectPicker: React.FC<CorrectOptionProps> = ({
 
   return (
     <div className="d-flex justify-content-between flex-column">
-      <div className="form-label">{label}</div>
+      <label className="form-label" htmlFor={controlId}>
+        {label}
+      </label>
       <select
+        id={controlId}
         onChange={onSelect}
         onBlur={() => onBlur(id, value)}
         className="form-control form-select"
         value={value === undefined ? -1 : value}
       >
-        {options.map((option: string, index: number) => (
+        {plainOptions.map((option: string, index: number) => (
           <option value={index + 1} key={index}>
-            {htmlToPlainText(option)}
+            {option}
           </option>
         ))}
       </select>

@@ -1,4 +1,4 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { sanitizeRichLabelHtml } from '../../../../../utils/richOptionLabel';
 import { selectCurrentActivityTree } from '../../../../delivery/store/features/groups/selectors/deck';
@@ -112,7 +112,7 @@ const OptionFeedback: React.FC<OptionFeedbackProps> = ({
   onChange,
   onFocusHandler,
 }) => {
-  const labelHtml = sanitizeRichLabelHtml(option || '');
+  const labelHtml = useMemo(() => sanitizeRichLabelHtml(option || ''), [option]);
   return (
     <div className="form-group">
       {labelHtml ? (
