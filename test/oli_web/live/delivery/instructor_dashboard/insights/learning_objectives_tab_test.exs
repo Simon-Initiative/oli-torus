@@ -789,14 +789,32 @@ defmodule OliWeb.Delivery.InstructorDashboard.LearningObjectivesTabTest do
          } do
       Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
 
-      # The parent's confidence is the attempt-weighted average of its two children
-      # (High and Low, equal weights), which lands squarely in "Medium".
+      # One of the parent's two children has enough attempts for 50% coverage.
+      child_resource_id = revisions.child_2_revision.resource_id
+
+      child_states =
+        from(state in "learning_states",
+          where:
+            state.section_id == ^section.id and state.learning_objective_id == ^child_resource_id
+        )
+
+      {1, _} =
+        Repo.update_all(child_states, set: [attempt_count: 1, unique_activity_part_count: 1])
+
       params = %{selected_confidence_ids: Jason.encode!([3])}
       {:ok, view, _html} = live(conn, live_view_learning_objectives_route(section.slug, params))
 
       refute has_element?(view, "span", "#{revisions.parent_revision.title}")
 
       params = %{selected_confidence_ids: Jason.encode!([2])}
+      {:ok, view, _html} = live(conn, live_view_learning_objectives_route(section.slug, params))
+
+      assert has_element?(view, "span", "#{revisions.parent_revision.title}")
+
+      # The second child now meets the attempt threshold, even with one unique part.
+      {1, _} = Repo.update_all(child_states, set: [attempt_count: 3])
+
+      params = %{selected_confidence_ids: Jason.encode!([3])}
       {:ok, view, _html} = live(conn, live_view_learning_objectives_route(section.slug, params))
 
       assert has_element?(view, "span", "#{revisions.parent_revision.title}")
