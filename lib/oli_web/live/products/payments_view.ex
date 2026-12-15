@@ -178,6 +178,7 @@ defmodule OliWeb.Products.PaymentsView do
     start_async(socket, :batches, fn ->
       PaymentCodeBatches.browse_batches(
         scope,
+        %{},
         %Paging{offset: list_params.offset, limit: @limit},
         %Sorting{field: list_params.sort_by, direction: list_params.sort_order}
       )

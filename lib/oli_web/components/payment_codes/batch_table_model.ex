@@ -1,7 +1,7 @@
 defmodule OliWeb.Components.PaymentCodes.BatchTableModel do
   @moduledoc """
   Table model for a page of payment code batches, as returned by
-  `Oli.Delivery.Paywall.PaymentCodeBatches.browse_batches/3`.
+  `Oli.Delivery.Paywall.PaymentCodeBatches.browse_batches/4`.
 
   The model knows nothing about routes or scopes beyond what its caller passes:
 

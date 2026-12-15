@@ -23,8 +23,11 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
 
   A batch's total counts every code, so redeemed plus unused can be less than the total.
 
-  Code criteria (`criteria` arguments) are a map shared by the code table and its export; this
-  release defines no criteria, so every code of the batch matches.
+  Criteria (`criteria` arguments) are one map shared by the batch list, the code table and the
+  export, built by `search_criteria/1`: `%{}` matches everything, and `%{text_search: text}`
+  matches, in the batch list, batches whose name contains the text or that hold a code containing
+  it, and in a batch's codes, the codes containing it. Codes are compared as `code_query/1`
+  normalizes them.
   """
 
   import Ecto.Query, warn: false
@@ -41,6 +44,7 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   @export_rows_per_fetch 1_000
   @export_timeout :timer.minutes(5)
   @not_available "Not available"
+  @maximum_search_length 255
 
   @batch_sort_fields [
     :name,
@@ -120,26 +124,66 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   def code_sort_fields, do: @code_sort_fields
 
   @doc """
-  Returns one page of the batches in `scope` and the number of batches in scope.
+  Builds the criteria map for a search typed by an admin: `%{text_search: text}` with the text
+  trimmed and cut to #{@maximum_search_length} characters, or `%{}` when nothing remains or the
+  value is not text.
+  """
+  @spec search_criteria(term()) :: map()
+  def search_criteria(text) when is_binary(text) do
+    case text |> String.trim() |> String.slice(0, @maximum_search_length) do
+      "" -> %{}
+      text -> %{text_search: text}
+    end
+  end
 
-  Each row is a batch summary as described in `get_batch/2`. Rows are sorted by `sorting.field`
-  (one of `batch_sort_fields/0`; any other field sorts by creation time) with the batch id as the
-  tie-breaker. Batches without a creation time or creator sort last in both directions.
+  def search_criteria(_text), do: %{}
+
+  @doc """
+  The text of a payment code search as codes are stored and shown, normalized the way a code is
+  read before redemption: separators (`-`) removed, upper case, `O` read as `0` and `I` or `L`
+  as `1`. Returns nil when the result is empty or holds a character that no code can contain
+  (anything outside Crockford's Base 32 alphabet, such as spaces or `%`), so the text matches no
+  code.
+  """
+  @spec code_query(String.t()) :: String.t() | nil
+  def code_query(text) when is_binary(text) do
+    query =
+      text
+      |> String.replace("-", "")
+      |> String.upcase()
+      |> String.replace("O", "0")
+      |> String.replace(["I", "L"], "1")
+
+    if Regex.match?(~r/\A[0-9A-HJKMNP-TV-Z]+\z/, query), do: query
+  end
+
+  @doc """
+  Returns one page of the batches in `scope` that match `criteria` (see `search_criteria/1`), and
+  how many match.
+
+  Each row is a batch summary as described in `get_batch/2`, plus `:matching_codes`: how many of
+  the batch's codes contain the searched text (zero for a batch found only by its name, and
+  without a search). The other counts always describe the whole batch. Rows are sorted by
+  `sorting.field` (one of `batch_sort_fields/0`; any other field sorts by creation time) with the
+  batch id as the tie-breaker. Batches without a creation time or creator sort last in both
+  directions.
 
   Returns `%{rows: [map()], total_count: non_neg_integer()}`.
   """
-  @spec browse_batches(scope(), Paging.t(), Sorting.t()) :: %{
+  @spec browse_batches(scope(), map(), Paging.t(), Sorting.t()) :: %{
           rows: [map()],
           total_count: non_neg_integer()
         }
-  def browse_batches(scope, %Paging{limit: limit, offset: offset}, %Sorting{} = sorting) do
+  def browse_batches(scope, criteria, %Paging{limit: limit, offset: offset}, %Sorting{} = sorting) do
     total_count =
-      from(b in PaymentCodeBatch)
+      from(b in PaymentCodeBatch, as: :batch)
       |> scope_batches(scope)
+      |> filter_batches(criteria)
       |> Repo.aggregate(:count)
 
     rows =
-      batch_summary_query(scope)
+      batch_summary_query(scope, criteria)
+      |> filter_batches(criteria)
       |> sort_batches(sorting)
       |> limit(^limit)
       |> offset(^offset)
@@ -164,7 +208,7 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   def get_batch(scope, batch_id)
       when is_integer(batch_id) and batch_id > 0 and
              batch_id <= @maximum_bigint do
-    batch_summary_query(scope)
+    batch_summary_query(scope, %{})
     |> where([batch: b], b.id == ^batch_id)
     |> Repo.one()
     |> case do
@@ -366,26 +410,48 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   # Queries
 
   defp scope_batches(query, {:template, template_id}) when is_integer(template_id),
-    do: where(query, [b], b.section_id == ^template_id)
+    do: where(query, [batch: b], b.section_id == ^template_id)
 
   defp scope_batches(query, :global), do: query
 
-  defp batch_summary_query(scope) do
-    counts =
-      from(p in Payment,
-        where: p.payment_code_batch_id == parent_as(:batch).id,
-        select: %{
-          total: count(p.id),
-          redeemed: filter(count(p.id), code_status(p) == "redeemed"),
-          unused: filter(count(p.id), code_status(p) == "unused")
-        }
-      )
+  # EXISTS lists a batch once, however many of its codes match.
+  defp filter_batches(query, %{text_search: text} = criteria) do
+    matching_codes = batch_codes() |> filter_codes(criteria) |> select(1)
 
+    where(
+      query,
+      [batch: b],
+      ilike(b.name, ^"%#{escape_like(text)}%") or exists(matching_codes)
+    )
+  end
+
+  defp filter_batches(query, _criteria), do: query
+
+  defp filter_codes(query, %{text_search: text}), do: where(query, ^code_match(text))
+  defp filter_codes(query, _criteria), do: query
+
+  defp code_match(text) do
+    case code_query(text) do
+      nil ->
+        dynamic(false)
+
+      # The query holds only Crockford characters, so it needs no escaping.
+      query ->
+        dynamic(
+          [payment: p],
+          fragment("crockford_base32_encode(?) LIKE ?", p.code, ^"%#{query}%")
+        )
+    end
+  end
+
+  defp escape_like(text), do: String.replace(text, ["\\", "%", "_"], &("\\" <> &1))
+
+  defp batch_summary_query(scope, criteria) do
     from(b in PaymentCodeBatch, as: :batch)
     |> scope_batches(scope)
     |> join(:left, [batch: b], s in Section, as: :template, on: s.id == b.section_id)
     |> join(:left, [batch: b], a in Author, as: :creator, on: a.id == b.created_by_author_id)
-    |> join(:inner_lateral, [], c in subquery(counts), as: :counts, on: true)
+    |> join(:inner_lateral, [], c in subquery(summary_counts(criteria)), as: :counts, on: true)
     |> select([batch: b, template: s, creator: a, counts: c], %{
       id: b.id,
       name: b.name,
@@ -398,8 +464,30 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
       template_amount: s.amount,
       total_codes: c.total,
       redeemed_count: c.redeemed,
-      unused_count: c.unused
+      unused_count: c.unused,
+      matching_codes: c.matching
     })
+  end
+
+  defp summary_counts(criteria) do
+    batch_codes()
+    |> select([payment: p], %{
+      total: count(p.id),
+      redeemed: filter(count(p.id), code_status(p) == "redeemed"),
+      unused: filter(count(p.id), code_status(p) == "unused")
+    })
+    |> count_matching(criteria)
+  end
+
+  defp count_matching(query, %{text_search: text}) do
+    match = code_match(text)
+    select_merge(query, ^%{matching: dynamic([payment: p], filter(count(p.id), ^match))})
+  end
+
+  defp count_matching(query, _criteria), do: select_merge(query, %{matching: 0})
+
+  defp batch_codes do
+    from(p in Payment, as: :payment, where: p.payment_code_batch_id == parent_as(:batch).id)
   end
 
   defp sort_batches(query, %Sorting{field: field, direction: direction}) do
@@ -439,7 +527,7 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   defp nulls_last(:asc), do: :asc_nulls_last
   defp nulls_last(:desc), do: :desc_nulls_last
 
-  defp codes_query(scope, batch_id, _criteria) do
+  defp codes_query(scope, batch_id, criteria) do
     from(p in Payment,
       as: :payment,
       join: b in PaymentCodeBatch,
@@ -469,13 +557,9 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
         section_status: s.status
       }
     )
-    |> scope_codes(scope)
+    |> scope_batches(scope)
+    |> filter_codes(criteria)
   end
-
-  defp scope_codes(query, {:template, template_id}) when is_integer(template_id),
-    do: where(query, [batch: b], b.section_id == ^template_id)
-
-  defp scope_codes(query, :global), do: query
 
   defp sort_codes(query, %Sorting{field: field, direction: direction}) do
     direction = if direction == :asc, do: :asc, else: :desc
@@ -547,7 +631,8 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
       template: template,
       total_codes: row.total_codes,
       redeemed_count: row.redeemed_count,
-      unused_count: row.unused_count
+      unused_count: row.unused_count,
+      matching_codes: row.matching_codes
     }
   end
 
