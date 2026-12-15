@@ -1,6 +1,51 @@
 defmodule OliWeb.Products.ProductsToTransferCodes do
   use OliWeb, :html
 
+  alias Oli.Delivery.Paywall
+  alias OliWeb.Sections.Mount
+  alias Phoenix.LiveView
+
+  @maximum_bigint 9_223_372_036_854_775_807
+
+  @doc """
+  Handles a submitted transfer of the socket's product payment codes to the template in
+  `params["product_id"]`. It checks again that the current author may manage the product, lets
+  `Oli.Delivery.Paywall.transfer_payment_codes/3` check the templates and the project setting,
+  and puts the outcome in the flash, redirecting to the product after a successful transfer.
+  """
+  def submit_transfer(socket, params) do
+    product = socket.assigns.product
+
+    with {role, _author, section} when role in [:author, :admin] <-
+           Mount.for(product.slug, socket),
+         {:ok, target_id} <- parse_id(params["product_id"]),
+         {:ok, moved} when moved > 0 <-
+           Paywall.transfer_payment_codes(product.id, target_id, section.base_project_id) do
+      socket
+      |> LiveView.put_flash(:info, "Payment codes transferred successfully")
+      |> LiveView.redirect(to: ~p"/authoring/products/#{product.slug}")
+    else
+      {:error, :transfer_disabled} ->
+        LiveView.put_flash(
+          socket,
+          :error,
+          "Payment code transfers are disabled for this project."
+        )
+
+      _ ->
+        LiveView.put_flash(socket, :error, "Could not transfer payment codes")
+    end
+  end
+
+  defp parse_id(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {id, ""} when id > 0 and id <= @maximum_bigint -> {:ok, id}
+      _ -> :error
+    end
+  end
+
+  defp parse_id(_value), do: :error
+
   attr(:id, :string, required: true)
   attr(:products_to_transfer, :any, required: true)
   attr(:changeset, :any, required: true)

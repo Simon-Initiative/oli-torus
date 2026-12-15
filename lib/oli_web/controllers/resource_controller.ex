@@ -237,6 +237,7 @@ defmodule OliWeb.ResourceController do
               },
               scripts: Activities.get_activity_scripts(),
               preview_mode: true,
+              collab_space_enabled: match?(%{status: :enabled}, revision.collab_space_config),
               container:
                 if ResourceType.is_container(revision) do
                   AuthoringResolver.full_hierarchy(project_slug)

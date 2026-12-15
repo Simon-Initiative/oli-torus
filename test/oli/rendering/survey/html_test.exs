@@ -110,6 +110,41 @@ defmodule Oli.Content.Survey.HtmlTest do
     end
   end
 
+  describe "author page preview" do
+    test "explains that the survey cannot be reset in page preview" do
+      rendered =
+        render_survey(%Context{
+          mode: :author_preview,
+          submitted_surveys: %{"1855946510" => true},
+          resettable_surveys: %{}
+        })
+
+      assert rendered =~
+               ~s|<div class="survey-label flex items-center !pr-2"><span class="flex-1">Survey</span>|
+
+      assert rendered =~ ~s|aria-label="Preview limitation: Survey"|
+
+      assert rendered =~
+               "After submitting this survey in page preview, you cannot reset it here."
+
+      assert extract_survey_controls_props(rendered)["canReset"] == nil
+    end
+
+    test "does not show the preview limitation outside author preview" do
+      rendered = render_survey(%Context{submitted_surveys: %{}, resettable_surveys: %{}})
+
+      refute rendered =~ "data-preview-limitation"
+      assert rendered =~ ~s|<div class="survey-label">Survey</div>|
+    end
+  end
+
+  defp render_survey(context) do
+    %{"children" => [], "id" => "1855946510", "type" => "survey"}
+    |> then(&Survey.render(context, &1, Survey.Html))
+    |> Phoenix.HTML.raw()
+    |> Phoenix.HTML.safe_to_string()
+  end
+
   defp extract_survey_controls_props(rendered_html_string) do
     encoded_props =
       rendered_html_string

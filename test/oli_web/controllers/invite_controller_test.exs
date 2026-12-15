@@ -12,6 +12,79 @@ defmodule OliWeb.InviteControllerTest do
   @invite_email "invite@example.com"
   setup [:create_admin]
 
+  describe "`create_bulk` authorization" do
+    setup do
+      section =
+        insert(:section, open_and_free: true, lti_1p3_deployment: nil, lti_1p3_deployment_id: nil)
+
+      {:ok, section: section, caller: user_fixture()}
+    end
+
+    for path <- ["enrollments", "instructor_dashboard/enrollments"] do
+      @path path
+
+      test "rejects a logged-in user who is not enrolled in the section (#{@path})", %{
+        section: section,
+        caller: caller
+      } do
+        conn = post_invite(caller, section, @path, [caller.email], "instructor")
+
+        assert response(conn, 403)
+        refute_invited(section, caller)
+      end
+    end
+
+    test "rejects a student of the section", %{section: section, caller: caller} do
+      enroll_user_to_section(caller, section, :context_learner)
+
+      conn = post_invite(caller, section, "enrollments", [@invite_email], "instructor")
+
+      assert response(conn, 403)
+      refute Accounts.get_user_by(email: @invite_email)
+      assert_no_email_sent()
+    end
+
+    test "rejects an instructor of a different section", %{section: section, caller: caller} do
+      other_section =
+        insert(:section, open_and_free: true, lti_1p3_deployment: nil, lti_1p3_deployment_id: nil)
+
+      enroll_user_to_section(caller, other_section, :context_instructor)
+
+      conn = post_invite(caller, section, "enrollments", [caller.email], "instructor")
+
+      assert response(conn, 403)
+      refute_invited(section, caller)
+    end
+
+    test "allows an instructor of the section to invite", %{section: section, caller: caller} do
+      enroll_user_to_section(caller, section, :context_instructor)
+      invitee = user_fixture()
+
+      conn = post_invite(caller, section, "enrollments", [invitee.email], "instructor")
+
+      assert redirected_to(conn) ==
+               ~p"/sections/#{section.slug}/instructor_dashboard/overview/students?filter_by=pending_confirmation"
+
+      enrollment =
+        Oli.Delivery.Sections.get_enrollment(section.slug, invitee.id, filter_by_status: false)
+
+      assert enrollment.status == :pending_confirmation
+      assert_email_sent(to: invitee.email)
+    end
+
+    test "uses the logged-in user as inviter when the request names an author who is not logged in",
+         %{section: section, caller: caller} do
+      enroll_user_to_section(caller, section, :context_instructor)
+      invitee = user_fixture()
+
+      conn =
+        post_invite(caller, section, "enrollments", [invitee.email], "instructor", "author")
+
+      assert redirected_to(conn) =~ "filter_by=pending_confirmation"
+      assert_email_sent(to: invitee.email, reply_to: {caller.name, caller.email})
+    end
+  end
+
   describe "`create_bulk` action" do
     test "for a new instructor: creates new user, enrolls user to the given section, creates invitation token and delivers email invitation",
          %{conn: conn} do
@@ -451,6 +524,31 @@ defmodule OliWeb.InviteControllerTest do
 
       assert conn.private.plug_session["phoenix_flash"]["error"] == "Invalid email or password"
     end
+  end
+
+  defp post_invite(caller, section, path, emails, role, inviter \\ "user") do
+    build_conn()
+    |> log_in_user(caller)
+    |> post("/sections/#{section.slug}/#{path}", %{
+      "role" => role,
+      "inviter" => inviter,
+      "non_existing_users_emails" => Jason.encode!([]),
+      "not_active_enrolled_users_emails" => Jason.encode!([]),
+      "not_enrolled_users_emails" => Jason.encode!(emails)
+    })
+  end
+
+  defp refute_invited(section, user) do
+    refute Oli.Delivery.Sections.get_enrollment(section.slug, user.id, filter_by_status: false)
+
+    refute from(ut in Oli.Accounts.UserToken,
+             where:
+               ut.user_id == ^user.id and
+                 ut.context == ^"enrollment_invitation:#{section.slug}"
+           )
+           |> Repo.exists?()
+
+    assert_no_email_sent()
   end
 
   defp create_admin(%{conn: conn}) do
