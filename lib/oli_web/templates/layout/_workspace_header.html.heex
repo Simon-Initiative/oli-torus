@@ -1,6 +1,6 @@
-<div class="workspace-header-container flex-1 flex flex-column shadow overflow-x-clip">
+<div class="workspace-header-container flex-1 min-w-0 flex flex-column shadow overflow-x-clip">
   <div class={"workspace-header flex-grow-1 flex flex-row flex-nowrap px-6 #{if Map.has_key?(@conn.assigns, :breadcrumbs) and length(@breadcrumbs) > 0, do: "with-breadcrumbs", else: ""}"}>
-    <h3 class="truncate">
+    <h3 class="truncate min-w-0">
       {if Map.has_key?(@conn.assigns, :breadcrumbs) and length(@breadcrumbs) > 0,
         do: hd(Enum.reverse(@breadcrumbs)).short_title,
         else: assigns[:title]}

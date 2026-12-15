@@ -6,39 +6,56 @@ defmodule OliWeb.PaymentsLiveTest do
   import Phoenix.LiveViewTest
   import Oli.Factory
 
-  alias OliWeb.Router.Helpers, as: Routes
   alias Oli.Delivery.Paywall
-  alias Oli.Delivery.Paywall.Payment
-  alias Oli.Delivery.Paywall.PaymentCodeBatch
+  alias Oli.Delivery.Paywall.{Payment, PaymentCodeBatch}
   alias Oli.Repo
 
-  defp create_product(_conn) do
+  @async_timeout 10_000
+
+  defp create_product(_context) do
     product =
-      insert(:section, type: :blueprint, requires_payment: true, amount: Money.new(10, "USD"))
+      insert(:section,
+        type: :blueprint,
+        title: "Intro to Gardening",
+        requires_payment: true,
+        amount: Money.new(10, "USD")
+      )
 
     [product: product]
   end
 
-  defp create_payment_code(product, user_attrs \\ []) do
-    user = insert(:user, user_attrs)
-    insert(:enrollment, section: product, user: user)
+  defp payments_path(product, params \\ %{}),
+    do: ~p"/authoring/products/#{product.slug}/payments?#{params}"
 
-    {:ok, [payment | _]} = Paywall.create_payment_codes(product.slug, 1)
-    code_to_test = Payment.to_human_readable(payment.code)
+  defp batch_path(product, batch_id, params \\ %{}),
+    do: ~p"/authoring/products/#{product.slug}/payments/batches/#{batch_id}?#{params}"
 
-    Paywall.redeem_code(code_to_test, user, product.slug)
-    {user, product, payment}
+  defp existing_payments_path(product),
+    do: ~p"/authoring/products/#{product.slug}/payments/existing"
+
+  defp named_batch(product, admin, quantity, name) do
+    {:ok, %{batch: batch}} =
+      Paywall.create_named_payment_code_batch(
+        {:template, product.id},
+        %{"quantity" => quantity, "name" => name},
+        admin,
+        Ecto.UUID.generate()
+      )
+
+    batch
   end
 
-  defp live_view_payments_route(product_slug) do
-    Routes.live_path(OliWeb.Endpoint, OliWeb.Products.PaymentsView, product_slug)
-  end
-
-  defp sort_by_user(view) do
+  defp open_list(conn, product, params \\ %{}) do
+    {:ok, view, _html} = live(conn, payments_path(product, params))
+    render_async(view, @async_timeout)
     view
-    |> element("th[phx-click='paged_table_sort']:first-of-type")
-    |> render_click(%{sort_by: "user"})
   end
+
+  defp batches_of(product),
+    do: Repo.all(from b in PaymentCodeBatch, where: b.section_id == ^product.id, order_by: b.id)
+
+  defp code_count(batch),
+    do: Repo.aggregate(from(p in Payment, where: p.payment_code_batch_id == ^batch.id), :count)
 
   defp remove_admin_role(author) do
     author
@@ -46,273 +63,756 @@ defmodule OliWeb.PaymentsLiveTest do
     |> Repo.update!()
   end
 
-  defp row_code(view, row) do
-    view
-    |> element("tr:nth-child(#{row}) > td:first-child")
-    |> render()
+  defp dialog_attribute(view, attribute) do
+    view |> render() |> Floki.parse_document!() |> Floki.attribute("[role=dialog]", attribute)
   end
 
-  describe "user cannot access when is not logged in" do
+  defp open_modal(view) do
+    view |> element("#create-batch-button") |> render_click()
+    assert has_element?(view, "#create-batch-modal-quantity")
+  end
+
+  defp submit_batch(view, params) do
+    view |> form("#create-batch-modal-form", batch: params) |> render_submit()
+  end
+
+  describe "access" do
     setup [:create_product]
 
-    test "redirects to new session when accessing the payment view", %{
+    test "a visitor who is not logged in is sent to log in", %{conn: conn, product: product} do
+      assert {:error, {:redirect, %{to: "/authors/log_in"}}} = live(conn, payments_path(product))
+
+      assert {:error, {:redirect, %{to: "/authors/log_in"}}} =
+               live(conn, batch_path(product, 1))
+
+      assert {:error, {:redirect, %{to: "/authors/log_in"}}} =
+               live(conn, existing_payments_path(product))
+    end
+
+    test "an author without an admin role is sent away from every payments page", %{
       conn: conn,
       product: product
     } do
-      product_slug = product.slug
+      {:ok, logged_in} = author_project_conn(%{conn: conn})
+      conn = logged_in[:conn]
 
-      redirect_path =
-        "/authors/log_in"
+      for path <- [
+            payments_path(product),
+            batch_path(product, 1),
+            existing_payments_path(product)
+          ] do
+        assert {:error,
+                {:redirect,
+                 %{
+                   to: "/workspaces/course_author",
+                   flash: %{"error" => "You are not authorized to access this page."}
+                 }}} = live(conn, path)
+      end
 
-      {:error, {:redirect, %{to: ^redirect_path}}} =
-        live(conn, live_view_payments_route(product_slug))
-    end
-  end
-
-  describe "user cannot access when is logged in as an author without an admin role" do
-    setup [:author_project_conn, :create_product]
-
-    test "redirects to the course author workspace with the admin message when opening the payments view",
-         %{conn: conn, product: product} do
-      assert {:error,
-              {:redirect,
-               %{
-                 to: "/workspaces/course_author",
-                 flash: %{"error" => "You are not authorized to access this page."}
-               }}} = live(conn, live_view_payments_route(product.slug))
-    end
-
-    test "redirects when navigating to the payments view from another live view", %{
-      conn: conn,
-      product: product
-    } do
       {:ok, view, _html} = live(conn, ~p"/authoring/projects")
 
       assert {:error, {:redirect, %{to: "/workspaces/course_author"}}} =
-               live_redirect(view, to: live_view_payments_route(product.slug))
+               live_redirect(view, to: payments_path(product))
     end
-  end
 
-  describe "content, account and system admins can access" do
-    setup [:create_product]
-
-    test "each admin role opens the payments view", %{conn: conn, product: product} do
+    test "content, account and system admins open the page", %{conn: conn, product: product} do
       for log_in_role <- [&content_admin_conn/1, &account_admin_conn/1, &admin_conn/1] do
         {:ok, logged_in} = log_in_role.(%{conn: conn})
 
-        assert {:ok, _view, html} = live(logged_in[:conn], live_view_payments_route(product.slug))
-        assert html =~ "Download a new batch of payment codes:"
+        assert {:ok, _view, html} = live(logged_in[:conn], payments_path(product))
+        assert html =~ "Create and manage payment code batches for this template."
       end
+    end
+
+    test "a section that is not a template is not found", %{conn: conn} do
+      {:ok, conn: conn, admin: _} = admin_conn(%{conn: conn})
+      course = insert(:section, type: :enrollable)
+
+      assert {:error, {:redirect, %{to: to}}} = live(conn, payments_path(course))
+      refute to =~ "/payments"
     end
   end
 
-  describe "payments" do
-    setup [:admin_conn, :create_product, :stub_real_current_time]
+  describe "the batch list" do
+    setup [:admin_conn, :create_product]
 
-    test "loads correctly when there are no payments", %{conn: conn, product: product} do
-      {:ok, view, _html} = live(conn, live_view_payments_route(product.slug))
+    test "shows the loading state, then the empty state", %{conn: conn, product: product} do
+      html = conn |> get(payments_path(product)) |> html_response(200)
 
-      refute has_element?(view, ".table .table-striped .table-bordered .table-sm")
+      assert html =~ "Intro to Gardening Payment Codes"
+      assert html =~ "Loading batches…"
+
+      view = open_list(conn, product)
+
+      assert has_element?(view, "#payment-code-batches-empty", "No batches have been created")
+      refute has_element?(view, "#payment-code-batches-table")
+      assert has_element?(view, "#create-batch-button", "Create New Batch")
     end
 
-    test "download button is disabled if no code has been created", %{
+    test "lists the template's batches with their metadata, newest first", %{
       conn: conn,
+      admin: admin,
       product: product
     } do
-      {:ok, view, _html} = live(conn, live_view_payments_route(product.slug))
+      legacy =
+        insert(:payment_code_batch,
+          section: product,
+          name: "Legacy Codes",
+          source: :legacy,
+          created_at: nil,
+          created_by: nil
+        )
+
+      named = named_batch(product, admin, 3, "Duquesne University Bookstore")
+
+      other = insert(:section, type: :blueprint, amount: Money.new(1, "USD"))
+      foreign = named_batch(other, admin, 1, "Another template's batch")
+
+      view = open_list(conn, product)
+      table = view |> element("#payment-code-batches-table") |> render()
+
+      for label <- [
+            "Batch Name",
+            "Cost",
+            "Total Codes",
+            "Redeemed",
+            "Unused",
+            "Created",
+            "Created By",
+            "Download"
+          ] do
+        assert table =~ label
+      end
+
+      refute table =~ ">Template<"
+      refute table =~ foreign.name
+
+      assert has_element?(view, "#batch-#{named.id}", "Duquesne University Bookstore")
+      assert has_element?(view, "#batch-#{named.id}", "$10.00")
+      assert has_element?(view, "#batch-#{legacy.id}", "Legacy Codes")
+      assert view |> element("#batch-#{legacy.id}") |> render() =~ "Not available"
+
+      [first_row, second_row] =
+        view
+        |> render()
+        |> Floki.parse_document!()
+        |> Floki.find("#payment-code-batches-table tbody tr")
+
+      assert Floki.attribute(first_row, "id") == ["batch-#{named.id}"]
+      assert Floki.attribute(second_row, "id") == ["batch-#{legacy.id}"]
+
+      list_params = %{
+        "batches_offset" => "0",
+        "batches_sort_by" => "created_at",
+        "batches_sort_order" => "desc",
+        "offset" => "0",
+        "sort_by" => "code",
+        "sort_order" => "asc"
+      }
 
       assert has_element?(
                view,
-               "a[class*=\"disabled\"]",
-               "Download last created"
+               ~s(#batch-link-#{named.id}[href="#{batch_path(product, named.id, list_params)}"])
              )
-    end
 
-    test "download button is enabled if any code has been created", %{
-      conn: conn,
-      product: product
-    } do
-      {:ok, view, _html} = live(conn, live_view_payments_route(product.slug))
+      return = payments_path(product, %{offset: 0, sort_by: :created_at, sort_order: :desc})
 
-      view
-      |> element("button[phx-click='create']")
-      |> render_click()
+      download =
+        ~p"/authoring/products/#{product.slug}/payments/batches/#{named.id}/download?#{%{return: return}}"
 
-      refute has_element?(
+      assert has_element?(
                view,
-               "a[class*=\"disabled\"]",
-               "Download last created"
+               ~s(#download-batch-#{named.id}[href="#{download}"][aria-label="Download Batch: Duquesne University Bookstore"])
+             )
+
+      assert has_element?(
+               view,
+               ~s(#existing-payments a[href="#{existing_payments_path(product)}"]),
+               "View Existing Payments"
              )
     end
 
-    test "When create codes button is clicked, codes are created and displayed in a table", %{
-      conn: conn,
-      product: product
-    } do
-      {:ok, view, _html} = live(conn, live_view_payments_route(product.slug))
-
-      # Test that before I click the create code button, the table has no rows
-      assert has_element?(view, "p", "None exist")
-
-      # Simulate entering a number of payment codes to be created
-      view
-      |> element("input[phx-blur=\"change_count\"]")
-      |> render_blur(%{value: "1"})
-
-      # Simulate clicking on the button to create payment codes
-      view
-      |> element("button[phx-click='create']")
-      |> render_click()
-
-      # Get the payment codes generated for a current product
-      [hd | _] = codes = Paywall.list_payments_by_count(product.slug, 1)
-      code_to_test = Payment.to_human_readable(hd.code)
-
-      # Test that payment codes were obtained.
-      assert length(codes) == 1
-
-      # Test that the table contains at least one code
-      assert view
-             |> element("tr:first-child > td:first-child > div")
-             |> render() =~ "Code: <code>#{code_to_test}</code>"
-    end
-
-    test "Create stores the codes in a batch made by the logged-in admin", %{
+    test "sorts and pages the batches through the URL", %{
       conn: conn,
       admin: admin,
       product: product
     } do
-      {:ok, view, _html} = live(conn, live_view_payments_route(product.slug))
+      for index <- 1..21 do
+        named_batch(product, admin, 1, "Batch #{String.pad_leading("#{index}", 2, "0")}")
+      end
+
+      view = open_list(conn, product)
 
       view
-      |> element("button[phx-click='create']")
+      |> element(~s(#payment-code-batches-table button[phx-value-sort_by="name"]))
       |> render_click()
 
-      assert [%PaymentCodeBatch{source: :admin, created_by_author_id: creator_id}] =
-               Repo.all(from b in PaymentCodeBatch, where: b.section_id == ^product.id)
+      assert_patch(view, payments_path(product, %{offset: 0, sort_by: "name", sort_order: "asc"}))
+      render_async(view, @async_timeout)
 
-      assert creator_id == admin.id
+      assert view |> element("#payment-code-batches-table tbody tr:first-child") |> render() =~
+               "Batch 01"
+
+      render_click(view, "paged_table_page_change", %{"offset" => "20"})
+
+      assert_patch(
+        view,
+        payments_path(product, %{offset: 20, sort_by: "name", sort_order: "asc"})
+      )
+
+      render_async(view, @async_timeout)
+
+      assert view |> element("#payment-code-batches-table tbody") |> render() =~ "Batch 21"
+      refute view |> element("#payment-code-batches-table tbody") |> render() =~ "Batch 01"
     end
 
-    test "Create makes no codes once the admin has lost the admin role, and sends them away", %{
+    test "ignores unknown sort fields and malformed offsets", %{
       conn: conn,
       admin: admin,
       product: product
     } do
-      {:ok, view, _html} = live(conn, live_view_payments_route(product.slug))
+      named_batch(product, admin, 1, "Only")
 
+      view = open_list(conn, product, %{sort_by: "cost", sort_order: "sideways", offset: "-3"})
+
+      assert has_element?(view, "#payment-code-batches-table", "Only")
+    end
+
+    test "a template that does not require payment explains why no batch can be created", %{
+      conn: conn
+    } do
+      free = insert(:section, type: :blueprint, requires_payment: false)
+
+      view = open_list(conn, free)
+
+      assert has_element?(view, "#payment-codes-requires-payment")
+      assert has_element?(view, "#create-batch-button[disabled]")
+
+      render_click(view, "open_create_batch", %{})
+      refute has_element?(view, "#create-batch-modal-quantity")
+    end
+
+    test "sorting sends away an admin who has lost the admin role", %{
+      conn: conn,
+      admin: admin,
+      product: product
+    } do
+      named_batch(product, admin, 1, "Only")
+      view = open_list(conn, product)
       remove_admin_role(admin)
 
+      assert {:error, {:redirect, %{to: "/workspaces/course_author"}}} =
+               view
+               |> element(~s(#payment-code-batches-table button[phx-value-sort_by="name"]))
+               |> render_click()
+    end
+  end
+
+  describe "creating a batch" do
+    setup [:admin_conn, :create_product]
+
+    test "keeps a form LiveView can recover the modal into after a reconnect", %{
+      conn: conn,
+      product: product
+    } do
+      view = open_list(conn, product)
+
+      # LiveView recovers only forms that the new render contains, so the remounted page, where
+      # the modal is closed, must still contain a form with the modal form's id and phx-change.
+      assert has_element?(
+               view,
+               ~s(form#create-batch-modal-form.hidden[phx-change="validate_create_batch"])
+             )
+
+      refute has_element?(view, "#create-batch-modal-quantity")
+
+      open_modal(view)
+
+      assert view
+             |> render()
+             |> Floki.parse_document!()
+             |> Floki.find("#create-batch-modal-form")
+             |> length() == 1
+
+      refute has_element?(view, "form#create-batch-modal-form.hidden")
+
+      # A recovered stub carries no request id and does not open the modal.
+      render_hook(view, "cancel_create_batch", %{})
+      render_change(view, "validate_create_batch", %{"_target" => ["batch", "name"]})
+      refute has_element?(view, "#create-batch-modal-quantity")
+    end
+
+    test "opens a labeled modal whose primary action reflects the quantity", %{
+      conn: conn,
+      product: product
+    } do
+      view = open_list(conn, product)
+      open_modal(view)
+
+      [labelledby] = dialog_attribute(view, "aria-labelledby")
+      [describedby] = dialog_attribute(view, "aria-describedby")
+
+      assert has_element?(view, "h2##{labelledby}", "Create New Batch of Payment Codes")
+      assert has_element?(view, "##{describedby}", "Create up to 2,500 codes in one batch.")
+
+      assert has_element?(view, ~s(label[for="create-batch-modal-quantity"]), "Number of codes")
+      assert has_element?(view, ~s(label[for="create-batch-modal-name"]), "Batch name")
+
+      assert has_element?(
+               view,
+               ~s(#create-batch-modal-quantity[aria-describedby="#{describedby}"])
+             )
+
+      assert has_element?(view, ~s(input[type="hidden"][name="batch[request_id]"]))
+      assert has_element?(view, "#create-batch-modal-submit", "Generate Codes")
+
+      view |> form("#create-batch-modal-form", batch: %{quantity: "100"}) |> render_change()
+      assert has_element?(view, "#create-batch-modal-submit", "Generate 100 Codes")
+
+      view |> form("#create-batch-modal-form", batch: %{quantity: "1"}) |> render_change()
+      assert has_element?(view, "#create-batch-modal-submit", "Generate 1 Code")
+
+      view |> form("#create-batch-modal-form", batch: %{quantity: "2500"}) |> render_change()
+      assert has_element?(view, "#create-batch-modal-submit", "Generate 2,500 Codes")
+    end
+
+    test "an invalid submission keeps the values, explains each error and creates nothing", %{
+      conn: conn,
+      product: product
+    } do
+      view = open_list(conn, product)
+      open_modal(view)
+
+      submit_batch(view, %{quantity: "", name: "   "})
+
+      assert has_element?(
+               view,
+               "#create-batch-modal-quantity-error",
+               "Enter the number of codes to generate."
+             )
+
+      assert has_element?(view, "#create-batch-modal-name-error", "Enter a batch name.")
+      assert has_element?(view, ~s(#create-batch-modal-quantity[aria-invalid="true"]))
+
+      [describedby] = dialog_attribute(view, "aria-describedby")
+
+      assert has_element?(
+               view,
+               ~s(#create-batch-modal-quantity[aria-describedby="#{describedby} create-batch-modal-quantity-error"])
+             )
+
+      assert view |> element("#create-batch-modal-form span[phx-mounted]") |> render() =~
+               "create-batch-modal-quantity"
+
+      submit_batch(view, %{quantity: "2501", name: "Fall 2026"})
+
+      assert has_element?(
+               view,
+               "#create-batch-modal-quantity-error",
+               "Enter a whole number between 1 and 2,500."
+             )
+
+      refute has_element?(view, "#create-batch-modal-name-error")
+      assert has_element?(view, ~s(#create-batch-modal-quantity[value="2501"]))
+      assert has_element?(view, ~s(#create-batch-modal-name[value="Fall 2026"]))
+
+      submit_batch(view, %{quantity: "3", name: String.duplicate("a", 256)})
+
+      assert has_element?(view, "#create-batch-modal-name-error", "255 characters or fewer")
+
+      assert view |> element("#create-batch-modal-form span[phx-mounted]") |> render() =~
+               "create-batch-modal-name"
+
+      assert batches_of(product) == []
+    end
+
+    test "a valid submission creates the batch, closes the modal and announces it", %{
+      conn: conn,
+      admin: admin,
+      product: product
+    } do
+      view = open_list(conn, product)
+      open_modal(view)
+
+      pending = submit_batch(view, %{quantity: "100", name: "  Fall 2026 Publisher  "})
+
+      assert pending =~ "Generating 100 codes"
+      assert pending =~ "Generating 100 Codes"
+
+      render_async(view, @async_timeout)
+      render_async(view, @async_timeout)
+
+      refute has_element?(view, "#create-batch-modal-quantity")
+
+      assert has_element?(
+               view,
+               ~s(#payment-codes-notice[role="status"]),
+               "Created batch “Fall 2026 Publisher” with 100 codes."
+             )
+
+      assert [%PaymentCodeBatch{name: "Fall 2026 Publisher", source: :admin} = batch] =
+               batches_of(product)
+
+      assert batch.created_by_author_id == admin.id
+      assert code_count(batch) == 100
+      assert has_element?(view, "#batch-#{batch.id}", "Fall 2026 Publisher")
+      assert has_element?(view, "#batch-#{batch.id}", "100")
+    end
+
+    test "repeated submissions while generating create one batch", %{conn: conn, product: product} do
+      view = open_list(conn, product)
+      open_modal(view)
+
+      submit_batch(view, %{quantity: "5", name: "Once"})
+      render_submit(view, "create_batch", %{"batch" => %{"quantity" => "5", "name" => "Once"}})
+      render_async(view, @async_timeout)
+      render_async(view, @async_timeout)
+
+      assert [batch] = batches_of(product)
+      assert code_count(batch) == 5
+    end
+
+    test "retrying a request whose response was lost returns the batch it created", %{
+      conn: conn,
+      admin: admin,
+      product: product
+    } do
+      view = open_list(conn, product)
+      open_modal(view)
+
+      [request_id] =
+        view
+        |> render()
+        |> Floki.parse_document!()
+        |> Floki.attribute(~s(input[name="batch[request_id]"]), "value")
+
+      # The first request committed, but the admin never saw its response.
+      {:ok, %{batch: committed}} =
+        Paywall.create_named_payment_code_batch(
+          {:template, product.id},
+          %{"quantity" => "4", "name" => "Lost"},
+          admin,
+          request_id
+        )
+
+      submit_batch(view, %{quantity: "4", name: "Lost"})
+      render_async(view, @async_timeout)
+      render_async(view, @async_timeout)
+
+      assert has_element?(view, "#payment-codes-notice", "Created batch “Lost” with 4 codes.")
+      assert [%{id: id}] = batches_of(product)
+      assert id == committed.id
+      assert code_count(committed) == 4
+    end
+
+    test "a form recovered after a reconnect keeps its request id", %{
+      conn: conn,
+      product: product
+    } do
+      view = open_list(conn, product)
+      request_id = Ecto.UUID.generate()
+
+      render_change(view, "validate_create_batch", %{
+        "batch" => %{"quantity" => "7", "name" => "Recovered", "request_id" => request_id}
+      })
+
+      assert has_element?(view, ~s(input[name="batch[request_id]"][value="#{request_id}"]))
+      assert has_element?(view, "#create-batch-modal-submit", "Generate 7 Codes")
+    end
+
+    test "a failure keeps the values and lets the admin retry", %{conn: conn} do
+      priceless = insert(:section, type: :blueprint, requires_payment: true, amount: nil)
+      view = open_list(conn, priceless)
+      open_modal(view)
+
+      submit_batch(view, %{quantity: "3", name: "No price"})
+      render_async(view, @async_timeout)
+
+      assert has_element?(
+               view,
+               ~s(#create-batch-modal-error[role="alert"]),
+               "Nothing was created"
+             )
+
+      assert has_element?(view, ~s(#create-batch-modal-name[value="No price"]))
+      refute has_element?(view, "#create-batch-modal-submit[disabled]")
+      assert batches_of(priceless) == []
+    end
+
+    test "cancelling dismisses the modal without creating anything", %{
+      conn: conn,
+      product: product
+    } do
+      view = open_list(conn, product)
+      open_modal(view)
+
       view
-      |> element("button[phx-click='create']")
-      |> render_click()
+      |> form("#create-batch-modal-form", batch: %{quantity: "3", name: "Never"})
+      |> render_change()
+
+      view |> element("#create-batch-modal-form button", "Cancel") |> render_click()
+
+      refute has_element?(view, "#create-batch-modal-quantity")
+      assert batches_of(product) == []
+
+      open_modal(view)
+      assert view |> element("[role=dialog]") |> render() =~ "phx-window-keydown"
+      render_hook(view, "cancel_create_batch", %{})
+      refute has_element?(view, "#create-batch-modal-quantity")
+    end
+
+    test "submitting after losing the admin role creates nothing and sends the admin away", %{
+      conn: conn,
+      admin: admin,
+      product: product
+    } do
+      view = open_list(conn, product)
+      open_modal(view)
+      remove_admin_role(admin)
+
+      submit_batch(view, %{quantity: "3", name: "Forbidden"})
 
       flash = assert_redirected(view, "/workspaces/course_author")
       assert flash["error"] == "You are not authorized to access this page."
-      assert Repo.all(from b in PaymentCodeBatch, where: b.section_id == ^product.id) == []
+      assert batches_of(product) == []
     end
 
-    test "Create makes no codes once the admin's session was revoked, and sends them to log in",
-         %{
-           conn: conn,
-           admin: admin,
-           product: product
-         } do
-      {:ok, view, _html} = live(conn, live_view_payments_route(product.slug))
-
-      Repo.delete_all(Oli.Accounts.AuthorToken.author_and_contexts_query(admin, :all))
-
-      view
-      |> element("button[phx-click='create']")
-      |> render_click()
-
-      flash = assert_redirected(view, "/authors/log_in")
-      assert flash["error"] == "You must log in to access this page."
-      assert Repo.all(from b in PaymentCodeBatch, where: b.section_id == ^product.id) == []
-    end
-
-    test "sorting the codes table sends away an admin who has lost the admin role", %{
-      conn: conn,
-      admin: admin,
-      product: product
-    } do
-      {:ok, _} = Paywall.create_payment_code_batch(product.slug, 1)
-      {:ok, view, _html} = live(conn, live_view_payments_route(product.slug))
-
-      assert has_element?(view, "th[phx-click='paged_table_sort']")
-
-      remove_admin_role(admin)
-
-      assert {:error, {:redirect, %{to: "/workspaces/course_author"}}} = sort_by_user(view)
-    end
-
-    test "Download last created links to the batch Create made until the count changes", %{
+    test "a forged submission without an open modal creates nothing", %{
       conn: conn,
       product: product
     } do
-      {:ok, view, _html} = live(conn, live_view_payments_route(product.slug))
+      view = open_list(conn, product)
 
-      view
-      |> element("button[phx-click='create']")
-      |> render_click()
+      render_hook(view, "create_batch", %{"batch" => %{"quantity" => "3", "name" => "Forged"}})
+      render_hook(view, "create_batch", %{"batch" => "not a map"})
 
-      [batch] = Repo.all(from b in PaymentCodeBatch, where: b.section_id == ^product.id)
+      assert batches_of(product) == []
+    end
+  end
 
-      batch_download =
-        ~p"/authoring/products/#{product.slug}/payments/download_codes?batch=#{batch.id}"
+  describe "a batch's codes" do
+    setup [:admin_conn, :create_product]
 
-      assert has_element?(view, ~s(a[href="#{batch_download}"]), "Download last created")
+    setup %{admin: admin, product: product} do
+      batch = named_batch(product, admin, 3, "Summer Pilot")
 
-      view
-      |> element("input[phx-blur=\"change_count\"]")
-      |> render_blur(%{value: "3"})
+      [redeemed, unused, deactivated] =
+        Repo.all(from p in Payment, where: p.payment_code_batch_id == ^batch.id, order_by: p.id)
 
-      refute has_element?(view, ~s(a[href="#{batch_download}"]))
-      assert has_element?(view, ~s(a.disabled[href="#"]), "Download last created")
+      course = insert(:section, type: :enrollable, title: "Coffee 101_CCAC")
+      student = insert(:user, name: "Joe Smith", given_name: "Joe", family_name: "Smith")
+      enrollment = insert(:enrollment, section: course, user: student)
+
+      Repo.update_all(from(p in Payment, where: p.id == ^redeemed.id),
+        set: [enrollment_id: enrollment.id, application_date: ~U[2026-08-27 15:00:00Z]]
+      )
+
+      Repo.update_all(from(p in Payment, where: p.id == ^deactivated.id),
+        set: [code_enabled: false]
+      )
+
+      %{batch: batch, redeemed: redeemed, unused: unused, course: course, student: student}
     end
 
-    test "a count that is not a whole number keeps the page working and Create makes no codes",
-         %{conn: conn, product: product} do
-      {:ok, view, _html} = live(conn, live_view_payments_route(product.slug))
-      count_input = element(view, "input[phx-blur=\"change_count\"]")
+    test "opening a batch shows its codes, statuses and redemption links", %{
+      conn: conn,
+      product: product,
+      batch: batch,
+      redeemed: redeemed,
+      unused: unused,
+      course: course,
+      student: student
+    } do
+      view = open_list(conn, product)
 
-      for params <- [
-            %{"value" => ""},
-            %{"value" => "1.5"},
-            %{"value" => "1x"},
-            %{"value" => nil},
-            %{"value" => 1.5},
-            %{},
-            [1.5]
-          ] do
-        render_blur(count_input, %{value: "2"})
-        render_hook(view, "change_count", params)
+      view |> element("#batch-link-#{batch.id}") |> render_click()
 
+      assert_patch(
+        view,
+        batch_path(product, batch.id, %{
+          "batches_offset" => 0,
+          "batches_sort_by" => "created_at",
+          "batches_sort_order" => "desc",
+          "offset" => 0,
+          "sort_by" => "code",
+          "sort_order" => "asc"
+        })
+      )
+
+      render_async(view, @async_timeout)
+
+      assert has_element?(view, "h1#batch-heading[phx-mounted]", "Batch: Summer Pilot")
+      assert has_element?(view, "dd", "Intro to Gardening")
+
+      table = view |> element("#payment-codes-table") |> render()
+
+      for label <- ["Payment Code", "Status", "Redeemed By", "Redeemed For"],
+          do: assert(table =~ label)
+
+      assert has_element?(view, "#code-#{redeemed.id}", Payment.to_human_readable(redeemed.code))
+      assert has_element?(view, "#code-#{redeemed.id} [data-status=redeemed]", "Redeemed")
+      assert has_element?(view, "#payment-codes-table [data-status=unused]", "Unused")
+      assert has_element?(view, "#payment-codes-table [data-status=deactivated]", "Deactivated")
+
+      assert has_element?(
+               view,
+               ~s(#code-#{redeemed.id} a[href="/sections/#{course.slug}/student_dashboard/#{student.id}/content"]),
+               "Joe Smith"
+             )
+
+      assert has_element?(view, "#code-#{redeemed.id}", "August 27, 2026")
+
+      assert has_element?(
+               view,
+               ~s(#code-#{redeemed.id} a[href="/sections/#{course.slug}/manage"]),
+               "Coffee 101_CCAC"
+             )
+
+      unused_row = view |> element("#code-#{unused.id}") |> render()
+
+      refute unused_row =~ "<a"
+
+      assert has_element?(view, "#download-batch[aria-label=\"Download Batch: Summer Pilot\"]")
+    end
+
+    test "returning restores the list's page and sort and focuses the batch's link", %{
+      conn: conn,
+      product: product,
+      batch: batch
+    } do
+      {:ok, view, _html} =
+        live(
+          conn,
+          batch_path(product, batch.id, %{
+            batches_offset: 0,
+            batches_sort_by: "name",
+            batches_sort_order: "asc"
+          })
+        )
+
+      render_async(view, @async_timeout)
+
+      view |> element("#return-to-batches") |> render_click()
+
+      assert_patch(
+        view,
+        payments_path(product, %{
+          "focus_batch" => batch.id,
+          "offset" => 0,
+          "sort_by" => "name",
+          "sort_order" => "asc"
+        })
+      )
+
+      render_async(view, @async_timeout)
+
+      assert has_element?(view, "#batch-link-#{batch.id}[phx-mounted]")
+    end
+
+    test "a batch of another template is not found", %{conn: conn, admin: admin, product: product} do
+      other = insert(:section, type: :blueprint, amount: Money.new(1, "USD"))
+      foreign = named_batch(other, admin, 1, "Foreign")
+
+      {:ok, view, _html} = live(conn, batch_path(product, foreign.id))
+      render_async(view, @async_timeout)
+
+      assert_patch(
+        view,
+        payments_path(product, %{offset: 0, sort_by: "created_at", sort_order: "desc"})
+      )
+
+      render_async(view, @async_timeout)
+
+      assert has_element?(
+               view,
+               "#payment-codes-notice",
+               "That batch was not found for this template."
+             )
+
+      refute render(view) =~ "Foreign"
+    end
+
+    test "keeps the page heading while the batch loads", %{
+      conn: conn,
+      product: product,
+      batch: batch
+    } do
+      html = conn |> get(batch_path(product, batch.id)) |> html_response(200)
+
+      assert html =~ "Payment Code Batch"
+      assert html =~ ~s(id="batch-heading")
+      assert html =~ "Loading codes…"
+    end
+
+    test "a long unbroken batch name can wrap", %{conn: conn, admin: admin, product: product} do
+      long = named_batch(product, admin, 1, String.duplicate("A", 255))
+
+      {:ok, view, _html} = live(conn, batch_path(product, long.id))
+      render_async(view, @async_timeout)
+
+      assert has_element?(view, "h1#batch-heading[class*=\"overflow-wrap:anywhere\"]")
+    end
+
+    test "a malformed batch id is not found", %{conn: conn, product: product} do
+      assert {:error, {kind, %{to: to}}} =
+               live(conn, ~p"/authoring/products/#{product.slug}/payments/batches/abc")
+
+      assert kind in [:redirect, :live_redirect]
+      assert to =~ "/authoring/products/#{product.slug}/payments"
+    end
+
+    test "the batch download links to the batch's export", %{
+      conn: conn,
+      product: product,
+      batch: batch
+    } do
+      {:ok, view, _html} = live(conn, batch_path(product, batch.id))
+      render_async(view, @async_timeout)
+
+      [href] =
         view
-        |> element("button[phx-click='create']")
-        |> render_click()
-      end
+        |> render()
+        |> Floki.parse_document!()
+        |> Floki.attribute("#download-batch", "href")
 
-      assert Repo.aggregate(from(p in Payment, where: p.section_id == ^product.id), :count) == 0
+      assert href =~
+               "/authoring/products/#{product.slug}/payments/batches/#{batch.id}/download?return="
+    end
+  end
 
-      render_blur(count_input, %{value: "2"})
+  describe "the existing payments view" do
+    setup [:admin_conn, :create_product]
 
+    defp create_redeemed_code(product, user_attrs) do
+      user = insert(:user, user_attrs)
+      insert(:enrollment, section: product, user: user)
+
+      {:ok, [payment | _]} = Paywall.create_payment_codes(product.slug, 1)
+      Paywall.redeem_code(Payment.to_human_readable(payment.code), user, product.slug)
+      {user, payment}
+    end
+
+    defp row_code(view, row) do
       view
-      |> element("button[phx-click='create']")
-      |> render_click()
-
-      assert Repo.aggregate(from(p in Payment, where: p.section_id == ^product.id), :count) == 2
+      |> element("tr:nth-child(#{row}) > td:first-child")
+      |> render()
     end
 
-    test "section title is a link to the instructor dashboard", %{conn: conn, product: product} do
-      {user, product, _} = create_payment_code(product)
+    test "lists the template's payments with links to the student and section", %{
+      conn: conn,
+      product: product
+    } do
+      {user, payment} = create_redeemed_code(product, [])
 
-      {:ok, view, _html} = live(conn, live_view_payments_route(product.slug))
+      {:ok, view, _html} = live(conn, existing_payments_path(product))
+
+      assert has_element?(view, "h1", "Intro to Gardening Existing Payments")
+      assert has_element?(view, "div", Payment.to_human_readable(payment.code))
 
       assert has_element?(
                view,
                "a[href=\"/sections/#{product.slug}/instructor_dashboard/overview\"]",
-               "#{product.title}"
+               product.title
              )
 
       assert has_element?(
@@ -322,81 +822,71 @@ defmodule OliWeb.PaymentsLiveTest do
              )
     end
 
-    test "The username is a link to the student details view for that student in that section",
-         %{conn: conn, product: product} do
-      {user, product, _} = create_payment_code(product)
+    test "shows invalidated and bypass payments", %{conn: conn, product: product} do
+      {_user, payment} = create_redeemed_code(product, [])
+      Repo.update_all(from(p in Payment, where: p.id == ^payment.id), set: [type: :invalidated])
 
-      {:ok, view, _html} = live(conn, live_view_payments_route(product.slug))
+      insert(:payment, type: :bypass, section: product, enrollment: nil)
 
-      assert has_element?(
-               view,
-               "a[href=\"/sections/#{product.slug}/instructor_dashboard/overview\"]",
-               "#{product.title}"
-             )
+      {:ok, view, _html} = live(conn, existing_payments_path(product))
 
-      assert has_element?(
-               view,
-               "a[href=\"/sections/#{product.slug}/student_dashboard/#{user.id}/content\"]",
-               "#{user.family_name}, #{user.given_name}"
-             )
+      assert has_element?(view, "div", "Invalidated")
+      assert has_element?(view, "div", "Bypass")
     end
 
-    test "search payment by code", %{conn: conn, product: product} do
-      {_, product, payment1} = create_payment_code(product)
-      {_, product, payment2} = create_payment_code(product)
+    test "a page past the last one shows the first page instead of no payments", %{
+      conn: conn,
+      product: product
+    } do
+      {_user, payment} = create_redeemed_code(product, [])
 
-      {:ok, view, _html} = live(conn, live_view_payments_route(product.slug))
+      {:ok, view, _html} =
+        live(conn, ~p"/authoring/products/#{product.slug}/payments/existing?offset=40")
 
-      code1 = Paywall.Payment.to_human_readable(payment1.code)
-      code2 = Paywall.Payment.to_human_readable(payment2.code)
+      assert has_element?(view, "div", Payment.to_human_readable(payment.code))
+      refute render(view) =~ "None exist"
+    end
 
-      assert has_element?(view, "div", code1)
-      assert has_element?(view, "div", code2)
+    test "searches payments by code", %{conn: conn, product: product} do
+      {_, payment1} = create_redeemed_code(product, [])
+      {_, payment2} = create_redeemed_code(product, [])
+
+      {:ok, view, _html} = live(conn, existing_payments_path(product))
+
+      code1 = Payment.to_human_readable(payment1.code)
+      code2 = Payment.to_human_readable(payment2.code)
 
       render_hook(view, "text_search_change", %{value: code1})
 
       assert has_element?(view, "div", code1)
       refute has_element?(view, "div", code2)
 
-      view
-      |> element("button[phx-click='text_search_reset']")
-      |> render_click()
+      view |> element("button[phx-click='text_search_reset']") |> render_click()
 
       assert has_element?(view, "div", code1)
       assert has_element?(view, "div", code2)
     end
 
-    test "search payment by section title", %{conn: conn, product: product} do
-      {_, _product, _payment1} = create_payment_code(product)
-      {_, _product, _payment2} = create_payment_code(product)
+    test "sorts payments by user", %{conn: conn, product: product} do
+      {_, payment1} = create_redeemed_code(product, given_name: "Bob")
+      {_, payment2} = create_redeemed_code(product, given_name: "Ann")
 
-      {:ok, view, _html} = live(conn, live_view_payments_route(product.slug))
+      {:ok, view, _html} = live(conn, existing_payments_path(product))
 
-      assert has_element?(view, "div", product.title)
-      assert has_element?(view, "div", product.title)
+      code1 = Payment.to_human_readable(payment1.code)
+      code2 = Payment.to_human_readable(payment2.code)
 
-      render_hook(view, "text_search_change", %{value: product.title})
+      sort_by_user = fn ->
+        view
+        |> element("th[phx-click='paged_table_sort']:first-of-type")
+        |> render_click(%{sort_by: "user"})
+      end
 
-      assert has_element?(view, "div", product.title)
-      assert has_element?(view, "div", product.title)
-    end
-
-    test "applies sorting", %{conn: conn, product: product} do
-      {_, _product, payment1} = create_payment_code(product, given_name: "Bob")
-      {_, _product, payment2} = create_payment_code(product, given_name: "Ann")
-
-      {:ok, view, _html} = live(conn, live_view_payments_route(product.slug))
-
-      code1 = Paywall.Payment.to_human_readable(payment1.code)
-      code2 = Paywall.Payment.to_human_readable(payment2.code)
-
-      sort_by_user(view)
-
+      sort_by_user.()
       assert row_code(view, 1) =~ code1
       assert row_code(view, 2) =~ code2
 
-      sort_by_user(view)
-
+      sort_by_user.()
       assert row_code(view, 1) =~ code2
       assert row_code(view, 2) =~ code1
     end

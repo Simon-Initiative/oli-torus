@@ -2,8 +2,9 @@ defmodule OliWeb.PaymentController do
   use OliWeb, :controller
   require Logger
   alias Oli.Delivery.Paywall
-  alias Oli.Delivery.Paywall.AccessSummary
+  alias Oli.Delivery.Paywall.{AccessSummary, PaymentCodeBatches}
   alias Oli.Delivery.Sections
+  alias Oli.Delivery.Sections.Section
   alias OliWeb.Common.SessionContext
   alias OliWeb.Common.FormatDateTime
 
@@ -181,6 +182,142 @@ defmodule OliWeb.PaymentController do
   def download_payment_codes(conn, %{"product_id" => product_slug}) do
     codes = Oli.Delivery.Paywall.list_payments_by_count(product_slug, conn.params["count"] || 50)
     create_payment_codes_file(conn, codes, product_slug)
+  end
+
+  @doc """
+  Downloads every code of payment code batch `batch_id` of the template `product_id` as a CSV
+  attachment named after the template and the batch, whatever the batch's size.
+
+  Admins only (the route's pipeline). The batch is looked up within the template's scope, so an
+  id from another template finds nothing. The CSV is written in full to a temporary file, from
+  one consistent read of the batch, and is sent only when it holds every code of the batch, so a
+  download never succeeds with part of a batch. When the template or batch is not found, the file
+  cannot be created or written, or the export fails or is incomplete, nothing is sent: the admin
+  is sent back to `return` with an error and can retry. `return` must be a local path within the template's Manage Payments
+  pages; any other value is replaced by the template's batch list.
+  """
+  def download_code_batch(conn, %{"product_id" => product_slug, "batch_id" => batch_id} = params) do
+    return_path = download_return_path(product_slug, params["return"])
+
+    case Plug.Upload.random_file("payment_codes") do
+      {:ok, path} ->
+        try do
+          case export_code_batch_file(product_slug, batch_id, path) do
+            {:ok, filename} -> send_code_batch_file(conn, path, filename)
+            :error -> code_batch_download_failed(conn, return_path)
+          end
+        after
+          File.rm(path)
+        end
+
+      error ->
+        Logger.error("Could not create a file for a payment code batch: #{inspect(error)}")
+        code_batch_download_failed(conn, return_path)
+    end
+  end
+
+  # Writes the whole CSV of the batch to `path` and returns `{:ok, filename}` only when the file
+  # holds every code of the batch; any failure returns `:error`, before anything is sent.
+  defp export_code_batch_file(product_slug, batch_id, path) do
+    with %Section{type: :blueprint} = product <- Sections.get_section_by(slug: product_slug),
+         {batch_id, ""} <- Integer.parse(batch_id),
+         {:ok, {batch, {:ok, rows}}} <-
+           PaymentCodeBatches.stream_export({:template, product.id}, batch_id, %{}, fn batch,
+                                                                                       codes ->
+             {batch, PaymentCodeBatches.write_csv(path, batch, codes)}
+           end),
+         :ok <- check_complete(batch, rows) do
+      {:ok, code_batch_filename(product, batch)}
+    else
+      {:ok, {_batch, {:error, reason}}} ->
+        Logger.error("Could not write a payment code batch file: #{inspect(reason)}")
+        :error
+
+      {:incomplete, _, _} = incomplete ->
+        Logger.error("Payment code batch export was incomplete: #{inspect(incomplete)}")
+        :error
+
+      _ ->
+        :error
+    end
+  rescue
+    exception ->
+      Logger.error(
+        "Payment code batch export failed: " <>
+          Exception.format(:error, exception, __STACKTRACE__)
+      )
+
+      :error
+  end
+
+  # The export reads the codes after the summary, so a change in between (e.g. a transfer of the
+  # batch) shows as a different count; such a file is never sent.
+  defp check_complete(%{total_codes: rows}, rows), do: :ok
+  defp check_complete(batch, rows), do: {:incomplete, rows, batch.total_codes}
+
+  # The file is complete: send it in chunks from this process, so it can be removed afterwards.
+  defp send_code_batch_file(conn, path, filename) do
+    conn =
+      conn
+      |> put_resp_content_type("text/csv")
+      |> put_resp_header("content-disposition", ~s(attachment; filename="#{filename}"))
+      |> send_chunked(200)
+
+    path
+    |> File.stream!(65_536)
+    |> Enum.reduce_while(conn, fn data, conn ->
+      case chunk(conn, data) do
+        {:ok, conn} -> {:cont, conn}
+        {:error, _closed} -> {:halt, conn}
+      end
+    end)
+  end
+
+  defp code_batch_download_failed(conn, return_path) do
+    conn
+    |> put_flash(:error, "The batch could not be downloaded. Try again.")
+    |> redirect(to: return_path)
+  end
+
+  # Only the template's batch list and its batch pages are allowed, matched exactly, so no
+  # encoded or dot segment can lead elsewhere; the query is kept as given.
+  defp download_return_path(product_slug, return) do
+    base = "/authoring/products/#{product_slug}/payments"
+
+    with return when is_binary(return) <- return,
+         %URI{scheme: nil, host: nil, path: path, query: query} when is_binary(path) <-
+           URI.parse(return),
+         true <- return_page?(path, base) do
+      if query, do: path <> "?" <> query, else: path
+    else
+      _ -> base
+    end
+  end
+
+  defp return_page?(base, base), do: true
+
+  defp return_page?(path, base) do
+    size = byte_size(base)
+
+    case path do
+      <<^base::binary-size(size), "/batches/", batch_id::binary>> -> batch_id =~ ~r/\A[0-9]+\z/
+      _ -> false
+    end
+  end
+
+  defp code_batch_filename(product, batch) do
+    name =
+      batch.name
+      |> String.downcase()
+      |> String.replace(~r/[^a-z0-9]+/u, "-")
+      |> String.trim("-")
+      |> String.slice(0, 60)
+      |> String.trim("-")
+
+    ["payment-codes", product.slug, "batch-#{batch.id}", name]
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.join("-")
+    |> Kernel.<>(".csv")
   end
 
   @doc """
