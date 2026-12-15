@@ -1,7 +1,11 @@
 defmodule OliWeb.Workspaces.CourseAuthor.DatasetDetailsLive do
   use OliWeb, :live_view
 
+  alias Oli.Accounts
+  alias Oli.Accounts.Author
   alias Oli.Analytics.Datasets
+  alias Oli.Authoring.Course
+  alias Oli.Authoring.Course.Project
   alias Oli.Delivery.Sections
   alias OliWeb.Router.Helpers, as: Routes
   alias OliWeb.Workspaces.CourseAuthor.Datasets.Common
@@ -19,19 +23,21 @@ defmodule OliWeb.Workspaces.CourseAuthor.DatasetDetailsLive do
 
       job ->
         course_sections = load_course_sections(section_ids_for_job(job))
+        can_download? = Datasets.can_download_artifacts?(job, socket.assigns.current_author)
 
         socket =
           assign(socket,
             active: :datasets,
             job: job,
             course_sections: course_sections,
-            lookup_file: Datasets.lookup_file(job),
+            can_download?: can_download?,
+            lookup_file: if(can_download?, do: Datasets.lookup_file(job)),
             download_urls: %{},
             result_files: nil
           )
 
-        case job.status do
-          :success ->
+        case {can_download?, job.status} do
+          {true, :success} ->
             {:ok,
              socket
              |> assign(:result_files, :waiting)
@@ -77,7 +83,10 @@ defmodule OliWeb.Workspaces.CourseAuthor.DatasetDetailsLive do
         </details>
       </div>
     </div>
-    <div class="card mt-5 mb-5">
+    <p :if={!@can_download?} class="text-muted">
+      A content administrator can download this non-anonymized export.
+    </p>
+    <div :if={@can_download?} class="card mt-5 mb-5">
       <div class="card-body">
         <h5 class="mb-3">Lookup Data</h5>
         <p class="mb-2">Depending upon your use case
@@ -166,28 +175,43 @@ defmodule OliWeb.Workspaces.CourseAuthor.DatasetDetailsLive do
   end
 
   defp download_file(%{file: {filename, {:runner, key}}} = assigns) do
+    result = Map.get(assigns.download_urls, key)
+    link_ready? = match?({:ok, _}, result)
+
     assigns =
-      assign(assigns, filename: filename, result: Map.get(assigns.download_urls, key))
+      assign(assigns,
+        filename: filename,
+        result: result,
+        link_ready?: link_ready?,
+        button_label: if(link_ready?, do: "Generate new link", else: "Generate link")
+      )
 
     ~H"""
-    <%= case @result do %>
-      <% {:ok, url} -> %>
-        <a href={url}>{@filename}</a>
-      <% _ -> %>
-        <span>{@filename}</span>
-    <% end %>
+    <span :if={!@link_ready?}>{@filename}</span>
     <button
       type="button"
       class="btn btn-sm btn-outline-primary ml-2"
       phx-click="generate_download"
       phx-value-file={@filename}
       phx-disable-with="Generating…"
-      aria-label={"Generate download link for #{@filename}"}
+      aria-label={"#{@button_label} for #{@filename}"}
     >
-      {if match?({:ok, _}, @result), do: "Generate new link", else: "Generate link"}
+      {@button_label}
     </button>
-    <span :if={match?({:error, _}, @result)} class="text-danger ml-2" role="status">
-      Could not generate the link. Please try again.
+    <%= if @link_ready? do %>
+      <a href={elem(@result, 1)} class="ml-2">{@filename}</a>
+    <% end %>
+    <span
+      class={if(match?({:error, _}, @result), do: "text-danger ml-2", else: "sr-only")}
+      role="status"
+    >
+      <%= case @result do %>
+        <% {:ok, _} -> %>
+          Download link for {@filename} is ready.
+        <% {:error, _} -> %>
+          Could not generate the link. Please try again.
+        <% nil -> %>
+      <% end %>
     </span>
     """
   end
@@ -203,11 +227,24 @@ defmodule OliWeb.Workspaces.CourseAuthor.DatasetDetailsLive do
   @impl true
   def handle_event("generate_download", params, socket) do
     filename = params["file"]
+    %{job: job, current_author: current_author} = socket.assigns
 
     case runner_file(socket.assigns, filename) do
       {^filename, {:runner, key} = source} ->
-        result = Datasets.generate_download_url(source)
-        {:noreply, update(socket, :download_urls, &Map.put(&1, key, result))}
+        with %Author{} = author <- Accounts.get_author(current_author.id),
+             %Project{status: :active} = project <- Course.get_project_by_slug(job.project_slug),
+             true <- project.id == job.project_id,
+             true <- Accounts.can_access?(author, project),
+             true <- Datasets.can_download_artifacts?(job, author) do
+          result = Datasets.generate_download_url(source)
+          {:noreply, update(socket, :download_urls, &Map.put(&1, key, result))}
+        else
+          _ ->
+            {:noreply,
+             socket
+             |> put_flash(:error, "You no longer have access to download this file.")
+             |> redirect(to: ~p"/workspaces/course_author")}
+        end
 
       _ ->
         {:noreply, socket}

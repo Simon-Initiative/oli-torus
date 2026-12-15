@@ -32,6 +32,10 @@ Deployments to the production server can be initiated by manually invoking the '
 
 > **Note:** Production deployments assume a previous build has been packaged, and therefore any commit tagged as a release must exist on the `master` branch, a `prerelease-*` branch or be packaged by manually invoking the 'Package' workflow first.
 
+## Kubernetes and Control Plane deployments
+
+Use the [container deployment runbook](../../docs/runbooks/container-deployments.md) to publish an image, apply PostgreSQL migrations, roll out Torus, and verify or recover the deployment.
+
 ## Evaluator Lambda deployments
 
 Adaptive rules and variable substitution can run in AWS Lambda. Use the separate [adaptive rules](../../docs/runbooks/adaptive-rules-lambda.md) and [variable substitution](../../docs/runbooks/variable-substitution-lambda.md) runbooks to build, package, deploy, configure, verify, and roll back each function independently. The normal Torus release workflow builds the evaluator bundles but does not deploy these functions.

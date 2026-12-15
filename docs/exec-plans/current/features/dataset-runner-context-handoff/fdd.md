@@ -6,7 +6,7 @@
 
 ## Integration boundary
 
-Keep the Datasets workspace, job history and filters, and details route. `Oli.Analytics.Datasets` owns submission, recovery, status transitions, and artifact access. Extend the existing EMR adapter and add a Runner adapter for typed requests and status responses. Dispatch through the deployment’s configured provider. Both adapters use the existing Torus HTTP boundary. Use provider-specific ExAws settings for artifact access.
+Keep the Datasets workspace, job history and filters, and details route. `Oli.Analytics.Datasets` owns submission, status transitions, and artifact access. Extend the existing EMR adapter and add a Runner adapter for typed requests and status responses. Dispatch through the deployment’s configured provider. Both adapters use the existing Torus HTTP boundary. Use provider-specific ExAws settings for artifact access.
 
 The current Torus code inserts the job after staging and submission. It reads artifacts from the current EMR context bucket and joins poll results by remote run ID alone. The Runner source already implements idempotent acceptance and direct status lookup. Its exporter reads `contexts/<output_id>.json` from the results bucket, and the Runner CLI checks that manifest entries resolve to the expected numbered chunk keys before signing them. Torus uses that object layout and polls the run ID returned by the Runner API.
 
@@ -29,11 +29,11 @@ Resolve credentials from runtime configuration. Treat a change to the execution 
 
 Keep the database primary key for Torus routes, `job_id` as the output ID, `job_run_id` as the provider-issued ID, and `application_id` for EMR. Derive lookup and output keys from the persisted output ID. Match EMR responses within each application and apply database updates by Torus row ID. Preserve EMR's use of its output ID as its client token and generate separate UUIDs for Runner request and output IDs.
 
-Existing rows keep their IDs, application IDs, statuses, and timestamps. They continue to use the existing AWS configuration on deployments that stay on EMR. Existing active EMR rows with remote IDs can keep polling. Test the additive migration and its down path on disposable data.
+The integration uses the existing dataset jobs schema. Existing EMR jobs keep their IDs, application IDs, statuses, and timestamps, and active jobs with remote IDs continue polling on deployments that stay on EMR.
 
 ### Changing providers
 
-A deployment normally selects its dataset provider during setup and keeps it for the life of the deployment. If a provider change is required, follow the maintenance procedure below. During implementation, include this procedure in the operator runbook.
+A deployment normally selects its dataset provider during setup and keeps it for the life of the deployment. If a provider change is required, follow the maintenance procedure below. The [operator runbook](../../../../runbooks/dataset-exports.md) includes this procedure.
 
 Drain and gracefully stop all Torus web and worker instances using the deployment's normal maintenance controls. While Torus is stopped and before changing `DATASET_PROVIDER`, run the following SQL against its PostgreSQL database.
 
@@ -72,7 +72,7 @@ Apply each status change by Torus row ID only if the stored status still matches
 
 ## Private downloads
 
-Authorize through the existing project workspace and load the job by project and Torus row ID before accessing storage. Use the configured EMR bucket for EMR jobs, preserving the manifest URLs and unsigned lookup link. Identify Runner jobs by their UUID output ID and empty EMR application ID. If Runner storage settings are unavailable after a switch, show the job details with unavailable artifacts.
+Authorize through the existing project workspace and load the job by project and Torus row ID before accessing storage. Use the configured EMR bucket for EMR jobs, preserving the manifest URLs and unsigned lookup link. Identify Runner jobs by their UUID output ID and empty EMR application ID. Only content admins can download non-anonymized Runner artifacts. Recheck the author's current project access and role each time Torus signs or renews a Runner link. If Runner storage settings are unavailable after a switch, show the job details with unavailable artifacts.
 
 For a successful Runner job, request up to 2 MiB plus one byte from the derived manifest key. Reject incomplete reads, objects over 2 MiB, and manifests with more than 4,096 chunk references. Match the manifest context against the job's output ID, configured results bucket, and action. Each reference must exactly match the expected numbered CSV or XML key at the exporter’s AWS-style URL or the configured path-style manifest endpoint. Keep the locally derived keys available for signing.
 

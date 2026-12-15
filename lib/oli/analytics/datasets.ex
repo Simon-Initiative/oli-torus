@@ -127,6 +127,16 @@ defmodule Oli.Analytics.Datasets do
     end
   end
 
+  @doc "Checks whether the author can download a non-anonymized Runner export."
+  def can_download_artifacts?(
+        %DatasetJob{configuration: %JobConfig{anonymize: false}} = job,
+        author
+      ) do
+    artifact_provider(job) == :aws_emr or Accounts.at_least_content_admin?(author)
+  end
+
+  def can_download_artifacts?(%DatasetJob{}, _author), do: true
+
   @doc "Returns the lookup filename and download source when available."
   def lookup_file(%DatasetJob{} = job) do
     case artifact_provider(job) do

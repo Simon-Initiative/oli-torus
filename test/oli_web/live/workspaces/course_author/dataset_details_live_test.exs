@@ -8,8 +8,10 @@ defmodule OliWeb.Workspaces.CourseAuthor.DatasetDetailsLiveTest do
   import Oli.Factory
   import Phoenix.LiveViewTest
 
+  alias Oli.Accounts.SystemRole
   alias Oli.Analytics.Datasets
   alias Oli.Analytics.Datasets.{DatasetJob, JobConfig, Settings}
+  alias Oli.Authoring.Authors.AuthorProject
   alias Oli.Repo
   alias Oli.Test.DatasetArtifactStorageHTTP
 
@@ -100,6 +102,8 @@ defmodule OliWeb.Workspaces.CourseAuthor.DatasetDetailsLiveTest do
 
     html = generate_link(view, "chunk_0.csv")
     first = assert_link(html, "chunk_0.csv", "#{job.job_id}/chunk_0.csv")
+    assert html =~ ~s(aria-label="Generate new link for chunk_0.csv")
+    assert has_element?(view, "[role=status]", "Download link for chunk_0.csv is ready.")
     refute has_element?(view, "a", "chunk_1.csv")
     refute has_element?(view, "a", "#{job.job_id}.json")
 
@@ -242,6 +246,68 @@ defmodule OliWeb.Workspaces.CourseAuthor.DatasetDetailsLiveTest do
 
     assert {:error, {:redirect, %{to: "/workspaces/course_author"}}} =
              live(unauthorized, details_path(ctx.project, ctx.job))
+  end
+
+  test "restricts non-anonymized Runner artifacts to current content admins", ctx do
+    job =
+      ctx.job
+      |> Ecto.Changeset.change()
+      |> Ecto.Changeset.put_embed(
+        :configuration,
+        Ecto.Changeset.change(ctx.job.configuration, anonymize: false)
+      )
+      |> Repo.update!()
+
+    filename = "#{job.job_id}.json"
+    path = details_path(ctx.project, job)
+
+    refute Datasets.can_download_artifacts?(Repo.get!(DatasetJob, job.id), ctx.author)
+    {:ok, restricted, _} = live(ctx.conn, path)
+
+    assert has_element?(
+             restricted,
+             "p",
+             "A content administrator can download this non-anonymized export."
+           )
+
+    refute has_element?(restricted, "button[phx-click=generate_download]")
+
+    refute render_click(restricted, "generate_download", %{"file" => filename}) =~
+             "X-Amz-Signature"
+
+    admin =
+      ctx.author
+      |> Ecto.Changeset.change(system_role_id: SystemRole.role_id()[:content_admin])
+      |> Repo.update!()
+
+    chunk = "#{@manifest_endpoint}/#{@bucket}/#{job.job_id}/chunk_0.csv"
+    expect_manifest(job, storage_response(Jason.encode!(manifest(job, [chunk]))))
+
+    {:ok, view, _} = live(log_in_author(build_conn(), admin), path)
+    render_async(view)
+    assert_link(generate_link(view, filename), filename, "contexts/#{filename}")
+
+    admin
+    |> Ecto.Changeset.change(system_role_id: ctx.author.system_role_id)
+    |> Repo.update!()
+
+    generate_link(view, filename)
+    assert_redirect(view, ~p"/workspaces/course_author")
+  end
+
+  test "denies renewal after a collaborator loses project access", ctx do
+    job = ctx.job |> Ecto.Changeset.change(status: :running) |> Repo.update!()
+    {:ok, view, _} = live(ctx.conn, details_path(ctx.project, job))
+
+    filename = "#{job.job_id}.json"
+    assert_link(generate_link(view, filename), filename, "contexts/#{filename}")
+
+    AuthorProject
+    |> Repo.get_by!(author_id: ctx.author.id, project_id: ctx.project.id)
+    |> Repo.delete!()
+
+    generate_link(view, filename)
+    assert_redirect(view, ~p"/workspaces/course_author")
   end
 
   @tag capture_log: true

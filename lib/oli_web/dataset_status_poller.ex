@@ -1,7 +1,10 @@
 defmodule OliWeb.DatasetStatusPoller do
   require Logger
 
-  use Oban.Worker, queue: :default, max_attempts: 2
+  use Oban.Worker,
+    queue: :default,
+    max_attempts: 2,
+    unique: [period: 300, states: [:available, :scheduled, :executing, :retryable]]
 
   alias OliWeb.Router.Helpers, as: Routes
   alias Oli.Analytics.Datasets

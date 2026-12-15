@@ -85,6 +85,7 @@ the down migration reconstructs confidence using the active Hill parameters.
 - PR review labels workflow: `guides/process/pull-request-review-labels.md`
 - feature rollout and scoped flags: `docs/design-docs/scoped_feature_flags.md`
 - experiment reward-handoff monitoring: `docs/runbooks/appsignal/experiment-reward-handoff.md`
+- dataset exports: `docs/runbooks/dataset-exports.md`
 - runtime configuration: `config/runtime.exs`
 
 ## GenAI health, capacity and rollout
