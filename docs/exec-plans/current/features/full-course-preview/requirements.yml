@@ -323,20 +323,73 @@ requirements:
     title: Review and Publish open the same launch view in a new tab; a ready preview
       enters Learn immediately and an updating preview redirects automatically in
       the same tab when ready
+    evidence:
+    - path: repo:test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs
+      supports: A ready preview redirects to Learn on mount, and a remount after it became
+        ready does too; an updating preview waits and redirects to Learn in the same view
+        once the creation, or a Publish made while the view is open, completes. Pending in later sub-tasks, the Review and Publish entry points opening it in a
+        new tab (MER-6238, MER-6239).
+      command: mix test test/oli/delivery/project_preview_test.exs test/oli/delivery/project_preview_exclusion_test.exs
+        test/oli/delivery/sections/preview_section_updates_test.exs test/oli_web/live/workspaces/course_author/
+        test/oli_web/live/sections/preview_section_management_test.exs test/oli/publishing_test.exs
+      result: '2026-12-15 (after final review): 475 tests, 0 failures (1 excluded)'
   - id: AC-018
     title: Readiness stays correct across completion before mount, missed notifications,
       reconnects, pruned jobs and concurrent Publish, update or reset, and never shows
       partial or stale content
+    evidence:
+    - path: repo:test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs
+      supports: Readiness follows ProjectPreview.status/1 (persisted section, publication
+        and live jobs); completion before mount enters Learn, a Publish while open keeps
+        waiting until the sync runs, a pruned failed update shows Failed, and Failed or
+        Never published views follow a Publish or a new request made elsewhere into Learn.
+        Checks run one at a time by design (one start_async, reference-guarded timer). Status cases (pruned,
+        retryable, orphaned jobs) are covered in test/oli/delivery/project_preview_test.exs.
+        Pending in later sub-tasks, concurrent reset (MER-6237).
+      command: mix test test/oli/delivery/project_preview_test.exs test/oli/delivery/project_preview_exclusion_test.exs
+        test/oli/delivery/sections/preview_section_updates_test.exs test/oli_web/live/workspaces/course_author/
+        test/oli_web/live/sections/preview_section_management_test.exs test/oli/publishing_test.exs
+      result: '2026-12-15 (after final review): 475 tests, 0 failures (1 excluded)'
   - id: AC-019
     title: A failed preview shows the reason, Reset Preview with its shared-progress
       explanation, and Exit Preview, which closes the tab
+    evidence:
+    - path: repo:test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs
+      supports: Failed shows the reason (creation failed with no section, update failed
+        with a stale section) and Exit Preview, which closes the tab. Pending in later sub-tasks, Reset
+        Preview and its shared-progress explanation (MER-6237).
+      command: mix test test/oli/delivery/project_preview_test.exs test/oli/delivery/project_preview_exclusion_test.exs
+        test/oli/delivery/sections/preview_section_updates_test.exs test/oli_web/live/workspaces/course_author/
+        test/oli_web/live/sections/preview_section_management_test.exs test/oli/publishing_test.exs
+      result: '2026-12-15 (after final review): 475 tests, 0 failures (1 excluded)'
   - id: AC-020
     title: Status changes are announced without moving focus; temporary check failures
       show feedback and retry without inventing a final state; duplicate reset submissions
       are prevented
+    evidence:
+    - path: repo:test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs
+      supports: Status text lives in one polite live region that stays identical across
+        repeated checks, without moving focus; the retry note has its own region; a check
+        that fails shows temporary feedback, keeps the status unchanged and retries with
+        backoff until the check succeeds. Pending in later sub-tasks, duplicate reset
+        submissions (MER-6237).
+      command: mix test test/oli/delivery/project_preview_test.exs test/oli/delivery/project_preview_exclusion_test.exs
+        test/oli/delivery/sections/preview_section_updates_test.exs test/oli_web/live/workspaces/course_author/
+        test/oli_web/live/sections/preview_section_management_test.exs test/oli/publishing_test.exs
+      result: '2026-12-15 (after final review): 475 tests, 0 failures (1 excluded)'
   - id: AC-021
     title: Unauthorized users and never-published projects are denied; readiness checks
       never create tabs or update jobs
+    evidence:
+    - path: repo:test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs
+      supports: A non-member author is redirected without enqueuing work; revoked membership
+        or a removed admin role while waiting redirects away; a never-published project explains publishing is
+        required and enqueues nothing; repeated checks enqueue no more work and a reopened
+        launch requests the creation again only when no section exists.
+      command: mix test test/oli/delivery/project_preview_test.exs test/oli/delivery/project_preview_exclusion_test.exs
+        test/oli/delivery/sections/preview_section_updates_test.exs test/oli_web/live/workspaces/course_author/
+        test/oli_web/live/sections/preview_section_management_test.exs test/oli/publishing_test.exs
+      result: '2026-12-15 (after final review): 475 tests, 0 failures (1 excluded)'
 - id: FR-008
   title: '[MER-6237] Authorized authors can reset a failed preview'
   acceptance_criteria:

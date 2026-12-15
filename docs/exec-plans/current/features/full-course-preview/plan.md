@@ -165,10 +165,101 @@ Residual risks and gaps:
 
 ## MER-6236: launch view and readiness (FR-007)
 
-- [ ] Authorized launch route and LiveView used by Review and Publish. It calls `ProjectPreview.request/1` once on mount, then polls `status/1` while connected, with no overlapping checks. Polling is optionally accelerated by `Updates.Broadcaster` messages.
-- [ ] Ready and Updating states with automatic redirect to Learn. Failed state with reason, Reset (wired by 6237) and Exit, which closes the tab. Temporary check-failure feedback.
-- [ ] Accessible status announcements, and protection against duplicate submissions.
-- [ ] Verification: AC-017 to AC-021, including reconnect, missed notifications and pruned jobs.
+Refined on 2026-12-15 from [MER-6236](https://eliterate.atlassian.net/browse/MER-6236), the MER-6217, MER-6238 and MER-6239 Jira descriptions and FDD sections 4.5 to 4.6 and 7. Delivered as one PR into the integration branch, with one commit per phase.
+
+Decisions (2026-12-15):
+
+- **Only launch mechanism.** Review and Publish open this LiveView in a new tab and show no preview status of their own (Jira: "do not build a separate Publish status mechanism", "Do not create another launch, polling, or reset mechanism in Review"). The Review card states are publication states, owned by MER-6239.
+- **Route.** One LiveView route, `/workspaces/course_author/:project_id/full_course_preview`, in the existing `:protected_authoring_workspaces` live session, so it reuses the workspace's authentication, project and `OliWeb.LiveSessionPlugs.AuthorizeProject` mounts. The view turns the workspace sidebar off (`disable_sidebar?`), because the page lives in its own tab and usually redirects at once. No new delivery routes: the destination is the existing Learn route, `/sections/:slug/learn`.
+- **No Figma.** The page is built with existing Torus components and Tailwind, without `ui_workflow`. Its UI is validated with design before the `[INTEGRATION]` PR (listed in the final completion section).
+- **States.**
+  - Ready: redirect to Learn at once.
+  - Updating, including the first creation: "Preview is updating. You will be taken to the course when it is ready." Redirect automatically in the same tab when ready. No Check Again button.
+  - Failed: a reason derived from the section's presence, "The preview couldn't be created." (no section) or "The preview couldn't be updated to the latest publication." (stale section), plus Exit Preview, which closes the tab. Exit is not tracked and has no fallback redirect.
+  - Temporary check failure: feedback that the status couldn't be checked, with automatic retry. It never produces a Ready or Failed result.
+  - Never published: a message that publishing is required, with a link to Publish (PRD use case). No job is enqueued.
+  - Unauthorized: `AuthorizeProject` redirects with its existing flash.
+- **One rule for a missing preview: opening it creates it.** Oban prunes discarded jobs after 60 seconds, so "never created" and "creation failed" are indistinguishable without a persisted marker. `request/1` therefore enqueues `ensure` whenever no section exists, and reopening the tab after a failed creation retries it. It is unchanged.
+- **Reset belongs to MER-6237.** The Reset Preview action, its shared-progress explanation and its duplicate-submit protection are built in MER-6237. Both Failed cases offer the same Reset Preview action. Without a section, Reset simply requests creation again, and the shared-progress explanation is shown only when a section exists. This view leaves a slot for it in the Failed state, and AC-019 and AC-020 record those parts as pending MER-6237.
+- **Identity belongs to MER-6241.** This view redirects to the plain Learn URL. MER-6241 adds MER-6225's preview context (the signed `preview_ctx` token, PR #7103 to `master`) on the same redirect. Until then, entering Learn as the author is expected to be denied on the integration branch. The end-to-end launch and the identity parts of the Jira ACs (real learner tab, several previews, no learner login) are verified in MER-6241. The "new tab" part of AC-017 is verified in MER-6238 and MER-6239.
+- **Polling.** `request/1` runs once per mount, including each reconnect (a remount). While connected, each check is started with `start_async/3` only after the previous one finished, so checks never overlap. Updating is checked every 3 seconds; Failed and Never published every 15 seconds, so a Publish or a reset made elsewhere is detected (Jira: "Recovery initiated elsewhere is also detected"); Never published keeps using `request/1` so a later Publish starts the creation. Failed checks are retried with a doubling delay capped at 30 seconds. Polling stops on redirect and with the LiveView process. `status/1` never enqueues. `Updates.Broadcaster` acceleration is not used: creation does not broadcast, and the update broadcast is sent before the job completes, when `status/1` still reports Updating, so it would not shorten the wait. No other notification (email or in-app) is added: the open tab already takes the author to the course.
+- **Authorization before redirect.** Each check reloads the author (denied when locked) and the project, and rechecks access (`Accounts.can_access?/2`) and that the project is active. Revoked access stops polling and denies the redirect.
+
+### Phase 5: launch route, authorization and readiness flow (AC-017, AC-018, AC-021)
+
+Goal: a working launch LiveView that resolves the state, polls and redirects, with plain markup.
+
+- [x] Run `EXPLAIN (ANALYZE, BUFFERS)` on the latest-publication subquery of `status/1` (PR #7094 follow-up). No production data is available, so use synthetic local data (about 200k publications across thousands of projects). Add a `(project_id, published)` index, built `CONCURRENTLY`, only if the plan scans publications. Record the result here.
+- [x] Remove the extra `Repo.get(Section, id)` from `status/1` (PR #7094 follow-up): select the fields the consumers need (at least `id` and `slug`) in the same statement. Keep the `status()` shape unless MER-6237's needs justify changing it, and update the module docs and existing tests.
+- [x] Add the route, reusing the workspace's authentication, `SetProjectOrSection` and `AuthorizeProject` mounts.
+- [x] Add the LiveView, for example `OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLive`:
+  - On mount, call `ProjectPreview.request/1` only when connected. Map `{:error, :unpublished}` to the unpublished state, and any other `{:error, _}` to the temporary check-failure state with retry.
+  - Ready: revalidate access, then `redirect/2` to `/sections/:slug/learn`.
+  - Updating and temporary failure: schedule the next check (`start_async`). Handle `{:exit, _}` from a check as a temporary failure and retry.
+  - Failed and unpublished: keep checking at a slower interval, so a recovery started elsewhere is detected (changed in final review).
+- [x] Module docs explaining the state handling and the handoff point for MER-6241's preview context.
+
+Verification (ExUnit, `Phoenix.LiveViewTest`, Oban `:manual`):
+
+- AC-017: a ready preview redirects to Learn on mount. An updating preview stays on the page, then redirects after the job runs and the next check sees Ready.
+- AC-018: a job completed before mount gives Ready. A pruned completed job gives Ready. A pruned discarded `ensure` gives Failed. A Publish while waiting keeps Updating until the sync runs. A remount after the state changed resolves correctly. No duplicate or overlapping checks run (one pending async at a time).
+- AC-021: an author outside the project is redirected by `AuthorizeProject`, and the redirect is denied after access is revoked mid-wait. A never-published project shows the unpublished state, and no job is enqueued. Repeated checks enqueue nothing: only the mount's `request/1` may insert an `ensure`.
+- `mix compile --warnings-as-errors` and `mix format --check-formatted` are clean. The `project_preview` tests pass.
+
+### Phase 6: states UI and accessibility (AC-019, AC-020)
+
+Goal: the full set of states with existing components, accessible announcements and Exit.
+
+- [x] Render each state with existing components (for example `loading_spinner/1` and the common button), consistent with the template preview's Preview Mode styling where it helps, and Tailwind only.
+- [x] Failed: the reason from section presence, Exit Preview closing the tab (the existing inline `window.close()` pattern of `page_preview.html.heex`; see deviations) and an empty slot for MER-6237's Reset.
+- [x] Temporary check failure: inline feedback that the status could not be checked and is being retried, cleared on the next successful check.
+- [x] Unpublished: an explanation and a link to the project's Publish page.
+- [x] Accessibility: one polite `aria-live` status region whose text changes only when the state changes, so announcements are not repeated; focus is never moved; Exit is keyboard operable with visible focus; status is conveyed by text, not color alone.
+
+Verification:
+
+- AC-019 (6236 part): the two failed reasons render, and Exit is present and keyboard operable. The Reset parts are pending MER-6237.
+- AC-020 (6236 part): the live region text is unchanged across repeated Updating checks and changes on a state transition. A check that raises shows the temporary feedback, then recovers to the real state. Duplicate reset submission is pending MER-6237.
+- A manual browser pass on `localhost:4002`: first launch of a published project (Updating, then redirect), a launch while ready, a forced failure, Exit closing a script-opened tab, and two near-simultaneous first launches (MER-6235 residual risk).
+- `requirements.yml` evidence for AC-017 to AC-021 updated with the 6236 parts and the parts pending 6237, 6238, 6239 and 6241.
+
+Phases 5 and 6 results (2026-12-15):
+
+- **EXPLAIN:** production has no index that serves the latest-publication lookup. The 2021 index on `publications (published, project_id)` was dropped with the boolean `published` column in 2021-08, so only the primary key remains. On 200k synthetic publications across 5,000 projects, the query ran a sequential scan (16.6 ms, 3,847 pages read). With an index on `(project_id, published)` it became a backward index scan (0.05 ms). Added `publications_project_id_published_index`, built `CONCURRENTLY` (`priv/repo/migrations/20261215175059_add_publications_project_published_index.exs`). Migration, rollback and re-run verified on the test database.
+- **`status/1`:** returns `%{id, slug}` (`t:section_ref/0`) selected in the same statement, instead of loading the full section with a second query. The `status()` shape is otherwise unchanged; its tests were adapted.
+- **Launch view:** `lib/oli_web/live/workspaces/course_author/full_course_preview_live.ex`, route `/workspaces/course_author/:project_id/full_course_preview`. Each check runs in `start_async/3` and also rechecks project access; the next check is scheduled with a reference, so a stale timer never starts a second chain. The interval is 3 seconds, configurable through `:full_course_preview_check_interval_ms` (20 ms in `config/test.exs`).
+- **Tests:** 11 (13 after the final review) in `test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs`, covering a non-member author, access revoked while waiting, a never-published project, ready on mount, waiting then entering Learn after creation, repeated checks enqueuing nothing, a Publish while open, creation failed (discarded job), update failed (pruned sync on a stale section), a reopened launch requesting creation again, and a temporary check failure (jobs table renamed inside the test transaction) that recovers. Tests that leave the view polling end by completing the creation, so no check outlives the test.
+- **Deviations:**
+  - No new `live_session`: the route sits in the existing workspace session and the view disables the sidebar. Same mounts, less code.
+  - Exit uses the existing inline `onclick="window.close()"` pattern instead of a hook; the repository has no CSP that forbids it, and a hook would add JavaScript for one call.
+  - Phases 5 and 6 were implemented together because the view is one small module. Proposed commits: the readiness follow-ups (index and `status/1`), then the launch view.
+- **Checks:** `mix format` and `mix compile --warnings-as-errors` are clean. `project_preview_test.exs`, `project_preview_exclusion_test.exs`, `preview_section_updates_test.exs`, `test/oli_web/live/workspaces/course_author/`, `preview_section_management_test.exs` and `publishing_test.exs`: 473 tests, 0 failures (1 excluded). The launch view module ran three times in a row with clean ExUnit output. `requirements_trace.py --action validate` passes.
+- **Manual QA:** done (2026-12-15).
+- **Pending:** end to end through Learn needs MER-6241.
+
+MER-6236 final review (2026-12-15):
+
+Five reviewers ran in parallel (security, performance, Elixir, UI and requirements, following `docs/CODEREVIEW.md`). Fixed:
+
+- **Requirements (AC-018):** Failed and Never published stopped checking, so a Publish or a reset made elsewhere was never detected. They now keep checking at a slower interval. Tests: a creation failure followed by a new request, an update failure followed by a Publish, and a never-published project published while open all end in Learn.
+- **UI (AC-020):** the retry note lived inside the status region, so showing or hiding it re-announced the whole status. It now has its own region, always rendered. The decorative spinner is hidden from assistive technology.
+- **Performance and Elixir:** failed checks retried every 3 seconds forever. They now back off (doubling, capped at 30 seconds), and settled states check every 15 seconds.
+- **Security:** each check reused the author loaded at mount, so an admin demoted while waiting kept access. The author is now reloaded (and denied when locked). Test added.
+- **Elixir:** an interrupted concurrent index build leaves an invalid index. `up` now drops any leftover before creating it, and `down` uses `drop_if_exists`. Verified rollback, re-run, and recovery from a leftover index on the test database.
+- **Requirements (evidence):** the Publish-while-open test now publishes after the view is open, and tests were added for a remount after the preview became ready and for an unchanged status region across repeated checks.
+
+Not taken:
+
+- A fallback redirect when `window.close()` is refused (UI review): the PRD and Jira require Exit to close the tab "assuming success, without return tracking or fallback redirect". The entry points in MER-6238 and MER-6239 open the tab from a script, so the browser allows closing it.
+- Exposing `aria-busy` for the Reset action: owned by MER-6237.
+
+Residual risks:
+
+- The `oban_jobs` part of `status/1` was not measured with production-size job history; the query plan there is unverified.
+- The temporary-failure test renames `oban_jobs` inside its sandbox transaction, so its module must stay synchronous (commented in the file).
+- The end-to-end launch through Learn is pending MER-6241.
+
+Checks after the fixes: `mix format --check-formatted` and `mix compile --warnings-as-errors` are clean. The launch view tests (13) passed three runs in a row with clean output. The related suites: 475 tests, 0 failures (1 excluded).
 
 ## MER-6237: Reset Preview (FR-008)
 
@@ -209,5 +300,6 @@ Residual risks and gaps:
   - a manual pass of first launch, Publish while previewing, a forced failure followed by Reset, and two tabs (real learner and preview).
 - [ ] Requirements coverage: every AC in `requirements.yml` has recorded evidence, and `requirements_trace.py --action validate` passes.
 - [ ] Independent review of the complete deliverable before the `[INTEGRATION]` PR, following `.review/` (security, performance, Elixir, UI, requirements).
+- [ ] Validate the MER-6236 launch view UI with design: it was built without a Figma frame (decided 2026-12-15).
 
 Record concise verification results, material deviations and remaining blockers here.
