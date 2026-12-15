@@ -63,13 +63,17 @@ export const OptionsCorrectPicker: React.FC<CorrectOptionProps> = ({
     return (
       <div className="d-flex justify-content-between flex-column" onBlur={() => onBlur(id, value)}>
         <div className="form-label">{label}</div>
-        <DropdownRichSelect
-          id={`${id}-correct-answer`}
-          optionLabels={options}
-          selectedIndex={value === undefined ? -1 : value}
-          disabled={false}
-          onChange={onChange}
-        />
+        {/* The menu is absolutely positioned: give it a positioned ancestor of its own so it opens
+            directly under the toggle instead of being placed relative to a distant container. */}
+        <div data-testid="correct-answer-rich-anchor" style={{ position: 'relative' }}>
+          <DropdownRichSelect
+            id={`${id}-correct-answer`}
+            optionLabels={options}
+            selectedIndex={value === undefined ? -1 : value}
+            disabled={false}
+            onChange={onChange}
+          />
+        </div>
       </div>
     );
   }

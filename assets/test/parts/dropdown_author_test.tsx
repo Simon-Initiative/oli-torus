@@ -149,6 +149,24 @@ describe('OptionsCorrectPicker', () => {
     expect(onBlur).toHaveBeenCalledWith('x', 1);
   });
 
+  it('anchors the open menu to a positioned wrapper right under the toggle', () => {
+    mockPart([RICH, 'two']);
+    render(
+      <OptionsCorrectPicker
+        label="Correct"
+        id="x"
+        value={1}
+        onChange={jest.fn()}
+        onBlur={jest.fn()}
+      />,
+    );
+    const anchor = screen.getByTestId('correct-answer-rich-anchor');
+    expect(anchor.style.position).toBe('relative');
+    fireEvent.click(screen.getByRole('combobox'));
+    // the menu is rendered inside the positioned anchor (its top: 100% is the anchor's bottom)
+    expect(anchor.contains(screen.getByRole('listbox'))).toBe(true);
+  });
+
   it('keeps the native select, with plain text, when no option is rich', () => {
     mockPart([PLAIN_WRAPPED, 'two']);
     const onChange = jest.fn();
