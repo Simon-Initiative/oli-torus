@@ -915,11 +915,10 @@ defmodule OliWeb.Delivery.Student.LessonLive do
 
       socket =
         start_async(socket, :required_survey_completion_refresh, fn ->
-          {:ok,
-           %{
-             completed?: Utils.required_survey_completed?(section, page_context),
-             attempt: attempt
-           }}
+          %{
+            completed?: Utils.required_survey_completed?(section, page_context),
+            attempt: attempt
+          }
         end)
 
       {:noreply, socket}
@@ -986,6 +985,21 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     {:noreply, assign(socket, required_survey_completed?: completed?)}
   end
 
+  def handle_async(
+        :required_survey_completion_refresh,
+        {:exit, reason},
+        socket
+      ) do
+    Logger.warning("Required survey completion refresh failed: #{inspect(reason)}")
+
+    {:noreply, assign(socket, required_survey_completion_refresh_pending?: false)}
+  end
+
+  def handle_async(:required_survey_completion, {:exit, reason}, socket) do
+    Logger.warning("Required survey completion check failed: #{inspect(reason)}")
+    {:noreply, assign(socket, required_survey_completed?: false)}
+  end
+
   def handle_params(_params, _url, socket) do
     if Map.has_key?(socket.assigns, :attempt_expired_auto_submit) and
          socket.assigns.attempt_expired_auto_submit do
@@ -1029,7 +1043,12 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     # For practice page the activity scripts and activity_bridge script are needed as soon as the page loads.
     ~H"""
     <div id="fire_page_trigger" phx-hook="FirePageTrigger"></div>
-    <div id="student_lesson_survey_events" phx-hook="StudentLessonSurveyEvents"></div>
+    <div
+      :if={@required_survey_page?}
+      id="student_lesson_survey_events"
+      phx-hook="StudentLessonSurveyEvents"
+    >
+    </div>
     <.page_content_with_sidebar_layout active_sidebar_panel={@active_sidebar_panel}>
       <.page_header
         page_context={@page_context}
@@ -1177,7 +1196,12 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     # For practice page the activity scripts and activity_bridge script are needed as soon as the page loads.
     ~H"""
     <div id="fire_page_trigger" phx-hook="FirePageTrigger"></div>
-    <div id="student_lesson_survey_events" phx-hook="StudentLessonSurveyEvents"></div>
+    <div
+      :if={@required_survey_page?}
+      id="student_lesson_survey_events"
+      phx-hook="StudentLessonSurveyEvents"
+    >
+    </div>
     <.page_content_with_sidebar_layout active_sidebar_panel={@active_sidebar_panel}>
       <.page_header
         page_context={@page_context}
@@ -1822,6 +1846,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       socket
       |> assign(
         required_survey_completed?: false,
+        required_survey_page?: required_survey_page?,
         required_survey_submitted?:
           required_survey_page? && Utils.required_survey_submitted?(page_context),
         required_survey_completion_refresh_pending?: false
@@ -1831,7 +1856,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
 
     if required_survey_page? && not is_nil(page_context.user) do
       start_async(socket, :required_survey_completion, fn ->
-        {:ok, Utils.required_survey_completed_for_page?(section, page_context)}
+        Utils.required_survey_completed_for_page?(section, page_context)
       end)
     else
       socket
