@@ -40,7 +40,7 @@ The details page shows the lookup JSON and the result files for the selected job
 1. Prepare the staging Torus and Runner workloads and verify endpoint reachability, credentials, private buckets, eligible inputs, and the Runner's measured workload limits.
 2. Start with a bounded anonymized CSV export from Torus. Record its Torus job ID, Runner job ID, output ID, bucket, key, and lookup digest. Verify the actual exporter reads the exact private object using its runtime identity. Confirm the Runner succeeds and the user can download the expected CSV and lookup from Torus.
 3. Qualify all six export options through Torus, including a Datashop XML download and CSV content checks for simple attempts, extended attempts, surveys, videos, and page views. Verify authorization, anonymization, empty and failed jobs, terminal emails, link expiry and renewal, and failed submissions and interrupted polling.
-4. Verify AWS defaults and an operational provider switch, including graceful failure of active jobs and successful new submissions. Use test doubles for failure injection and approved environment-specific fixtures for deployed staging checks.
+4. Verify AWS defaults, EMR submission, polling, and download behavior with local test doubles. In staging, rehearse both switch directions with synthetic job records to verify graceful failure of active jobs and preservation of terminal history. Use a staging Runner fixture to verify successful submission and downloads after switching to Runner.
 
 Production enablement requires separate approval after staging acceptance. Document the operator procedure for switching providers and use the same procedure for rollback.
 

@@ -45,7 +45,7 @@ Use this procedure for provider changes, execution or results destination change
    RETURNING id, job_id, status, finished_on;
    ```
 
-3. Apply the selected configuration consistently across nodes and restart Torus. Verify a new fixture export uses the selected provider. In staging, rehearse both directions with all six active statuses and existing success, failed, and cancelled rows. Verify the old active rows show **failed** with finish times and receive no further provider calls or completion email. Verify terminal history stays visible and test the details page with the current storage configuration.
+3. Apply the selected configuration consistently across nodes and restart Torus. Verify a new fixture export uses the selected provider. For a staging switch rehearsal, use synthetic job records in both directions with all six active statuses and existing success, failed, and cancelled rows. Verify the old active rows show **failed** with finish times and receive no further provider calls or completion email. Verify terminal history stays visible and test the details page with the current storage configuration.
 
 This update changes Torus status only. Work already accepted by the former provider can still finish remotely. Its artifacts can remain at the former destination. When earlier files are unavailable, details show an unavailable lookup or a results fetch error, and a previously issued link may return 404. Switching back uses the same procedure and leaves administrative failures in history.
 
