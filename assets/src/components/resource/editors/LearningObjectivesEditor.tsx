@@ -402,7 +402,9 @@ const EmptyObjectivesWarning = ({ onDismiss }: { onDismiss: () => void }) => (
     </svg>
     <div className="learning-objectives-editor__empty-warning-copy">
       <strong>Warning</strong>
-      <span>There are no learning objectives attached to pages or activities in this container.</span>
+      <span>
+        There are no learning objectives attached to pages or activities in this container.
+      </span>
     </div>
     <button
       type="button"
