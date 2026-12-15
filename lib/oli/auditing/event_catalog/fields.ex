@@ -616,7 +616,11 @@ defmodule Oli.Auditing.EventCatalog.Fields do
             code: "redeemable payment code, never recorded",
             generation_date: "set when codes are generated; recorded by payment_codes_generated",
             amount: "amount charged by the provider, not edited by admins",
-            enrollment_id: "the entitled enrollment; recorded in entity_id"
+            enrollment_id: "the entitled enrollment; recorded in entity_id",
+            payment_code_batch_id:
+              "the batch a code belongs to; recorded by payment_codes_generated and " <>
+                "payment_codes_transferred",
+            code_enabled: "whether a code may be redeemed; no admin action changes it yet"
           })
       ),
       source(Oli.Delivery.Sections.Certificate, [:certificate_settings],

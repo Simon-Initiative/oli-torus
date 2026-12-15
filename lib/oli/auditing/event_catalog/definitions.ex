@@ -433,10 +433,11 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
            :institution,
            :discount,
            :payment_code_batch,
+           :payment,
            :enrollment
          ],
          required_one_of: [:section_id, :institution_id],
-         detail_keys: ~w(code_count transferred_count)
+         detail_keys: ~w(code_count transferred_count transferred_batch_count)
        ],
        [
          {:payment_settings_changed, "Payment settings changed",
@@ -455,6 +456,16 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
          {:payment_codes_transferred, "Payment codes transferred",
           "The payment codes of a product were moved to another product of the same project; " <>
             "codes are never recorded.", ref_roles: [:destination]},
+         # Written only by migration 20261201193540, which puts every existing payment code into
+         # a batch of its template and records each template it had to infer, for review
+         # (docs/OPERATIONS.md). A payment may have no section, so no scope is required.
+         {:payment_code_owner_inferred, "Payment code owner inferred",
+          "A data migration assigned an existing payment code to the template it inferred as " <>
+            "its owner; the inference may need review.",
+          actor_kinds: [:system],
+          entity_types: [:payment],
+          required_one_of: [],
+          detail_keys: ~w(migration payment_id section_id generation_date template_id rule)},
          {:payment_status_changed, "Payment status changed",
           "An instructor or admin marked a student as paid without a payment (bypass) or " <>
             "invalidated the student's payment.",

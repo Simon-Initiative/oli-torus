@@ -5,7 +5,7 @@ defmodule Oli.Delivery.Paywall.AuditedTest do
 
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Auditing.Context
-  alias Oli.Delivery.Paywall.{Audited, Discount, Payment}
+  alias Oli.Delivery.Paywall.{Audited, Discount, Payment, PaymentCodeBatch}
   alias Oli.Delivery.Sections
 
   setup do
@@ -210,13 +210,25 @@ defmodule Oli.Delivery.Paywall.AuditedTest do
       %{product: product}
     end
 
-    test "creates the codes and records only how many", %{product: product} do
-      assert {:ok, payments} = Audited.generate_payment_codes(audit_context(), product.slug, 3)
+    test "creates a batch of codes and records the batch and how many", %{product: product} do
+      context = author_audit_context()
+
+      assert {:ok, payments} = Audited.generate_payment_codes(context, product.slug, 3)
       assert length(payments) == 3
       assert Enum.all?(payments, &(&1.type == :deferred and &1.section_id == product.id))
 
-      event = assert_audited(:payment_codes_generated, entity_type: :payment_code_batch)
+      [batch_id] = payments |> Enum.map(& &1.payment_code_batch_id) |> Enum.uniq()
+      batch = Repo.get!(PaymentCodeBatch, batch_id)
+      assert {batch.source, batch.created_by_author_id} == {:admin, context.author_id}
+
+      event =
+        assert_audited(:payment_codes_generated,
+          entity_type: :payment_code_batch,
+          entity_id: "#{batch.id}"
+        )
+
       assert {event.section_id, event.project_id} == {product.id, product.base_project_id}
+      assert event.entity_snapshot["name"] == batch.name
       assert event.details == %{"code_count" => 3}
       assert event.refs == []
 
@@ -232,8 +244,11 @@ defmodule Oli.Delivery.Paywall.AuditedTest do
       {:ok, key} = Oli.Interop.Audited.create_key(audit_context(), "the-secret-key", "Bookstore")
       context = Context.for_system(:api_client, source: :api)
 
-      assert {:ok, _payments} =
+      assert {:ok, [payment | _]} =
                Audited.generate_payment_codes(context, product.slug, 2, api_key: key)
+
+      batch = Repo.get!(PaymentCodeBatch, payment.payment_code_batch_id)
+      assert {batch.source, batch.created_by_author_id} == {:api, nil}
 
       event = assert_audited(:payment_codes_generated, actor: {:system, :api_client})
 
@@ -250,65 +265,199 @@ defmodule Oli.Delivery.Paywall.AuditedTest do
     end
 
     test "an invalid batch or product creates nothing", %{product: product} do
-      assert {:error, {:invalid_batch_size}} =
-               Audited.generate_payment_codes(audit_context(), product.slug, 0)
+      context = author_audit_context()
 
       assert {:error, {:invalid_batch_size}} =
-               Audited.generate_payment_codes(audit_context(), product.slug, 501)
+               Audited.generate_payment_codes(context, product.slug, 0)
 
       assert {:error, {:invalid_batch_size}} =
-               Audited.generate_payment_codes(audit_context(), product.slug, "10")
+               Audited.generate_payment_codes(context, product.slug, 501)
+
+      assert {:error, {:invalid_batch_size}} =
+               Audited.generate_payment_codes(context, product.slug, "10")
 
       assert {:error, {:invalid_product}} =
-               Audited.generate_payment_codes(audit_context(), "no-such-product", 10)
+               Audited.generate_payment_codes(context, "no-such-product", 10)
 
       assert Repo.all(Payment) == []
+      assert Repo.all(PaymentCodeBatch) == []
       assert audit_events(:payment_codes_generated) == []
     end
 
     test "nothing is created with an invalid context", %{product: product} do
       assert {:error, %Ecto.Changeset{valid?: false}} =
                Audited.generate_payment_codes(
-                 invalid_audit_context(audit_context()),
+                 invalid_audit_context(author_audit_context()),
                  product.slug,
                  2
                )
 
       assert Repo.all(Payment) == []
+      assert Repo.all(PaymentCodeBatch) == []
+    end
+
+    test "is refused inside a caller's transaction", %{product: product} do
+      context = author_audit_context()
+
+      assert {:ok, {:error, :nested_transaction}} =
+               Repo.transaction(fn ->
+                 Audited.generate_payment_codes(context, product.slug, 2)
+               end)
+
+      assert Repo.all(Payment) == []
     end
   end
 
-  describe "transfer_payment_codes/3" do
+  describe "create_named_payment_code_batch/5" do
     setup %{product: product} do
+      stub_real_current_time()
+
+      product =
+        Repo.update!(change(product, status: :active, amount: Money.new(:USD, "20")))
+
+      admin = insert(:author)
+
+      %{
+        product: product,
+        admin: admin,
+        context: Context.for_actor(admin, source: :ui),
+        scope: {:template, product.id}
+      }
+    end
+
+    test "creates the named batch and records it", ctx do
+      request_id = Ecto.UUID.generate()
+      attrs = %{"quantity" => "4", "name" => "Spring bookstore"}
+
+      assert {:ok, %{batch: batch, code_count: 4}} =
+               Audited.create_named_payment_code_batch(
+                 ctx.context,
+                 ctx.scope,
+                 attrs,
+                 ctx.admin,
+                 request_id
+               )
+
+      assert {batch.name, batch.created_by_author_id} == {"Spring bookstore", ctx.admin.id}
+
+      event =
+        assert_audited(:payment_codes_generated,
+          actor: ctx.admin,
+          entity_id: "#{batch.id}",
+          section_id: ctx.product.id
+        )
+
+      assert event.details == %{"code_count" => 4}
+
+      # A retry of the same submission returns the stored batch and records nothing more
+      assert {:ok, %{batch: %{id: id}}} =
+               Audited.create_named_payment_code_batch(
+                 ctx.context,
+                 ctx.scope,
+                 attrs,
+                 ctx.admin,
+                 request_id
+               )
+
+      assert id == batch.id
+      assert length(audit_events(:payment_codes_generated)) == 1
+    end
+
+    test "an invalid submission creates and records nothing", ctx do
+      assert {:error, %Ecto.Changeset{}} =
+               Audited.create_named_payment_code_batch(
+                 ctx.context,
+                 ctx.scope,
+                 %{"quantity" => "0", "name" => ""},
+                 ctx.admin,
+                 Ecto.UUID.generate()
+               )
+
+      assert {:error, :invalid_request} =
+               Audited.create_named_payment_code_batch(
+                 ctx.context,
+                 {:template, "#{ctx.product.id}"},
+                 %{"quantity" => "1", "name" => "Batch"},
+                 ctx.admin,
+                 Ecto.UUID.generate()
+               )
+
+      assert Repo.all(PaymentCodeBatch) == []
+      assert audit_events(:payment_codes_generated) == []
+    end
+
+    test "nothing is created with an invalid context", ctx do
+      assert {:error, %Ecto.Changeset{valid?: false}} =
+               Audited.create_named_payment_code_batch(
+                 invalid_audit_context(ctx.context),
+                 ctx.scope,
+                 %{"quantity" => "2", "name" => "Batch"},
+                 ctx.admin,
+                 Ecto.UUID.generate()
+               )
+
+      assert Repo.all(PaymentCodeBatch) == []
+      assert Repo.all(Payment) == []
+    end
+  end
+
+  describe "transfer_payment_codes/4" do
+    setup %{product: product} do
+      project =
+        product.base_project
+        |> change(allow_transfer_payment_codes: true)
+        |> Repo.update!()
+
       target =
         insert(:section,
           type: :blueprint,
-          base_project: product.base_project,
-          base_project_id: product.base_project_id
+          base_project: project,
+          base_project_id: project.id
         )
 
+      batch = insert(:payment_code_batch, section: product)
+
       codes = [
-        insert(:payment, type: :deferred, section: product, enrollment: nil, code: 123_456_789),
-        insert(:payment, type: :deferred, section: product, enrollment: nil, code: 987_654_321)
+        insert(:payment,
+          type: :deferred,
+          section: product,
+          payment_code_batch: batch,
+          enrollment: nil,
+          code: 123_456_789
+        ),
+        insert(:payment,
+          type: :deferred,
+          section: product,
+          payment_code_batch: batch,
+          enrollment: nil,
+          code: 987_654_321
+        )
       ]
 
-      %{target: target, codes: codes}
+      %{target: target, codes: codes, batch: batch, project: project}
     end
 
-    test "moves the product's payments and records how many and where", ctx do
+    test "moves the product's batches and payments and records how many and where", ctx do
       invalidated = insert(:payment, type: :invalidated, section: ctx.product)
 
-      assert {:ok, 3} =
-               Audited.transfer_payment_codes(audit_context(), ctx.product, "#{ctx.target.id}")
+      assert {:ok, 4} =
+               Audited.transfer_payment_codes(
+                 audit_context(),
+                 ctx.product,
+                 ctx.target.id,
+                 ctx.project.id
+               )
 
       assert Enum.all?(
                [invalidated | ctx.codes],
                &(Repo.get!(Payment, &1.id).section_id == ctx.target.id)
              )
 
+      assert Repo.get!(PaymentCodeBatch, ctx.batch.id).section_id == ctx.target.id
+
       event = assert_audited(:payment_codes_transferred, entity_id: "#{ctx.product.id}")
       assert event.entity_type == :product
-      assert event.details == %{"transferred_count" => 3}
+      assert event.details == %{"transferred_count" => 3, "transferred_batch_count" => 1}
 
       assert event.refs == [
                %{
@@ -320,19 +469,48 @@ defmodule Oli.Delivery.Paywall.AuditedTest do
              ]
     end
 
-    test "a product of another project, the product itself, or a section is not found", ctx do
+    test "a refused transfer moves and records nothing", ctx do
       other_project = insert(:section, type: :blueprint)
 
       section =
         insert(:section,
           type: :enrollable,
-          base_project: ctx.product.base_project,
-          base_project_id: ctx.product.base_project_id
+          base_project: ctx.project,
+          base_project_id: ctx.project.id
         )
 
-      for target_id <- [other_project.id, ctx.product.id, section.id, "x", -1] do
-        assert {:error, :not_found} =
-                 Audited.transfer_payment_codes(audit_context(), ctx.product, target_id)
+      for {target_id, reason} <- [
+            {other_project.id, :invalid_destination},
+            {section.id, :invalid_destination},
+            {ctx.product.id, :same_template}
+          ] do
+        assert {:error, ^reason} =
+                 Audited.transfer_payment_codes(
+                   audit_context(),
+                   ctx.product,
+                   target_id,
+                   ctx.project.id
+                 )
+      end
+
+      ctx.project |> change(allow_transfer_payment_codes: false) |> Repo.update!()
+
+      assert {:error, :transfer_disabled} =
+               Audited.transfer_payment_codes(
+                 audit_context(),
+                 ctx.product,
+                 ctx.target.id,
+                 ctx.project.id
+               )
+
+      for target_id <- ["#{ctx.target.id}", nil] do
+        assert {:error, :invalid_request} =
+                 Audited.transfer_payment_codes(
+                   audit_context(),
+                   ctx.product,
+                   target_id,
+                   ctx.project.id
+                 )
       end
 
       assert Enum.all?(ctx.codes, &(Repo.get!(Payment, &1.id).section_id == ctx.product.id))
@@ -341,9 +519,15 @@ defmodule Oli.Delivery.Paywall.AuditedTest do
 
     test "moving no codes records nothing", ctx do
       Repo.delete_all(Payment)
+      Repo.delete_all(PaymentCodeBatch)
 
       assert {:ok, 0} =
-               Audited.transfer_payment_codes(audit_context(), ctx.product, ctx.target.id)
+               Audited.transfer_payment_codes(
+                 audit_context(),
+                 ctx.product,
+                 ctx.target.id,
+                 ctx.project.id
+               )
 
       assert audit_events(:payment_codes_transferred) == []
     end
@@ -353,10 +537,12 @@ defmodule Oli.Delivery.Paywall.AuditedTest do
                Audited.transfer_payment_codes(
                  invalid_audit_context(audit_context()),
                  ctx.product,
-                 ctx.target.id
+                 ctx.target.id,
+                 ctx.project.id
                )
 
       assert Enum.all?(ctx.codes, &(Repo.get!(Payment, &1.id).section_id == ctx.product.id))
+      assert Repo.get!(PaymentCodeBatch, ctx.batch.id).section_id == ctx.product.id
     end
   end
 

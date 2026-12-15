@@ -10,6 +10,8 @@ defmodule OliWeb.InviteController do
   alias OliWeb.UserSessionController
   alias OliWeb.AuthorSessionController
 
+  plug(Oli.Plugs.AuthorizeSection when action in [:create_bulk])
+
   def index(conn, _params) do
     render_invite_page(conn, "index.html", title: "Invite")
   end
@@ -104,8 +106,7 @@ defmodule OliWeb.InviteController do
 
     section = Sections.get_section_by_slug(section_slug)
 
-    inviter_struct =
-      if inviter == "author", do: conn.assigns.current_author, else: conn.assigns.current_user
+    inviter_struct = inviter_identity(conn, inviter)
 
     case Sections.Audited.invite_to_section(
            Context.for_actor(inviter_struct, source: :ui),
@@ -156,6 +157,17 @@ defmodule OliWeb.InviteController do
       |> Email.maybe_reply_to({inviter_name, inviter_email})
       |> Mailer.deliver()
     end)
+  end
+
+  # The form lets someone logged in as both an author and a user choose which identity signs
+  # the invitation. Only identities present in the session are used, so the request cannot
+  # name an inviter that is not logged in.
+  defp inviter_identity(conn, inviter) do
+    case {inviter, conn.assigns[:current_author], conn.assigns[:current_user]} do
+      {"author", %_{} = author, _user} -> author
+      {_inviter, _author, %_{} = user} -> user
+      {_inviter, author, nil} -> author
+    end
   end
 
   defp render_invite_page(conn, page, keywords) do

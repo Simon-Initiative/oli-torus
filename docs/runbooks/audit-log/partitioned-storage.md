@@ -72,7 +72,7 @@ Rollback archives the full history in `audit_log_events_rollback_archive` and re
 
 1. Stop the new application and drain or pause Oban.
 2. Confirm the detached-partition query in Preflight returns nothing. Drop or reattach any table it lists first.
-3. Run `bin/oli eval 'Oli.Release.rollback(Oli.Repo, 20261030155349)'`. Ecto rolls back down to and including the given version, so pass this migration's own version.
+3. Run `bin/oli eval 'Oli.Release.rollback(Oli.Repo, 20261030155349)'`. Ecto rolls back down to and including the given version, so pass this migration's own version. Every later migration is rolled back first, including `20261201193540_add_payment_code_batches`, which drops the payment code batches and the inferred-owner events (`docs/OPERATIONS.md`, payment code batches rollback).
 4. Start the old application.
 
 While rolled back:
@@ -123,7 +123,7 @@ Part of the normal `bin/migrate` run. If reconciliation fails (a history row wit
 
 ### Rollback
 
-`bin/oli eval 'Oli.Release.rollback(Oli.Repo, 20261119193918)'` recreates `settings_changes` with the original IDs, values, and times, resets its ID sequence, and deletes the converted events. Password values come back as `[redacted]`; they are not recoverable. Roll-forward is a normal deployment and converts the rows again with new central IDs.
+`bin/oli eval 'Oli.Release.rollback(Oli.Repo, 20261119193918)'` first rolls back every later migration, including `20261201193540_add_payment_code_batches` (see the note in Rollback And Roll-Forward), then recreates `settings_changes` with the original IDs, values, and times, resets its ID sequence, and deletes the converted events. Password values come back as `[redacted]`; they are not recoverable. Roll-forward is a normal deployment and converts the rows again with new central IDs.
 
 ## Learner And ClickHouse Event Renames
 
