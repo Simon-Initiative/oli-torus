@@ -162,8 +162,12 @@ export const DropdownRichSelect: React.FC<DropdownRichSelectProps> = ({
           background-color: gray;
           color: #fff;
         }
-        .janus-dropdown-rich-menu li.is-prompt {
+        .janus-dropdown-rich-menu li.is-prompt,
+        .janus-dropdown-rich-menu li.is-prompt:hover,
+        .janus-dropdown-rich-menu li.is-prompt.is-active {
+          background-color: transparent;
           color: #6c757d;
+          cursor: default;
         }
         .janus-dropdown-rich-menu .janus-rich-dropdown-option-inner p {
           display: inline;

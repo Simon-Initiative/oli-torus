@@ -4,6 +4,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { OptionsCorrectPicker } from '../../src/apps/authoring/components/PropertyEditor/custom/OptionsCorrectPicker';
 import { OptionsCustomErrorFeedbackAuthoring } from '../../src/apps/authoring/components/PropertyEditor/custom/OptionsCustomErrorFeedbackAuthoring';
 import DropdownAuthor from '../../src/components/parts/janus-dropdown/DropdownAuthor';
+import { DropdownRichSelect } from '../../src/components/parts/janus-dropdown/DropdownRichSelect';
 
 jest.mock('react-redux', () => ({
   useSelector: jest.fn(),
@@ -172,5 +173,43 @@ describe('OptionsCustomErrorFeedbackAuthoring', () => {
     expect(labels[0].querySelector('sup')?.textContent).toBe('3');
     expect(labels[0].innerHTML).not.toContain('&lt;');
     expect(labels[1].textContent).toBe('Option 3');
+  });
+});
+
+describe('DropdownRichSelect prompt row', () => {
+  const renderOpen = (onChange = jest.fn()) => {
+    const utils = render(
+      <DropdownRichSelect
+        id="dd2"
+        prompt="Select one"
+        optionLabels={[RICH, 'two']}
+        selectedIndex={-1}
+        disabled={false}
+        onChange={onChange}
+      />,
+    );
+    fireEvent.click(screen.getByRole('combobox'));
+    return { ...utils, onChange };
+  };
+
+  it('renders the prompt as a disabled row with no hover/highlight background or pointer cursor', () => {
+    const { container } = renderOpen();
+    const prompt = screen.getAllByRole('option')[0];
+    expect(prompt.className).toContain('is-prompt');
+    expect(prompt.getAttribute('aria-disabled')).toBe('true');
+
+    const css = container.querySelector('style')?.textContent || '';
+    const rule = css.slice(css.indexOf('li.is-prompt'));
+    expect(rule).toContain('li.is-prompt:hover');
+    expect(rule).toContain('li.is-prompt.is-active');
+    expect(rule).toContain('background-color: transparent');
+    expect(rule).toContain('cursor: default');
+  });
+
+  it('still just closes the menu when the prompt is clicked', () => {
+    const { onChange } = renderOpen();
+    fireEvent.click(screen.getAllByRole('option')[0]);
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
   });
 });
