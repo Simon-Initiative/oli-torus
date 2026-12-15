@@ -14,6 +14,9 @@ defmodule OliWeb.Components.PaymentCodes.BatchTableModel do
     * `:focus_batch_id` - the id of the batch whose link gets focus when rendered, used when
       returning from a batch
     * `:sort_by` and `:sort_order` - the initial sort, `:created_at` descending by default
+
+  A row with a positive `:matching_codes` (a batch found by a code search) says under its name how
+  many of its codes match.
   """
 
   use Phoenix.Component
@@ -91,7 +94,8 @@ defmodule OliWeb.Components.PaymentCodes.BatchTableModel do
       Map.merge(assigns, %{
         batch: batch,
         path: assigns.batch_path.(batch),
-        focus?: assigns[:focus_batch_id] == batch.id
+        focus?: assigns[:focus_batch_id] == batch.id,
+        matching: matching_label(batch.matching_codes)
       })
 
     ~H"""
@@ -103,8 +107,13 @@ defmodule OliWeb.Components.PaymentCodes.BatchTableModel do
     >
       {@batch.name}
     </.link>
+    <p :if={@matching} class="mt-1 text-sm text-Text-text-medium">{@matching}</p>
     """
   end
+
+  defp matching_label(0), do: nil
+  defp matching_label(1), do: "1 matching code"
+  defp matching_label(count), do: "#{PaymentCodes.format_count(count)} matching codes"
 
   @doc false
   def render_template(assigns, batch, _spec) do

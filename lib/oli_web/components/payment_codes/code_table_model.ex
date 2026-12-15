@@ -11,6 +11,7 @@ defmodule OliWeb.Components.PaymentCodes.CodeTableModel do
     * `:section_path` - a function from a code row to the path of that course section's Manage
       page, or nil
     * `:sort_by` and `:sort_order` - the initial sort, by payment code ascending by default
+    * `:highlight` - the search text whose matches the Payment Code column marks, or nil
 
   Codes that were not redeemed leave both redemption cells empty. A student or course section
   that is no longer available is shown as text, without a link.
@@ -67,7 +68,8 @@ defmodule OliWeb.Components.PaymentCodes.CodeTableModel do
         data: %{
           ctx: Keyword.get(opts, :ctx),
           student_path: Keyword.fetch!(opts, :student_path),
-          section_path: Keyword.fetch!(opts, :section_path)
+          section_path: Keyword.fetch!(opts, :section_path),
+          highlight: Keyword.get(opts, :highlight)
         }
       )
 
@@ -76,12 +78,23 @@ defmodule OliWeb.Components.PaymentCodes.CodeTableModel do
 
   @doc false
   def render_code(assigns, code, _spec) do
-    assigns = Map.merge(assigns, %{code: code})
+    assigns =
+      Map.merge(assigns, %{
+        segments: PaymentCodes.highlight_segments(code.code, assigns[:highlight])
+      })
 
     ~H"""
-    <span class="font-semibold whitespace-nowrap">{@code.code}</span>
+    <span class="font-semibold whitespace-nowrap" phx-no-format><.code_part :for={{part, matched?} <- @segments} part={part} matched={matched?} /></span>
     """
   end
+
+  attr :part, :string, required: true
+  attr :matched, :boolean, required: true
+
+  defp code_part(%{matched: true} = assigns),
+    do: ~H|<mark class="underline decoration-2 underline-offset-2">{@part}</mark>|
+
+  defp code_part(assigns), do: ~H|{@part}|
 
   @doc false
   def render_status(assigns, code, _spec) do
