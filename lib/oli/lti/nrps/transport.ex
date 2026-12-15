@@ -1,16 +1,25 @@
 defmodule Oli.Lti.NRPS.Transport do
   @moduledoc "Bounded HTTPS requests to verified LMS destinations. No redirects or credential logging."
 
-  @doc "Sends one request using TLS for the original hostname and a pinned public IPv4 address."
-  def request(method, %URI{scheme: "https", host: host, port: 443} = uri, headers, body) do
-    with {:ok, addresses} <- :inet.getaddrs(String.to_charlist(host), :inet),
-         [address | _] <- Enum.filter(addresses, &public?/1),
+  @doc "Allows HTTPS on port 443 or the explicitly configured local development origin."
+  def allowed_origin?(%URI{scheme: "https", host: host, port: port}) do
+    port == 443 or not is_nil(local_ca_path(host, port))
+  end
+
+  def allowed_origin?(_), do: false
+
+  @doc """
+  Sends one TLS request for the original hostname. Connections use a pinned public
+  IPv4 address, or loopback for the configured development origin.
+  """
+  def request(method, %URI{scheme: "https", host: host, port: port} = uri, headers, body) do
+    with {:ok, address, tls_options} <- destination(host, port),
          {:ok, conn} <-
-           Mint.HTTP.connect(:https, address, 443,
+           Mint.HTTP.connect(:https, address, port,
              hostname: host,
              mode: :passive,
              protocols: [:http1],
-             transport_opts: [timeout: 5_000]
+             transport_opts: [timeout: 5_000] ++ tls_options
            ) do
       try do
         target = URI.to_string(%URI{path: uri.path || "/", query: uri.query})
@@ -29,8 +38,32 @@ defmodule Oli.Lti.NRPS.Transport do
         Mint.HTTP.close(conn)
       end
     else
-      [] -> {:error, :untrusted_destination}
+      {:error, :untrusted_destination} = error -> error
       _ -> {:error, :communication}
+    end
+  end
+
+  defp destination(host, port) do
+    case local_ca_path(host, port) do
+      path when is_binary(path) -> {:ok, {127, 0, 0, 1}, [cacertfile: path]}
+      nil when port == 443 -> public_destination(host)
+      nil -> {:error, :untrusted_destination}
+    end
+  end
+
+  defp local_ca_path(host, port) do
+    case Application.get_env(:oli, __MODULE__) do
+      %{local_origin: {^host, ^port}, ca_cert_path: path} -> path
+      _ -> nil
+    end
+  end
+
+  defp public_destination(host) do
+    with {:ok, addresses} <- :inet.getaddrs(String.to_charlist(host), :inet) do
+      case Enum.find(addresses, &public?/1) do
+        nil -> {:error, :untrusted_destination}
+        address -> {:ok, address, []}
+      end
     end
   end
 

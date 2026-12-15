@@ -20,8 +20,7 @@ defmodule Oli.Test.RosterSyncLMS do
       to_string(section.id) => %{
         "deployment_id" => section.lti_1p3_deployment_id,
         "context_id" => section.context_id,
-        "endpoint" => @url,
-        "mode" => "apply"
+        "endpoint" => @url
       }
     })
 

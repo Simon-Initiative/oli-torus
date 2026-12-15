@@ -2,7 +2,30 @@
 # from environment variables at runtime
 import Config
 
-config :oli, :roster_sync_scopes, System.get_env("ROSTER_SYNC_SCOPES", "{}") |> Jason.decode!()
+# The release shape is fixed when the artifact is compiled. Do not allow a
+# mutable runtime environment variable to select a different configuration.
+runtime_env = config_env()
+
+moodle_roster_config =
+  if runtime_env == :dev do
+    path = Path.expand("../priv/ssl/moodle-local/roster-sync.json", __DIR__)
+
+    case File.read(path) do
+      {:ok, json} -> Jason.decode!(json)
+      {:error, :enoent} -> %{}
+      {:error, reason} -> raise File.Error, reason: reason, action: "read", path: path
+    end
+  else
+    %{}
+  end
+
+roster_sync_scopes =
+  case System.fetch_env("ROSTER_SYNC_SCOPES") do
+    {:ok, json} -> Jason.decode!(json)
+    :error -> Map.get(moodle_roster_config, "scopes", %{})
+  end
+
+config :oli, :roster_sync_scopes, roster_sync_scopes
 
 config :oli, :analytics, Oli.Analytics.Config.load_from_env!()
 
@@ -29,9 +52,34 @@ get_env_as_integer = fn key, default ->
   |> String.to_integer()
 end
 
-# The release shape is fixed when the artifact is compiled. Do not allow a
-# mutable runtime environment variable to select a different configuration.
-runtime_env = config_env()
+if runtime_env == :dev do
+  case System.get_env("LTI_NRPS_LOCAL_ORIGIN", moodle_roster_config["origin"]) do
+    nil ->
+      :ok
+
+    origin ->
+      case URI.new(origin) do
+        {:ok,
+         %URI{
+           scheme: "https",
+           host: host,
+           port: port,
+           path: path,
+           userinfo: nil,
+           query: nil,
+           fragment: nil
+         }}
+        when is_binary(host) and host != "" and port in 1..65_535 and path in [nil, "/"] ->
+          config :oli, Oli.Lti.NRPS.Transport, %{
+            local_origin: {host, port},
+            ca_cert_path: Path.expand(System.fetch_env!("LTI_CA_CERT_PATH"))
+          }
+
+        _ ->
+          raise "LTI_NRPS_LOCAL_ORIGIN must be an HTTPS origin"
+      end
+  end
+end
 
 # These capabilities are selected by the build, never by runtime flags. Keep
 # secrets out of compile configuration so they can rotate without rebuilding.

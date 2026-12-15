@@ -91,6 +91,43 @@ defmodule Oli.Delivery.RosterSyncTest do
     assert :ok = job(run, "apply", run.preview_ref)
   end
 
+  test "Moodle's short membership roles assign and update course roles", %{
+    section: s,
+    admin: admin
+  } do
+    instructor = %{
+      "user_id" => "teacher",
+      "roles" => ["Instructor", "http://purl.imsglobal.org/vocab/lis/v2/person#Administrator"]
+    }
+
+    learner = %{"user_id" => "student", "roles" => ["Learner", @learner.uri]}
+    Process.put(:lms_pages, %{@url => page(s, [instructor, learner])})
+
+    initial = preview(admin, s)
+    assert initial.counts["active_lms_instructors"] == 1
+    assert initial.counts["unmapped"] == 0
+    apply_preview(admin, s, initial)
+
+    teacher = Repo.get_by!(User, sub: "teacher", lti_institution_id: s.institution_id)
+    student = Repo.get_by!(User, sub: "student", lti_institution_id: s.institution_id)
+    assert [%{id: id}] = Lti_1p3.Roles.Lti_1p3_User.get_context_roles(teacher, s.slug)
+    assert id == @instructor.id
+    assert [%{id: id}] = Lti_1p3.Roles.Lti_1p3_User.get_context_roles(student, s.slug)
+    assert id == @learner.id
+
+    Process.put(:lms_pages, %{
+      @url => page(s, [instructor, %{learner | "roles" => ["Instructor"]}])
+    })
+
+    updated = preview(admin, s)
+    assert updated.counts["role_changes"] == 1
+    assert updated.counts["active_lms_instructors"] == 2
+    apply_preview(admin, s, updated)
+
+    assert [%{id: id}] = Lti_1p3.Roles.Lti_1p3_User.get_context_roles(student, s.slug)
+    assert id == @instructor.id
+  end
+
   test "complete roster, add/drop, idempotent replay and launch reactivation", %{
     section: s,
     admin: admin
@@ -527,7 +564,21 @@ defmodule Oli.Delivery.RosterSyncTest do
 
     assert {:error, :unauthorized} = RosterSync.subscribe(other, s.id)
     {:ok, _} = Sections.enroll(actor.id, s.id, [@instructor])
-    assert {:ok, %{can_request?: true}} = RosterSync.summary(actor, s.id)
+    assert {:ok, %{can_request?: true, capability: :ok}} = RosterSync.summary(actor, s.id)
+    Process.put(:lms_pages, %{@url => page(s, [member("new-student")])})
+    run = preview(actor, s)
+
+    assert {:error, :unauthorized} =
+             RosterSync.confirm(other, s.id, %{run_id: run.id, preview_ref: run.preview_ref})
+
+    assert {:error, :unauthorized} = RosterSync.get_run(other, s.id, run.id)
+    apply_preview(actor, s, run)
+  end
+
+  test "a legacy mode value does not prevent approval of a verified roster", %{
+    section: s,
+    admin: admin
+  } do
     policies = Application.fetch_env!(:oli, :roster_sync_scopes)
 
     Application.put_env(
@@ -536,15 +587,10 @@ defmodule Oli.Delivery.RosterSyncTest do
       put_in(policies, [to_string(s.id), "mode"], "preview")
     )
 
-    Process.put(:lms_pages, %{@url => page(s, [member("preview-only")])})
-    run = preview(actor, s)
-    assert run.approval == {:error, :apply_disabled}
-    refute run.can_confirm?
-
-    assert {:error, :apply_disabled} =
-             RosterSync.confirm(admin, s.id, %{run_id: run.id, preview_ref: run.preview_ref})
-
-    assert {:error, :unauthorized} = RosterSync.get_run(other, s.id, run.id)
+    Process.put(:lms_pages, %{@url => page(s, [member("new-student")])})
+    run = preview(admin, s)
+    assert run.can_confirm?
+    apply_preview(admin, s, run)
   end
 
   test "Oban drains a shared run after its requester exits and publishes its committed result", %{

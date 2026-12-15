@@ -121,7 +121,7 @@ defmodule Oli.Delivery.RosterSync.Worker do
 
   defp retrieve(section, run) do
     with {:ok, _} <- Sync.authorized(Sync.actor(run.requester), section.id),
-         {:ok, _} <- Sync.scope(section),
+         :ok <- Sync.scope(section),
          true <- Sync.scope_fingerprint(section) == run.binding,
          :ok <-
            Client.retrieve(
@@ -241,7 +241,7 @@ defmodule Oli.Delivery.RosterSync.Worker do
   end
 
   defp same_binding(section, run) do
-    with {:ok, _} <- Sync.scope(section) do
+    with :ok <- Sync.scope(section) do
       if Sync.scope_fingerprint(section) == run.binding, do: :ok, else: {:error, :scope_changed}
     end
   end

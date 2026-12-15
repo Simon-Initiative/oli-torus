@@ -22,11 +22,9 @@ defmodule Oli.Lti.NRPS.Client do
 
   defp https_endpoint(url) when is_binary(url) do
     case URI.new(url) do
-      {:ok,
-       %URI{scheme: "https", host: host, port: 443, userinfo: nil, fragment: nil, path: path} =
-           uri}
-      when is_binary(host) and is_binary(path) and path != "" ->
-        {:ok, uri}
+      {:ok, %URI{scheme: "https", host: host, userinfo: nil, fragment: nil, path: path} = uri}
+      when is_binary(host) and host != "" and is_binary(path) and path != "" ->
+        if Transport.allowed_origin?(uri), do: {:ok, uri}, else: {:error, :untrusted_destination}
 
       _ ->
         {:error, :untrusted_destination}
@@ -244,7 +242,7 @@ defmodule Oli.Lti.NRPS.Client do
 
   defp same_endpoint(origin, url) do
     with {:ok, uri} <- https_endpoint(url),
-         true <- {uri.host, uri.path} == {origin.host, origin.path},
+         true <- {uri.host, uri.port, uri.path} == {origin.host, origin.port, origin.path},
          {:ok, fixed} <- query_params(origin),
          {:ok, all} <- query_params(uri),
          true <- Map.take(all, Map.keys(fixed)) == fixed,

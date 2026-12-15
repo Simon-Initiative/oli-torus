@@ -13,7 +13,7 @@ defmodule Oli.Delivery.RosterSync do
   alias Oli.Lti.NRPS.Client
   alias Oli.Repo
 
-  @doc "Returns the authorized section's sync mode or the reason synchronization is unavailable."
+  @doc "Returns `:ok` when the authorized section can synchronize or an error explaining why."
   def availability(actor, section_id) do
     with {:ok, section} <- authorized(actor, section_id), do: scope(section)
   end
@@ -43,7 +43,7 @@ defmodule Oli.Delivery.RosterSync do
 
       {:ok,
        %{
-         can_request?: match?({:ok, _}, capability) and is_nil(open),
+         can_request?: capability == :ok and is_nil(open),
          active: Map.get(counts, :enrolled, 0),
          unenrolled: Map.get(counts, :unenrolled, 0),
          capability: capability,
@@ -62,7 +62,7 @@ defmodule Oli.Delivery.RosterSync do
     result =
       Repo.transact(fn ->
         with {:ok, section} <- authorized(actor, section_id, true),
-             {:ok, _mode} <- scope(section) do
+             :ok <- scope(section) do
           case open_run(section_id) do
             nil ->
               run =
@@ -344,8 +344,7 @@ defmodule Oli.Delivery.RosterSync do
            section.nrps_enabled and not is_nil(deployment) and not is_nil(section.context_id),
          true <- deployment.institution_id == section.institution_id,
          :ok <- check_authority(section),
-         %{"deployment_id" => dep, "context_id" => context, "endpoint" => url, "mode" => mode}
-         when mode in ["preview", "apply"] <- policy,
+         %{"deployment_id" => dep, "context_id" => context, "endpoint" => url} <- policy,
          true <-
            dep == deployment.id and context == section.context_id and
              url == section.nrps_context_memberships_url,
@@ -363,7 +362,7 @@ defmodule Oli.Delivery.RosterSync do
              deployment.registration.client_id,
              deployment.deployment_id
            ) do
-      {:ok, mode}
+      :ok
     else
       {:error, :scope_changed} = error -> error
       _ -> {:error, :unavailable}
@@ -407,45 +406,44 @@ defmodule Oli.Delivery.RosterSync do
 
   @doc false
   def reviewer(actor, section, run) do
-    case {scope(section), run.reason} do
-      {{:ok, "apply"}, "last_manager"} ->
-        {:error, :last_manager}
+    with :ok <- scope(section) do
+      case run.reason do
+        "last_manager" ->
+          {:error, :last_manager}
 
-      {{:ok, "apply"}, reason} when reason in ["self_demotion", "empty_roster"] ->
-        admin =
-          case actor do
-            %Author{} ->
-              Accounts.is_system_admin?(actor)
+        reason when reason in ["self_demotion", "empty_roster"] ->
+          admin =
+            case actor do
+              %Author{} ->
+                Accounts.is_system_admin?(actor)
 
-            %User{} ->
-              Sections.platform_admin_for_section?(actor, section.slug) or
-                Lti_1p3.Roles.ContextRoles.has_roles?(
-                  actor,
-                  section.slug,
-                  [Lti_1p3.Roles.ContextRoles.get_role(:context_administrator)],
-                  :any
-                )
+              %User{} ->
+                Sections.platform_admin_for_section?(actor, section.slug) or
+                  Lti_1p3.Roles.ContextRoles.has_roles?(
+                    actor,
+                    section.slug,
+                    [Lti_1p3.Roles.ContextRoles.get_role(:context_administrator)],
+                    :any
+                  )
 
-            _ ->
-              false
-          end
+              _ ->
+                false
+            end
 
-        if admin and independent_reviewer?(actor, run.requester),
-          do: :ok,
-          else: {:error, :independent_admin_required}
+          if admin and independent_reviewer?(actor, run.requester),
+            do: :ok,
+            else: {:error, :independent_admin_required}
 
-      {{:ok, "apply"}, _} ->
-        :ok
-
-      _ ->
-        {:error, :apply_disabled}
+        _ ->
+          :ok
+      end
     end
   end
 
   @doc false
   def current_preview(section, run) do
     cond do
-      not match?({:ok, _}, scope(section)) or run.binding != scope_fingerprint(section) ->
+      scope(section) != :ok or run.binding != scope_fingerprint(section) ->
         {:error, :scope_changed}
 
       DateTime.compare(DateTime.utc_now(), run.expires_at) != :lt ->

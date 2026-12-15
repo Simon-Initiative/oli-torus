@@ -2,6 +2,10 @@ defmodule Oli.Delivery.RosterSync.Reconciler do
   @moduledoc "Pure reconciliation of a complete course roster against current enrollment facts."
   alias Lti_1p3.Roles.ContextRoles
 
+  @instructor ContextRoles.get_role(:context_instructor)
+  @learner ContextRoles.get_role(:context_learner)
+  # Moodle NRPS can return these course roles without their membership URI.
+  @short_membership_roles %{"Instructor" => @instructor.uri, "Learner" => @learner.uri}
   @managers Enum.map([:context_instructor, :context_administrator], &ContextRoles.get_role(&1).id)
   @mentor ContextRoles.get_role(:context_mentor).id
   @outcomes ~w(new reactivated unenrolled updated unchanged)
@@ -38,7 +42,7 @@ defmodule Oli.Delivery.RosterSync.Reconciler do
         "active_lms_instructors" =>
           Enum.count(entries, fn entry ->
             entry.member && entry.member.status == "active" &&
-              ContextRoles.get_role(:context_instructor).uri in entry.member.roles
+              Enum.any?(entry.member.roles, &(membership_role_uri(&1) == @instructor.uri))
           end)
       })
 
@@ -85,7 +89,9 @@ defmodule Oli.Delivery.RosterSync.Reconciler do
     roles =
       if member,
         do:
-          ContextRoles.get_roles_by_uris(member.roles)
+          member.roles
+          |> Enum.map(&membership_role_uri/1)
+          |> ContextRoles.get_roles_by_uris()
           |> Enum.map(& &1.id)
           |> Enum.uniq()
           |> Enum.sort(),
@@ -100,6 +106,8 @@ defmodule Oli.Delivery.RosterSync.Reconciler do
       outcome: outcome(before, after_state)
     })
   end
+
+  defp membership_role_uri(role), do: Map.get(@short_membership_roles, role, role)
 
   defp desired(nil, "active", roles),
     do: %{

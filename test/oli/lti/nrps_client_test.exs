@@ -107,3 +107,44 @@ defmodule Oli.Lti.NRPS.ClientTest do
     refute_received {:members, _}
   end
 end
+
+defmodule Oli.Lti.NRPS.LocalOriginTest do
+  use ExUnit.Case, async: false
+
+  alias Oli.Lti.NRPS.{Client, Transport}
+
+  test "a nonstandard HTTPS port requires an exact development origin" do
+    url = "https://moodle.test:8443/members"
+    original = Application.fetch_env(:oli, Transport)
+
+    on_exit(fn ->
+      case original do
+        {:ok, value} -> Application.put_env(:oli, Transport, value)
+        :error -> Application.delete_env(:oli, Transport)
+      end
+    end)
+
+    Application.delete_env(:oli, Transport)
+    assert {:error, :untrusted_destination} = Client.endpoint(url)
+
+    Application.put_env(:oli, Transport, %{
+      local_origin: {"moodle.test", 8443},
+      ca_cert_path: "/local-ca.crt"
+    })
+
+    assert {:ok, %URI{port: 8443}} = Client.endpoint(url)
+    assert {:ok, %URI{port: 443}} = Client.endpoint("https://lms.example.edu/members")
+
+    for rejected <- [
+          "http://moodle.test:8443/members",
+          "https://moodle.test:8444/members",
+          "https://another.test:8443/members",
+          url <> "?role=Instructor"
+        ] do
+      assert {:error, :untrusted_destination} = Client.endpoint(rejected)
+    end
+
+    assert {:error, :untrusted_destination} =
+             Transport.request("GET", URI.parse("https://another.test:8443/members"), [], nil)
+  end
+end

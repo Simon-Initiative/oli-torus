@@ -239,8 +239,6 @@ defmodule OliWeb.Sections.RosterSyncLive do
   defp reason_text(:independent_admin_required),
     do: gettext("A different authorized administrator must approve these changes.")
 
-  defp reason_text(:apply_disabled), do: gettext("This section is enabled for preview only.")
-
   defp reason_text(reason) when reason in [:scope_changed, "scope_changed"],
     do: gettext("Ask an administrator to verify the LMS course binding.")
 

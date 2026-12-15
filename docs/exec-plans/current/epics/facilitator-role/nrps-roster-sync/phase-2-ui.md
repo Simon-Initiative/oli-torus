@@ -15,7 +15,7 @@ Make these two additions in `lib/oli/delivery/roster_sync.ex` and cover them thr
 
 - [x] Add **Roster Synchronization** to the Manage group in `lib/oli_web/live/sections/overview_view.ex`. Add `/sections/:section_slug/manage/roster_sync` to the `:manage_section` live session in `lib/oli_web/router.ex`, backed by `OliWeb.Sections.RosterSyncLive`. Reuse the dashboard layout, Manage breadcrumbs, browser timezone and unauthorized redirect used by `OliWeb.Grades.GradebookView`.
 - [x] Resolve the actor from the authenticated session for both the link and direct visits. The Manage mount accepts content and account administrators as well as system administrators. The sync service accepts a system-admin author, an eligible active section instructor or context administrator, or an appropriately scoped LMS administrator. Use the service's authorization for the actual identity. For dual user/author sessions give a genuine system-admin author precedence, otherwise use the signed-in delivery user when present. Check preview-session restrictions before choosing the actor. On an unauthorized summary, omit the entry from Manage and deny direct visits. This also covers Direct Delivery, blueprints, and viewers whose only role is learner or Facilitator.
-- [x] Manage calls `availability/2` for the link. The sync page reads `summary/2` for availability and counts. `capability: {:ok, "preview"}` permits retrieval and inspection. `{:ok, "apply"}` also permits eligible approvals. Show **Synchronize Roster** when `can_request?` is true and link to the current run when one is open. For authorized LTI sections with `{:error, :unavailable}`, explain that an administrator can check the LMS connection and scope configuration. `:scope_changed` calls for verification of the course binding. Keep previous runs reachable in both cases. These codes are the available diagnostic detail.
+- [x] Manage calls `availability/2` for the link. The sync page reads `summary/2` for availability and counts. A capability of `:ok` means the section is configured for synchronization, including explicit approval of eligible previews. Show **Synchronize Roster** when `can_request?` is true and link to the current run when one is open. For authorized LTI sections with `{:error, :unavailable}`, explain that an administrator can check the LMS connection and scope configuration. `:scope_changed` calls for verification of the course binding. Keep previous runs reachable in both cases. These codes are the available diagnostic detail.
 
 ## 3. Wire the LiveView to the implemented API
 
@@ -33,7 +33,7 @@ Keep socket state to selection, filter, cursors, refresh scheduling and the late
 
 ```text
 Manage / Roster Synchronization
-Course and connected LMS                         Preview only / Apply enabled
+Course and connected LMS
 Active enrollments · Unenrolled · Last successful sync · Latest attempt
 
 Review proposed changes                          Expires at 10:45 AM
@@ -48,7 +48,7 @@ Explain that sync can add a student before their first launch. A withdrawal pres
 | Persisted state | What the instructor sees |
 | --- | --- |
 | `:queued` or `:running` | Use `step` to distinguish retrieval from application. Show `pages` and `retrieved` as pages and unique memberships observed in the current retrieval attempt. Show `retry_at` when populated. Use accessible progress text while the total is unknown. |
-| `:awaiting_confirmation` / `:preview` | Show proposed counts, affected people, expiry, and `approval`. Render **Apply changes** only when `can_confirm?`. Use **Refresh preview** for the stale case described above. `:apply_disabled` explains preview-only operation when the scope is in preview mode. An empty roster with withdrawals or a requester losing management rights requires a different authorized administrator. A last-manager block calls for preserving an eligible manager and reviewing a fresh roster. Use `reason` to explain why and `approval` for what this viewer can do. |
+| `:awaiting_confirmation` / `:preview` | Show proposed counts, affected people, expiry, and `approval`. Render **Apply changes** only when `can_confirm?`. Use **Refresh preview** for the stale case described above. An empty roster with withdrawals or a requester losing management rights requires a different authorized administrator. A last-manager block calls for preserving an eligible manager and reviewing a fresh roster. Use `reason` to explain why and `approval` for what this viewer can do. |
 | `:completed` | Show `committed_changes` and the five primary enrollment counts (`new`, `reactivated`, `unenrolled`, `updated`, `unchanged`) from the string-keyed `counts` map. Show the unique LMS membership count separately. Role changes and independent enrollments preserved are separate, overlapping measures. Observation-only changes can count as updated. A zero-write run completes automatically. List committed affected rows from `list_changes/4`. Keep the latest successful run visible even after a later failure. |
 | `:failed` | Show the run ID and zero committed changes. Translate the bounded reason into an action, e.g. try again after a communication failure, contact the LMS administrator for credentials or scope, correct invalid roster data, or contact Torus support for an internal error. Distinguish a worker failure recorded as `"unauthorized"` from the current viewer receiving `{:error, :unauthorized}` on a read. The latter ends page access. |
 
@@ -65,10 +65,10 @@ Proposed and committed detail rows contain an outcome, reason and before/after e
 ## Verification and handoff
 
 - [x] Cover the two Delivery additions, status-aware queries and CSV selection in backend tests. Reuse the Phase 1 fixtures and commands in `test/oli/delivery/roster_sync/roster_sync_test.exs` for run states. Keep HTTP, reconciliation, safety-policy permutations and worker recovery covered by their existing suites.
-- [x] Keep the new LiveView suite to three wiring flows. **Navigation and access** covers Manage, direct URLs, unavailable LTI history and a denied actor. **Request and return** covers an open run from another session, a persisted progress update followed by a notification, reconnect and paged history. **Review and apply** covers preview-only or restricted approval, the reference actually clicked in a stale tab, refresh, and committed results. Seed or drive durable states deterministically.
+- [x] Keep the new LiveView suite to three wiring flows. **Navigation and access** covers Manage, direct URLs, unavailable LTI history and a denied actor. **Request and return** covers an open run from another session, a persisted progress update followed by a notification, reconnect and paged history. **Review and apply** covers the approval control, the reference actually clicked in a stale tab, refresh, and committed results. Seed or drive durable states deterministically.
 - [x] Extend the existing `students_tab_test.exs`, `gradebook_view_live_test.exs` and controller tests for filter defaults, historical status, retained scores and active recipients. Exercise keyboard access, focus and status announcements in one Manage → request → leave/return → review → apply smoke flow against a controlled roster.
 - [x] Run the focused web tests with the headless contract suite. The same roster and authorized approval must produce the same counts and affected users from Elixir and from the screen.
-- [ ] Verify the configured course binding against an institutional LMS in preview mode before enabling applies for that scope.
+- [ ] Verify the configured course binding against an institutional LMS before approving roster changes.
 
 ### Implementation verification
 

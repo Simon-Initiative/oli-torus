@@ -71,7 +71,17 @@ defmodule Oli.Delivery.RosterSync.ReconcilerTest do
   end
 
   test "an active member with unknown roles gets no additional privilege" do
-    entry = row("lms", "enrolled", false, %{status: "active", roles: ["unknown"]})
+    entry =
+      row("lms", "enrolled", false, %{
+        status: "active",
+        roles: [
+          "unknown",
+          "Administrator",
+          "http://purl.imsglobal.org/vocab/lis/v2/person#Administrator",
+          "https://example.org/role#Instructor"
+        ]
+      })
+
     plan = Reconciler.plan([entry], @section, %{})
     assert plan.changes == []
     assert plan.counts["unmapped"] == 1

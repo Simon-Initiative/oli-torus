@@ -115,24 +115,8 @@ defmodule OliWeb.Sections.RosterSyncLiveTest do
     GenServer.stop(first_visit.pid)
     {:ok, run} = RosterSync.request(admin, section.id)
     assert %{success: 1} = Oban.drain_queue(queue: :roster_sync)
-    scopes = Application.fetch_env!(:oli, :roster_sync_scopes)
-
-    Application.put_env(
-      :oli,
-      :roster_sync_scopes,
-      put_in(scopes, [to_string(section.id), "mode"], "preview")
-    )
-
     {:ok, view, _} = live(conn, path)
-    refute has_element?(view, "#confirm-roster")
-
-    assert {:ok, %{status: :awaiting_confirmation, approval: {:error, :apply_disabled}}} =
-             RosterSync.get_run(admin, section.id, run.id)
-
-    assert render(view) =~ "preview only"
-
-    Application.put_env(:oli, :roster_sync_scopes, scopes)
-    send(view.pid, :refresh_progress)
+    assert has_element?(view, "#confirm-roster", "Apply changes")
     view |> element("a", "View proposed changes") |> render_click()
     assert has_element?(view, "#roster-changes", "New Student")
     {:ok, %{preview_ref: old_ref}} = RosterSync.get_run(admin, section.id, run.id)

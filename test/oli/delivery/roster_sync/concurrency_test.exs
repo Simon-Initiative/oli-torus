@@ -32,7 +32,6 @@ defmodule Oli.Delivery.RosterSync.ConcurrencyTest do
     old = Application.fetch_env!(:oli, :roster_sync_scopes)
 
     policy = %{
-      "mode" => "apply",
       "endpoint" => url,
       "deployment_id" => section.lti_1p3_deployment_id,
       "context_id" => section.context_id
