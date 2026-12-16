@@ -15,6 +15,8 @@ defmodule Oli.Auditing.LogEvent do
     :author_role_changed,
     :project_published,
     :section_created,
+    :roster_sync_requested,
+    :roster_sync_approved,
     :feature_flag_enabled,
     :feature_flag_disabled,
     :feature_flag_removed,

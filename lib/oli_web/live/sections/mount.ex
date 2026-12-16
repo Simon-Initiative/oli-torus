@@ -10,6 +10,23 @@ defmodule OliWeb.Sections.Mount do
       is_section_instructor_or_admin?: 2
     ]
 
+  @doc "Selects the signed-in roster reviewer, respecting delivery and template preview sessions."
+  def roster_sync_actor(%{assigns: assigns}) do
+    user = assigns[:current_user]
+    author = assigns[:current_author]
+
+    cond do
+      assigns[:template_preview_mode] || assigns[:preview_mode] || (user && user.is_preview) ->
+        nil
+
+      Accounts.is_system_admin?(author) ->
+        author
+
+      true ->
+        user
+    end
+  end
+
   def for(section_slug, socket) do
     current_author = socket.assigns[:current_author]
     current_user = socket.assigns[:current_user]

@@ -121,12 +121,24 @@ defmodule OliWeb.LiveSessionPlugs.SecureAssessment do
     end
   end
 
+  defp info({:roster_access_changed, %MapSet{} = users}, socket) do
+    case socket.assigns[:current_user] do
+      %{id: id} ->
+        if MapSet.member?(users, id), do: continue_if_authorized(socket), else: {:halt, socket}
+
+      _ ->
+        {:halt, socket}
+    end
+  end
+
   defp info(message, socket) do
     scoped? = match?(%{scope: %{}}, socket.assigns[:user_session])
 
     permitted? =
       case message do
-        :gc ->
+        # These internal messages only recheck access. The normal token and
+        # resource checks still run before the membership hook receives them.
+        event when event in [:gc, :recheck_roster_membership] ->
           true
 
         {:disable_question_inputs, _} ->

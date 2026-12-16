@@ -374,9 +374,25 @@ defmodule OliWeb.DeliveryController do
     end
   end
 
-  def download_students_progress(conn, _params) do
+  def download_students_progress(conn, params) do
     with {:ok, section} <- ensure_instructor_access(conn) do
-      students = Helpers.get_students(section, :context_learner)
+      status =
+        case params["status"] do
+          "all" -> :all
+          "unenrolled" -> :unenrolled
+          "enrolled" -> :enrolled
+          "suspended" -> :suspended
+          "pending_confirmation" -> :pending_confirmation
+          "rejected" -> :rejected
+          _ -> :current_roster
+        end
+
+      students =
+        Helpers.get_students(
+          section,
+          %{container_id: nil, roster_status: status},
+          :context_learner
+        )
 
       base_headers = [
         name: "Name",
@@ -430,7 +446,7 @@ defmodule OliWeb.DeliveryController do
         |> sort_data()
         |> DataTable.new()
         |> DataTable.headers(headers)
-        |> DataTable.to_csv_content()
+        |> DataTable.to_csv_content(escape_formulas: true)
 
       conn
       |> put_resp_header("content-type", "text/csv")

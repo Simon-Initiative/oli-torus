@@ -16,6 +16,7 @@ defmodule Oli.Delivery.Sections do
   alias Oli.Delivery.Sections.{
     Section,
     SectionCache,
+    RoleDesignation,
     ContainedPage,
     DisplayLabels,
     SectionResource,
@@ -80,6 +81,11 @@ defmodule Oli.Delivery.Sections do
 
   @instructor_role_ids Enum.map(@instructor_roles, & &1.id)
   @context_administrator_role_id ContextRoles.get_role(:context_administrator).id
+  @platform_admin_roles [
+    PlatformRoles.get_role(:system_administrator),
+    PlatformRoles.get_role(:institution_administrator)
+  ]
+  @platform_admin_role_ids Enum.map(@platform_admin_roles, & &1.id)
 
   @doc """
   Returns whether a section participates in at least one native experiment.
@@ -176,12 +182,74 @@ defmodule Oli.Delivery.Sections do
     user
   end
 
+  @doc "Whether this user currently has an active membership in the section."
+  def active_member?(section_id, user_id) do
+    Repo.exists?(
+      from e in Enrollment,
+        join: s in assoc(e, :section),
+        where:
+          e.section_id == ^section_id and e.user_id == ^user_id and e.status == :enrolled and
+            s.status == :active
+    )
+  end
+
+  @doc "Active enrollments eligible for LMS grade delivery. Unknown observations keep legacy passback working."
+  def grade_passback_enrollments do
+    from e in Enrollment, where: e.status == :enrolled and e.lms_membership_status != :inactive
+  end
+
+  @doc "Checks live LMS grade delivery eligibility immediately before dispatch."
+  def lms_grade_eligible?(section_id, user_id) do
+    Repo.exists?(
+      from e in grade_passback_enrollments(),
+        where: e.section_id == ^section_id and e.user_id == ^user_id
+    )
+  end
+
+  @doc "Returns the membership and assigned roles used to invalidate a connected delivery session."
+  def access_membership(section_id, user_id) do
+    Repo.all(
+      from e in Enrollment,
+        left_join: r in assoc(e, :context_roles),
+        where: e.section_id == ^section_id and e.user_id == ^user_id,
+        order_by: r.id,
+        select: {e.status, r.id}
+    )
+  end
+
+  @doc "Whether roster synchronization withdrew this user's current section membership."
+  def roster_withdrawn?(section_id, user_id) do
+    Repo.exists?(
+      from e in Enrollment,
+        where: e.section_id == ^section_id and e.user_id == ^user_id and e.status == :unenrolled
+    )
+  end
+
+  @doc "Locks the enrollment for an attempt transaction so a concurrent withdrawal has a defined order."
+  def lock_attempt_enrollment_status(slug, user_id) do
+    Repo.one(
+      from e in Enrollment,
+        join: s in assoc(e, :section),
+        where: s.slug == ^slug and e.user_id == ^user_id,
+        select: e.status,
+        lock: fragment("FOR NO KEY UPDATE OF ?", e)
+    )
+  end
+
   @valid_contexts ~w(context_administrator context_content_developer context_instructor context_learner context_mentor context_manager context_member context_officer)a
-  def enrolled_students(section_slug, context_roles \\ @valid_contexts)
+  @doc "Lists students for the existing roster or an explicit enrollment status, including :all."
+  def enrolled_students(section_slug, context_roles \\ @valid_contexts, status \\ :current_roster)
       when is_list(context_roles) do
     section = get_section_by_slug(section_slug)
 
     context_ids = Enum.map(context_roles, &Lti_1p3.Roles.ContextRoles.get_role(&1).id)
+
+    filter =
+      case status do
+        :current_roster -> dynamic([e], e.status != :unenrolled)
+        :all -> true
+        selected -> dynamic([e], e.status == ^selected)
+      end
 
     from(e in Enrollment,
       join: s in assoc(e, :section),
@@ -191,6 +259,7 @@ defmodule Oli.Delivery.Sections do
       on: p.enrollment_id == e.id and not is_nil(p.application_date),
       where: s.slug == ^section_slug,
       where: ecr.id in ^context_ids,
+      where: ^filter,
       select: {u, ecr.id, e, p},
       preload: [user: :platform_roles],
       distinct: u.id
@@ -382,12 +451,39 @@ defmodule Oli.Delivery.Sections do
         )
       end
 
+    learner_filter =
+      case options.require_learner do
+        true ->
+          dynamic(
+            [_, e],
+            exists(
+              from r in EnrollmentContextRole,
+                select: 1,
+                where:
+                  r.enrollment_id == parent_as(:enrollment).id and
+                    r.context_role_id == ^@student_role_id
+            )
+          )
+
+        _ ->
+          true
+      end
+
+    membership_filter =
+      case options.status do
+        :all -> true
+        nil -> dynamic([_, e], e.status != :unenrolled)
+        status -> dynamic([_, e], e.status == ^status)
+      end
+
     query =
       User
-      |> join(:left, [u], e in Enrollment, on: u.id == e.user_id)
+      |> join(:left, [u], e in Enrollment, as: :enrollment, on: u.id == e.user_id)
       |> join(:left, [_, e], p in Payment, on: p.enrollment_id == e.id)
       |> where(^filter_by_text)
       |> where(^filter_by_role)
+      |> where(^membership_filter)
+      |> where(^learner_filter)
       |> where([u, e], e.section_id == ^section_id)
       |> limit(^limit)
       |> offset(^offset)
@@ -446,7 +542,12 @@ defmodule Oli.Delivery.Sections do
       sorting,
       options
     )
-    |> where([u, e], e.status != :suspended)
+    |> where(
+      ^case options.status do
+        nil -> dynamic([_, e], e.status != :suspended)
+        _ -> true
+      end
+    )
     |> join(:left, [_, e, p], ecr in EnrollmentContextRole, on: ecr.enrollment_id == e.id)
     |> group_by([_, _, _, ecr], [ecr.context_role_id])
     |> preload([u], :platform_roles)
@@ -548,17 +649,10 @@ defmodule Oli.Delivery.Sections do
   def is_independent_instructor?(_), do: false
 
   @doc """
-  Determines if a user is an administrator in a given section.
+  Checks for an LMS administrator of the section's deployment institution or a section context administrator.
   """
   def is_admin?(%User{} = user, section_slug) do
-    PlatformRoles.has_roles?(
-      user,
-      [
-        PlatformRoles.get_role(:system_administrator),
-        PlatformRoles.get_role(:institution_administrator)
-      ],
-      :any
-    ) ||
+    platform_admin_for_section?(user, section_slug) ||
       ContextRoles.has_role?(user, section_slug, ContextRoles.get_role(:context_administrator))
   end
 
@@ -566,18 +660,25 @@ defmodule Oli.Delivery.Sections do
     false
   end
 
+  @doc "Checks the user's current LMS administrator role and institution against the section's deployment."
+  def platform_admin_for_section?(%User{id: user_id}, section_slug) do
+    Repo.exists?(
+      from section in Section,
+        join: deployment in assoc(section, :lti_1p3_deployment),
+        join: u in User,
+        on: u.lti_institution_id == deployment.institution_id,
+        join: role in assoc(u, :platform_roles),
+        where:
+          u.id == ^user_id and section.slug == ^section_slug and
+            role.id in ^@platform_admin_role_ids
+    )
+  end
+
   @doc """
   Determines if a user is a platform (institution) administrator.
   """
   def is_institution_admin?(%User{} = user) do
-    PlatformRoles.has_roles?(
-      user,
-      [
-        PlatformRoles.get_role(:system_administrator),
-        PlatformRoles.get_role(:institution_administrator)
-      ],
-      :any
-    )
+    PlatformRoles.has_roles?(user, @platform_admin_roles, :any)
   end
 
   @doc """
@@ -698,7 +799,13 @@ defmodule Oli.Delivery.Sections do
   @spec enroll(list(number()), number(), [%ContextRole{}]) :: {:ok, list(%Enrollment{})}
   def enroll(user_ids, section_id, context_roles, status \\ :enrolled)
 
-  def enroll(user_ids, section_id, context_roles, status) when is_list(user_ids) do
+  def enroll(user_ids, section_id, context_roles, status) do
+    Oli.Delivery.Enrollments.track(section_id, List.wrap(user_ids), "local_enrollment", nil, fn ->
+      do_enroll(user_ids, section_id, context_roles, status)
+    end)
+  end
+
+  defp do_enroll(user_ids, section_id, context_roles, status) when is_list(user_ids) do
     Repo.transaction(fn ->
       context_roles = EctoProvider.Marshaler.to(context_roles)
       date = DateTime.utc_now() |> DateTime.truncate(:second)
@@ -713,6 +820,7 @@ defmodule Oli.Delivery.Sections do
             inserted_at: date,
             updated_at: date,
             status: status,
+            managed_by: :torus,
             state: %{}
           }
         )
@@ -721,7 +829,7 @@ defmodule Oli.Delivery.Sections do
         Repo.insert_all(Enrollment, enrollments,
           returning: [:id],
           conflict_target: [:user_id, :section_id],
-          on_conflict: {:replace, [:user_id]}
+          on_conflict: {:replace, [:managed_by]}
         )
 
       # Insert the enrollment context roles at the same time based on the previously created enrollments
@@ -740,8 +848,7 @@ defmodule Oli.Delivery.Sections do
     end)
   end
 
-  @spec enroll(number(), number(), [%ContextRole{}]) :: {:ok, %Enrollment{}}
-  def enroll(user_id, section_id, context_roles, status) do
+  defp do_enroll(user_id, section_id, context_roles, status) do
     context_roles = EctoProvider.Marshaler.to(context_roles)
 
     case Repo.one(
@@ -757,6 +864,7 @@ defmodule Oli.Delivery.Sections do
       e -> e
     end
     |> Enrollment.changeset(%{section_id: section_id, status: status})
+    |> Ecto.Changeset.put_change(:managed_by, :torus)
     |> Ecto.Changeset.put_assoc(:context_roles, context_roles)
     |> Repo.insert_or_update()
   end
@@ -771,6 +879,12 @@ defmodule Oli.Delivery.Sections do
           {:ok, %{enrollment: Enrollment.t(), outcome: :created | :reused}}
           | {:error, term()}
   def ensure_student_enrollment(user_id, section_id) do
+    Oli.Delivery.Enrollments.track(section_id, [user_id], "learner_enrollment", nil, fn ->
+      do_ensure_student_enrollment(user_id, section_id)
+    end)
+  end
+
+  defp do_ensure_student_enrollment(user_id, section_id) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
     Repo.transaction(fn ->
@@ -784,6 +898,7 @@ defmodule Oli.Delivery.Sections do
               inserted_at: now,
               updated_at: now,
               status: :enrolled,
+              managed_by: :torus,
               state: %{}
             }
           ],
@@ -842,6 +957,12 @@ defmodule Oli.Delivery.Sections do
   To unenroll a student, use unenroll_learner/2
   """
   def unenroll(user_id, section_id, context_roles) do
+    Oli.Delivery.Enrollments.track(section_id, [user_id], "manual_unenroll", nil, fn ->
+      do_unenroll(user_id, section_id, context_roles)
+    end)
+  end
+
+  defp do_unenroll(user_id, section_id, context_roles) do
     from(e in Enrollment,
       preload: [:context_roles],
       where: e.user_id == ^user_id,
@@ -885,6 +1006,12 @@ defmodule Oli.Delivery.Sections do
   Re-enrolls a student in a section by marking the enrollment as enrolled again.
   """
   def re_enroll_learner(user_id, section_id) do
+    Oli.Delivery.Enrollments.track(section_id, [user_id], "manual_reenroll", nil, fn ->
+      do_re_enroll_learner(user_id, section_id)
+    end)
+  end
+
+  defp do_re_enroll_learner(user_id, section_id) do
     case Repo.get_by(Enrollment, user_id: user_id, section_id: section_id, status: :suspended) do
       nil ->
         # Enrollment not found
@@ -973,7 +1100,7 @@ defmodule Oli.Delivery.Sections do
         where:
           s.slug == ^section_slug and cr.id in ^role_ids and
             e.status == :enrolled,
-        select: count(e)
+        select: count(e.id, :distinct)
       )
 
     Repo.one(query)
@@ -1056,25 +1183,39 @@ defmodule Oli.Delivery.Sections do
     |> Repo.one()
   end
 
-  def update_enrollment(%Enrollment{} = e, attrs) do
-    e
-    |> Enrollment.changeset(attrs)
-    |> Repo.update()
+  @doc "Updates enrollment state, recording material status changes in the lifecycle history."
+  def update_enrollment(%Enrollment{} = e, attrs)
+      when is_map_key(attrs, :status) or is_map_key(attrs, "status") do
+    Oli.Delivery.Enrollments.track(e.section_id, [e.user_id], "status_change", nil, fn ->
+      Repo.get!(Enrollment, e.id) |> Enrollment.changeset(attrs) |> Repo.update()
+    end)
   end
+
+  def update_enrollment(%Enrollment{} = e, attrs),
+    do: e |> Enrollment.changeset(attrs) |> Repo.update()
 
   @doc """
   Updates the status of the enrollments for a given section and a list of user emails.
   """
   def bulk_update_enrollment_status(section_slug, emails, new_status) do
-    from(
-      e in Enrollment,
-      join: s in Section,
-      on: e.section_id == s.id,
-      join: u in User,
-      on: e.user_id == u.id,
-      where: s.slug == ^section_slug and u.email in ^emails
-    )
-    |> Repo.update_all(set: [status: new_status])
+    case get_section_by_slug(section_slug) do
+      nil ->
+        {0, nil}
+
+      section ->
+        ids = Repo.all(from u in User, where: u.email in ^emails, select: u.id)
+
+        {:ok, result} =
+          Oli.Delivery.Enrollments.track(section.id, ids, "bulk_status_change", nil, fn ->
+            {:ok,
+             Repo.update_all(
+               from(e in Enrollment, where: e.section_id == ^section.id and e.user_id in ^ids),
+               set: [status: new_status]
+             )}
+          end)
+
+        result
+    end
   end
 
   @doc """
@@ -1320,9 +1461,9 @@ defmodule Oli.Delivery.Sections do
       iex> get_section_from_lti_params(lti_params)
       nil
   """
-  def get_section_from_lti_params(lti_params) do
+  def get_section_from_lti_params(lti_params, opts \\ []) do
     case LaunchIdentity.from_claims(lti_params) do
-      {:ok, identity} -> get_section_for_launch(identity)
+      {:ok, identity} -> get_section_for_launch(identity, opts)
       :error -> nil
     end
   end
@@ -1333,8 +1474,8 @@ defmodule Oli.Delivery.Sections do
   Every part of the identity is matched, deployment included: two deployments of the same
   registration can carry the same context id, and each owns its own section.
   """
-  def get_section_for_launch(%LaunchIdentity{} = identity) do
-    Repo.one(
+  def get_section_for_launch(%LaunchIdentity{} = identity, opts \\ []) do
+    query =
       from(s in Section,
         join: d in Deployment,
         on: s.lti_1p3_deployment_id == d.id,
@@ -1348,7 +1489,12 @@ defmodule Oli.Delivery.Sections do
         limit: 1,
         select: s
       )
-    )
+
+    # Keep the section ahead of the user and enrollment in the launch/apply lock order.
+    case opts[:lock] do
+      true -> Repo.one(lock(query, [s], fragment("FOR UPDATE OF ?", s)))
+      _ -> Repo.one(query)
+    end
   end
 
   @doc """
@@ -1673,6 +1819,77 @@ defmodule Oli.Delivery.Sections do
     |> Repo.insert()
   end
 
+  @doc "Builds the section details form, excluding ownership fields managed by LTI."
+  def change_section_details(section, attrs) do
+    attrs = Map.drop(attrs, [:lti_1p3_deployment_id, "lti_1p3_deployment_id"])
+
+    attrs =
+      case section.lti_1p3_deployment_id do
+        nil -> attrs
+        _ -> Map.drop(attrs, [:institution_id, "institution_id"])
+      end
+
+    section
+    |> change_section(attrs)
+    |> Ecto.Changeset.cast(attrs, [:uses_facilitator])
+    |> Ecto.Changeset.validate_required(:uses_facilitator)
+  end
+
+  @doc "Saves section details using the deployment's institution and checks for stale Facilitator changes."
+  def update_section_details(section, attrs, actor) do
+    Repo.transact(fn ->
+      current = Repo.one!(from s in Section, where: s.id == ^section.id, lock: "FOR UPDATE")
+
+      current
+      |> change_section_details(attrs)
+      |> put_deployment_institution(current.lti_1p3_deployment_id)
+      |> validate_facilitator_update(actor, section.uses_facilitator)
+      |> persist_section_update()
+    end)
+  end
+
+  defp put_deployment_institution(changeset, nil), do: changeset
+
+  defp put_deployment_institution(changeset, deployment_id) do
+    institution_id =
+      Repo.one!(from d in Deployment, where: d.id == ^deployment_id, select: d.institution_id)
+
+    Ecto.Changeset.put_change(changeset, :institution_id, institution_id)
+  end
+
+  defp validate_facilitator_update(
+         %{params: %{"uses_facilitator" => _}} = changeset,
+         actor,
+         original_value
+       ) do
+    current = changeset.data
+    facilitator_change = Ecto.Changeset.fetch_change(changeset, :uses_facilitator)
+
+    cond do
+      !RoleDesignation.can_manage?(actor, current) ->
+        Ecto.Changeset.add_error(changeset, :uses_facilitator, "You cannot change this setting.")
+
+      facilitator_change != :error and current.uses_facilitator != original_value ->
+        Ecto.Changeset.add_error(
+          changeset,
+          :uses_facilitator,
+          "The Facilitator setting has changed. Reload the page before saving."
+        )
+
+      facilitator_change == {:ok, false} and RoleDesignation.mentor_only_enrollment?(current.id) ->
+        Ecto.Changeset.add_error(
+          changeset,
+          :uses_facilitator,
+          "Assign another role to every enrolled Facilitator before disabling this setting."
+        )
+
+      true ->
+        changeset
+    end
+  end
+
+  defp validate_facilitator_update(changeset, _actor, _original_value), do: changeset
+
   @doc """
   Updates a section.
   ## Examples
@@ -1682,10 +1899,11 @@ defmodule Oli.Delivery.Sections do
       {:error, %Ecto.Changeset{}}
   """
   def update_section(%Section{} = section, attrs) do
-    attrs = normalize_unnumbered_unit_ids_param(attrs)
+    section |> change_section(attrs) |> persist_section_update()
+  end
 
-    section
-    |> Section.changeset(attrs)
+  defp persist_section_update(changeset) do
+    changeset
     |> validate_unnumbered_unit_ids()
     |> Repo.update()
     |> case do

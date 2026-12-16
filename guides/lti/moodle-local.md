@@ -77,3 +77,30 @@ An `unknown_ca` error indicates missing outbound CA trust; hostname errors indic
 the URL does not match the certificate. Connection refusals indicate a stopped
 listener, incorrect port, or Docker hostname routing. Registration errors require
 checking the exact issuer, client ID, and deployment ID on both sides.
+
+## Enable roster synchronization
+
+After the first instructor launch, save the local Moodle origin and roster scope
+in `priv/ssl/moodle-local/roster-sync.json`. Torus reads this ignored file at
+development startup. Use the Torus section ID as the JSON key, the Torus
+deployment record ID for `deployment_id`, and the Moodle context ID and full
+Names and Role Provisioning URL recorded by the launch.
+
+```json
+{
+  "origin": "https://moodle.test:8443",
+  "scopes": {
+    "2": {
+      "deployment_id": 1,
+      "context_id": "2",
+      "endpoint": "https://moodle.test:8443/mod/lti/services.php/CourseSection/2/bindings/1/memberships"
+    }
+  }
+}
+```
+
+Restart Torus, then open **Manage → Roster Synchronization** for the section.
+Review the proposed changes before selecting **Apply changes**.
+Torus connects to loopback for the configured origin and verifies the Moodle
+hostname and certificate using `LTI_CA_CERT_PATH`.
+`LTI_NRPS_LOCAL_ORIGIN` and `ROSTER_SYNC_SCOPES` override their respective values in the file.

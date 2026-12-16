@@ -533,7 +533,9 @@ defmodule Oli.Analytics.Datasets do
   end
 
   defp set_ignore_student_ids(%DatasetJob{configuration: config} = job) do
-    ignored_student_ids = Utils.determine_ignored_student_ids(config.section_ids)
+    ignored_student_ids =
+      Utils.determine_ignored_student_ids(config.section_ids, config.cohort_as_of)
+
     %JobConfig{} = current_config = job.configuration
     config = %JobConfig{current_config | ignored_student_ids: ignored_student_ids}
     %DatasetJob{job | configuration: config}

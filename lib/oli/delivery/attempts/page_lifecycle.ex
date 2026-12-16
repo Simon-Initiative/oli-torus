@@ -42,6 +42,8 @@ defmodule Oli.Delivery.Attempts.PageLifecycle do
   On success returns:
   `{:ok, %AttemptState{}}`
 
+  A roster withdrawal returns `{:error, :not_enrolled}` before an attempt is created.
+
   Possible failure returns are:
   `{:error, {:not_found}}` if the revision slug cannot be resolved
   `{:error, {:active_attempt_present}}` if an active resource attempt is present
@@ -59,6 +61,8 @@ defmodule Oli.Delivery.Attempts.PageLifecycle do
       ) do
     Repo.transaction(fn ->
       Repo.query!("set transaction isolation level SERIALIZABLE;")
+
+      check_roster_membership!(section_slug, user.id)
 
       case DeliveryResolver.from_revision_slug(section_slug, revision_slug) do
         nil ->
@@ -132,6 +136,7 @@ defmodule Oli.Delivery.Attempts.PageLifecycle do
         activity_provider
       ) do
     Repo.transaction(fn ->
+      check_roster_membership!(section_slug, user.id)
       # If this should somehow fail, it should not affect the overall transaction
       # and block the ability to view the page
       update_latest_visited_page(section_slug, user.id, page_revision.resource_id)
@@ -165,6 +170,11 @@ defmodule Oli.Delivery.Attempts.PageLifecycle do
         {:error, error} -> Repo.rollback(error)
       end
     end)
+  end
+
+  defp check_roster_membership!(section_slug, user_id) do
+    if Sections.lock_attempt_enrollment_status(section_slug, user_id) == :unenrolled,
+      do: Repo.rollback(:not_enrolled)
   end
 
   @decorate transaction_event("PageLifeCycle: update_latest_visited_page")

@@ -96,6 +96,8 @@ defmodule Oli.Delivery.Sections.SectionCopy do
     delivery_policy_id: nil,
     grade_passback_enabled: false,
     line_items_service_url: nil,
+    roster_authority: nil,
+    roster_version: 0,
     nrps_enabled: false,
     nrps_context_memberships_url: nil,
     resource_gating_index: %{},

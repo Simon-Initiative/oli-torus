@@ -6,6 +6,7 @@ defmodule OliWeb.Plugs.SetToken do
   authentication.
   """
   import Plug.Conn
+  alias OliWeb.UserSocket
 
   def init(_opts), do: nil
 
@@ -18,8 +19,7 @@ defmodule OliWeb.Plugs.SetToken do
         assign(conn, :user_token, nil)
 
       {user, _} ->
-        token = Phoenix.Token.sign(conn, "user socket", user.sub)
-        assign(conn, :user_token, token)
+        assign(conn, :user_token, UserSocket.delivery_token(conn, user))
     end
   end
 end

@@ -255,11 +255,13 @@ config :oli, Oban,
     {
       Oban.Plugins.Cron,
       crontab: [
+        {"*/5 * * * *", Oli.Delivery.RosterSync.Maintenance},
         {"*/2 * * * *", OliWeb.DatasetStatusPoller, queue: :default}
       ]
     }
   ],
   queues: [
+    roster_sync: 2,
     default: 10,
     # Snapshot jobs perform several database-heavy analytics operations. Keep their concurrency below
     # the Repo pool size so the server and other queues retain connection capacity.

@@ -19,6 +19,7 @@ defmodule Oli.Plugs.RequireSection do
         conn
         |> section_assigns(section)
         |> put_session(:section_slug, section_slug)
+        |> require_current_membership(section)
     end
   end
 
@@ -33,6 +34,25 @@ defmodule Oli.Plugs.RequireSection do
       _ -> redirect(conn, to: ~p"/sections/join/invalid") |> halt()
     end
   end
+
+  defp require_current_membership(
+         %{assigns: %{current_user: %{id: id} = user}} = conn,
+         %Section{open_and_free: false, type: :enrollable} = section
+       ) do
+    if Sections.roster_withdrawn?(section.id, id) and
+         not Oli.Accounts.is_admin?(conn.assigns[:current_author]) and
+         not Sections.platform_admin_for_section?(user, section.slug) do
+      conn
+      |> put_status(:forbidden)
+      |> put_view(OliWeb.PageDeliveryView)
+      |> render("not_authorized.html")
+      |> halt()
+    else
+      conn
+    end
+  end
+
+  defp require_current_membership(conn, _), do: conn
 
   defp section_assigns(conn, section) do
     section = Repo.preload(section, [:brand, lti_1p3_deployment: [institution: [:default_brand]]])

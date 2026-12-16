@@ -46,6 +46,12 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
     view = String.to_existing_atom(params["view"])
     params = Students.decode_params(params)
 
+    roster_status =
+      case {active_tab, params.filter_by} do
+        {"students", filter} when filter in [:all, :unenrolled] -> filter
+        _ -> :current_roster
+      end
+
     socket =
       socket
       |> assign(
@@ -53,8 +59,14 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
         view: view,
         active_tab: maybe_get_tab_from_params(active_tab, :content)
       )
-      |> assign(users: Helpers.get_students(socket.assigns.section, params))
-      |> assign(dropdown_options: get_dropdown_options(socket.assigns.section))
+      |> assign(
+        users:
+          Helpers.get_students(
+            socket.assigns.section,
+            Map.put(params, :roster_status, roster_status)
+          )
+      )
+      |> assign(dropdown_options: get_dropdown_options(socket.assigns.section, active_tab))
       |> Helpers.maybe_assign_certificate_data()
 
     socket =
@@ -925,32 +937,39 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
     """
   end
 
-  defp get_dropdown_options(section) do
-    case section.requires_payment do
-      true ->
-        [
-          %{value: :enrolled, label: "Enrolled"},
-          %{value: :suspended, label: "Suspended"},
-          %{value: :paid, label: "Paid"},
-          %{value: :not_paid, label: "Not Paid"},
-          %{value: :grace_period, label: "Grace Period"},
-          %{value: :non_students, label: "Non-Students"},
-          %{value: :pending_confirmation, label: "Pending Confirmation"},
-          %{value: :rejected, label: "Invitation Rejected"}
-        ]
+  defp get_dropdown_options(section, active_tab) do
+    membership =
+      case active_tab do
+        "students" ->
+          [
+            %{value: :enrolled, label: gettext("Active")},
+            %{value: :unenrolled, label: gettext("Unenrolled")},
+            %{value: :all, label: gettext("All")}
+          ]
 
-      false ->
-        [
-          %{value: :enrolled, label: "Enrolled"},
-          %{value: :suspended, label: "Suspended"},
-          %{value: :non_students, label: "Non-Students"},
-          %{value: :pending_confirmation, label: "Pending Confirmation"},
-          %{value: :rejected, label: "Invitation Rejected"}
-        ]
+        _ ->
+          [%{value: :enrolled, label: gettext("Enrolled")}]
+      end
 
-      _ ->
+    payment =
+      if section.requires_payment do
+        [
+          %{value: :paid, label: gettext("Paid")},
+          %{value: :not_paid, label: gettext("Not Paid")},
+          %{value: :grace_period, label: gettext("Grace Period")}
+        ]
+      else
         []
-    end
+      end
+
+    membership ++
+      [%{value: :suspended, label: gettext("Suspended")}] ++
+      payment ++
+      [
+        %{value: :non_students, label: gettext("Non-Students")},
+        %{value: :pending_confirmation, label: gettext("Pending Confirmation")},
+        %{value: :rejected, label: gettext("Invitation Rejected")}
+      ]
   end
 
   defp async_calculate_proficiency(section) do

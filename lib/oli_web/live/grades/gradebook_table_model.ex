@@ -245,6 +245,9 @@ defmodule OliWeb.Grades.GradebookTableModel do
     ~H"""
     <div class="text-Text-text-high">
       {OliWeb.Common.Utils.name(@row.user)}
+      <span :if={@row.user.enrollment_status not in [nil, :enrolled]} class="text-sm">
+        ({OliWeb.Delivery.Student.Utils.parse_enrollment_status(@row.user.enrollment_status)})
+      </span>
     </div>
     """
   end

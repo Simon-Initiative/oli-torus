@@ -559,12 +559,74 @@ defmodule OliWeb.Delivery.Student.PrologueLiveTest do
         conn |> recycle() |> init_test_session(%{user_token: token, current_user_id: user.id})
 
       {:ok, view, _} = live(conn, Utils.prologue_live_path(section.slug, page.slug))
+      # Connected mount schedules a GC message that also revalidates this token.
+      # Synchronize with the view before revoking it to exercise begin_attempt itself.
+      assert has_element?(view, "#secure-assessment-content")
       Oli.Accounts.delete_user_session_token(token)
 
       assert {:error, {:redirect, %{to: "/secure-assessment/restricted"}}} =
                render_hook(view, "begin_attempt", %{})
 
       assert {:ok, %{scope: nil}} = Oli.Accounts.get_user_session(ordinary)
+    end
+
+    test "a secure LTI assessment accepts roster rechecks and denies a withdrawn learner", %{
+      conn: conn,
+      user: user,
+      section: section,
+      page_3: page
+    } do
+      deployment = insert(:lti_deployment)
+
+      section =
+        section
+        |> Ecto.Changeset.change(
+          type: :enrollable,
+          open_and_free: false,
+          institution_id: deployment.institution_id,
+          lti_1p3_deployment_id: deployment.id
+        )
+        |> Oli.Repo.update!()
+
+      user =
+        user
+        |> Ecto.Changeset.change(
+          independent_learner: false,
+          lti_institution_id: deployment.institution_id
+        )
+        |> Oli.Repo.update!()
+
+      {:ok, enrollment} =
+        Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+
+      Sections.mark_section_visited_for_student(section, user)
+
+      sr =
+        Oli.Repo.get_by!(Oli.Delivery.Sections.SectionResource,
+          section_id: section.id,
+          resource_id: page.resource_id
+        )
+
+      Oli.Repo.update!(Ecto.Changeset.change(sr, secure_delivery: true))
+
+      token =
+        Oli.Accounts.generate_user_session_token(user,
+          scope: %Oli.Delivery.SecureAssessments.Scope{
+            section_id: section.id,
+            resource_id: page.resource_id
+          }
+        )
+
+      conn =
+        conn |> recycle() |> init_test_session(%{user_token: token, current_user_id: user.id})
+
+      {:ok, view, _} = live(conn, Utils.prologue_live_path(section.slug, page.slug))
+      send(view.pid, {:roster_access_changed, MapSet.new()})
+      assert has_element?(view, "#secure-assessment-content")
+      {:ok, _} = Sections.update_enrollment(enrollment, %{status: :unenrolled})
+      send(view.pid, {:roster_access_changed, MapSet.new([user.id])})
+      {destination, _flash} = assert_redirect(view)
+      assert destination in ["/workspaces/student", "/secure-assessment/restricted"]
     end
 
     test "cannot access removed instructor preview prologue route", %{

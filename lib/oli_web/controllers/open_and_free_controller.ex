@@ -4,6 +4,7 @@ defmodule OliWeb.OpenAndFreeController do
   alias Oli.{Repo, Publishing, Branding}
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.PostProcessing
+  alias Oli.Delivery.Sections.RoleDesignation
   alias Oli.Delivery.Sections.Section
   alias Oli.Authoring.Course
   alias OliWeb.Common.{FormatDateTime}
@@ -11,7 +12,10 @@ defmodule OliWeb.OpenAndFreeController do
 
   alias OliWeb.Router.Helpers, as: Routes
 
+  @section_form_fields ~w(title start_date end_date brand_id registration_open requires_enrollment skip_email_verification)
+
   plug :add_assigns
+  plug :require_managed_independent_section when action in [:show, :edit, :update]
 
   defp add_assigns(conn, _opts) do
     merge_assigns(conn,
@@ -19,6 +23,22 @@ defmodule OliWeb.OpenAndFreeController do
       active: :open_and_free,
       title: "Open and Free"
     )
+  end
+
+  defp require_managed_independent_section(%{path_params: %{"id" => id}} = conn, _opts) do
+    with {id, ""} <- Integer.parse(id),
+         %Section{
+           type: :enrollable,
+           status: :active,
+           open_and_free: true,
+           lti_1p3_deployment_id: nil
+         } =
+           section <- Sections.get_section_by(id: id),
+         true <- RoleDesignation.can_manage?(conn.assigns.current_user, section) do
+      assign(conn, :section, Repo.preload(section, :brand))
+    else
+      _ -> conn |> send_resp(:not_found, "Not Found") |> halt()
+    end
   end
 
   defp available_brands() do
@@ -68,8 +88,10 @@ defmodule OliWeb.OpenAndFreeController do
       utc_start_date = FormatDateTime.datestring_to_utc_datetime(start_date, conn.assigns.ctx)
       utc_end_date = FormatDateTime.datestring_to_utc_datetime(end_date, conn.assigns.ctx)
 
-      section_params =
-        to_atom_keys(section_params)
+      section_attrs =
+        section_params
+        |> Map.take(@section_form_fields)
+        |> to_atom_keys()
         |> Map.merge(%{
           blueprint_id: blueprint.id,
           type: :enrollable,
@@ -81,7 +103,7 @@ defmodule OliWeb.OpenAndFreeController do
           analytics_version: :v2
         })
 
-      case create_from_product(conn, blueprint, section_params) do
+      case create_from_product(conn, blueprint, section_attrs) do
         {:ok, section} ->
           conn
           |> redirect(
@@ -96,7 +118,7 @@ defmodule OliWeb.OpenAndFreeController do
             Sections.change_independent_learner_section(%Section{})
             |> Ecto.Changeset.add_error(:title, "invalid settings")
 
-          source_id = section_params[:source_id]
+          source_id = section_params["source_id"]
           {source, source_label, source_param_name} = source_info(source_id)
 
           render(conn, "new.html",
@@ -114,7 +136,7 @@ defmodule OliWeb.OpenAndFreeController do
           Sections.change_independent_learner_section(%Section{})
           |> Ecto.Changeset.add_error(:title, "invalid settings")
 
-        source_id = section_params[:source_id]
+        source_id = section_params["source_id"]
         {source, source_label, source_param_name} = source_info(source_id)
 
         render(conn, "new.html",
@@ -148,8 +170,9 @@ defmodule OliWeb.OpenAndFreeController do
           labels -> Map.from_struct(labels)
         end
 
-      section_params =
+      section_attrs =
         section_params
+        |> Map.take(@section_form_fields)
         |> Map.put("type", :enrollable)
         |> Map.put("base_project_id", project_id)
         |> Map.put("open_and_free", true)
@@ -163,7 +186,7 @@ defmodule OliWeb.OpenAndFreeController do
         )
         |> Map.put("analytics_version", :v2)
 
-      case create_from_publication(conn, publication, section_params) do
+      case create_from_publication(conn, publication, section_attrs) do
         {:ok, section} ->
           conn
           |> redirect(
@@ -206,9 +229,9 @@ defmodule OliWeb.OpenAndFreeController do
     end
   end
 
-  def show(conn, %{"id" => id}) do
+  def show(conn, _params) do
     section =
-      Sections.get_section_preloaded!(id)
+      conn.assigns.section
       |> Sections.localize_section_start_end_datetimes(conn.assigns.ctx)
 
     render(conn, "show.html",
@@ -217,9 +240,9 @@ defmodule OliWeb.OpenAndFreeController do
     )
   end
 
-  def edit(conn, %{"id" => id}) do
+  def edit(conn, _params) do
     section =
-      Sections.get_section_preloaded!(id)
+      conn.assigns.section
       |> Sections.localize_section_start_end_datetimes(conn.assigns.ctx)
 
     render(conn, "edit.html",
@@ -230,16 +253,16 @@ defmodule OliWeb.OpenAndFreeController do
   end
 
   def update(conn, %{
-        "id" => id,
         "section" => %{"start_date" => start_date, "end_date" => end_date} = section_params
       }) do
-    section = Sections.get_section_preloaded!(id)
+    section = conn.assigns.section
 
     utc_start_date = FormatDateTime.datestring_to_utc_datetime(start_date, conn.assigns.ctx)
     utc_end_date = FormatDateTime.datestring_to_utc_datetime(end_date, conn.assigns.ctx)
 
     section_params =
       section_params
+      |> Map.take(@section_form_fields)
       |> Map.put("start_date", utc_start_date)
       |> Map.put("end_date", utc_end_date)
 

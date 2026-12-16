@@ -4,9 +4,10 @@ defmodule OliWeb.LtiRedirect do
   import Ecto.Query
   import Phoenix.Controller
 
+  alias Lti_1p3.DataProviders.EctoProvider.Marshaler
   alias Oli.Accounts
   alias Oli.Delivery.Sections
-  alias Oli.Delivery.Sections.{SectionResource, SectionResourceMigration}
+  alias Oli.Delivery.Sections.{RoleDesignation, SectionResource, SectionResourceMigration}
   alias Oli.Repo
   alias Oli.Resources.Revision
   alias Oli.Lti.LtiParams
@@ -30,8 +31,8 @@ defmodule OliWeb.LtiRedirect do
   end
 
   def redirect_from_lti_params(conn, lti_params, opts \\ []) do
-    with %Accounts.User{independent_learner: false} <- conn.assigns.current_user,
-         destination <- launch_destination(lti_params, opts) do
+    with %Accounts.User{independent_learner: false} = user <- conn.assigns.current_user,
+         destination <- launch_destination(lti_params, Keyword.put(opts, :user, user)) do
       apply_destination(conn, destination, opts)
     else
       _ ->
@@ -39,7 +40,11 @@ defmodule OliWeb.LtiRedirect do
     end
   end
 
-  @doc "Resolves the current LTI launch to a section destination or a page in that section."
+  @doc """
+  Resolves a launch to its requested page or section. For an existing section,
+  pass the authenticated `:user` to select the landing page from assigned roles.
+  New-section setup uses the roles in the validated launch.
+  """
   def launch_destination(lti_params, opts \\ []) do
     allow_new_section_creation = Keyword.get(opts, :allow_new_section_creation, false)
     source = Keyword.get(opts, :source, :current_launch)
@@ -47,11 +52,8 @@ defmodule OliWeb.LtiRedirect do
 
     case lti_params["https://purl.imsglobal.org/spec/lti/claim/context"] do
       %{"id" => context_id} ->
-        roles =
-          LtiParams.launch_roles(lti_params["https://purl.imsglobal.org/spec/lti/claim/roles"])
-
-        can_configure_section = LtiParams.can_configure_section?(roles)
-        can_create_section = allow_new_section_creation and can_configure_section
+        can_create_section =
+          allow_new_section_creation and LtiParams.can_configure_section_from_params?(lti_params)
 
         target =
           Keyword.get_lazy(opts, :target, fn ->
@@ -86,7 +88,7 @@ defmodule OliWeb.LtiRedirect do
           section ->
             section_destination(
               section,
-              can_configure_section,
+              opts[:user],
               context_id,
               source,
               transport_method,
@@ -109,48 +111,45 @@ defmodule OliWeb.LtiRedirect do
     end
   end
 
-  defp section_destination(
-         section,
-         can_configure_section,
-         context_id,
-         source,
-         transport_method,
-         target
-       ) do
-    case direct_page_path(target) do
-      {:ok, path} ->
-        observe_redirect_resolution(%{
-          context_id: context_id,
-          outcome: :direct_page,
-          section_id: section.id,
-          source: source,
-          transport_method: transport_method
-        })
+  defp manages_section?(nil, _section), do: false
 
-        {:redirect, path}
+  defp manages_section?(user, section) do
+    case Sections.get_enrollment(section.slug, user.id) |> Repo.preload(:context_roles) do
+      nil ->
+        false
 
-      :fallback when can_configure_section ->
-        observe_redirect_resolution(%{
-          context_id: context_id,
-          outcome: :section_manage,
-          section_id: section.id,
-          source: source,
-          transport_method: transport_method
-        })
+      enrollment ->
+        roles = enrollment.context_roles
 
-        {:redirect, ~p"/sections/#{section.slug}/manage"}
-
-      :fallback ->
-        observe_redirect_resolution(%{
-          context_id: context_id,
-          outcome: :section_home,
-          section_id: section.id,
-          source: source,
-          transport_method: transport_method
-        })
-
-        {:redirect, ~p"/sections/#{section.slug}"}
+        !RoleDesignation.facilitator?(section, roles) and
+          (LtiParams.can_configure_section?(MapSet.new(Marshaler.from(roles))) or
+             Sections.platform_admin_for_section?(user, section.slug))
     end
+  end
+
+  defp section_destination(section, user, context_id, source, transport_method, target) do
+    {outcome, path} =
+      case direct_page_path(target) do
+        {:ok, path} ->
+          {:direct_page, path}
+
+        :fallback ->
+          if manages_section?(user, section) do
+            {:section_manage, ~p"/sections/#{section.slug}/manage"}
+          else
+            {:section_home, ~p"/sections/#{section.slug}"}
+          end
+      end
+
+    observe_redirect_resolution(%{
+      outcome: outcome,
+      context_id: context_id,
+      section_id: section.id,
+      source: source,
+      transport_method: transport_method
+    })
+
+    {:redirect, path}
   end
 
   @doc "Resolves the current launch's direct page once, from authoritative section resources."

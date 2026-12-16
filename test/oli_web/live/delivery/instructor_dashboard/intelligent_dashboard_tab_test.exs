@@ -276,11 +276,15 @@ defmodule OliWeb.Delivery.InstructorDashboard.IntelligentDashboardTabTest do
         )
 
       # Scope B's runtime loads must run with scope B's context, not with scope A's.
-      assert_receive {:dashboard_runtime_oracle_result, 2, %{scope: loaded_scope}, _oracle_key,
-                      _result},
+      assert_receive {:dashboard_runtime_oracle_result, 2, %{scope: loaded_scope},
+                      :oracle_instructor_scope_resources, _result},
                      5_000
 
       assert loaded_scope == scope_b
+
+      # The other dashboard tiles share this test's database connection.
+      assert_receive {:dashboard_runtime_stream_complete, task_pid, completion_ref}, 5_000
+      send(task_pid, {:dashboard_runtime_stream_ack, completion_ref})
     end
   end
 

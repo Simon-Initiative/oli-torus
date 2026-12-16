@@ -9,16 +9,15 @@ defmodule OliWeb.LiveSessionPlugs.SetToken do
   import Phoenix.Component, only: [assign: 2]
 
   alias Oli.Accounts.User
+  alias OliWeb.UserSocket
 
   def on_mount(:default, _params, _session, socket) do
     case {socket.assigns[:current_user], socket.assigns[:user_session]} do
       {%User{}, %{scope: scope}} when not is_nil(scope) ->
         {:cont, assign(socket, user_token: nil)}
 
-      {%User{sub: sub}, _} ->
-        token = Phoenix.Token.sign(socket, "user socket", sub)
-
-        {:cont, assign(socket, user_token: token)}
+      {%User{} = user, _} ->
+        {:cont, assign(socket, user_token: UserSocket.delivery_token(socket, user))}
 
       _ ->
         {:cont, socket}

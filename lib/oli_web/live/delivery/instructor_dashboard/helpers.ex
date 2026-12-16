@@ -250,16 +250,19 @@ defmodule OliWeb.Delivery.InstructorDashboard.Helpers do
   end
 
   def get_students(section, params, context_roles) do
+    status = Map.get(params, :roster_status, :current_roster)
+    students = Sections.enrolled_students(section.slug, context_roles, status)
+
     case params[:page_id] do
       nil ->
-        Sections.enrolled_students(section.slug, context_roles)
+        students
         |> add_students_progress(section.id, params.container_id)
         |> add_students_last_interaction(section, params.container_id)
         |> add_students_overall_proficiency(section, params.container_id)
         |> maybe_add_certificates(section)
 
       page_id ->
-        Sections.enrolled_students(section.slug, context_roles)
+        students
         |> add_students_progress_for_page(section.id, page_id)
         |> add_students_last_interaction_for_page(section.slug, page_id)
         |> add_students_overall_proficiency_for_page(section, page_id)
@@ -372,7 +375,8 @@ defmodule OliWeb.Delivery.InstructorDashboard.Helpers do
   end
 
   defp add_students_last_interaction(students, section, container_id) do
-    students_last_interaction = Metrics.students_last_interaction_across(section, container_id)
+    students_last_interaction =
+      Metrics.students_last_interaction_across(section, container_id, Enum.map(students, & &1.id))
 
     Enum.map(students, fn student ->
       Map.merge(student, %{last_interaction: Map.get(students_last_interaction, student.id)})
@@ -380,7 +384,12 @@ defmodule OliWeb.Delivery.InstructorDashboard.Helpers do
   end
 
   defp add_students_last_interaction_for_page(students, section_slug, page_id) do
-    students_last_interaction = Metrics.students_last_interaction_for_page(section_slug, page_id)
+    students_last_interaction =
+      Metrics.students_last_interaction_for_page(
+        section_slug,
+        page_id,
+        Enum.map(students, & &1.id)
+      )
 
     Enum.map(students, fn student ->
       Map.merge(student, %{last_interaction: Map.get(students_last_interaction, student.id)})

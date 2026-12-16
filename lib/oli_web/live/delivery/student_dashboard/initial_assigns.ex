@@ -28,7 +28,7 @@ defmodule OliWeb.Delivery.StudentDashboard.InitialAssigns do
       {:error, error} ->
         {:halt, redirect(socket, to: Routes.static_page_path(OliWeb.Endpoint, error))}
 
-      {_user_type, _user, section} ->
+      {_user_type, actor, section} ->
         section =
           section
           |> Oli.Repo.preload([:base_project, :root_section_resource])
@@ -42,6 +42,7 @@ defmodule OliWeb.Delivery.StudentDashboard.InitialAssigns do
          assign(socket,
            browser_timezone: Map.get(session, "browser_timezone"),
            student: student,
+           role_editor_actor: actor,
            preview_mode: socket.assigns[:live_action] == :preview,
            section: section
          )

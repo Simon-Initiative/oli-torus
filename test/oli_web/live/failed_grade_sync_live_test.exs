@@ -78,6 +78,28 @@ defmodule OliWeb.FailedGradeSyncLiveTest do
       assert has_element?(view, "##{resource_access_2.id}")
     end
 
+    test "a connected instructor loses access after an LMS withdrawal", %{
+      conn: conn,
+      section: section,
+      instructor: instructor
+    } do
+      section = section |> Ecto.Changeset.change(open_and_free: false) |> Oli.Repo.update!()
+      enroll_user_to_section(instructor, section, :context_instructor)
+      {:ok, view, _} = live(conn, live_view_failed_grade_sync_view_route(section.slug))
+      enrollment = Oli.Delivery.Sections.get_enrollment(section.slug, instructor.id)
+      {:ok, _} = Oli.Delivery.Sections.update_enrollment(enrollment, %{status: :unenrolled})
+      send(view.pid, {:roster_access_changed, MapSet.new()})
+      assert has_element?(view, "#failed-sync-grades-table")
+
+      Phoenix.PubSub.broadcast(
+        Oli.PubSub,
+        "roster_access:#{section.id}",
+        {:roster_access_changed, MapSet.new([instructor.id])}
+      )
+
+      assert_redirect(view, "/workspaces/student")
+    end
+
     test "redirects correctly when retrying", %{
       conn: conn,
       instructor: instructor,
@@ -179,6 +201,7 @@ defmodule OliWeb.FailedGradeSyncLiveTest do
         last_successful_grade_update_id: last_successful_grade_update.id,
         last_grade_update_id: last_grade_update.id
       )
+      |> Enum.each(fn access -> insert(:enrollment, user: access.user, section: section) end)
 
       {:ok, view, _html} = live(conn, live_view_failed_grade_sync_view_route(section.slug))
 
@@ -269,6 +292,7 @@ defmodule OliWeb.FailedGradeSyncLiveTest do
        }) do
     first_user = insert(:user, name: "AAAA Name")
     second_user = insert(:user, name: "BBBB Name")
+    for user <- [first_user, second_user], do: insert(:enrollment, user: user, section: section)
 
     last_successful_grade_update = insert(:lms_grade_update)
     last_grade_update = insert(:lms_grade_update)
