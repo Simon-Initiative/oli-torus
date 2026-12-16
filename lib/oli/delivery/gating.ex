@@ -545,6 +545,34 @@ defmodule Oli.Delivery.Gating do
     end
   end
 
+  @doc "Tests whether any candidate resource passes its own and its ancestors' gates."
+  def any_unblocked?(_section, _user, []), do: false
+
+  def any_unblocked?(%Section{} = section, %User{} = user, resource_ids) do
+    gate_ids_by_resource =
+      Enum.map(resource_ids, &Map.get(section.resource_gating_index, Integer.to_string(&1), []))
+
+    if [] in gate_ids_by_resource do
+      true
+    else
+      gate_ids = gate_ids_by_resource |> List.flatten() |> Enum.uniq()
+
+      conditions =
+        section.id
+        |> list_gating_conditions(user.id, gate_ids)
+        |> Enum.group_by(& &1.resource_id)
+
+      gate_ids_by_resource
+      |> Enum.reduce_while(ConditionContext.init(user, section), fn ids, context ->
+        case ids |> Enum.flat_map(&Map.get(conditions, &1, [])) |> evaluate_gates(context) do
+          {_, []} -> {:halt, true}
+          {context, _} -> {:cont, context}
+        end
+      end)
+      |> Kernel.==(true)
+    end
+  end
+
   # Returns true if the gating condition passes
   defp evaluate_condition(
          %GatingCondition{type: type} = gating_condition,
@@ -560,6 +588,11 @@ defmodule Oli.Delivery.Gating do
   the resource.  This takes into account user-specific overrides.
   """
   def blocks_access(gating_conditions, %ConditionContext{} = context) do
+    {_, blocks} = evaluate_gates(gating_conditions, context)
+    blocks
+  end
+
+  defp evaluate_gates(gating_conditions, context) do
     # Get the set of user-specific conditions, if any.  Map them by their parent_id
     # (which is the id of the parent user-wide condition)
     user_specific_map =
@@ -589,7 +622,6 @@ defmodule Oli.Delivery.Gating do
         {context, blocks}
       end
     end)
-    |> then(fn {_, blocks} -> blocks end)
   end
 
   @doc """

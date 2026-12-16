@@ -4,7 +4,8 @@ defmodule OliWeb.DirectedDiscussionChannel do
 
   alias Oli.Accounts
   alias Oli.Accounts.User
-  alias Oli.Delivery.{Gating, InstructorCustomizations, Sections}
+  alias Oli.Delivery.{Gating, Sections}
+  alias Oli.Delivery.InstructorCustomizations.ActivityExclusion
   alias Oli.Delivery.Sections.{Section, SectionResource}
   alias Oli.Repo
   alias Oli.Resources.Collaboration.Post
@@ -57,23 +58,25 @@ defmodule OliWeb.DirectedDiscussionChannel do
   defp accessible_discussion?(section, user_id, resource_id) do
     page_type = ResourceType.id_for_page()
 
+    excluded =
+      from e in ActivityExclusion,
+        where:
+          e.section_id == ^section.id and e.page_resource_id == parent_as(:page).resource_id and
+            e.kind == :embedded_activity and e.excluded_resource_id == ^resource_id
+
     pages =
       Repo.all(
         from p in SectionResource,
+          as: :page,
           where: p.section_id == ^section.id and p.resource_type_id == ^page_type,
           where: fragment("? @> ?::bigint[]", p.related_activities, ^[resource_id]),
+          where: not exists(subquery(excluded)),
           select: {p.resource_id, p.hidden}
       )
 
     with [_ | _] <- pages, %User{} = user <- Accounts.get_user(user_id, preload: []) do
-      instructor? = Sections.has_instructor_role?(user, section.slug)
-
-      Enum.any?(pages, fn {page_id, hidden?} ->
-        (instructor? or (hidden? == false and Gating.blocked_by(section, user, page_id) == [])) and
-          section
-          |> InstructorCustomizations.get_page_exclusion_view(page_id)
-          |> InstructorCustomizations.activity_enabled?(resource_id)
-      end)
+      Sections.has_instructor_role?(user, section.slug) or
+        Gating.any_unblocked?(section, user, for({page_id, false} <- pages, do: page_id))
     else
       _ -> false
     end

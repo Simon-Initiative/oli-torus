@@ -34,7 +34,7 @@ defmodule Oli.Delivery.RosterSync.Maintenance do
 
              true ->
                # Always retrieve a fresh preview after an abandoned operation.
-               # Resetting status/ref fences any delayed worker before it can write.
+               # Refresh also advances the job generation, invalidating old jobs.
                RosterSync.refresh!(r)
            end
          end)}

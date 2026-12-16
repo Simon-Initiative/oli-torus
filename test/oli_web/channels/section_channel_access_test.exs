@@ -4,7 +4,8 @@ defmodule OliWeb.SectionChannelAccessTest do
   import Phoenix.ChannelTest
 
   alias Lti_1p3.Roles.ContextRoles
-  alias Oli.Delivery.Sections
+  alias Oli.Delivery.{Gating, Sections}
+  alias Oli.Delivery.InstructorCustomizations.ActivityExclusion
   alias Oli.Resources.ResourceType
   alias OliWeb.DirectedDiscussionChannel
   alias OliWeb.UserSocket
@@ -39,6 +40,59 @@ defmodule OliWeb.SectionChannelAccessTest do
     assert {:error, %{reason: "unauthorized"}} = subscribe_and_join(socket, topic)
 
     page |> Ecto.Changeset.change(hidden: false) |> Repo.update!()
+    assert {:ok, _, _} = subscribe_and_join(socket, topic)
+  end
+
+  test "a discussion on multiple pages requires at least one unblocked, included page", context do
+    %{section: section, socket: socket} = context
+    activity = insert(:resource)
+
+    pages =
+      for _ <- 1..2 do
+        insert(:section_resource,
+          section: section,
+          resource_type_id: ResourceType.id_for_page(),
+          related_activities: [activity.id]
+        )
+      end
+
+    [gated, other] = pages
+
+    assert {:ok, _} =
+             Gating.create_gating_condition(%{
+               section_id: section.id,
+               resource_id: gated.resource_id,
+               type: :schedule,
+               data: %{start_datetime: DateTime.add(DateTime.utc_now(), 1, :day)}
+             })
+
+    assert {:ok, _} =
+             Gating.create_gating_condition(%{
+               section_id: section.id,
+               resource_id: other.resource_id,
+               type: :always_open
+             })
+
+    assert {:ok, _} =
+             Sections.update_section(section, %{
+               resource_gating_index: %{
+                 to_string(gated.resource_id) => [gated.resource_id],
+                 to_string(other.resource_id) => [other.resource_id]
+               }
+             })
+
+    exclusion =
+      %ActivityExclusion{}
+      |> ActivityExclusion.changeset(section.id, other.resource_id, %{
+        kind: :embedded_activity,
+        excluded_resource_id: activity.id
+      })
+      |> Repo.insert!()
+
+    topic = "directed_discussion:#{section.slug}:#{activity.id}"
+    assert {:error, %{reason: "unauthorized"}} = subscribe_and_join(socket, topic)
+
+    Repo.delete!(exclusion)
     assert {:ok, _, _} = subscribe_and_join(socket, topic)
   end
 

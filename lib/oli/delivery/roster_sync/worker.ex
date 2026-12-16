@@ -87,7 +87,8 @@ defmodule Oli.Delivery.RosterSync.Worker do
 
       with {:ok, run} <- Sync.find_run(section_id, id, true),
            true <-
-             run.status in [:queued, :running] and to_string(run.step) == args["step"] and
+             run.status == :queued and run.job_generation == Map.get(args, "generation", 0) and
+               to_string(run.step) == args["step"] and
                run.preview_ref == args["ref"] do
         section = Repo.preload(section, lti_1p3_deployment: :registration)
 

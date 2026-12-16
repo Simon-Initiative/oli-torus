@@ -6,7 +6,7 @@ defmodule Oli.Delivery.RosterSyncTest do
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Accounts.{SystemRole, User}
   alias Oli.Delivery.{RosterSync, Sections}
-  alias Oli.Delivery.RosterSync.Worker
+  alias Oli.Delivery.RosterSync.{Maintenance, Run, Worker}
   alias Oli.Delivery.Sections.{Enrollment, RoleDesignation}
 
   @url "https://lms.example.edu/course/roster"
@@ -68,7 +68,13 @@ defmodule Oli.Delivery.RosterSyncTest do
 
   defp job(run, step, ref \\ nil) do
     Worker.perform(%Oban.Job{
-      args: %{"id" => run.id, "section_id" => run.section_id, "step" => step, "ref" => ref},
+      args: %{
+        "id" => run.id,
+        "section_id" => run.section_id,
+        "step" => step,
+        "ref" => ref,
+        "generation" => Repo.get!(Run, run.id).job_generation
+      },
       attempt: 1,
       max_attempts: 4
     })
@@ -502,23 +508,33 @@ defmodule Oli.Delivery.RosterSyncTest do
     Process.put(:lms_pages, %{@url => page(s, [member("pending")])})
     run = preview(admin, s)
     expired = DateTime.add(DateTime.utc_now(), -1)
-    query = from r in Oli.Delivery.RosterSync.Run, where: r.id == ^run.id
+    query = from r in Run, where: r.id == ^run.id
     Repo.update_all(query, set: [expires_at: expired])
-    assert :ok = Oli.Delivery.RosterSync.Maintenance.perform(%{})
+    assert :ok = Maintenance.perform(%{})
 
     assert {:ok, %{status: :failed, reason: "preview_expired"}} =
              RosterSync.get_run(admin, s.id, run.id)
 
     refute Repo.exists?(from m in "roster_sync_members", where: m.run_id == ^run.id)
     {:ok, next} = RosterSync.request(admin, s.id)
+    [original_job] = Oban.Testing.all_enqueued(Repo, worker: Worker, args: %{id: next.id})
     old = DateTime.add(DateTime.utc_now(), -650)
 
-    Repo.update_all(from(r in Oli.Delivery.RosterSync.Run, where: r.id == ^next.id),
+    Repo.update_all(from(r in Run, where: r.id == ^next.id),
       set: [status: :running, attempt: 1, updated_at: old]
     )
 
-    assert :ok = Oli.Delivery.RosterSync.Maintenance.perform(%{})
-    assert :ok = job(next, "retrieve")
+    assert :ok = Worker.perform(original_job)
+    assert %{status: :running, attempt: 1} = Repo.reload!(next)
+
+    assert :ok = Maintenance.perform(%{})
+    assert :ok = Worker.perform(original_job)
+    assert %{status: :queued, attempt: 1, job_generation: 1} = Repo.reload!(next)
+
+    [replacement] =
+      Oban.Testing.all_enqueued(Repo, worker: Worker, args: %{id: next.id, generation: 1})
+
+    assert :ok = Worker.perform(%{replacement | attempt: 1})
 
     assert {:ok, %{attempt: 2, status: :awaiting_confirmation}} =
              RosterSync.get_run(admin, s.id, next.id)

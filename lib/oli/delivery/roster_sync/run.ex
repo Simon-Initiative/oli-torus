@@ -11,6 +11,7 @@ defmodule Oli.Delivery.RosterSync.Run do
     field :binding, :string
     field :status, Ecto.Enum, values: @open ++ [:failed, :completed], default: :queued
     field :step, Ecto.Enum, values: [:retrieve, :preview, :apply], default: :retrieve
+    field :job_generation, :integer, default: 0
     field :fence, :integer, default: 0
     field :attempt, :integer, default: 0
     field :version, :integer

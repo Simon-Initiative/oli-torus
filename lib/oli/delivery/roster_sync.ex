@@ -598,6 +598,7 @@ defmodule Oli.Delivery.RosterSync do
       update!(run,
         status: :queued,
         step: :retrieve,
+        job_generation: run.job_generation + 1,
         preview_ref: nil,
         approver: nil,
         expires_at: nil,
@@ -619,6 +620,7 @@ defmodule Oli.Delivery.RosterSync do
           id: run.id,
           section_id: run.section_id,
           step: run.step,
+          generation: run.job_generation,
           ref: run.preview_ref
         })
       )
