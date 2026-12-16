@@ -104,10 +104,8 @@ export const DropdownRichSelect: React.FC<DropdownRichSelectProps> = ({
   );
 
   const getDefaultActiveIndex = () => {
-    if (hasPrompt) {
-      return selectedIndex <= 0 ? 0 : selectedIndex;
-    }
-    // Without prompt, ensure we always point to a real option.
+    // Always a real option (or none). The prompt row (index 0) can't be picked and has no
+    // highlight, so it must never become the active row.
     if (selectedIndex > 0) {
       return selectedIndex;
     }
@@ -238,12 +236,10 @@ export const DropdownRichSelect: React.FC<DropdownRichSelectProps> = ({
                 e.preventDefault();
                 const base = getDefaultActiveIndex();
                 if (e.key === 'ArrowDown') {
-                  const next = hasPrompt ? (base === 0 ? 1 : base + 1) : base + 1;
-                  setActiveIndex(Math.min(next, totalOptions || 1));
+                  const next = hasPrompt && selectedIndex <= 0 ? base : base + 1;
+                  setActiveIndex(Math.min(next, totalOptions || -1));
                 } else {
-                  const prev = hasPrompt ? base - 1 : base - 1;
-                  const min = hasPrompt ? 0 : 1;
-                  setActiveIndex(Math.max(prev, min));
+                  setActiveIndex(Math.max(base - 1, totalOptions > 0 ? 1 : -1));
                 }
                 setOpen(true);
                 return;
@@ -260,37 +256,33 @@ export const DropdownRichSelect: React.FC<DropdownRichSelectProps> = ({
             if (e.key === 'ArrowDown') {
               e.preventDefault();
               const base = activeIndex < 0 ? getDefaultActiveIndex() : activeIndex;
-              const next = base + 1;
-              const max = hasPrompt ? totalOptions : totalOptions;
-              setActiveIndex(Math.min(next, max));
+              setActiveIndex(Math.min(base + 1, totalOptions || -1));
               return;
             }
 
             if (e.key === 'ArrowUp') {
               e.preventDefault();
               const base = activeIndex < 0 ? getDefaultActiveIndex() : activeIndex;
-              const prev = base - 1;
-              const min = hasPrompt ? 0 : 1;
-              setActiveIndex(Math.max(prev, min));
+              setActiveIndex(Math.max(base - 1, totalOptions > 0 ? 1 : -1));
               return;
             }
 
             if (e.key === 'Home') {
               e.preventDefault();
-              setActiveIndex(hasPrompt ? 0 : totalOptions > 0 ? 1 : -1);
+              setActiveIndex(totalOptions > 0 ? 1 : -1);
               return;
             }
 
             if (e.key === 'End') {
               e.preventDefault();
-              setActiveIndex(hasPrompt ? totalOptions : totalOptions);
+              setActiveIndex(totalOptions || -1);
               return;
             }
 
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
               const base = activeIndex < 0 ? getDefaultActiveIndex() : activeIndex;
-              if (base === 0 && hasPrompt) {
+              if (base < 1 && hasPrompt) {
                 setOpen(false);
                 return;
               }

@@ -400,3 +400,83 @@ describe('DropdownRichSelect prompt row', () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 });
+
+describe('DropdownRichSelect keyboard navigation with a prompt', () => {
+  const setup = (selectedIndex = -1, optionLabels = [RICH, 'two', 'three']) => {
+    const onChange = jest.fn();
+    render(
+      <DropdownRichSelect
+        id="dd4"
+        prompt="Select one"
+        optionLabels={optionLabels}
+        selectedIndex={selectedIndex}
+        disabled={false}
+        onChange={onChange}
+      />,
+    );
+    const trigger = screen.getByRole('combobox');
+    const press = (key: string) => fireEvent.keyDown(trigger, { key });
+    const expectActive = (oneBased: number) => {
+      expect(trigger.getAttribute('aria-activedescendant')).toBe(`dd4-option-${oneBased}`);
+      expect(screen.getByRole('listbox').getAttribute('aria-activedescendant')).toBe(
+        `dd4-option-${oneBased}`,
+      );
+      expect(document.querySelector('.is-prompt.is-active')).toBeNull();
+    };
+    return { trigger, press, expectActive, onChange };
+  };
+
+  it.each(['ArrowDown', 'ArrowUp', 'Enter', ' '])(
+    'opens on the first real option with %j when nothing is selected',
+    (key) => {
+      const { press, expectActive } = setup();
+      press(key);
+      expectActive(1);
+    },
+  );
+
+  it('opens on the first real option when clicked with nothing selected', () => {
+    const { trigger, expectActive } = setup();
+    fireEvent.click(trigger);
+    expectActive(1);
+  });
+
+  it('never makes the prompt active while arrowing or using Home/End', () => {
+    const { press, expectActive } = setup();
+    press('Enter');
+    const steps: [string, number][] = [
+      ['ArrowUp', 1],
+      ['ArrowUp', 1],
+      ['ArrowDown', 2],
+      ['ArrowDown', 3],
+      ['ArrowDown', 3],
+      ['Home', 1],
+      ['ArrowUp', 1],
+      ['End', 3],
+      ['ArrowUp', 2],
+      ['ArrowUp', 1],
+      ['ArrowUp', 1],
+    ];
+    steps.forEach(([key, expected]) => {
+      press(key);
+      expectActive(expected);
+    });
+  });
+
+  it('stays off the prompt when opening upward from the first option', () => {
+    const { press, expectActive } = setup(1);
+    press('ArrowUp');
+    expectActive(1);
+  });
+
+  it.each(['ArrowDown', 'ArrowUp', 'Home', 'End'])(
+    'has no active row after %s when the prompt is the only row',
+    (key) => {
+      const { trigger, press } = setup(-1, []);
+      press('Enter');
+      press(key);
+      expect(trigger.getAttribute('aria-activedescendant')).toBeNull();
+      expect(document.querySelector('.is-active')).toBeNull();
+    },
+  );
+});
