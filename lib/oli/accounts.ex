@@ -117,7 +117,8 @@ defmodule Oli.Accounts do
         %{changes: changes} =
           User.invite_changeset(%User{}, %{email: email, invited_by_id: inviter_user.id})
 
-        Enum.into(changes, %{inserted_at: now, updated_at: now})
+        # insert_all skips schema defaults, so state must be set explicitly.
+        Enum.into(changes, %{state: %{}, inserted_at: now, updated_at: now})
       end)
 
     Repo.insert_all(User, users, returning: [:id, :email])
