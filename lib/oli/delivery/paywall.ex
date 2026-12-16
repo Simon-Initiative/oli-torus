@@ -5,17 +5,20 @@ defmodule Oli.Delivery.Paywall do
 
   alias Oli.Repo
   alias Oli.Repo.{Paging, Sorting}
-  alias Oli.Accounts.User
+  alias Oli.Accounts.{Author, User}
   alias Oli.Delivery.Paywall.Payment
+  alias Oli.Delivery.Paywall.PaymentCodeBatch
   alias Oli.Delivery.Paywall.Discount
   alias Oli.Delivery.Sections.Section
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.Enrollment
-  alias Oli.Delivery.Sections.Blueprint
   alias Oli.Institutions.Institution
   alias Oli.Delivery.Paywall.AccessSummary
 
   @maximum_batch_size 500
+  @maximum_named_batch_size 2_500
+  @maximum_code_generation_attempts 3
+  @maximum_bigint 9_223_372_036_854_775_807
 
   @doc """
   Summarizes a users ability to access a course section, taking into account the paywall configuration
@@ -191,7 +194,10 @@ defmodule Oli.Delivery.Paywall do
   end
 
   @doc """
-  Generates a batch of payment codes (aka deferred payments).
+  Generates a batch of payment codes (aka deferred payments) for an active product.
+
+  Kept for existing callers: it creates one `PaymentCodeBatch` through
+  `create_payment_code_batch/3` and returns only its codes.
 
   Returns {:ok, [%Payment{}]} on successful creation.
 
@@ -202,70 +208,328 @@ defmodule Oli.Delivery.Paywall do
   {:error, e} - on a database error encountered during creatinon of the payment
 
   """
-  def create_payment_codes(_, number_of_codes) when number_of_codes <= 0,
-    do: {:error, {:invalid_batch_size}}
-
-  def create_payment_codes(_, number_of_codes) when number_of_codes > @maximum_batch_size,
-    do: {:error, {:invalid_batch_size}}
-
   def create_payment_codes(product_slug, number_of_codes) do
-    case Blueprint.get_active_blueprint(product_slug) do
-      nil ->
-        {:error, {:invalid_product}}
-
-      %Section{} = section ->
-        create_codes_for_section(section, number_of_codes)
+    case create_payment_code_batch(product_slug, number_of_codes) do
+      {:ok, %{payments: payments}} -> {:ok, payments}
+      {:error, _} = error -> error
     end
   end
 
-  defp create_codes_for_section(%Section{id: id, amount: amount}, number_of_codes) do
-    now = Oli.DateTime.utc_now()
+  @doc """
+  Creates `number_of_codes` payment codes for the active product `product_slug` together with the
+  `PaymentCodeBatch` that holds them, in one transaction: either the batch and all its codes are
+  stored, or nothing is.
 
-    Repo.transaction(fn _ ->
-      case unique_codes(number_of_codes) do
-        {:ok, codes} ->
-          result =
-            Enum.reverse(codes)
-            |> Enum.reduce_while([], fn code, all ->
-              case create_payment(%{
-                     type: :deferred,
-                     code: code,
-                     generation_date: now,
-                     application_date: nil,
-                     amount: amount,
-                     section_id: id,
-                     enrollment_id: nil
-                   }) do
-                {:ok, payment} -> {:cont, [payment | all]}
-                {:error, e} -> {:halt, {:error, e}}
-              end
-            end)
+  Options:
 
-          case result do
-            {:error, e} -> Repo.rollback(e)
-            all -> all
-          end
+    * `:source` - `:admin` (default) or `:api`
+    * `:created_by_author_id` - the author who creates the codes, or nil
+    * `:name` - the batch name; when nil, a name is generated from the source and the creation
+      time, e.g. "Codes created 2026-12-01 14:05 UTC" or "API codes created 2026-12-01 14:05 UTC"
 
-        {:error, e} ->
-          Repo.rollback(e)
-      end
-    end)
+  Each attempt runs in its own transaction. When another creator stores one of the drawn codes
+  first (`unique_violation`) or the two creators deadlock (`deadlock_detected`), the attempt is
+  rolled back entirely and a new one draws new codes, up to #{@maximum_code_generation_attempts}
+  attempts.
+
+  Returns `{:ok, %{batch: %PaymentCodeBatch{}, payments: [%Payment{}]}}`, or:
+
+    * `{:error, {:invalid_batch_size}}` - the number of codes is not an integer between 1 and 500
+    * `{:error, {:invalid_product}}` - the slug is not an active product
+    * `{:error, {:code_generation_failed}}` - no attempt could store a full set of new codes
+    * `{:error, %Ecto.Changeset{}}` - the codes or the batch are invalid (e.g. a product without
+      a price)
+    * `{:error, e}` - a database error while generating the codes
+  """
+  def create_payment_code_batch(product_slug, number_of_codes, opts \\ [])
+
+  def create_payment_code_batch(_, number_of_codes, _)
+      when not is_integer(number_of_codes) or number_of_codes <= 0 or
+             number_of_codes > @maximum_batch_size,
+      do: {:error, {:invalid_batch_size}}
+
+  def create_payment_code_batch(product_slug, number_of_codes, opts),
+    do: attempt_code_batch({:slug, product_slug}, number_of_codes, opts, 1)
+
+  @doc """
+  Returns a changeset for the named batch creation form, validating `"quantity"` (or `:quantity`)
+  and `"name"` (or `:name`) the same way `create_named_payment_code_batch/4` does.
+
+  The quantity must be a whole number from 1 to #{@maximum_named_batch_size}; the name is trimmed
+  and must be present and at most 255 characters. Error messages are the ones shown to admins.
+  Valid changes hold `:quantity` as an integer and `:name` as the trimmed string.
+  """
+  @spec change_named_code_batch(map()) :: Ecto.Changeset.t()
+  def change_named_code_batch(attrs \\ %{}) do
+    quantity = named_batch_input(attrs, :quantity)
+
+    # Both inputs are kept in the changeset's params, as entered, so a form can show them again.
+    {%{}, %{quantity: :integer, name: :string}}
+    |> Ecto.Changeset.cast(
+      %{"name" => named_batch_input(attrs, :name), "quantity" => quantity},
+      [:name]
+    )
+    |> Ecto.Changeset.update_change(:name, &String.trim/1)
+    |> Ecto.Changeset.validate_required(:name, message: "Enter a batch name.")
+    |> Ecto.Changeset.validate_length(:name,
+      max: 255,
+      count: :codepoints,
+      message: "Enter a batch name of 255 characters or fewer."
+    )
+    |> put_named_batch_quantity(quantity)
   end
 
+  defp named_batch_input(attrs, key) when is_map(attrs),
+    do: Map.get(attrs, Atom.to_string(key), Map.get(attrs, key))
+
+  defp named_batch_input(_attrs, _key), do: nil
+
+  defp put_named_batch_quantity(changeset, quantity) do
+    case parse_named_batch_quantity(quantity) do
+      {:ok, quantity} when quantity in 1..@maximum_named_batch_size ->
+        Ecto.Changeset.put_change(changeset, :quantity, quantity)
+
+      :missing ->
+        Ecto.Changeset.add_error(
+          changeset,
+          :quantity,
+          "Enter the number of codes to generate.",
+          validation: :required
+        )
+
+      _ ->
+        Ecto.Changeset.add_error(
+          changeset,
+          :quantity,
+          "Enter a whole number between 1 and 2,500.",
+          validation: :number
+        )
+    end
+  end
+
+  defp parse_named_batch_quantity(quantity) when is_integer(quantity), do: {:ok, quantity}
+
+  defp parse_named_batch_quantity(quantity) when is_binary(quantity) do
+    case String.trim(quantity) do
+      "" ->
+        :missing
+
+      trimmed ->
+        case Integer.parse(trimmed) do
+          {quantity, ""} -> {:ok, quantity}
+          _ -> :invalid
+        end
+    end
+  end
+
+  defp parse_named_batch_quantity(nil), do: :missing
+  defp parse_named_batch_quantity(_), do: :invalid
+
+  @doc """
+  Creates a named batch of payment codes for the template in `scope`, recording `creator` as the
+  admin who created it.
+
+  `attrs` holds `"quantity"` (1 to #{@maximum_named_batch_size}) and `"name"`, validated by
+  `change_named_code_batch/1`; duplicate names are allowed. `request_id` is a UUID the caller keeps
+  for one submission, including its retries. The batch and all of its codes are stored in one
+  transaction, exactly as `create_payment_code_batch/3` does, and the request id is stored on the
+  batch, where the database keeps it unique.
+
+  When a batch with `request_id` already exists (the earlier attempt committed, even if its
+  response was lost), it is returned instead of creating another, but only when it was created
+  by the same admin, for the same template, with the same name and number of codes.
+
+  The scope is assigned by the server, never taken from request parameters. Callers must have
+  already checked that `creator` is an admin.
+
+  Returns `{:ok, %{batch: %PaymentCodeBatch{}, code_count: count}}`, or:
+
+    * `{:error, %Ecto.Changeset{}}` - invalid quantity or name (see `change_named_code_batch/1`),
+      or codes that cannot be stored (e.g. a template without a price)
+    * `{:error, :invalid_request}` - `request_id` is not a UUID
+    * `{:error, :request_conflict}` - `request_id` belongs to a different submission
+    * `{:error, {:invalid_product}}` - the template does not exist or is not active
+    * `{:error, {:code_generation_failed}}` - no attempt could store a full set of new codes
+  """
+  @spec create_named_payment_code_batch({:template, integer()}, map(), %Author{}, term()) ::
+          {:ok, %{batch: %PaymentCodeBatch{}, code_count: pos_integer()}}
+          | {:error, Ecto.Changeset.t() | atom() | tuple()}
+  def create_named_payment_code_batch(
+        {:template, template_id},
+        attrs,
+        %Author{id: author_id},
+        request_id
+      )
+      when is_integer(template_id) and is_integer(author_id) do
+    with {:ok, request_id} <- cast_request_id(request_id),
+         {:ok, %{quantity: quantity, name: name}} <-
+           Ecto.Changeset.apply_action(change_named_code_batch(attrs), :insert) do
+      request = %{
+        template_id: template_id,
+        author_id: author_id,
+        quantity: quantity,
+        name: name,
+        request_id: request_id
+      }
+
+      create_named_batch(request, 1)
+    end
+  end
+
+  defp cast_request_id(request_id) do
+    case Ecto.UUID.cast(request_id) do
+      {:ok, request_id} -> {:ok, request_id}
+      :error -> {:error, :invalid_request}
+    end
+  end
+
+  # A concurrent submission with the same request id makes the insert fail on the unique index
+  # once the other transaction commits; the next attempt then finds and replays that batch.
+  defp create_named_batch(_request, attempt) when attempt > @maximum_code_generation_attempts,
+    do: {:error, {:code_generation_failed}}
+
+  defp create_named_batch(request, attempt) do
+    case Repo.get_by(PaymentCodeBatch, request_id: request.request_id) do
+      nil ->
+        opts = [
+          source: :admin,
+          created_by_author_id: request.author_id,
+          name: request.name,
+          request_id: request.request_id
+        ]
+
+        case attempt_code_batch({:id, request.template_id}, request.quantity, opts, 1) do
+          {:ok, %{batch: batch, payments: payments}} ->
+            {:ok, %{batch: batch, code_count: length(payments)}}
+
+          {:error, %Ecto.Changeset{errors: errors} = changeset} ->
+            if Keyword.has_key?(errors, :request_id),
+              do: create_named_batch(request, attempt + 1),
+              else: {:error, changeset}
+
+          error ->
+            error
+        end
+
+      %PaymentCodeBatch{} = batch ->
+        replay_named_batch(batch, request)
+    end
+  end
+
+  defp replay_named_batch(batch, request) do
+    code_count =
+      Repo.aggregate(from(p in Payment, where: p.payment_code_batch_id == ^batch.id), :count)
+
+    if batch.source == :admin and batch.section_id == request.template_id and
+         batch.created_by_author_id == request.author_id and batch.name == request.name and
+         code_count == request.quantity do
+      {:ok, %{batch: batch, code_count: code_count}}
+    else
+      {:error, :request_conflict}
+    end
+  end
+
+  defp attempt_code_batch(_, _, _, attempt) when attempt > @maximum_code_generation_attempts,
+    do: {:error, {:code_generation_failed}}
+
+  defp attempt_code_batch(product_ref, number_of_codes, opts, attempt) do
+    Repo.transaction(fn -> insert_code_batch(product_ref, number_of_codes, opts) end)
+  rescue
+    error in Postgrex.Error ->
+      case error.postgres do
+        %{code: code} when code in [:unique_violation, :deadlock_detected] ->
+          attempt_code_batch(product_ref, number_of_codes, opts, attempt + 1)
+
+        _ ->
+          reraise error, __STACKTRACE__
+      end
+  end
+
+  defp insert_code_batch(product_ref, number_of_codes, opts) do
+    now = Oli.DateTime.utc_now() |> DateTime.truncate(:second)
+
+    with %Section{type: :blueprint, status: :active} = product <- lock_product(product_ref),
+         code_attrs = %{
+           type: :deferred,
+           generation_date: now,
+           amount: product.amount,
+           section_id: product.id
+         },
+         %Ecto.Changeset{valid?: true} <- Payment.changeset(%Payment{}, code_attrs),
+         {:ok, batch} <- Repo.insert(batch_changeset(product, now, opts)),
+         {:ok, codes} <- unique_codes(number_of_codes) do
+      entries =
+        Enum.map(
+          codes,
+          &Map.merge(code_attrs, %{
+            code: &1,
+            payment_code_batch_id: batch.id,
+            inserted_at: now,
+            updated_at: now
+          })
+        )
+
+      {_count, payments} = Repo.insert_all(Payment, entries, returning: true)
+      %{batch: batch, payments: payments}
+    else
+      nil -> Repo.rollback({:invalid_product})
+      %Section{} -> Repo.rollback({:invalid_product})
+      %Ecto.Changeset{} = invalid -> Repo.rollback(invalid)
+      {:error, e} -> Repo.rollback(e)
+    end
+  end
+
+  defp lock_product({:slug, product_slug}) do
+    from(s in Section, where: s.slug == ^product_slug, lock: "FOR KEY SHARE")
+    |> Repo.one()
+  end
+
+  defp lock_product({:id, product_id}) do
+    from(s in Section, where: s.id == ^product_id, lock: "FOR KEY SHARE")
+    |> Repo.one()
+  end
+
+  defp batch_changeset(product, now, opts) do
+    source = Keyword.get(opts, :source, :admin)
+
+    PaymentCodeBatch.changeset(%PaymentCodeBatch{}, %{
+      name: Keyword.get(opts, :name) || generated_batch_name(source, now),
+      source: source,
+      created_by_author_id: Keyword.get(opts, :created_by_author_id),
+      created_at: now,
+      section_id: product.id,
+      request_id: Keyword.get(opts, :request_id)
+    })
+  end
+
+  defp generated_batch_name(:api, now), do: "API codes created #{batch_name_time(now)} UTC"
+  defp generated_batch_name(_source, now), do: "Codes created #{batch_name_time(now)} UTC"
+
+  defp batch_name_time(now), do: Calendar.strftime(now, "%Y-%m-%d %H:%M")
+
+  # Draws twice as many candidates as needed, so that a candidate already held by any payment, or
+  # drawn twice, can be dropped without another query.
   defp unique_codes(count) do
-    # Generate a batch of unique integer codes, in one query
     query =
-      Ecto.Adapters.SQL.query(
-        Oli.Repo,
-        "SELECT * FROM (SELECT trunc(random() * (10000000000 - 100000000) + 100000000) AS new_id
-        FROM generate_series(1, #{count})) AS x
-        WHERE x.new_id NOT IN (SELECT code FROM payments WHERE type = \'deferred\')",
-        []
+      Repo.query(
+        """
+        SELECT candidate.code
+        FROM (
+          SELECT n, trunc(random() * (10000000000 - 100000000) + 100000000)::bigint AS code
+          FROM generate_series(1, $1) AS n
+        ) AS candidate
+        WHERE NOT EXISTS (SELECT 1 FROM payments WHERE payments.code = candidate.code)
+        ORDER BY candidate.n
+        """,
+        [2 * count]
       )
 
     case query do
-      {:ok, %{num_rows: ^count, rows: rows}} ->
-        {:ok, List.flatten(rows) |> Enum.map(fn c -> trunc(c) end)}
+      {:ok, %{rows: rows}} ->
+        case rows |> List.flatten() |> Enum.uniq() |> Enum.take(count) do
+          codes when length(codes) == count -> {:ok, codes}
+          _ -> {:error, {:code_generation_failed}}
+        end
 
       {:error, e} ->
         Logger.error("could not generate random codes: #{inspect(e)}")
@@ -341,9 +605,11 @@ defmodule Oli.Delivery.Paywall do
   {:error, {:not_enrolled}} if the student is not enrolled in the section
   {:error, {:unknown_section}} when the section slug does not pertain to a valid section
   {:error, {:unknown_code}} when no deferred payment record is found for `code`
-  {:error, {:invalid_code}} when the code is invalid or has already been redeemed
+  {:error, {:invalid_code}} when the code is invalid, disabled or has already been redeemed
   {:error, {:insufficient_value}} when the code amount does not cover the section cost
 
+  The student's enrollment and then the code are locked for the whole redemption, so
+  concurrent redemptions and enrollment transfers are checked against each other's result.
   """
   def redeem_code(human_readable_code, %User{} = user, section_slug) do
     case Payment.from_human_readable(human_readable_code) do
@@ -353,22 +619,7 @@ defmodule Oli.Delivery.Paywall do
             {:error, {:unknown_section}}
 
           %Section{} = section ->
-            case get_payment_by(code: code) do
-              nil ->
-                {:error, {:unknown_code}}
-
-              %Payment{} = payment ->
-                cond do
-                  not unused_deferred_code?(payment) ->
-                    {:error, {:invalid_code}}
-
-                  not payment_covers_section_cost?(payment, section) ->
-                    {:error, {:insufficient_value}}
-
-                  true ->
-                    apply_payment(payment, user, section)
-                end
-            end
+            Repo.transaction(fn -> redeem_locked_code(code, user, section) end)
         end
 
       _ ->
@@ -376,14 +627,66 @@ defmodule Oli.Delivery.Paywall do
     end
   end
 
-  defp unused_deferred_code?(%Payment{
+  # Enrollments are locked before payments here and in Oli.Delivery.Transfer, so the two
+  # cannot wait on each other in opposite orders.
+  defp redeem_locked_code(code, user, section) do
+    enrollment = lock_enrollment(section, user)
+
+    case lock_code(code) do
+      nil ->
+        Repo.rollback({:unknown_code})
+
+      %Payment{} = payment ->
+        cond do
+          not redeemable_code?(payment) ->
+            Repo.rollback({:invalid_code})
+
+          not payment_covers_section_cost?(payment, section) ->
+            Repo.rollback({:insufficient_value})
+
+          is_nil(enrollment) ->
+            Repo.rollback({:not_enrolled})
+
+          enrollment_has_payment?(enrollment) ->
+            Repo.rollback({:already_paid})
+
+          true ->
+            apply_payment(payment, user, section, enrollment)
+        end
+    end
+  end
+
+  defp lock_enrollment(section, user) do
+    case Sections.get_enrollment(section.slug, user.id) do
+      nil ->
+        nil
+
+      %Enrollment{id: id} ->
+        from(e in Enrollment,
+          where: e.id == ^id and e.status == :enrolled,
+          lock: "FOR NO KEY UPDATE"
+        )
+        |> Repo.one()
+    end
+  end
+
+  defp lock_code(code) do
+    from(p in Payment, where: p.code == ^code, lock: "FOR NO KEY UPDATE")
+    |> Repo.one()
+  end
+
+  defp redeemable_code?(%Payment{
          type: :deferred,
          application_date: nil,
-         enrollment_id: nil
+         enrollment_id: nil,
+         code_enabled: true
        }),
        do: true
 
-  defp unused_deferred_code?(_), do: false
+  defp redeemable_code?(_), do: false
+
+  defp enrollment_has_payment?(%Enrollment{id: id}),
+    do: Repo.exists?(from(p in Payment, where: p.enrollment_id == ^id))
 
   defp payment_covers_section_cost?(
          %Payment{amount: %Money{currency: currency} = payment_amount},
@@ -406,24 +709,15 @@ defmodule Oli.Delivery.Paywall do
     Money.compare(amount, Money.new(0, currency)) == :gt
   end
 
-  defp apply_payment(payment, user, section) do
-    case Sections.get_enrollment(section.slug, user.id) do
-      nil ->
-        {:error, {:not_enrolled}}
-
-      %{id: id} ->
-        case get_payment_by(enrollment_id: id) do
-          nil ->
-            update_payment(payment, %{
-              enrollment_id: id,
-              pending_user_id: user.id,
-              pending_section_id: section.id,
-              application_date: Oli.DateTime.utc_now()
-            })
-
-          _ ->
-            {:error, {:already_paid}}
-        end
+  defp apply_payment(payment, user, section, %Enrollment{id: id}) do
+    case update_payment(payment, %{
+           enrollment_id: id,
+           pending_user_id: user.id,
+           pending_section_id: section.id,
+           application_date: Oli.DateTime.utc_now()
+         }) do
+      {:ok, payment} -> payment
+      {:error, changeset} -> Repo.rollback(changeset)
     end
   end
 
@@ -456,20 +750,19 @@ defmodule Oli.Delivery.Paywall do
 
   @spec has_payment_codes?(integer()) :: boolean()
   @doc """
-  Return if a product has any payment codes.
+  Returns whether a product has payments that a transfer of its payment codes would move: a
+  payment whose section is the product, or a code in a batch the product owns, wherever an
+  enrollment transfer has moved that code's payment.
   """
   def has_payment_codes?(product_id) do
-    count =
-      Repo.one(
+    Repo.exists?(from(p in Payment, where: p.section_id == ^product_id)) or
+      Repo.exists?(
         from(p in Payment,
-          join: s in Section,
-          on: s.id == p.section_id,
-          where: s.id == ^product_id,
-          select: count(p.id)
+          join: b in PaymentCodeBatch,
+          on: b.id == p.payment_code_batch_id,
+          where: b.section_id == ^product_id
         )
       )
-
-    if count > 0, do: true, else: false
   end
 
   @doc """
@@ -489,6 +782,34 @@ defmodule Oli.Delivery.Paywall do
 
     Repo.all(query)
   end
+
+  @doc """
+  Returns the codes of the payment code batch `batch_id` when that batch belongs to the product
+  `product_slug`, in the order they were created.
+
+  The codes are every member of the batch, including codes whose payment an enrollment transfer
+  moved to a course section.
+
+  Returns `{:ok, [%Payment{}]}`, or `{:error, :not_found}` when no batch with that id belongs to
+  the product.
+  """
+  def list_code_batch_payments(product_slug, batch_id)
+      when is_integer(batch_id) and batch_id > 0 and batch_id <= @maximum_bigint do
+    members = from(p in Payment, order_by: p.id)
+
+    from(b in PaymentCodeBatch,
+      join: s in assoc(b, :section),
+      where: b.id == ^batch_id and s.slug == ^product_slug,
+      preload: [payments: ^members]
+    )
+    |> Repo.one()
+    |> case do
+      nil -> {:error, :not_found}
+      batch -> {:ok, batch.payments}
+    end
+  end
+
+  def list_code_batch_payments(_, _), do: {:error, :not_found}
 
   @doc """
   Retrieve a payment for a specific provider and id.
@@ -595,15 +916,68 @@ defmodule Oli.Delivery.Paywall do
   end
 
   @doc """
-  Transfers payment codes from one product to another. This updates all payment codes for the current product.
+  Transfers payment codes from one product to another, in one transaction. Every batch of the
+  current product moves to the target with all its codes, including codes that an enrollment
+  transfer already moved into a course section; then every payment still on the current product
+  moves too. Batch names, creators, dates and codes are kept, and batches are not merged.
+
+  Both products are locked first, in id order, in a mode that conflicts with the lock code
+  creation takes on its product, so a batch created on either product while the transfer runs
+  ends whole on one product.
+
+  `project_id` is the source's project as the caller saw it when it checked the actor's access.
+  The locked rows are checked before anything moves: the source must still be a template of that
+  project, the target a template of the same project, and the project must allow payment code
+  transfers. Returns `{:ok, n}`, where `n` is the number
+  of batches plus the number of payments moved, or `{:error, reason}` with nothing moved, where
+  `reason` is `:same_template`, `:invalid_source`, `:invalid_destination` or
+  `:transfer_disabled`.
   """
-  def transfer_payment_codes(current_section_id, target_section_id) do
-    from(
-      p in Payment,
-      where: p.section_id == ^current_section_id
-    )
-    |> Repo.update_all(set: [section_id: target_section_id])
+  def transfer_payment_codes(same_id, same_id, _project_id), do: {:error, :same_template}
+
+  def transfer_payment_codes(current_section_id, target_section_id, project_id) do
+    Repo.transaction(fn ->
+      locked = lock_products([current_section_id, target_section_id])
+
+      case check_transfer(locked[current_section_id], locked[target_section_id], project_id) do
+        :ok ->
+          {batches, nil} =
+            from(b in PaymentCodeBatch, where: b.section_id == ^current_section_id)
+            |> Repo.update_all(set: [section_id: target_section_id])
+
+          {payments, nil} =
+            from(p in Payment, where: p.section_id == ^current_section_id)
+            |> Repo.update_all(set: [section_id: target_section_id])
+
+          batches + payments
+
+        {:error, reason} ->
+          Repo.rollback(reason)
+      end
+    end)
   end
+
+  defp lock_products(ids) do
+    from(s in Section, where: s.id in ^ids, order_by: s.id, lock: "FOR UPDATE")
+    |> Repo.all()
+    |> Map.new(&{&1.id, &1})
+  end
+
+  defp check_transfer(%Section{type: :blueprint, base_project_id: project_id}, target, project_id)
+       when is_integer(project_id) do
+    case target do
+      %Section{type: :blueprint, base_project_id: ^project_id} ->
+        case Repo.get(Oli.Authoring.Course.Project, project_id) do
+          %{allow_transfer_payment_codes: true} -> :ok
+          _ -> {:error, :transfer_disabled}
+        end
+
+      _ ->
+        {:error, :invalid_destination}
+    end
+  end
+
+  defp check_transfer(_source, _target, _project_id), do: {:error, :invalid_source}
 
   # ------------------------------------------
   # Discounts

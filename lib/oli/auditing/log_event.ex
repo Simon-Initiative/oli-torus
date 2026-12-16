@@ -25,7 +25,8 @@ defmodule Oli.Auditing.LogEvent do
     :feature_rollout_exemption_deleted,
     :account_internal_flag_changed,
     :clickhouse_admin_operation_initiated,
-    :resource_attempt_deleted
+    :resource_attempt_deleted,
+    :payment_code_owner_inferred
   ]
 
   schema "audit_log_events" do
@@ -69,7 +70,7 @@ defmodule Oli.Auditing.LogEvent do
     event_type = get_field(changeset, :event_type)
 
     # Allow system events without an actor
-    system_events = []
+    system_events = [:payment_code_owner_inferred]
 
     if is_nil(user_id) and is_nil(author_id) and event_type not in system_events do
       add_error(changeset, :base, "either user_id or author_id must be present")

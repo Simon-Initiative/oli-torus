@@ -252,8 +252,8 @@ jobs:
       - name: Install Codex CLI
         run: |
           npm install -g --include=optional \
-            @openai/codex@0.148.0 \
-            '@openai/codex-linux-x64@npm:@openai/codex@0.148.0-linux-x64'
+            @openai/codex@0.177.4 \
+            '@openai/codex-linux-x64@npm:@openai/codex@0.177.4-linux-x64'
           test -f "$(npm root -g)/@openai/codex-linux-x64/package.json"
 
       - name: Run Codex reviewer (strictly diff-only)
@@ -262,7 +262,7 @@ jobs:
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           IS_FORK: ${{ github.event.pull_request.head.repo.fork }}
-          PROMPT_DIFF_BYTES: '150000'
+          PROMPT_DIFF_BYTES: '300000'
         run: |
           set -euo pipefail
           mkdir -p ai
@@ -337,8 +337,8 @@ jobs:
 
           printenv OPENAI_API_KEY | codex login --with-api-key
 
-          # Strict Structured Outputs schema (verified at the 0.148.0 tag:
-          # exec/src/cli.rs:43 defines the flag; the tagged integration test
+          # Strict Structured Outputs schema (verified at the 0.177.4 tag:
+          # exec/src/cli.rs:85 defines the flag; the tagged integration test
           # asserts the request carries type json_schema with strict true).
           # Server-side enforcement reduces false reds; the posting step's own
           # validation of this file remains the trust boundary.
@@ -372,8 +372,12 @@ jobs:
           SCHEMA_EOF
           jq -e . ai/output-schema.json > /dev/null
 
+          # Pin the model and effort: the CLI's default model changes between
+          # releases, including patch releases.
           set +e
           codex exec \
+            --model gpt-6.2-sol \
+            -c model_reasoning_effort=low \
             --sandbox read-only \
             --skip-git-repo-check \
             --output-schema "ai/output-schema.json" \
