@@ -166,7 +166,13 @@ defmodule Oli.Scenarios.OliTorusGettingStartedCourseScenarioTest do
 
     # Adaptive lessons read the user's global state on load, so seeded accounts must
     # start with an empty map rather than NULL.
-    assert Enum.all?(seeded_users, &(Repo.get!(User, &1.id).state == %{}))
+    seeded_user_ids = Enum.map(seeded_users, & &1.id)
+
+    seeded_states =
+      Repo.all(from(user in User, where: user.id in ^seeded_user_ids, select: user.state))
+
+    assert length(seeded_states) == 17
+    assert Enum.all?(seeded_states, &(&1 == %{}))
 
     assert_course_pages(project)
     assert_authoring_curriculum_loadable(project)
