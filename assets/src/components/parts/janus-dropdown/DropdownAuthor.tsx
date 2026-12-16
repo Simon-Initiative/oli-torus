@@ -61,12 +61,19 @@ const DropdownAuthor: React.FC<AuthorPartComponentProps<DropdownModel>> = (props
   // Same closed-state text as the native select: the prompt when there is one, else the first option.
   const hasPrompt = Boolean(plainPrompt);
   const closedSelectedIndex = hasPrompt || !optionLabels?.length ? -1 : 1;
+  const labelHtml = { __html: showLabel && label ? sanitizeRichLabelHtml(label) : '' };
   return (
     <div data-janus-type={tagName} className="dropdown-input" style={styles}>
-      <label
-        htmlFor={`${id}-select`}
-        dangerouslySetInnerHTML={{ __html: showLabel && label ? sanitizeRichLabelHtml(label) : '' }}
-      />
+      {needRich ? (
+        // The read-only rich preview is not a labelable control, so there is nothing to link to.
+        <div
+          className="janus-dropdown-label"
+          style={{ cursor: 'default' }}
+          dangerouslySetInnerHTML={labelHtml}
+        />
+      ) : (
+        <label htmlFor={`${id}-select`} dangerouslySetInnerHTML={labelHtml} />
+      )}
       {needRich ? (
         <DropdownRichSelect
           id={id}

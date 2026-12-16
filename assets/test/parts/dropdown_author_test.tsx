@@ -497,3 +497,23 @@ describe('DropdownRichSelect keyboard navigation without a prompt', () => {
     expect(trigger.getAttribute('aria-activedescendant')).toBe('dd5-option-1');
   });
 });
+
+describe('DropdownAuthor label', () => {
+  it('renders the label as plain text for the read-only rich preview', () => {
+    const { container } = renderAuthor({
+      showLabel: true,
+      label: 'Pick one',
+      optionLabels: [RICH, 'two'],
+    });
+    expect(canvasTrigger(container).tagName).toBe('DIV');
+    expect(container.querySelector('label, [for]')).toBeNull();
+    expect(container.querySelector('.janus-dropdown-label')?.textContent).toBe('Pick one');
+  });
+
+  it('keeps the label linked to the native select', () => {
+    const { container } = renderAuthor({ showLabel: true, label: 'Pick one' });
+    const label = container.querySelector('label') as HTMLLabelElement;
+    expect(label.textContent).toBe('Pick one');
+    expect(label.control).toBe(container.querySelector('select'));
+  });
+});
