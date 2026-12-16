@@ -21,7 +21,9 @@ defmodule OliWeb.Products.PaymentsView do
 
   require Logger
 
+  alias Oli.Auditing.Context
   alias Oli.Delivery.Paywall
+  alias Oli.Delivery.Paywall.Audited, as: PaywallAudited
   alias Oli.Delivery.Paywall.PaymentCodeBatches
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.Section
@@ -347,12 +349,19 @@ defmodule OliWeb.Products.PaymentsView do
           if form.source.valid? do
             %{scope: scope, current_author: author} = socket.assigns
             request_id = create.request_id
+            context = Context.for_actor(author, source: :ui)
 
             {:noreply,
              socket
              |> assign(create: %{create | form: form, pending: true, error: nil})
              |> start_async({:create_batch, request_id}, fn ->
-               Paywall.create_named_payment_code_batch(scope, params, author, request_id)
+               PaywallAudited.create_named_payment_code_batch(
+                 context,
+                 scope,
+                 params,
+                 author,
+                 request_id
+               )
              end)}
           else
             {:noreply, assign(socket, create: invalid_create(create, form))}

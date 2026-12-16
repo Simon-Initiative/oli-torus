@@ -29,6 +29,7 @@ jobs:
       requirements: ${{ steps.filter.outputs.requirements }}
       security: ${{ steps.filter.outputs.security }}
       performance: ${{ steps.filter.outputs.performance }}
+      audit: ${{ steps.filter.outputs.audit }}
       roles: ${{ steps.build_matrix.outputs.roles }}
     steps:
       - uses: actions/checkout@v4
@@ -85,6 +86,9 @@ jobs:
             performance:
               - 'lib/**'
               - 'gleam/src/**/*.gleam'
+            audit:
+              - 'lib/**/*.ex'
+              - 'priv/repo/migrations/**'
 
       - name: Persist role file lists
         shell: bash
@@ -102,7 +106,8 @@ jobs:
             "ui": ${{ steps.filter.outputs.ui_files || '[]' }},
             "requirements": ${{ steps.filter.outputs.requirements_files || '[]' }},
             "security": ${{ steps.filter.outputs.security_files || '[]' }},
-            "performance": ${{ steps.filter.outputs.performance_files || '[]' }}
+            "performance": ${{ steps.filter.outputs.performance_files || '[]' }},
+            "audit": ${{ steps.filter.outputs.audit_files || '[]' }}
           }
           ROLE_FILES_EOF
           jq -e . ai-role-files.json > /dev/null
@@ -128,6 +133,7 @@ jobs:
           [[ "${{ steps.filter.outputs.security }}" == 'true' ]] && roles+=("security")
           [[ "${{ steps.filter.outputs.performance }}" == 'true' ]] && roles+=("performance")
           [[ "${{ steps.filter.outputs.requirements }}" == 'true' ]] && roles+=("requirements")
+          [[ "${{ steps.filter.outputs.audit }}" == 'true' ]] && roles+=("audit")
           if (( ${#roles[@]} > 0 )); then
             json=$(printf '%s\n' "${roles[@]}" | jq -R . | jq -c -s .)
           else
@@ -163,7 +169,7 @@ jobs:
       - name: Echo role being run
         run: |
           echo "Running reviewer role: ${{ matrix.role }}"
-          echo "Filter outputs: elixir=${{ needs.changes.outputs.elixir }}, gleam=${{ needs.changes.outputs.gleam }}, ts=${{ needs.changes.outputs.typescript }}, ui=${{ needs.changes.outputs.ui }}, perf=${{ needs.changes.outputs.performance }}, sec=${{ needs.changes.outputs.security }}, req=${{ needs.changes.outputs.requirements }}"
+          echo "Filter outputs: elixir=${{ needs.changes.outputs.elixir }}, gleam=${{ needs.changes.outputs.gleam }}, ts=${{ needs.changes.outputs.typescript }}, ui=${{ needs.changes.outputs.ui }}, perf=${{ needs.changes.outputs.performance }}, sec=${{ needs.changes.outputs.security }}, req=${{ needs.changes.outputs.requirements }}, audit=${{ needs.changes.outputs.audit }}"
 
       - name: Generate full PR diff
         if: ${{ github.event_name == 'pull_request' }}

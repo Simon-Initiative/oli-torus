@@ -7,7 +7,6 @@ defmodule OliWeb.Api.LtiControllerIntegrationTest do
 
   alias Oli.Lti.PlatformExternalTools
   alias Oli.Authoring.Editing.{ActivityEditor, PageEditor}
-  alias Oli.Publishing
   alias Oli.Delivery.Sections
 
   defp accept_json(%{conn: conn}) do
@@ -191,9 +190,13 @@ defmodule OliWeb.Api.LtiControllerIntegrationTest do
       )
 
     {:ok, _} =
-      PlatformExternalTools.update_lti_external_tool_activity_deployment(deployment, %{
-        deep_linking_enabled: true
-      })
+      Oli.Lti.Audited.update_external_tool_deployment(
+        Oli.TestHelpers.audit_context(),
+        deployment.deployment_id,
+        %{
+          deep_linking_enabled: true
+        }
+      )
   end
 
   defp create_lti_external_tool_activity() do
@@ -211,13 +214,14 @@ defmodule OliWeb.Api.LtiControllerIntegrationTest do
       "target_link_uri" => "some target_link_uri"
     }
 
-    PlatformExternalTools.register_lti_external_tool_activity(attrs)
+    Oli.Lti.Audited.register_external_tool(Oli.TestHelpers.audit_context(), attrs)
   end
 
   def setup_section(%{conn: conn}) do
     {:ok, seeds} = setup_project(%{conn: conn})
 
-    {:ok, pub1} = Publishing.publish_project(seeds.project, "some changes", seeds.author.id)
+    {:ok, pub1} =
+      Oli.TestHelpers.publish_project_fixture(seeds.project, "some changes", seeds.author.id)
 
     {:ok, section} =
       Sections.create_section(%{
@@ -259,7 +263,10 @@ defmodule OliWeb.Api.LtiControllerIntegrationTest do
     seeds = Oli.Seeder.base_project_with_resource2()
 
     project = Map.get(seeds, :project)
-    {:ok, _grant} = PlatformExternalTools.grant_project(deployment, project.id)
+
+    {:ok, _grant} =
+      Oli.Lti.Audited.grant_project(audit_context(), deployment.deployment_id, project.id)
+
     revision = Map.get(seeds, :revision1)
     author = Map.get(seeds, :author)
 
@@ -277,7 +284,8 @@ defmodule OliWeb.Api.LtiControllerIntegrationTest do
       ActivityEditor.create(project.slug, activity_registration.slug, author, content, [])
 
     # Existing activities must still launch after the Private tool grant is removed.
-    :ok = PlatformExternalTools.revoke_project(deployment, project.id)
+    {:ok, :revoked} =
+      Oli.Lti.Audited.revoke_project(audit_context(), deployment.deployment_id, project.id)
 
     seeds = Map.put(seeds, :activity_id, activity_id) |> Map.put(:activity_id2, activity_id2)
 
@@ -300,7 +308,15 @@ defmodule OliWeb.Api.LtiControllerIntegrationTest do
     }
 
     PageEditor.acquire_lock(project.slug, revision.slug, author.email)
-    assert {:ok, _} = PageEditor.edit(project.slug, revision.slug, author.email, update)
+
+    assert {:ok, _} =
+             Oli.Authoring.Audited.edit_page(
+               author_audit_context(),
+               project.slug,
+               revision.slug,
+               author.email,
+               update
+             )
 
     conn =
       log_in_author(

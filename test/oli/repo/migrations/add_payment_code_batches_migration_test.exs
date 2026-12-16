@@ -74,18 +74,17 @@ defmodule Oli.Repo.Migrations.AddPaymentCodeBatchesTest do
 
     MigrationRepo.query!("CREATE UNIQUE INDEX index_payments_code ON #{schema}.payments (code)")
 
+    # The audit log as migration 20261030155349 leaves it, which always runs before this one:
+    # its columns, defaults, checks and append-only trigger, without the partitions.
     MigrationRepo.query!("""
-    CREATE TABLE #{schema}.audit_log_events (
-      id bigserial PRIMARY KEY,
-      user_id integer,
-      author_id integer,
-      event_type varchar NOT NULL,
-      section_id integer,
-      project_id integer,
-      resource_id integer,
-      details jsonb DEFAULT '{}'::jsonb,
-      inserted_at timestamptz NOT NULL
-    )
+    CREATE TABLE #{schema}.audit_log_events
+      (LIKE public.audit_log_events INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING GENERATED)
+    """)
+
+    MigrationRepo.query!("""
+    CREATE TRIGGER audit_log_events_append_only
+      BEFORE UPDATE OR DELETE ON #{schema}.audit_log_events
+      FOR EACH ROW EXECUTE FUNCTION public.audit_log_events_append_only()
     """)
 
     %{schema: schema}
@@ -370,6 +369,84 @@ defmodule Oli.Repo.Migrations.AddPaymentCodeBatchesTest do
     end
   end
 
+  describe "audit events" do
+    test "each inference is a version 2 system event about its payment, all of one operation, that the application loads",
+         %{schema: schema} do
+      template = insert_section(schema, type: "blueprint")
+      course = insert_section(schema, blueprint_id: template)
+      insert_payment(schema, section_id: template, code: 960_000_001)
+
+      [first, second] =
+        for code <- [960_000_002, 960_000_003] do
+          insert_payment(schema,
+            section_id: course,
+            code: code,
+            generation_date: ~N[2026-09-02 21:10:14]
+          )
+        end
+
+      assert :ok = migrate(schema, :up)
+
+      rows =
+        query!(
+          schema,
+          "SELECT schema_version, outcome, source, actor_type, actor_key, actor_snapshot, user_id, author_id, entity_type, entity_id, section_id, event_key, occurred_at IS NOT NULL, legacy_source, legacy_id, operation_id FROM :s.audit_log_events WHERE event_type = 'payment_code_owner_inferred' ORDER BY entity_id::bigint"
+        )
+
+      actor = %{"key" => "payment_code_backfill", "label" => "Payment code backfill"}
+
+      expected =
+        for payment <- [first, second] do
+          [
+            2,
+            "succeeded",
+            "system",
+            "system",
+            "payment_code_backfill",
+            actor,
+            nil,
+            nil,
+            "payment",
+            "#{payment}",
+            course,
+            "payment:#{payment}:owner_inferred",
+            true,
+            nil,
+            nil
+          ]
+        end
+
+      assert Enum.map(rows, &Enum.drop(&1, -1)) == expected
+      assert [[_operation]] = rows |> Enum.map(&List.last/1) |> Enum.uniq() |> Enum.map(&[&1])
+
+      events = MigrationRepo.all(Oli.Auditing.LogEvent, prefix: schema)
+
+      assert [{:payment_code_owner_inferred, :payment, :system}] =
+               events |> Enum.map(&{&1.event_type, &1.entity_type, &1.actor_type}) |> Enum.uniq()
+
+      assert {:error, _} = query(schema, "DELETE FROM :s.audit_log_events", [])
+    end
+
+    test "refuses to run against the earlier, unpartitioned audit log and changes nothing",
+         %{schema: schema} do
+      query!(schema, "DROP TABLE :s.audit_log_events")
+
+      query!(
+        schema,
+        "CREATE TABLE :s.audit_log_events (id bigserial PRIMARY KEY, user_id integer, author_id integer, event_type varchar NOT NULL, section_id integer, project_id integer, resource_id integer, details jsonb DEFAULT '{}'::jsonb, inserted_at timestamptz NOT NULL)"
+      )
+
+      template = insert_section(schema, type: "blueprint")
+      insert_payment(schema, section_id: template, code: 970_000_001)
+
+      assert_raise Postgrex.Error, ~r/not the partitioned audit log/, fn ->
+        migrate(schema, :up)
+      end
+
+      assert [[nil]] = query!(schema, "SELECT to_regclass(':s.payment_code_batches')")
+    end
+  end
+
   describe "after the migration" do
     test "the schema enforces batch membership, deletion rules and column constraints",
          %{schema: schema} do
@@ -532,7 +609,7 @@ defmodule Oli.Repo.Migrations.AddPaymentCodeBatchesTest do
 
       query!(
         schema,
-        "INSERT INTO :s.audit_log_events (user_id, event_type, details, inserted_at) VALUES (7, 'user_deleted', '{}', now()), (NULL, 'payment_code_owner_inferred', '{\"migration\": \"20990101000000\"}', now()), (8, 'user_deleted', '{\"migration\": \"20261201193540\"}', now())"
+        "INSERT INTO :s.audit_log_events (schema_version, legacy_source, legacy_id, user_id, event_type, details, inserted_at) VALUES (1, 'audit_log_events', 1, 7, 'user_deleted', '{}', now()), (1, 'audit_log_events', 2, NULL, 'payment_code_owner_inferred', '{\"migration\": \"20990101000000\"}', now()), (1, 'audit_log_events', 3, 8, 'user_deleted', '{\"migration\": \"20261201193540\"}', now())"
       )
 
       others = [
@@ -604,7 +681,7 @@ defmodule Oli.Repo.Migrations.AddPaymentCodeBatchesTest do
 
       query!(
         schema,
-        "INSERT INTO :s.audit_log_events (user_id, event_type, details, inserted_at) VALUES (7, 'user_deleted', '{}', now())"
+        "INSERT INTO :s.audit_log_events (schema_version, legacy_source, legacy_id, user_id, event_type, details, inserted_at) VALUES (1, 'audit_log_events', 1, 7, 'user_deleted', '{}', now())"
       )
 
       query!(

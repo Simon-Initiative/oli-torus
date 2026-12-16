@@ -1,7 +1,8 @@
 defmodule OliWeb.Products.ProductsToTransferCodes do
   use OliWeb, :html
 
-  alias Oli.Delivery.Paywall
+  alias Oli.Auditing.Context
+  alias Oli.Delivery.Paywall.Audited, as: PaywallAudited
   alias OliWeb.Sections.Mount
   alias Phoenix.LiveView
 
@@ -10,8 +11,9 @@ defmodule OliWeb.Products.ProductsToTransferCodes do
   @doc """
   Handles a submitted transfer of the socket's product payment codes to the template in
   `params["product_id"]`. It checks again that the current author may manage the product, lets
-  `Oli.Delivery.Paywall.transfer_payment_codes/3` check the templates and the project setting,
-  and puts the outcome in the flash, redirecting to the product after a successful transfer.
+  `Oli.Delivery.Paywall.Audited.transfer_payment_codes/4` check the templates and the project
+  setting and record the transfer, and puts the outcome in the flash, redirecting to the product
+  after a successful transfer.
   """
   def submit_transfer(socket, params) do
     product = socket.assigns.product
@@ -20,7 +22,12 @@ defmodule OliWeb.Products.ProductsToTransferCodes do
            Mount.for(product.slug, socket),
          {:ok, target_id} <- parse_id(params["product_id"]),
          {:ok, moved} when moved > 0 <-
-           Paywall.transfer_payment_codes(product.id, target_id, section.base_project_id) do
+           PaywallAudited.transfer_payment_codes(
+             Context.for_actor(socket.assigns.current_author, source: :ui),
+             product,
+             target_id,
+             section.base_project_id
+           ) do
       socket
       |> LiveView.put_flash(:info, "Payment codes transferred successfully")
       |> LiveView.redirect(to: ~p"/authoring/products/#{product.slug}")

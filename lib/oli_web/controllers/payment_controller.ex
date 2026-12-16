@@ -1,7 +1,9 @@
 defmodule OliWeb.PaymentController do
   use OliWeb, :controller
   require Logger
+  alias Oli.Auditing.Context
   alias Oli.Delivery.Paywall
+  alias Oli.Delivery.Paywall.Audited, as: PaywallAudited
   alias Oli.Delivery.Paywall.{AccessSummary, PaymentCodeBatches}
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.Section
@@ -324,12 +326,10 @@ defmodule OliWeb.PaymentController do
   Endpoint that triggers creation and download of a batch of payemnt codes.
   """
   def download_codes(conn, %{"count" => count, "product_id" => product_slug}) do
+    context = Context.for_actor(conn.assigns.current_author, source: :ui)
+
     with {count, ""} <- Integer.parse(count),
-         {:ok, %{payments: payments}} <-
-           Oli.Delivery.Paywall.create_payment_code_batch(product_slug, count,
-             source: :admin,
-             created_by_author_id: conn.assigns.current_author.id
-           ) do
+         {:ok, payments} <- PaywallAudited.generate_payment_codes(context, product_slug, count) do
       create_payment_codes_file(conn, payments, product_slug)
     else
       _ -> send_codes_error_file(conn, product_slug)

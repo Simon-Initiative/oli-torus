@@ -181,6 +181,32 @@ defmodule OliWeb.Api.MediaControllerTest do
     assert response(get(conn, "#{private_path}/#{unit.resource_id}"), 403)
   end
 
+  test "deleting media items records each deleted item for the author", ctx do
+    %{conn: conn, author: author, project: project} = ctx
+
+    {:ok, item} =
+      MediaLibrary.create_media_item(%{
+        project_id: project.id,
+        url: "https://example.com/photo.png",
+        file_name: "photo.png",
+        mime_type: "image/png",
+        file_size: 10,
+        md5_hash: "photo-hash",
+        deleted: false
+      })
+
+    conn =
+      post(conn, "/api/v1/media/project/#{project.slug}/delete", %{"mediaItemIds" => [item.id]})
+
+    assert %{"type" => "success", "count" => 1} = json_response(conn, 200)
+
+    event =
+      assert_audited(:media_deleted, project_id: project.id, actor: author, source: :api)
+
+    assert event.entity_id == to_string(item.id)
+    assert event.details == %{"file_name" => "photo.png", "mime_type" => "image/png"}
+  end
+
   defp image(src), do: %{"type" => "img", "src" => src}
 
   defp container(publication, title, children, attrs \\ %{}) do

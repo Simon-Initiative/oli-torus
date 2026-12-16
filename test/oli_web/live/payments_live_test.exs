@@ -457,6 +457,17 @@ defmodule OliWeb.PaymentsLiveTest do
       assert code_count(batch) == 100
       assert has_element?(view, "#batch-#{batch.id}", "Fall 2026 Publisher")
       assert has_element?(view, "#batch-#{batch.id}", "100")
+
+      event =
+        assert_audited(:payment_codes_generated,
+          actor: admin,
+          source: :ui,
+          section_id: product.id,
+          entity_id: "#{batch.id}"
+        )
+
+      assert event.entity_type == :payment_code_batch
+      assert event.details == %{"code_count" => 100}
     end
 
     test "repeated submissions while generating create one batch", %{conn: conn, product: product} do
@@ -503,6 +514,7 @@ defmodule OliWeb.PaymentsLiveTest do
       assert [%{id: id}] = batches_of(product)
       assert id == committed.id
       assert code_count(committed) == 4
+      assert audit_events(:payment_codes_generated) == []
     end
 
     test "a form recovered after a reconnect keeps its request id", %{

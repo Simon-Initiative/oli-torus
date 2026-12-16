@@ -644,8 +644,77 @@ defmodule OliWeb.PublishLiveTest do
              |> render() =~ section1.title
     end
 
+    test "changing the update option records it once and skips unchanged values", %{
+      conn: conn,
+      admin: admin,
+      project: project
+    } do
+      insert(:publication, project: project, published: yesterday())
+      {:ok, view, _html} = live(conn, live_view_publish_route(project.slug))
+
+      for _attempt <- 1..2 do
+        view
+        |> element("form#versioning-details-form")
+        |> render_change(%{
+          "publication" => %{"auto_push_update" => "false", "description" => ""}
+        })
+      end
+
+      refute Oli.Authoring.Course.get_project!(project.id).auto_update_sections
+
+      assert [event] =
+               audit_events(:project_settings_changed,
+                 project_id: project.id,
+                 actor: admin,
+                 source: :ui
+               )
+
+      assert event.changes == %{
+               "auto_update_sections" => %{
+                 "operation" => "set",
+                 "before" => true,
+                 "after" => false
+               }
+             }
+    end
+
+    test "pushed update jobs carry the publishing author, under the publish operation", %{
+      conn: conn,
+      admin: admin,
+      project: project,
+      publication: active_publication,
+      section1: section1,
+      section2: section2
+    } do
+      insert(:publication, project: project, published: yesterday())
+      {:ok, view, _html} = live(conn, live_view_publish_route(project.slug))
+
+      render_hook(view, "update_sections", %{
+        "publication" => %{
+          "description" => "Pushed",
+          "active_publication_id" => to_string(active_publication.id),
+          "auto_push_update" => "true",
+          "include_out_of_date_sections" => "true"
+        }
+      })
+
+      published = assert_audited(:project_published, project_id: project.id, actor: admin)
+      jobs = all_enqueued(worker: Oli.Delivery.Updates.Worker)
+
+      assert Enum.sort(Enum.map(jobs, & &1.args["section_slug"])) ==
+               Enum.sort([section1.slug, section2.slug])
+
+      for %{args: %{"audit_context" => audit_context}} <- jobs do
+        assert %{"actor_type" => "author", "actor_id" => actor_id, "operation_id" => operation} =
+                 audit_context
+
+        assert {actor_id, operation} == {admin.id, published.operation_id}
+      end
+    end
+
     test "shows info message when a publication is generated successfully", %{
       conn: conn,
+      admin: admin,
       project: project
     } do
       insert(:publication, project: project, published: yesterday())
@@ -661,6 +730,8 @@ defmodule OliWeb.PublishLiveTest do
 
       flash = assert_redirected(view, live_view_publish_route(project.slug))
       assert flash["info"] == "Publish Successful!"
+
+      assert_audited(:project_published, project_id: project.id, actor: admin, source: :ui)
     end
 
     test "enques an embedding Oban job for each PAGE revision when publishing if the calculate_embeddings_on_publish attribute is enabled",
@@ -671,7 +742,7 @@ defmodule OliWeb.PublishLiveTest do
            page_revision: page_revision,
            page_2_revision: page_2_revision
          } do
-      Oli.Authoring.Course.update_project(project, %{
+      Oli.TestHelpers.update_project_fixture(project, %{
         attributes: %{calculate_embeddings_on_publish: true}
       })
 
@@ -709,7 +780,7 @@ defmodule OliWeb.PublishLiveTest do
            page_revision: page_revision,
            page_2_revision: page_2_revision
          } do
-      Oli.Authoring.Course.update_project(project, %{
+      Oli.TestHelpers.update_project_fixture(project, %{
         attributes: %{calculate_embeddings_on_publish: false}
       })
 

@@ -3,6 +3,7 @@ defmodule Oli.Scenarios.Directives.DiscussionModerationHandler do
   Applies instructor moderation to named discussion posts.
   """
 
+  alias Oli.Auditing.Context
   alias Oli.Repo
   alias Oli.Delivery.Sections
   alias Oli.Resources.Collaboration
@@ -20,7 +21,7 @@ defmodule Oli.Scenarios.Directives.DiscussionModerationHandler do
     with {:ok, instructor} <- fetch_user(state, instructor_name),
          {:ok, post} <- fetch_post(state, post_name),
          :ok <- authorize_moderation(instructor, post),
-         {:ok, updated_post} <- moderate(post, action) do
+         {:ok, updated_post} <- moderate(instructor, post, action) do
       {:ok, Engine.put_discussion_post(state, post_name, updated_post)}
     else
       {:error, reason} ->
@@ -55,17 +56,29 @@ defmodule Oli.Scenarios.Directives.DiscussionModerationHandler do
     end
   end
 
-  defp moderate(post, :approve) do
-    Collaboration.update_post(post, %{status: :approved})
+  defp moderate(instructor, post, :approve) do
+    Collaboration.Audited.moderate_post(
+      audit_context(instructor),
+      Repo.preload(post, :section).section,
+      post.id,
+      :approved
+    )
   end
 
-  defp moderate(post, :reject) do
-    case Collaboration.delete_posts(post) do
-      {count, nil} when count > 0 ->
+  defp moderate(instructor, post, :reject) do
+    case Collaboration.Audited.delete_post(
+           audit_context(instructor),
+           Repo.preload(post, :section).section,
+           post.id,
+           moderation: :rejected
+         ) do
+      {:ok, count} when count > 0 ->
         {:ok, Collaboration.get_post_by(%{id: post.id}) |> Repo.preload(:user)}
 
       other ->
         {:error, other}
     end
   end
+
+  defp audit_context(instructor), do: Context.for_actor(instructor, source: :scenario)
 end

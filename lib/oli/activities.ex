@@ -622,38 +622,15 @@ defmodule Oli.Activities do
   end
 
   @doc """
-  Bulk update project activities - adds new activities and removes deselected ones.
-  Every activity to add must be one the project can add for an actor with `is_admin?` (the rule of
-  `selectable_activities_for_project/2` without the activities already added); if any is not, nothing is added or
-  removed and `{:error, {:not_addable, titles}}` names them. Removals are not checked.
+  Returns the titles of the activities in `activity_ids` that the project cannot add for an actor
+  with `is_admin?`, ordered by title. An activity can be added when it passes the rule of
+  `selectable_activities_for_project/2` without counting the activities the project already
+  lists. Returns `[]` when every activity can be added.
   """
-  @spec bulk_update_project_activities(integer(), [integer()], [integer()], boolean()) ::
-          :ok | {:error, {:not_addable, [String.t()]}} | {:error, String.t()}
-  def bulk_update_project_activities(
-        project_id,
-        activity_ids_to_add,
-        activity_ids_to_remove,
-        is_admin?
-      ) do
-    Repo.transaction(fn ->
-      case not_addable_titles(project_id, activity_ids_to_add, is_admin?) do
-        [] ->
-          apply_project_activity_changes(project_id, activity_ids_to_add, activity_ids_to_remove)
+  @spec not_addable_titles(integer(), [integer()], boolean()) :: [String.t()]
+  def not_addable_titles(_project_id, [], _is_admin?), do: []
 
-        titles ->
-          Repo.rollback({:not_addable, titles})
-      end
-    end)
-    |> case do
-      {:ok, _} -> :ok
-      {:error, {:not_addable, _titles} = reason} -> {:error, reason}
-      {:error, error} -> {:error, "Failed to update project activities: #{inspect(error)}"}
-    end
-  end
-
-  defp not_addable_titles(_project_id, [], _is_admin?), do: []
-
-  defp not_addable_titles(project_id, activity_ids, is_admin?) do
+  def not_addable_titles(project_id, activity_ids, is_admin?) do
     addable_ids =
       project_id
       |> project_registrations(is_admin?)
@@ -673,77 +650,6 @@ defmodule Oli.Activities do
           select: ar.title
         )
         |> Repo.all()
-    end
-  end
-
-  defp apply_project_activity_changes(project_id, activity_ids_to_add, activity_ids_to_remove) do
-    # Add new activities
-    if Enum.any?(activity_ids_to_add) do
-      now = DateTime.utc_now() |> DateTime.truncate(:second)
-
-      values =
-        Enum.map(activity_ids_to_add, fn activity_id ->
-          %{
-            activity_registration_id: activity_id,
-            project_id: project_id,
-            status: :enabled,
-            inserted_at: now,
-            updated_at: now
-          }
-        end)
-
-      Repo.insert_all(ActivityRegistrationProject, values,
-        on_conflict: [set: [status: :enabled, updated_at: now]],
-        conflict_target: [:activity_registration_id, :project_id]
-      )
-    end
-
-    # Remove deselected activities
-    if Enum.any?(activity_ids_to_remove) do
-      from(arp in ActivityRegistrationProject,
-        where:
-          arp.project_id == ^project_id and
-            arp.activity_registration_id in ^activity_ids_to_remove
-      )
-      |> Repo.delete_all()
-    end
-  end
-
-  @doc """
-  Enables an existing ActivityRegistrationProject (sets status to :enabled) for the given project and activity.
-  Returns :ok if updated, {:error, ...} if not found.
-  """
-  @spec enable_activity_in_project(integer(), integer()) :: :ok | {:error, String.t()}
-  def enable_activity_in_project(project_id, activity_id) do
-    {count, _} =
-      from(arp in ActivityRegistrationProject,
-        where: arp.project_id == ^project_id and arp.activity_registration_id == ^activity_id
-      )
-      |> Repo.update_all(set: [status: :enabled, updated_at: NaiveDateTime.utc_now()])
-
-    if count == 0 do
-      {:error, "No ActivityRegistrationProject found"}
-    else
-      :ok
-    end
-  end
-
-  @doc """
-  Disables an existing ActivityRegistrationProject (sets status to :disabled) for the given project and activity.
-  Returns :ok if updated, {:error, ...} if not found.
-  """
-  @spec disable_activity_in_project(integer(), integer()) :: :ok | {:error, String.t()}
-  def disable_activity_in_project(project_id, activity_id) do
-    {count, _} =
-      from(arp in ActivityRegistrationProject,
-        where: arp.project_id == ^project_id and arp.activity_registration_id == ^activity_id
-      )
-      |> Repo.update_all(set: [status: :disabled, updated_at: NaiveDateTime.utc_now()])
-
-    if count == 0 do
-      {:error, "No ActivityRegistrationProject found"}
-    else
-      :ok
     end
   end
 end

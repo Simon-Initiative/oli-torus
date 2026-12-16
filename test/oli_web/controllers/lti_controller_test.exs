@@ -8,7 +8,6 @@ defmodule OliWeb.LtiControllerTest do
   alias Oli.Delivery.Sections
   alias Oli.Lti.PlatformExternalTools
   alias Oli.Authoring.Editing.{ActivityEditor, PageEditor}
-  alias Oli.Publishing
   alias Oli.Test.MockHTTP
 
   import Mox
@@ -266,7 +265,8 @@ defmodule OliWeb.LtiControllerTest do
       registration: registration,
       deployment: deployment
     } do
-      {:ok, _} = Institutions.delete_deployment(deployment)
+      {:ok, _} =
+        Institutions.Audited.delete_deployment(Oli.TestHelpers.audit_context(), deployment.id)
 
       platform_jwk = jwk_fixture()
 
@@ -535,6 +535,14 @@ defmodule OliWeb.LtiControllerTest do
                 assert section_id == section.id
                 assert resource_id == page.resource_id
                 assert response.resp_cookies["_oli_web_user_remember_me"].max_age == 0
+
+                # The launch syncs the LMS service fields without recording an audit event
+                synced = Oli.Repo.get!(Oli.Delivery.Sections.Section, section.id)
+
+                assert synced.nrps_context_memberships_url ==
+                         Lti_1p3.Tool.Services.NRPS.get_context_memberships_url(claims)
+
+                assert audit_events(:section_settings_changed, section_id: section.id) == []
 
               :ordinary_direct ->
                 assert redirected_to(response) == "/sections/#{section.slug}/page/#{page.slug}"
@@ -808,7 +816,14 @@ defmodule OliWeb.LtiControllerTest do
 
       sub = Oli.Lti.TestHelpers.security_detail_data()["sub"]
       email = Oli.Lti.TestHelpers.user_detail_data()["email"]
-      lti_user = insert(:user, %{sub: sub, email: email, independent_learner: false})
+
+      lti_user =
+        insert(:user, %{
+          sub: sub,
+          email: email,
+          independent_learner: false,
+          lti_institution_id: institution.id
+        })
 
       insert(:enrollment, user: lti_user, section: section, status: :suspended)
 
@@ -849,6 +864,85 @@ defmodule OliWeb.LtiControllerTest do
         Sections.get_enrollment(section.slug, lti_user.id, filter_by_status: false)
 
       assert enrollment.status == :suspended
+      # the launch signed in this user, not a new one
+      assert [%User{id: id}] = Oli.Repo.all_by(User, sub: sub)
+      assert id == lti_user.id
+      assert audit_events(:enrollment_changed, affected_user_id: lti_user.id) == []
+    end
+
+    test "launch enrolls a new learner as provider provisioning, and a repeated launch records nothing",
+         %{
+           conn: conn,
+           registration: registration,
+           deployment: deployment,
+           institution: institution
+         } do
+      platform_jwk = jwk_fixture()
+      cache_keyset_for_registration(registration, platform_jwk)
+
+      section =
+        insert(:section,
+          lti_1p3_deployment: deployment,
+          institution: institution,
+          context_id: "new-learner-context",
+          status: :active
+        )
+
+      signer =
+        Joken.Signer.create("RS256", %{"pem" => platform_jwk.pem}, %{"kid" => platform_jwk.kid})
+
+      claims =
+        Oli.Lti.TestHelpers.all_default_claims()
+        |> Map.delete("iss")
+        |> Map.delete("aud")
+        |> put_in(
+          ["https://purl.imsglobal.org/spec/lti/claim/context", "id"],
+          section.context_id
+        )
+        |> put_in(
+          ["https://purl.imsglobal.org/spec/lti/claim/roles"],
+          ["http://purl.imsglobal.org/vocab/lis/v2/membership#Learner"]
+        )
+
+      launch = fn state ->
+        {:ok, claims} =
+          Joken.Config.default_claims(iss: registration.issuer, aud: registration.client_id)
+          |> Joken.generate_claims(claims)
+
+        {:ok, id_token, _claims} = Joken.encode_and_sign(claims, signer)
+
+        build_conn()
+        |> init_launch_session(state,
+          issuer: registration.issuer,
+          client_id: registration.client_id,
+          deployment_id: deployment.deployment_id
+        )
+        |> post(Routes.lti_path(conn, :launch, %{state: state, id_token: id_token}))
+      end
+
+      launch.("first-launch-state")
+
+      lti_user =
+        Oli.Repo.get_by!(User,
+          sub: Oli.Lti.TestHelpers.security_detail_data()["sub"],
+          lti_institution_id: institution.id
+        )
+
+      enrollment = Sections.get_enrollment(section.slug, lti_user.id)
+
+      event =
+        assert_audited(:enrollment_changed,
+          section_id: section.id,
+          affected_user_id: lti_user.id,
+          actor: {:system, :provider_provisioning}
+        )
+
+      assert event.entity_id == to_string(enrollment.id)
+      assert event.changes["context_roles"] == %{"operation" => "set", "after" => ["learner"]}
+
+      launch.("second-launch-state")
+
+      assert length(audit_events(:enrollment_changed, affected_user_id: lti_user.id)) == 1
     end
 
     test "launch successful when aud claim is a list", %{
@@ -1043,7 +1137,7 @@ defmodule OliWeb.LtiControllerTest do
       lti_message_hint = "some-lti-message-hint"
 
       {:ok, {_, _, _}} =
-        PlatformExternalTools.register_lti_external_tool_activity(%{
+        Oli.Lti.Audited.register_external_tool(Oli.TestHelpers.audit_context(), %{
           "name" => "some-platform",
           "description" => "some-description",
           "target_link_uri" => "target_link_uri",
@@ -1097,7 +1191,7 @@ defmodule OliWeb.LtiControllerTest do
       lti_message_hint = "some-lti-message-hint"
 
       {:ok, {_, _, _}} =
-        PlatformExternalTools.register_lti_external_tool_activity(%{
+        Oli.Lti.Audited.register_external_tool(Oli.TestHelpers.audit_context(), %{
           "name" => "some-platform",
           "description" => "some-description",
           "target_link_uri" => "target_link_uri",
@@ -1142,7 +1236,7 @@ defmodule OliWeb.LtiControllerTest do
       lti_message_hint = "some-lti-message-hint"
 
       {:ok, {_, activity_registration, deployment}} =
-        PlatformExternalTools.register_lti_external_tool_activity(%{
+        Oli.Lti.Audited.register_external_tool(Oli.TestHelpers.audit_context(), %{
           "name" => "some-platform",
           "description" => "some-description",
           "target_link_uri" => "target_link_uri",
@@ -1152,7 +1246,8 @@ defmodule OliWeb.LtiControllerTest do
           "redirect_uris" => "some-valid-url"
         })
 
-      {:ok, _grant} = PlatformExternalTools.grant_project(deployment, project.id)
+      {:ok, _grant} =
+        Oli.Lti.Audited.grant_project(audit_context(), deployment.deployment_id, project.id)
 
       {:ok, {activity, _}} =
         ActivityEditor.create(
@@ -1163,7 +1258,8 @@ defmodule OliWeb.LtiControllerTest do
           []
         )
 
-      :ok = PlatformExternalTools.revoke_project(deployment, project.id)
+      {:ok, :revoked} =
+        Oli.Lti.Audited.revoke_project(audit_context(), deployment.deployment_id, project.id)
 
       {:ok, %LoginHint{value: login_hint}} =
         LoginHints.create_login_hint(author.id, %{
@@ -1210,7 +1306,7 @@ defmodule OliWeb.LtiControllerTest do
       lti_message_hint = "some-lti-message-hint"
 
       {:ok, {_, activity_registration, deployment}} =
-        PlatformExternalTools.register_lti_external_tool_activity(%{
+        Oli.Lti.Audited.register_external_tool(Oli.TestHelpers.audit_context(), %{
           "name" => "some-platform",
           "description" => "some-description",
           "target_link_uri" => "target_link_uri",
@@ -1220,7 +1316,8 @@ defmodule OliWeb.LtiControllerTest do
           "redirect_uris" => "some-valid-url"
         })
 
-      {:ok, _grant} = PlatformExternalTools.grant_project(deployment, project.id)
+      {:ok, _grant} =
+        Oli.Lti.Audited.grant_project(audit_context(), deployment.deployment_id, project.id)
 
       {:ok, {activity, _}} =
         ActivityEditor.create(
@@ -1231,7 +1328,8 @@ defmodule OliWeb.LtiControllerTest do
           []
         )
 
-      :ok = PlatformExternalTools.revoke_project(deployment, project.id)
+      {:ok, :revoked} =
+        Oli.Lti.Audited.revoke_project(audit_context(), deployment.deployment_id, project.id)
 
       {:ok, %LoginHint{value: login_hint}} =
         LoginHints.create_login_hint(author.id, %{
@@ -1493,15 +1591,19 @@ defmodule OliWeb.LtiControllerTest do
         )
 
       {:ok, platform} =
-        Oli.Lti.PlatformInstances.update_platform_instance(deployment.platform_instance, %{
+        Oli.TestHelpers.update_platform_instance_fixture(deployment.platform_instance, %{
           client_id: client_id,
           keyset_url: keyset_url
         })
 
       {:ok, deployment} =
-        PlatformExternalTools.update_lti_external_tool_activity_deployment(deployment, %{
-          deep_linking_enabled: true
-        })
+        Oli.Lti.Audited.update_external_tool_deployment(
+          Oli.TestHelpers.audit_context(),
+          deployment.deployment_id,
+          %{
+            deep_linking_enabled: true
+          }
+        )
 
       {:ok, _} =
         Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
@@ -1944,13 +2046,14 @@ defmodule OliWeb.LtiControllerTest do
       "target_link_uri" => "some target_link_uri"
     }
 
-    PlatformExternalTools.register_lti_external_tool_activity(attrs)
+    Oli.Lti.Audited.register_external_tool(Oli.TestHelpers.audit_context(), attrs)
   end
 
   def setup_section(%{conn: conn}) do
     {:ok, seeds} = setup_project(%{conn: conn})
 
-    {:ok, pub1} = Publishing.publish_project(seeds.project, "some changes", seeds.author.id)
+    {:ok, pub1} =
+      Oli.TestHelpers.publish_project_fixture(seeds.project, "some changes", seeds.author.id)
 
     {:ok, section} =
       Sections.create_section(%{
@@ -1992,7 +2095,10 @@ defmodule OliWeb.LtiControllerTest do
     seeds = Oli.Seeder.base_project_with_resource2()
 
     project = Map.get(seeds, :project)
-    {:ok, _grant} = PlatformExternalTools.grant_project(deployment, project.id)
+
+    {:ok, _grant} =
+      Oli.Lti.Audited.grant_project(audit_context(), deployment.deployment_id, project.id)
+
     revision = Map.get(seeds, :revision1)
     author = Map.get(seeds, :author)
 
@@ -2010,7 +2116,8 @@ defmodule OliWeb.LtiControllerTest do
       ActivityEditor.create(project.slug, activity_registration.slug, author, content, [])
 
     # Existing activities must still launch after the Private tool grant is removed.
-    :ok = PlatformExternalTools.revoke_project(deployment, project.id)
+    {:ok, :revoked} =
+      Oli.Lti.Audited.revoke_project(audit_context(), deployment.deployment_id, project.id)
 
     seeds = Map.put(seeds, :activity_id, activity_id) |> Map.put(:activity_id2, activity_id2)
 
@@ -2033,7 +2140,15 @@ defmodule OliWeb.LtiControllerTest do
     }
 
     PageEditor.acquire_lock(project.slug, revision.slug, author.email)
-    assert {:ok, _} = PageEditor.edit(project.slug, revision.slug, author.email, update)
+
+    assert {:ok, _} =
+             Oli.Authoring.Audited.edit_page(
+               author_audit_context(),
+               project.slug,
+               revision.slug,
+               author.email,
+               update
+             )
 
     conn =
       log_in_author(

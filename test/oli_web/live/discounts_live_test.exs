@@ -332,7 +332,7 @@ defmodule OliWeb.DiscountsLiveTest do
       assert [] = Paywall.get_product_discounts(product.id)
     end
 
-    test "saves discount when data is valid", %{conn: conn, product: product} do
+    test "saves discount when data is valid", %{conn: conn, product: product, admin: admin} do
       params = params_with_assocs(:discount)
 
       {:ok, view, _html} = live(conn, live_view_product_new_show_route(product.slug))
@@ -346,9 +346,12 @@ defmodule OliWeb.DiscountsLiveTest do
       flash = assert_redirected(view, live_view_products_index_route(product.slug))
       assert flash["info"] == "Discount successfully created/updated."
 
-      [%Discount{type: type, percentage: percentage}] = Paywall.get_product_discounts(product.id)
+      [%Discount{id: id, type: type, percentage: percentage}] =
+        Paywall.get_product_discounts(product.id)
+
       assert type == params.type
       assert percentage == params.percentage
+      assert_audited(:discount_changed, actor: admin, entity_id: "#{id}", section_id: product.id)
     end
   end
 
@@ -418,7 +421,7 @@ defmodule OliWeb.DiscountsLiveTest do
       refute Paywall.get_institution_wide_discount!(institution.id)
     end
 
-    test "saves discount when data is valid", %{conn: conn} do
+    test "saves discount when data is valid", %{conn: conn, admin: admin} do
       institution = insert(:institution)
       params = params_for(:discount)
 
@@ -435,16 +438,17 @@ defmodule OliWeb.DiscountsLiveTest do
 
       assert flash["info"] == "Discount successfully created/updated."
 
-      %Discount{type: type, percentage: percentage} =
+      %Discount{id: id, type: type, percentage: percentage} =
         Paywall.get_institution_wide_discount!(institution.id)
 
       assert type == params.type
       assert percentage == params.percentage
+      assert_audited(:discount_changed, actor: admin, entity_id: "#{id}")
     end
 
-    test "clears discount correctly - institution", %{conn: conn} do
+    test "clears discount correctly - institution", %{conn: conn, admin: admin} do
       institution = insert(:institution)
-      insert(:discount, section: nil, institution: institution)
+      discount = insert(:discount, section: nil, institution: institution)
 
       {:ok, view, _html} = live(conn, live_view_institution_show_route(institution.id))
 
@@ -458,6 +462,38 @@ defmodule OliWeb.DiscountsLiveTest do
                "Discount successfully cleared."
 
       refute Paywall.get_institution_wide_discount!(institution.id)
+      assert_audited(:discount_changed, actor: admin, entity_id: "#{discount.id}")
+    end
+  end
+
+  describe "discounts of another product" do
+    setup [:admin_conn, :create_product]
+
+    test "removing from the list deletes only this product's discounts", %{
+      conn: conn,
+      product: product,
+      admin: admin
+    } do
+      own = insert(:discount, section: product)
+      other = insert(:discount, section: insert(:section, type: :blueprint))
+
+      {:ok, view, _html} = live(conn, live_view_products_index_route(product.slug))
+
+      # The ID of another product's discount, as a modified client can send it
+      render_click(view, "remove", %{"id" => "#{other.id}"})
+      assert has_element?(view, "div.alert.alert-danger", "Discount couldn't be removed.")
+      assert Oli.Repo.get(Discount, other.id)
+
+      render_click(view, "remove", %{"id" => "#{own.id}"})
+      refute Oli.Repo.get(Discount, own.id)
+      assert_audited(:discount_changed, actor: admin, entity_id: "#{own.id}")
+    end
+
+    test "the page of another product's discount is not found", %{conn: conn, product: product} do
+      other = insert(:discount, section: insert(:section, type: :blueprint))
+
+      assert {:error, {:redirect, %{to: "/not_found"}}} =
+               live(conn, live_view_product_show_route(product.slug, other.id))
     end
   end
 end
