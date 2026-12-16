@@ -179,16 +179,17 @@ export const DropdownRichSelect: React.FC<DropdownRichSelectProps> = ({
         type="button"
         id={`${id}-select`}
         className="janus-dropdown-rich-trigger"
-        role="combobox"
+        role={readOnly ? undefined : 'combobox'}
+        tabIndex={readOnly ? -1 : undefined}
         style={readOnly ? { ...triggerStyle, cursor: 'inherit' } : triggerStyle}
         disabled={disabled}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-controls={`${id}-listbox`}
+        aria-haspopup={readOnly ? undefined : 'listbox'}
+        aria-expanded={readOnly ? undefined : open}
+        aria-controls={readOnly ? undefined : `${id}-listbox`}
         aria-disabled={disabled}
-        aria-autocomplete="none"
+        aria-autocomplete={readOnly ? undefined : 'none'}
         aria-activedescendant={
-          activeIndex <= -1
+          readOnly || activeIndex <= -1
             ? undefined
             : activeIndex === 0
             ? `${id}-option-prompt`

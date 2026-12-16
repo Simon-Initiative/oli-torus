@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { sanitizeRichLabelHtml } from '../../../../../utils/richOptionLabel';
+import { htmlToPlainText, sanitizeRichLabelHtml } from '../../../../../utils/richOptionLabel';
 import { selectCurrentActivityTree } from '../../../../delivery/store/features/groups/selectors/deck';
 import { selectCurrentSelection, setCurrentPartPropertyFocus } from '../../../store/parts/slice';
 
@@ -112,7 +112,11 @@ const OptionFeedback: React.FC<OptionFeedbackProps> = ({
   onChange,
   onFocusHandler,
 }) => {
-  const labelHtml = useMemo(() => sanitizeRichLabelHtml(option || ''), [option]);
+  // Empty string when the label has no visible text (e.g. `<p><br></p>`), to use the fallback.
+  const labelHtml = useMemo(
+    () => (htmlToPlainText(option || '') ? sanitizeRichLabelHtml(option || '') : ''),
+    [option],
+  );
   return (
     <div className="form-group">
       {labelHtml ? (

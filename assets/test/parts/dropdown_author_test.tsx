@@ -33,6 +33,10 @@ const baseModel = (overrides: any = {}) => ({
   ...overrides,
 });
 
+// The canvas trigger is read-only, so it has no combobox role to query by.
+const canvasTrigger = (container: HTMLElement) =>
+  container.querySelector('.janus-dropdown-rich-trigger') as HTMLButtonElement;
+
 const renderAuthor = (overrides: any = {}) =>
   render(
     <DropdownAuthor
@@ -75,7 +79,7 @@ describe('DropdownAuthor', () => {
     expect(container.querySelectorAll('.janus-dropdown-rich')).toHaveLength(1);
     // closed: no listbox, and the prompt is shown without raw tags
     expect(screen.queryByRole('listbox')).toBeNull();
-    const trigger = screen.getByRole('combobox');
+    const trigger = canvasTrigger(container);
     expect(trigger.textContent).toBe('Pick');
     expect(container.innerHTML).not.toContain('&lt;');
 
@@ -83,14 +87,31 @@ describe('DropdownAuthor', () => {
     fireEvent.keyDown(trigger, { key: 'ArrowDown' });
     fireEvent.keyDown(trigger, { key: 'Enter' });
     expect(screen.queryByRole('listbox')).toBeNull();
-    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('does not expose the read-only trigger as a focusable combobox', () => {
+    const { container } = renderAuthor({ optionLabels: [RICH, 'two'] });
+    const trigger = canvasTrigger(container);
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(trigger.tabIndex).toBe(-1);
+    [
+      'role',
+      'aria-expanded',
+      'aria-controls',
+      'aria-haspopup',
+      'aria-autocomplete',
+      'aria-activedescendant',
+    ].forEach((attr) => expect([attr, trigger.getAttribute(attr)]).toEqual([attr, null]));
+    // still the same element and styling hook, and not rendered as disabled
+    expect(trigger.id).toBe('dd1-select');
+    expect(trigger.disabled).toBe(false);
   });
 });
 
 describe('DropdownAuthor closed canvas text', () => {
   it('shows the first option, formatted, when there is rich text and no prompt', () => {
     const { container } = renderAuthor({ prompt: '', optionLabels: [RICH, 'two'] });
-    const trigger = screen.getByRole('combobox');
+    const trigger = canvasTrigger(container);
     expect(trigger.querySelector('sup')?.textContent).toBe('3');
     expect(trigger.textContent).toBe('that3');
     expect(container.innerHTML).not.toContain('&lt;');
@@ -98,13 +119,13 @@ describe('DropdownAuthor closed canvas text', () => {
   });
 
   it('shows the prompt, not the first option, when a prompt is set', () => {
-    renderAuthor({ prompt: 'Select one', optionLabels: [RICH, 'two'] });
-    expect(screen.getByRole('combobox').textContent).toBe('Select one');
+    const { container } = renderAuthor({ prompt: 'Select one', optionLabels: [RICH, 'two'] });
+    expect(canvasTrigger(container).textContent).toBe('Select one');
   });
 
   it('treats an empty rich prompt as no prompt', () => {
-    renderAuthor({ prompt: '<p></p>', optionLabels: [RICH, 'two'] });
-    expect(screen.getByRole('combobox').textContent).toBe('that3');
+    const { container } = renderAuthor({ prompt: '<p></p>', optionLabels: [RICH, 'two'] });
+    expect(canvasTrigger(container).textContent).toBe('that3');
   });
 
   it('matches the native select for plain options with no prompt: first option shows', () => {
@@ -243,20 +264,38 @@ describe('OptionsCorrectPicker', () => {
 });
 
 describe('OptionsCustomErrorFeedbackAuthoring', () => {
-  beforeEach(() => {
+  const mockLabels = (optionLabels: string[], correctAnswer: number) =>
     (useSelector as jest.Mock).mockImplementation((selector: any) =>
       selector === 'selectCurrentSelection'
         ? 'dd1'
-        : [
-            {
-              content: {
-                partsLayout: [
-                  { id: 'dd1', custom: { optionLabels: [RICH, 'two', ''], correctAnswer: 2 } },
-                ],
-              },
-            },
-          ],
+        : [{ content: { partsLayout: [{ id: 'dd1', custom: { optionLabels, correctAnswer } }] } }],
     );
+
+  beforeEach(() => {
+    mockLabels([RICH, 'two', ''], 2);
+  });
+
+  it.each([
+    '<p><br></p>',
+    '<p></p>',
+    '<p>   </p>',
+    '<p>&nbsp;</p>',
+    '<strong><br /></strong>',
+    '   ',
+    '<script>alert(1)</script>',
+  ])('falls back to the option number for a label with no visible text: %s', (empty) => {
+    mockLabels(['one', empty], 1);
+    const { container } = render(
+      <OptionsCustomErrorFeedbackAuthoring
+        label="Feedback"
+        id="x"
+        value={[]}
+        onChange={jest.fn()}
+        onBlur={jest.fn()}
+      />,
+    );
+    const label = container.querySelector('label') as HTMLLabelElement;
+    expect(label.innerHTML).toBe('Option 2');
   });
 
   it('renders option labels formatted, with a fallback for empty options', () => {
