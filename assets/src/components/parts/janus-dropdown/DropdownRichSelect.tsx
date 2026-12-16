@@ -236,7 +236,7 @@ export const DropdownRichSelect: React.FC<DropdownRichSelectProps> = ({
                 e.preventDefault();
                 const base = getDefaultActiveIndex();
                 if (e.key === 'ArrowDown') {
-                  const next = hasPrompt && selectedIndex <= 0 ? base : base + 1;
+                  const next = selectedIndex <= 0 ? base : base + 1;
                   setActiveIndex(Math.min(next, totalOptions || -1));
                 } else {
                   setActiveIndex(Math.max(base - 1, totalOptions > 0 ? 1 : -1));

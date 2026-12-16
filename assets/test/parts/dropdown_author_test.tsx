@@ -480,3 +480,20 @@ describe('DropdownRichSelect keyboard navigation with a prompt', () => {
     },
   );
 });
+
+describe('DropdownRichSelect keyboard navigation without a prompt', () => {
+  it('opens on option 1 with ArrowDown when nothing is selected', () => {
+    render(
+      <DropdownRichSelect
+        id="dd5"
+        optionLabels={[RICH, 'two', 'three']}
+        selectedIndex={-1}
+        disabled={false}
+        onChange={jest.fn()}
+      />,
+    );
+    const trigger = screen.getByRole('combobox');
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    expect(trigger.getAttribute('aria-activedescendant')).toBe('dd5-option-1');
+  });
+});
