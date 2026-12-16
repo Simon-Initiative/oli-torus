@@ -2,19 +2,17 @@ defmodule Oli.Delivery.ProjectPreview.Worker do
   @moduledoc """
   Brings a project's Full Course Preview section to the project's latest publication.
 
-  Jobs identify the project and a mode (`"ensure"` creates a missing section, `"sync"`
-  only updates an existing one); the publication to apply is resolved when the job runs,
-  so retries and out-of-order jobs are harmless. Waiting or retrying `ensure` jobs for the
-  same project are deduplicated. A `sync` also carries the publication that enqueued it,
-  so each Publish gets its own job. A job that finds another run for the project in
-  progress snoozes instead of waiting, so it does not hold a slot in the shared queue.
+  An `"ensure"` creates a missing section. Each `"sync"` targets its own publication
+  and a `"reset"` targets the failed section the author requested to replace. A job
+  whose target is superseded leaves the current preview alone. A job that finds another
+  run for the project in progress snoozes without holding a slot in the shared queue.
   """
 
   use Oban.Worker,
     queue: :updates,
     max_attempts: 3,
     unique: [
-      keys: [:project_id, :mode, :publication_id],
+      keys: [:project_id, :mode, :publication_id, :section_id],
       states: [:available, :scheduled, :retryable],
       period: :infinity
     ]
@@ -34,8 +32,8 @@ defmodule Oli.Delivery.ProjectPreview.Worker do
   def timeout(_job), do: :timer.minutes(@timeout_minutes)
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"project_id" => project_id, "mode" => mode}}) do
-    with {:ok, mode} <- mode_from_arg(mode),
+  def perform(%Oban.Job{args: %{"project_id" => project_id} = args}) do
+    with {:ok, mode} <- mode_from_args(args),
          {:ok, _outcome} <- ProjectPreview.bring_up_to_date(project_id, mode) do
       :ok
     else
@@ -45,8 +43,14 @@ defmodule Oli.Delivery.ProjectPreview.Worker do
     end
   end
 
-  defp mode_from_arg("ensure"), do: {:ok, :ensure}
-  defp mode_from_arg("sync"), do: {:ok, :sync}
+  defp mode_from_args(%{"mode" => "ensure"}), do: {:ok, :create}
+
+  defp mode_from_args(%{"mode" => "sync", "publication_id" => id}) when is_integer(id),
+    do: {:ok, {:sync, id}}
+
+  defp mode_from_args(%{"mode" => "reset", "section_id" => id}) when is_integer(id),
+    do: {:ok, {:reset, id}}
+
   # Modes added later (for example by a newer node during a deploy) are not retried here.
-  defp mode_from_arg(_mode), do: {:cancel, :unknown_mode}
+  defp mode_from_args(_args), do: {:cancel, :unknown_mode}
 end
