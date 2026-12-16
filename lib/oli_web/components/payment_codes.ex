@@ -15,7 +15,7 @@ defmodule OliWeb.Components.PaymentCodes do
   use OliWeb, :html
 
   alias Oli.Delivery.Paywall.PaymentCodeBatches
-  alias OliWeb.Common.StripedPagedTable
+  alias OliWeb.Common.{FormatDateTime, SessionContext, StripedPagedTable}
   alias OliWeb.Components.DesignTokens.Primitives.{Button, SearchBar}
   alias OliWeb.Components.Modal
   alias OliWeb.Icons
@@ -32,6 +32,13 @@ defmodule OliWeb.Components.PaymentCodes do
     |> String.replace(~r/(\d{3})(?=\d)/, "\\1,")
     |> String.reverse()
   end
+
+  @doc """
+  The day of `datetime` in the time zone of the session `ctx`, with a short month: `Dec 14, 2026`.
+  """
+  @spec format_date(DateTime.t(), SessionContext.t()) :: String.t()
+  def format_date(datetime, ctx),
+    do: FormatDateTime.to_formatted_datetime(datetime, ctx, "{Mshort} {D}, {YYYY}")
 
   @doc """
   The current cost of the template that owns `batch`, or "Not available" when the template or
@@ -88,7 +95,7 @@ defmodule OliWeb.Components.PaymentCodes do
       )
 
     ~H"""
-    <span class={["font-semibold", @class]} data-status={@status}>{@label}</span>
+    <span class={["font-bold", @class]} data-status={@status}>{@label}</span>
     """
   end
 
@@ -171,7 +178,7 @@ defmodule OliWeb.Components.PaymentCodes do
       variant={:secondary}
       size={:sm}
       href={@href}
-      class="whitespace-nowrap"
+      class="whitespace-nowrap !px-2 [&_svg]:h-4 [&_svg]:w-4"
       aria-label={"#{@label}: #{@batch_name}"}
     >
       <:icon_left>
@@ -270,11 +277,17 @@ defmodule OliWeb.Components.PaymentCodes do
   attr :clear, :string, required: true
   attr :announcement, :string, required: true
 
+  @table_class "w-full !table-auto border-0 font-medium text-Text-text-high " <>
+                 "[&_th]:h-[50px] [&_th]:border-r-0 [&_th]:border-Table-table-border [&_th]:px-2.5 " <>
+                 "[&_td]:h-[63px] [&_td]:border-r-0 [&_td]:px-2.5 " <>
+                 "[&_tr]:border-Table-table-border [&_tbody_tr:last-child]:border-b-0"
+
   # An empty result is described only once it is settled: AsyncResult.loading/1 and failed/2
   # keep the previous result, which may be the empty result of another search.
   defp async_table(assigns) do
     assigns =
       assign(assigns,
+        table_class: @table_class,
         settled?: is_nil(assigns.result.loading) and is_nil(assigns.result.failed),
         searching?: assigns.search not in [nil, ""]
       )
@@ -297,7 +310,7 @@ defmodule OliWeb.Components.PaymentCodes do
         <p
           :if={@result.loading}
           role="status"
-          class="flex items-center gap-2 py-3 text-Text-text-medium"
+          class="flex items-center gap-2 py-3 text-Text-text-high"
         >
           <i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>
           {@loading_message}
@@ -344,7 +357,8 @@ defmodule OliWeb.Components.PaymentCodes do
             table_id={"#{@id}-table"}
             table_container_class="relative"
             paging_container_class=""
-            additional_table_class="w-full !table-auto"
+            additional_table_class={@table_class}
+            header_bg_class="!bg-Table-table-top-row"
             overflow_class="block"
           />
         <% _ -> %>

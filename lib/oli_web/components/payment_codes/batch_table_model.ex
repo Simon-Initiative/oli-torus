@@ -22,7 +22,6 @@ defmodule OliWeb.Components.PaymentCodes.BatchTableModel do
   use Phoenix.Component
 
   alias Oli.Delivery.Paywall.PaymentCodeBatches
-  alias OliWeb.Common.FormatDateTime
   alias OliWeb.Common.Table.{ColumnSpec, SortableTableModel}
   alias OliWeb.Components.PaymentCodes
   alias Phoenix.LiveView.JS
@@ -40,17 +39,18 @@ defmodule OliWeb.Components.PaymentCodes.BatchTableModel do
           name: :name,
           label: "Batch Name",
           render_fn: &__MODULE__.render_name/3,
-          th_class: "min-w-[12rem] whitespace-nowrap"
+          th_class: "min-w-[12rem] whitespace-nowrap",
+          td_class: "py-[17px]"
         },
         scope == :global &&
           column(:template, "Template", &__MODULE__.render_template/3, sortable: false),
         column(:cost, "Cost", &__MODULE__.render_cost/3, sortable: false),
-        column(:total_codes, "Total Codes", &__MODULE__.render_count/3),
-        column(:redeemed_count, "Redeemed", &__MODULE__.render_count/3),
-        column(:unused_count, "Unused", &__MODULE__.render_count/3),
+        column(:total_codes, "# Codes", &__MODULE__.render_count/3),
+        column(:redeemed_count, "# Redeemed", &__MODULE__.render_count/3),
+        column(:unused_count, "# Unused", &__MODULE__.render_count/3),
         column(:created_at, "Created", &__MODULE__.render_created/3),
-        column(:created_by, "Created By", &__MODULE__.render_created_by/3),
-        column(:download, "Download", &__MODULE__.render_download/3, sortable: false)
+        column(:created_by, "Created by", &__MODULE__.render_created_by/3),
+        column(:download, download_header(), &__MODULE__.render_download/3, sortable: false)
       ]
       |> Enum.filter(& &1)
 
@@ -88,6 +88,12 @@ defmodule OliWeb.Components.PaymentCodes.BatchTableModel do
     }
   end
 
+  defp download_header do
+    assigns = %{}
+
+    ~H|<span class="sr-only">Download</span>|
+  end
+
   @doc false
   def render_name(assigns, batch, _spec) do
     assigns =
@@ -103,11 +109,11 @@ defmodule OliWeb.Components.PaymentCodes.BatchTableModel do
       id={"batch-link-#{@batch.id}"}
       patch={@path}
       phx-mounted={@focus? && JS.focus()}
-      class="font-semibold text-Text-text-link underline [overflow-wrap:anywhere] hover:no-underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+      class="font-bold text-Text-text-link underline [overflow-wrap:anywhere] hover:no-underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
     >
       {@batch.name}
     </.link>
-    <p :if={@matching} class="mt-1 text-sm text-Text-text-medium">{@matching}</p>
+    <p :if={@matching} class="mt-1 text-sm leading-4 text-Text-text-low">{@matching}</p>
     """
   end
 
@@ -158,7 +164,7 @@ defmodule OliWeb.Components.PaymentCodes.BatchTableModel do
     label =
       case batch.created_at do
         nil -> PaymentCodeBatches.not_available()
-        created_at -> FormatDateTime.date(created_at, ctx: assigns[:ctx], precision: :date)
+        created_at -> PaymentCodes.format_date(created_at, assigns.ctx)
       end
 
     assigns = Map.merge(assigns, %{label: label})

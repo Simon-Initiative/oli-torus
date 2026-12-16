@@ -3,6 +3,7 @@ defmodule OliWeb.Components.PaymentCodesTest do
 
   import Phoenix.LiveViewTest
 
+  alias OliWeb.Common.SessionContext
   alias OliWeb.Components.PaymentCodes
   alias OliWeb.Components.PaymentCodes.{BatchTableModel, CodeTableModel}
   alias Phoenix.LiveView.AsyncResult
@@ -264,6 +265,53 @@ defmodule OliWeb.Components.PaymentCodesTest do
 
       plain = CodeTableModel.render_code(%{highlight: nil}, %{code: "H7K4-92QT"}, nil)
       refute rendered_to_string(plain) =~ "<mark"
+    end
+  end
+
+  describe "the tables" do
+    test "show dates with a short month, on the day of the session's time zone" do
+      ctx = %{SessionContext.init() | local_tz: "America/New_York"}
+      late_evening = ~U[2026-12-15 03:30:00Z]
+
+      created = fn created_at ->
+        BatchTableModel.render_created(%{ctx: ctx}, %{created_at: created_at}, nil)
+        |> rendered_to_string()
+      end
+
+      assert created.(late_evening) =~ ">Dec 14, 2026<"
+      assert created.(nil) =~ ">Not available<"
+
+      redeemed =
+        CodeTableModel.render_redeemed_by(
+          %{ctx: ctx, student_path: fn _ -> nil end},
+          %{student: %{name: "Joe Smith"}, redeemed_on: late_evening},
+          nil
+        )
+
+      assert rendered_to_string(redeemed) =~ ">Dec 14, 2026<"
+    end
+
+    test "name the download column only for assistive technology" do
+      {:ok, model} =
+        BatchTableModel.new([],
+          scope: {:template, 1},
+          batch_path: fn _ -> "/batch" end,
+          download_path: fn _ -> "/download" end
+        )
+
+      header =
+        render_component(&PaymentCodes.batch_table/1,
+          batches: AsyncResult.ok(%{model: model, total_count: 1}),
+          offset: 0,
+          limit: 20,
+          retry: "retry_load"
+        )
+        |> Floki.parse_document!()
+        |> Floki.find("#payment-code-batches-table thead th")
+        |> List.last()
+
+      assert header |> Floki.text() |> String.trim() == "Download"
+      assert header |> Floki.find(".sr-only") |> Floki.text() == "Download"
     end
   end
 end

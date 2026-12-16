@@ -701,6 +701,7 @@ defmodule OliWeb.Products.PaymentsView do
   def render(assigns) do
     ~H"""
     <div class="flex flex-col gap-6 px-4 py-6 md:px-8">
+      <div class="absolute inset-0 -z-10 bg-Background-bg-primary"></div>
       <%= if @live_action == :batch do %>
         {render_batch(assigns)}
       <% else %>
@@ -712,24 +713,31 @@ defmodule OliWeb.Products.PaymentsView do
 
   defp render_index(assigns) do
     ~H"""
-    <nav aria-label="Breadcrumb">
-      <ol class="flex flex-wrap items-center gap-2 text-sm">
-        <li>
-          <.link
-            navigate={~p"/authoring/products/#{@product.slug}"}
-            class="text-Text-text-link hover:underline"
-          >
-            Template Overview
-          </.link>
-        </li>
-        <li aria-hidden="true" class="text-Text-text-low">›</li>
-        <li aria-current="page" class="text-Text-text-medium">Manage Template Payments</li>
-      </ol>
-    </nav>
-
-    <header class="flex flex-col gap-2">
+    <header class="flex flex-col gap-2.5">
+      <nav aria-label="Breadcrumb">
+        <ol class="flex min-h-[40px] flex-wrap items-center text-sm">
+          <li>
+            <.link
+              navigate={~p"/authoring/products/#{@product.slug}"}
+              class="text-Text-text-button hover:underline"
+            >
+              Template Overview
+            </.link>
+          </li>
+          <li aria-hidden="true" class="flex w-10 justify-center">
+            <Icons.chevron_right
+              width="16"
+              height="16"
+              class="-rotate-90 fill-Icon-icon-default"
+            />
+          </li>
+          <li aria-current="page" class="text-Text-text-high">Manage Template Payments</li>
+        </ol>
+      </nav>
       <h1 class="text-2xl font-bold text-Text-text-high">{@product.title} Payment Codes</h1>
-      <p class="text-Text-text-medium">Create and manage payment code batches for this template.</p>
+      <p class="leading-8 text-Text-text-high">
+        Create and manage payment code batches for this template.
+      </p>
     </header>
 
     <.notice notice={@notice} />
@@ -754,7 +762,8 @@ defmodule OliWeb.Products.PaymentsView do
       <Button.button
         id="create-batch-button"
         variant={:primary}
-        size={:md}
+        size={:sm}
+        class="!pl-4 !pr-6"
         disabled={!@product.requires_payment}
         phx-click={JS.push_focus() |> JS.push("open_create_batch")}
       >
@@ -783,7 +792,7 @@ defmodule OliWeb.Products.PaymentsView do
       <h2 id="existing-payments-heading" class="text-lg font-semibold text-Text-text-high">
         Existing Payments
       </h2>
-      <p class="text-Text-text-medium">
+      <p class="text-Text-text-high">
         Audit the payment records of this template, including direct, bypass and invalidated payments.
       </p>
       <div>
@@ -835,68 +844,65 @@ defmodule OliWeb.Products.PaymentsView do
       )
 
     ~H"""
-    <div>
+    <div class="py-4">
       <.link
         id="return-to-batches"
         patch={return_path(@product, @list_params, @batch_id)}
-        class="inline-flex items-center gap-2 text-Text-text-link hover:underline"
+        class="flex w-fit items-center gap-2 text-lg font-semibold leading-6 text-Text-text-button hover:underline"
       >
-        <Icons.back_arrow class="w-4 h-4 stroke-current" /> Return to all batches
+        <Icons.back_arrow class="w-5 h-3.5 stroke-current" /> Return to all batches
       </.link>
     </div>
 
     <.notice notice={@notice} />
 
-    <header class="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-      <div class="flex min-w-0 flex-col gap-2">
-        <h1
-          id="batch-heading"
-          tabindex="-1"
-          phx-mounted={JS.focus()}
-          class="min-w-0 text-2xl font-bold text-Text-text-high [overflow-wrap:anywhere] focus:outline-none"
-        >
-          {if @batch, do: "Batch: #{@batch.name}", else: "Payment Code Batch"}
-        </h1>
-        <dl :if={@batch} class="flex flex-wrap gap-x-6 gap-y-1 text-Text-text-medium">
-          <div class="flex min-w-0 gap-1">
-            <dt class="font-semibold">Template:</dt>
-            <dd class="min-w-0 [overflow-wrap:anywhere]">
-              {PaymentCodeBatches.template_label(@batch)}
-            </dd>
-          </div>
-          <div class="flex gap-1">
-            <dt class="font-semibold">Cost:</dt>
-            <dd>{PaymentCodes.template_cost(@batch)}</dd>
-          </div>
-          <div class="flex gap-1">
-            <dt class="font-semibold">Total codes:</dt>
-            <dd>{PaymentCodes.format_count(@batch.total_codes)}</dd>
-          </div>
-        </dl>
-      </div>
-      <div :if={@batch} class="shrink-0">
-        <PaymentCodes.download_button
-          id="download-batch"
-          href={
-            download_path(
-              @product,
-              @batch.id,
-              batch_path(@product, @batch.id, @code_params, @list_params),
-              @code_params.text_search
-            )
-          }
-          batch_name={@batch.name}
-        />
-      </div>
+    <header class="flex min-w-0 flex-col gap-2">
+      <h1
+        id="batch-heading"
+        tabindex="-1"
+        phx-mounted={JS.focus()}
+        class="min-w-0 text-2xl font-semibold text-Text-text-high [overflow-wrap:anywhere] focus:outline-none"
+      >
+        {if @batch, do: "Batch: #{@batch.name}", else: "Payment Code Batch"}
+      </h1>
+      <dl :if={@batch} class="flex flex-wrap gap-x-6 gap-y-1 text-Text-text-high">
+        <div class="flex min-w-0 gap-1">
+          <dt class="font-semibold">Template:</dt>
+          <dd class="min-w-0 [overflow-wrap:anywhere]">
+            {PaymentCodeBatches.template_label(@batch)}
+          </dd>
+        </div>
+        <div class="flex gap-1">
+          <dt class="font-semibold">Cost:</dt>
+          <dd>{PaymentCodes.template_cost(@batch)}</dd>
+        </div>
+        <div class="flex gap-1">
+          <dt class="font-semibold">Total codes:</dt>
+          <dd>{PaymentCodes.format_count(@batch.total_codes)}</dd>
+        </div>
+      </dl>
     </header>
 
-    <div class="flex flex-wrap items-center gap-3">
+    <div class="flex flex-wrap items-center justify-between gap-3">
       <PaymentCodes.search_form
         id="payment-codes-search"
         value={@code_params.text_search}
         label="Search code"
         change="search"
         clear="clear_search"
+      />
+      <PaymentCodes.download_button
+        :if={@batch}
+        id="download-batch"
+        href={
+          download_path(
+            @product,
+            @batch.id,
+            batch_path(@product, @batch.id, @code_params, @list_params),
+            @code_params.text_search
+          )
+        }
+        batch_name={@batch.name}
       />
     </div>
 
@@ -916,7 +922,12 @@ defmodule OliWeb.Products.PaymentsView do
 
   defp notice(assigns) do
     ~H"""
-    <div id="payment-codes-notice" role="status" aria-live="polite">
+    <div
+      id="payment-codes-notice"
+      role="status"
+      aria-live="polite"
+      class={is_nil(@notice) && "-mt-6"}
+    >
       <%= case @notice do %>
         <% {kind, message} -> %>
           <div class={[

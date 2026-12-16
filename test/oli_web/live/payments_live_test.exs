@@ -242,11 +242,11 @@ defmodule OliWeb.PaymentsLiveTest do
       for label <- [
             "Batch Name",
             "Cost",
-            "Total Codes",
-            "Redeemed",
-            "Unused",
+            "# Codes",
+            "# Redeemed",
+            "# Unused",
             "Created",
-            "Created By",
+            "Created by",
             "Download"
           ] do
         assert table =~ label
@@ -726,7 +726,7 @@ defmodule OliWeb.PaymentsLiveTest do
 
       table = view |> element("#payment-codes-table") |> render()
 
-      for label <- ["Payment Code", "Status", "Redeemed By", "Redeemed For"],
+      for label <- ["Payment code", "Status", "Redeemed by", "Redeemed for"],
           do: assert(table =~ label)
 
       assert has_element?(view, "#code-#{redeemed.id}", Payment.to_human_readable(redeemed.code))
@@ -740,7 +740,7 @@ defmodule OliWeb.PaymentsLiveTest do
                "Joe Smith"
              )
 
-      assert has_element?(view, "#code-#{redeemed.id}", "August 27, 2026")
+      assert has_element?(view, "#code-#{redeemed.id}", "Aug 27, 2026")
 
       assert has_element?(
                view,
