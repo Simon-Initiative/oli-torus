@@ -12,6 +12,7 @@ defmodule OliWeb.Delivery.Sections.EnrollmentsTableModel do
   alias OliWeb.Common.FormatDateTime
   alias OliWeb.Common.Chip
   alias Oli.Delivery.Metrics
+  alias OliWeb.Delivery.Student.Utils, as: StudentUtils
   alias OliWeb.Components.Delivery.ThresholdValue
   alias OliWeb.Delivery.InstructorDashboard.HTMLComponents
   alias Phoenix.LiveView.JS
@@ -152,13 +153,25 @@ defmodule OliWeb.Delivery.Sections.EnrollmentsTableModel do
 
   def render_selection_column(assigns, user, _) do
     selected_students = Map.get(assigns, :selected_students, [])
-    is_selected = user.id in selected_students
+    name = Utils.name(user.name, user.given_name, user.family_name)
+    active = user.enrollment_status == :enrolled
+
+    label =
+      if active do
+        gettext("Select %{name}", name: name)
+      else
+        gettext("Select %{name} (%{status})",
+          name: name,
+          status: StudentUtils.parse_enrollment_status(user.enrollment_status)
+        )
+      end
 
     assigns =
       Map.merge(assigns, %{
-        is_selected: is_selected,
+        is_selected: user.id in selected_students,
         user_id: user.id,
-        active: user.enrollment_status == :enrolled
+        active: active,
+        label: label
       })
 
     ~H"""
@@ -166,7 +179,7 @@ defmodule OliWeb.Delivery.Sections.EnrollmentsTableModel do
       <input
         type="checkbox"
         disabled={!@active}
-        aria-label={gettext("Select student")}
+        aria-label={@label}
         checked={@is_selected}
         class="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500 dark:focus:ring-blue-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600"
         phx-click={JS.push("paged_table_selection_change", value: %{id: @user_id})}
@@ -194,7 +207,7 @@ defmodule OliWeb.Delivery.Sections.EnrollmentsTableModel do
       {@name}
     </.link>
     <span :if={@status not in [nil, :enrolled]} class="text-sm">
-      ({OliWeb.Delivery.Student.Utils.parse_enrollment_status(@status)})
+      ({StudentUtils.parse_enrollment_status(@status)})
     </span>
     """
   end

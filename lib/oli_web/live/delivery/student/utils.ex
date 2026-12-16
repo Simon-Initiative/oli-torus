@@ -3,6 +3,7 @@ defmodule OliWeb.Delivery.Student.Utils do
   Common functions for student delivery pages.
   """
   use Phoenix.Component
+  use Gettext, backend: OliWeb.Gettext
   use OliWeb, :verified_routes
   use Appsignal.Instrumentation.Decorators
 
@@ -1318,16 +1319,16 @@ defmodule OliWeb.Delivery.Student.Utils do
   end
 
   @doc """
-  Parses the enrollment status and returns a human-readable string.
+  Returns the localized name of an enrollment status.
   """
 
   @spec parse_enrollment_status(atom()) :: String.t()
-  def parse_enrollment_status(:enrolled), do: "Enrolled"
-  def parse_enrollment_status(:unenrolled), do: "Unenrolled"
-  def parse_enrollment_status(:suspended), do: "Suspended"
-  def parse_enrollment_status(:pending_confirmation), do: "Pending confirmation"
-  def parse_enrollment_status(:rejected), do: "Rejected invitation"
-  def parse_enrollment_status(_status), do: "Unknown"
+  def parse_enrollment_status(:enrolled), do: gettext("Enrolled")
+  def parse_enrollment_status(:unenrolled), do: gettext("Unenrolled")
+  def parse_enrollment_status(:suspended), do: gettext("Suspended")
+  def parse_enrollment_status(:pending_confirmation), do: gettext("Pending confirmation")
+  def parse_enrollment_status(:rejected), do: gettext("Rejected invitation")
+  def parse_enrollment_status(_status), do: gettext("Unknown")
 
   @doc """
   Parses the certificate status and returns a human-readable string.

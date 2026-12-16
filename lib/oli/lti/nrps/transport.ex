@@ -13,6 +13,74 @@ defmodule Oli.Lti.NRPS.Transport do
   IPv4 address, or loopback for the configured development origin.
   """
   def request(method, %URI{scheme: "https", host: host, port: port} = uri, headers, body) do
+    with {:ok, conn} <- connect(host, port) do
+      try do
+        {reply, _conn} = exchange(conn, method, uri, headers, body)
+        public_reply(reply)
+      after
+        Mint.HTTP.close(conn)
+      end
+    end
+  end
+
+  @doc "Reuses a verified HTTPS connection for roster GETs during one retrieval."
+  def with_connection_reuse(retrieve) do
+    {:ok, session} = Agent.start_link(fn -> nil end)
+
+    try do
+      retrieve.(fn
+        "GET", %URI{scheme: "https", host: host, port: port} = uri, headers, nil ->
+          Agent.get_and_update(
+            session,
+            &get(&1, {host, port}, uri, headers),
+            :infinity
+          )
+
+        method, uri, headers, body ->
+          request(method, uri, headers, body)
+      end)
+    after
+      # Stopping the owning process also closes the TLS socket.
+      Agent.stop(session)
+    end
+  end
+
+  defp get({origin, conn}, origin, uri, headers) do
+    case exchange(conn, "GET", uri, headers, nil) do
+      {{:error, :closed}, closed} ->
+        Mint.HTTP.close(closed)
+        get(nil, origin, uri, headers)
+
+      result ->
+        keep_connection(origin, result)
+    end
+  end
+
+  defp get(previous, {host, port} = origin, uri, headers) do
+    case previous do
+      {_, conn} -> Mint.HTTP.close(conn)
+      nil -> :ok
+    end
+
+    case connect(host, port) do
+      {:ok, conn} -> keep_connection(origin, exchange(conn, "GET", uri, headers, nil))
+      {:error, _} = error -> {error, nil}
+    end
+  end
+
+  defp keep_connection(origin, {{:ok, _, _, _} = reply, conn}) do
+    {reply, if(Mint.HTTP.open?(conn), do: {origin, conn})}
+  end
+
+  defp keep_connection(_origin, {error, conn}) do
+    Mint.HTTP.close(conn)
+    {public_reply(error), nil}
+  end
+
+  defp public_reply({:error, :closed}), do: {:error, :communication}
+  defp public_reply(reply), do: reply
+
+  defp connect(host, port) do
     with {:ok, address, tls_options} <- destination(host, port),
          {:ok, conn} <-
            Mint.HTTP.connect(:https, address, port,
@@ -21,27 +89,32 @@ defmodule Oli.Lti.NRPS.Transport do
              protocols: [:http1],
              transport_opts: [timeout: 5_000] ++ tls_options
            ) do
-      try do
-        target = URI.to_string(%URI{path: uri.path || "/", query: uri.query})
-
-        with {:ok, conn, ref} <- Mint.HTTP.request(conn, method, target, headers, body) do
-          read(conn, ref, System.monotonic_time(:millisecond) + 15_000, %{
-            status: nil,
-            headers: [],
-            body: [],
-            size: 0
-          })
-        else
-          _ -> {:error, :communication}
-        end
-      after
-        Mint.HTTP.close(conn)
-      end
+      {:ok, conn}
     else
       {:error, :untrusted_destination} = error -> error
       _ -> {:error, :communication}
     end
   end
+
+  defp exchange(conn, method, uri, headers, body) do
+    target = URI.to_string(%URI{path: uri.path || "/", query: uri.query})
+
+    case Mint.HTTP.request(conn, method, target, headers, body) do
+      {:ok, conn, ref} ->
+        read(conn, ref, System.monotonic_time(:millisecond) + 15_000, %{
+          status: nil,
+          headers: [],
+          body: [],
+          size: 0
+        })
+
+      {:error, conn, error} ->
+        {connection_error(error), conn}
+    end
+  end
+
+  defp connection_error(%{reason: :closed}), do: {:error, :closed}
+  defp connection_error(_), do: {:error, :communication}
 
   defp destination(host, port) do
     case local_ca_path(host, port) do
@@ -100,10 +173,11 @@ defmodule Oli.Lti.NRPS.Transport do
                {:halt, {:error, :communication}}
            end) do
         %{} = next -> read(conn, ref, deadline, next)
-        result -> result
+        result -> {result, conn}
       end
     else
-      _ -> {:error, :communication}
+      {:error, conn, error, _events} -> {connection_error(error), conn}
+      false -> {{:error, :communication}, conn}
     end
   end
 end

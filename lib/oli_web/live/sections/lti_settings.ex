@@ -16,8 +16,12 @@ defmodule OliWeb.Sections.LtiSettings do
       description="Settings defined in the LMS that is launching students and instructors into this course section"
     >
       <div :if={@can_edit_facilitator}>
-        <.input type="checkbox" field={@form[:uses_facilitator]} label="Enable Facilitators" />
-        <button class="btn btn-primary mt-3" type="submit">Save</button>
+        <.input
+          type="checkbox"
+          field={@form[:uses_facilitator]}
+          label={gettext("Enable Facilitators")}
+        />
+        <button class="btn btn-primary mt-3" type="submit">{gettext("Save")}</button>
       </div>
       <ReadOnly.render label="Context ID" value={@section.context_id} />
       <ReadOnly.render

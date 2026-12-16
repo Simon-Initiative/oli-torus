@@ -44,7 +44,7 @@ defmodule OliWeb.Sections.OpenFreeSettings do
           :if={@can_edit_facilitator}
           type="checkbox"
           field={@form[:uses_facilitator]}
-          label="Enable Facilitators"
+          label={gettext("Enable Facilitators")}
           class="form-check-input"
         />
 

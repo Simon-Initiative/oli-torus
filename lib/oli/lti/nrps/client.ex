@@ -43,16 +43,26 @@ defmodule Oli.Lti.NRPS.Client do
   end
 
   @doc "Fetches all pages outside business transactions. A stage error aborts the snapshot."
-  def retrieve(section, stage, transport \\ Transport) do
+  def retrieve(section, stage, transport \\ Transport)
+
+  def retrieve(section, stage, Transport) do
+    Transport.with_connection_reuse(&retrieve_with(section, stage, &1))
+  end
+
+  def retrieve(section, stage, transport) do
+    retrieve_with(section, stage, &transport.request/4)
+  end
+
+  defp retrieve_with(section, stage, request) do
     reg = section.lti_1p3_deployment.registration
 
     with {:ok, uri} <- endpoint(section.nrps_context_memberships_url),
-         {:ok, token} <- token(reg, transport) do
+         {:ok, token} <- token(reg, request) do
       pages(
         uri,
         uri,
         section.context_id,
-        {reg, transport},
+        {reg, request},
         token,
         stage,
         MapSet.new(),
@@ -172,7 +182,7 @@ defmodule Oli.Lti.NRPS.Client do
 
   defp request(transport, method, uri, headers, body) do
     started = System.monotonic_time(:millisecond)
-    response = transport.request(method, uri, headers, body)
+    response = transport.(method, uri, headers, body)
     duration = System.monotonic_time(:millisecond) - started
 
     status =

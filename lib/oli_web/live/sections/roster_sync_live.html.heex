@@ -27,6 +27,7 @@
         variant={:primary}
         id="request-roster"
         phx-click="request"
+        phx-disable-with={gettext("Synchronizing…")}
       >
         {gettext("Synchronize Roster")}
       </Button.button>
@@ -177,6 +178,7 @@
         id="confirm-roster"
         variant={:primary}
         phx-click="confirm"
+        phx-disable-with={gettext("Applying changes…")}
         phx-value-id={@run.id}
         phx-value-ref={@run.preview_ref}
       >
@@ -187,6 +189,7 @@
         id="refresh-roster"
         variant={:secondary}
         phx-click="refresh"
+        phx-disable-with={gettext("Refreshing preview…")}
         phx-value-id={@run.id}
         phx-value-ref={@run.preview_ref}
       >

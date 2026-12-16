@@ -2,14 +2,17 @@ defmodule OliWeb.SectionUserStateChannel do
   use Phoenix.Channel
 
   alias Oli.Delivery.{ExtrinsicState, Sections}
+  alias Oli.Delivery.Sections.Section
+  alias OliWeb.SectionChannelAccess
   alias Phoenix.PubSub
 
-  def join("user_section_state:" <> scope, _, %{assigns: %{user: actor_id}} = socket) do
+  def join("user_section_state:" <> scope, _, %{assigns: %{user_id: user_id}} = socket) do
     with [slug, id] <- String.split(scope, ":"),
-         {user_id, ""} <- Integer.parse(id),
-         true <- to_string(actor_id) == id and Sections.is_enrolled?(user_id, slug) do
+         true <- Integer.to_string(user_id) == id,
+         %Section{} = section <- Sections.get_section_by(slug: slug),
+         {:ok, socket} <- SectionChannelAccess.join(socket, section) do
       send(self(), :after_join)
-      {:ok, assign(socket, section_slug: slug, user_id: user_id)}
+      {:ok, socket}
     else
       _ -> {:error, %{reason: "unauthorized"}}
     end
@@ -31,11 +34,10 @@ defmodule OliWeb.SectionUserStateChannel do
   end
 
   def handle_info({event, msg}, socket) when event in [:delta, :deletion] do
-    if Sections.is_enrolled?(socket.assigns.user_id, socket.assigns.section_slug) do
-      push(socket, Atom.to_string(event), msg)
-      {:noreply, socket}
-    else
-      {:stop, :normal, socket}
-    end
+    SectionChannelAccess.deliver(socket, Atom.to_string(event), msg)
+  end
+
+  def handle_info({:roster_access_changed, users}, socket) do
+    SectionChannelAccess.roster_changed(socket, users)
   end
 end

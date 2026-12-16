@@ -954,21 +954,21 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
     payment =
       if section.requires_payment do
         [
-          %{value: :paid, label: "Paid"},
-          %{value: :not_paid, label: "Not Paid"},
-          %{value: :grace_period, label: "Grace Period"}
+          %{value: :paid, label: gettext("Paid")},
+          %{value: :not_paid, label: gettext("Not Paid")},
+          %{value: :grace_period, label: gettext("Grace Period")}
         ]
       else
         []
       end
 
     membership ++
-      [%{value: :suspended, label: "Suspended"}] ++
+      [%{value: :suspended, label: gettext("Suspended")}] ++
       payment ++
       [
-        %{value: :non_students, label: "Non-Students"},
-        %{value: :pending_confirmation, label: "Pending Confirmation"},
-        %{value: :rejected, label: "Invitation Rejected"}
+        %{value: :non_students, label: gettext("Non-Students")},
+        %{value: :pending_confirmation, label: gettext("Pending Confirmation")},
+        %{value: :rejected, label: gettext("Invitation Rejected")}
       ]
   end
 
