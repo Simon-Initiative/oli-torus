@@ -282,9 +282,9 @@ Phase 7 verification: all 40 preview context tests passed in the focused run. Th
 
 ### Phase 8: expose recovery and reject retired preview access (AC-018 to AC-024)
 
-- [ ] Wire Reset into the existing authenticated, CSRF-protected launch LiveView. Derive project and expected section from server-side state. At submission, reload the author and active project and reuse the project-access check before asking `ProjectPreview` to reset. Use the same readiness path when a race makes the rendered failure stale.
-- [ ] Render the agreed action and notice in the Failed states. Make the button keyboard operable, associate the notice with it, and expose the pending reset with disabled submission and accessible busy/status feedback. Reuse the readiness polling and same-tab redirect to Learn, rechecking access and the current association before navigation. Keep Exit and the existing focus behavior. A request that fails to enqueue shows recoverable feedback and can be retried.
-- [ ] Gate retired `:preview` sections in the affected delivery and request paths before any enrollment or admin bypass. Check requests from an already-open preview, including navigation or activity requests that could reuse stale context. Keep active preview and ordinary learner/template access working. Verify the replacement works with ordinary enrollment where needed for delivery coverage. MER-6241 owns the preview-user context and its end-to-end launch.
+- [x] Wire Reset into the existing authenticated, CSRF-protected launch LiveView. Resolve the project and current failure from server-side state. Require the click to match the failure rendered to the tab. At submission, reload the author and active project and reuse the project-access check before asking `ProjectPreview` to reset. Use the same readiness path when a race makes the rendered failure stale.
+- [x] Render the agreed action and notice in the Failed states. Make the button keyboard operable, associate the notice with it, and expose the pending reset with disabled submission and accessible busy/status feedback. Reuse the authorized readiness snapshot for the same-tab redirect to Learn. Delivery revalidates the section on entry. Keep Exit and the existing focus behavior. A request that fails to enqueue shows recoverable feedback and can be retried.
+- [x] Gate retired `:preview` sections in the affected delivery and request paths before any enrollment or admin bypass. Check requests from an already-open preview, including navigation or activity requests that could reuse stale context. Keep active preview and ordinary learner/template access working. Verify the replacement works with ordinary enrollment where needed for delivery coverage. MER-6241 owns the preview-user context and its end-to-end launch.
 
 Verification:
 
@@ -292,6 +292,14 @@ Verification:
 - Exercise retired-section denial on affected delivery boundaries, including an admin and a request from a stale tab. Run the relevant delivery, template-preview and ordinary learner regressions. Check the one-click flow, focus and status announcements in the browser.
 
 Before the MER-6237 PR, run format, compile and the affected preview, Publish, launch and delivery test suites. Record evidence in `requirements.yml` for AC-022 to AC-024 and complete the pending MER-6237 evidence for AC-018 to AC-020. Update AC-013 with the obsolete-work coverage and validate the trace. Run one final review of the complete MER-6237 diff using the applicable `.review/` guidelines and record the results here. The shared integration checks below still apply.
+
+Phase 8 browser verification: Chromium activated Reset with Enter, kept focus on the disabled button while the status announced the wait, and requested Learn for the replacement in the same tab. The isolated test also committed Publish while the reset transaction was open.
+
+Manual Orca QA found that opening the retired Learn URL as an author could fail while mounting the authoring layout. The retired-preview 404 now uses the static access-restriction layout. QA confirmed that the old URL shows the reopen message and that launching the preview again goes straight to the student login for the replacement. The launch and delivery regression run passed (161 tests, 0 failures (39 excluded), seed 534361).
+
+Final review: independent security, performance, Elixir and UI reviews. The follow-ups keep the recovery controls mounted during Updating, keep readiness checks asynchronous, and reject retired previews on page lifecycle requests, in the graded-question component and in LTI continuations. Browser requests to the retired section explain how to reopen the preview. The end-to-end launch as the author’s preview user remains a MER-6241 check.
+
+Final MER-6237 verification: 839 tests, 0 failures (43 excluded), seed 948423. The related suites cover preview creation and updates, Publish, the author workspace, delivery, template previews, activity and page lifecycle, graded questions and LTI. ExUnit output was clean. `mix format --check-formatted`, `MIX_ENV=test mix compile --warnings-as-errors` and requirements trace validation all passed.
 
 ## MER-6241: preview identity (FR-009; needs MER-6225)
 

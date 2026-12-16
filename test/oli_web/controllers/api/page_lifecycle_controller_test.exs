@@ -1,8 +1,11 @@
 defmodule OliWeb.PageLifecycleTest do
   use OliWeb.ConnCase
 
+  import Oli.Factory
+
   alias Oli.Activities.Model.Part
   alias Oli.Delivery.Attempts.Core
+  alias Oli.Delivery.Sections
   alias Oli.Seeder
   alias OliWeb.Router.Helpers, as: Routes
 
@@ -41,6 +44,34 @@ defmodule OliWeb.PageLifecycleTest do
 
       assert %{"result" => "success", "commandResult" => "failure"} = json_response(conn, 200)
     end
+  end
+
+  test "a retired preview attempt cannot be finalized or marked complete", %{conn: conn} do
+    section = insert(:section, type: :preview)
+    user = insert(:user)
+    access = insert(:resource_access, section: section, user: user, progress: 0.0)
+    attempt = insert(:resource_attempt, resource_access: access, lifecycle_state: :active)
+    {:ok, _retired} = Sections.soft_delete_section(section)
+    conn = log_in_user(conn, user)
+
+    for {action, target} <- [
+          {"finalize", attempt.attempt_guid},
+          {"mark_completed", attempt.attempt_guid},
+          {"mark_completed", access.id}
+        ] do
+      response =
+        post(conn, Routes.page_lifecycle_path(conn, :transition), %{
+          "action" => action,
+          "attempt_guid" => target,
+          "revision_slug" => attempt.revision.slug,
+          "section_slug" => section.slug
+        })
+
+      assert json_response(response, 404)["error"] =~ "Reopen the preview"
+    end
+
+    assert_progress(0.0, attempt.attempt_guid)
+    assert Oli.Repo.reload!(attempt).lifecycle_state == :active
   end
 
   defp assert_progress(progress, guid) do

@@ -23,6 +23,7 @@ defmodule Oli.Delivery.ProjectPreview do
   import Ecto.Query, warn: false
 
   alias Oli.Authoring.Course.Project
+  alias Oli.Delivery.Attempts.Core.{ResourceAccess, ResourceAttempt}
   alias Oli.Delivery.ProjectPreview.Worker
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.{PostProcessing, Section, SectionResourceMigration, Updates}
@@ -64,6 +65,33 @@ defmodule Oli.Delivery.ProjectPreview do
   def active_section?(section_id) do
     from(s in preview_sections(), where: s.id == ^section_id and s.status == :active)
     |> Repo.exists?()
+  end
+
+  @doc """
+  Checks whether a resource attempt GUID or a resource access id belongs to a retired
+  preview, for page lifecycle requests that target progress instead of a section URL.
+  """
+  @spec retired_progress?(String.t() | integer()) :: boolean()
+  def retired_progress?(attempt_guid) when is_binary(attempt_guid) do
+    from(access in retired_access(),
+      join: attempt in ResourceAttempt,
+      on: attempt.resource_access_id == access.id,
+      where: attempt.attempt_guid == ^attempt_guid
+    )
+    |> Repo.exists?()
+  end
+
+  def retired_progress?(access_id) when is_integer(access_id) do
+    from(access in retired_access(), where: access.id == ^access_id)
+    |> Repo.exists?()
+  end
+
+  defp retired_access do
+    from(access in ResourceAccess,
+      join: section in Section,
+      on: section.id == access.section_id,
+      where: section.type == :preview and section.status != :active
+    )
   end
 
   @doc """

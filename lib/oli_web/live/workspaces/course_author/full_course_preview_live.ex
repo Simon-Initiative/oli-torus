@@ -9,7 +9,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLive do
     * Ready: redirects to Learn in the same tab.
     * Updating: shows a waiting message and checks `Oli.Delivery.ProjectPreview.status/1`
       again at a fixed interval while connected, redirecting as soon as it is ready.
-    * Failed: shows why, with Exit Preview, which closes the tab.
+    * Failed: shows why and offers Reset Preview and Exit Preview.
     * Never published: explains that publishing is required.
 
   Checks run one at a time (`start_async/3`), and the next one is scheduled only after the
@@ -50,6 +50,10 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLive do
         state: :checking,
         check_failed?: false,
         failed_checks: 0,
+        reset_target: {nil, nil},
+        recovery_controls?: false,
+        resetting?: false,
+        reset_failed?: false,
         next_check: initial_check(get_connect_params(socket)),
         check_ref: nil
       )
@@ -76,12 +80,48 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLive do
   def handle_info({:check, _stale_ref}, socket), do: {:noreply, socket}
 
   @impl Phoenix.LiveView
+  def handle_event(
+        "reset_preview",
+        %{"target" => target},
+        %{
+          assigns: %{
+            state: state,
+            resetting?: false,
+            reset_target: {target, section_id}
+          }
+        } = socket
+      )
+      when state in [:creation_failed, :update_failed] do
+    # Supersede the result of any read-only check in flight and invalidate its timer.
+    # Let the superseded task finish so its database checkout can return normally.
+    socket =
+      socket
+      |> assign(
+        resetting?: true,
+        reset_failed?: false,
+        check_failed?: false,
+        next_check: {:reset, section_id}
+      )
+      |> start_check()
+
+    {:noreply, socket}
+  end
+
+  def handle_event("reset_preview", _params, socket), do: {:noreply, socket}
+
+  @impl Phoenix.LiveView
   def handle_async(:check, {:ok, :denied}, socket) do
     {:noreply,
      socket
      |> put_flash(:error, "You don't have access to that project")
      |> redirect(to: ~p"/workspaces/course_author")}
   end
+
+  def handle_async(:check, {:ok, {:error, _reason}}, %{assigns: %{resetting?: true}} = socket),
+    do: {:noreply, reset_failed(socket)}
+
+  def handle_async(:check, {:exit, _reason}, %{assigns: %{resetting?: true}} = socket),
+    do: {:noreply, reset_failed(socket)}
 
   def handle_async(:check, {:ok, result}, socket), do: {:noreply, apply_result(socket, result)}
 
@@ -102,6 +142,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLive do
       case kind do
         :request -> ProjectPreview.request(project)
         :status -> ProjectPreview.status(project.id)
+        {:reset, section_id} -> ProjectPreview.request_reset(project.id, section_id)
       end
     else
       _ -> :denied
@@ -120,15 +161,38 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLive do
   defp apply_result(socket, {:updating, _section}), do: settle(socket, :updating, :status, 1)
 
   defp apply_result(socket, {:failed, nil}),
-    do: settle(socket, :creation_failed, :status, @settled_interval_factor)
+    do:
+      socket
+      |> assign(reset_target: {"", nil}, recovery_controls?: true)
+      |> settle(:creation_failed, :status, @settled_interval_factor)
 
-  defp apply_result(socket, {:failed, _section}),
-    do: settle(socket, :update_failed, :status, @settled_interval_factor)
+  defp apply_result(socket, {:failed, %{id: section_id}}),
+    do:
+      socket
+      |> assign(
+        reset_target: {Integer.to_string(section_id), section_id},
+        recovery_controls?: true
+      )
+      |> settle(:update_failed, :status, @settled_interval_factor)
 
   defp settle(socket, state, next_check, interval_factor) do
     socket
-    |> assign(state: state, next_check: next_check, check_failed?: false, failed_checks: 0)
+    |> assign(
+      state: state,
+      next_check: next_check,
+      recovery_controls?: socket.assigns.recovery_controls? and state != :unpublished,
+      check_failed?: false,
+      failed_checks: 0,
+      resetting?: false,
+      reset_failed?: socket.assigns.reset_failed? and state in [:creation_failed, :update_failed]
+    )
     |> schedule_check(interval_factor)
+  end
+
+  defp reset_failed(socket) do
+    socket
+    |> assign(resetting?: false, reset_failed?: true, next_check: :status)
+    |> schedule_check(@settled_interval_factor)
   end
 
   # Keeps the current state, and the kind of check to run, so a temporary failure never
@@ -164,7 +228,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLive do
     <div class="flex min-h-[60vh] flex-col items-center justify-center gap-6 px-6 py-12 text-center">
       <h1 class="text-2xl font-semibold">Full Course Preview</h1>
 
-      <div :if={@state in [:checking, :updating]} aria-hidden="true">
+      <div id="preview-spinner" hidden={@state not in [:checking, :updating]} aria-hidden="true">
         <.loading_spinner size_px={48} />
       </div>
 
@@ -179,13 +243,38 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLive do
       </div>
 
       <div
-        :if={@state in [:creation_failed, :update_failed]}
-        class="flex flex-wrap justify-center gap-3"
+        :if={@recovery_controls?}
+        id="preview-recovery"
+        class="flex max-w-xl flex-col items-center gap-3"
       >
-        <%!-- MER-6237 adds Reset Preview here. --%>
-        <.button id="exit-preview" variant={:primary} type="button" onclick="window.close()">
-          Exit Preview
-        </.button>
+        <p id="preview-reset-warning" hidden={@state != :update_failed}>
+          Resetting starts progress over for everyone using this project preview.
+          Anyone with the old preview open may need to reopen it from the project.
+        </p>
+        <div id="preview-recovery-actions" class="flex flex-wrap justify-center gap-3">
+          <.button
+            id="reset-preview"
+            variant={:secondary}
+            type="button"
+            phx-click={
+              if @state in [:creation_failed, :update_failed] and not @resetting?,
+                do: "reset_preview"
+            }
+            phx-value-target={elem(@reset_target, 0)}
+            aria-describedby={if @state == :update_failed, do: "preview-reset-warning"}
+            aria-busy={to_string(@resetting? or @state == :updating)}
+            aria-disabled={to_string(@resetting? or @state in [:checking, :updating])}
+          >
+            Reset Preview
+          </.button>
+          <.button id="exit-preview" variant={:primary} type="button" onclick="window.close()">
+            Exit Preview
+          </.button>
+        </div>
+        <p id="preview-reset-status" role="status" class="text-sm">
+          <span :if={@resetting?}>Requesting preview reset…</span>
+          <span :if={@reset_failed?}>We couldn't start the reset. Try Reset Preview again.</span>
+        </p>
       </div>
 
       <.button

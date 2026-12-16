@@ -237,13 +237,18 @@ requirements:
     - path: repo:test/oli/delivery/project_preview_test.exs
       supports: '''an obsolete job never moves the section to an older publication'';
         ''a job for a section already at the latest publication changes nothing'';
-        ''a retired section is never modified and is not replaced by sync''. Replacement
-        sections arrive with reset in MER-6237.'
+        ''a retired section is never modified and is not replaced by sync''.'
       command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
         test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs
         test/oli_web/live/products test/oli_web/live/workspaces/course_author
       result: '2026-12-10: 2198 tests, 0 failures (2 excluded), after the final-review
         fixes'
+    - path: repo:test/oli/delivery/project_preview_test.exs
+      supports: Obsolete reset and sync jobs neither block readiness nor change a later
+        failed replacement. A reset waiting for the project lock yields to a newer Publish.
+      command: mix test test/oli/delivery/project_preview_test.exs
+        test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs
+      result: '2026-12-16: 59 tests, 0 failures'
 - id: FR-005
   title: '[MER-6235] Preview readiness can be derived from persisted state'
   acceptance_criteria:
@@ -345,23 +350,33 @@ requirements:
         Never published views follow a Publish or a new request made elsewhere into Learn.
         Checks run one at a time by design (one start_async, reference-guarded timer). Status cases (pruned,
         retryable, orphaned jobs) are covered in test/oli/delivery/project_preview_test.exs.
-        Pending in later sub-tasks, concurrent reset (MER-6237).
       command: mix test test/oli/delivery/project_preview_test.exs test/oli/delivery/project_preview_exclusion_test.exs
         test/oli/delivery/sections/preview_section_updates_test.exs test/oli_web/live/workspaces/course_author/
         test/oli_web/live/sections/preview_section_management_test.exs test/oli/publishing_test.exs
       result: '2026-12-15 (after final review): 475 tests, 0 failures (1 excluded)'
+    - path: repo:test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs
+      supports: A reset from another tab and a Publish after failure was displayed both
+        update readiness and redirect in place after completion.
+      command: mix test test/oli/delivery/project_preview_test.exs
+        test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs
+      result: '2026-12-16: 59 tests, 0 failures'
   - id: AC-019
     title: A failed preview shows the reason, Reset Preview with its shared-progress
       explanation, and Exit Preview, which closes the tab
     evidence:
     - path: repo:test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs
       supports: Failed shows the reason (creation failed with no section, update failed
-        with a stale section) and Exit Preview, which closes the tab. Pending in later sub-tasks, Reset
-        Preview and its shared-progress explanation (MER-6237).
+        with a stale section) and Exit Preview, which closes the tab.
       command: mix test test/oli/delivery/project_preview_test.exs test/oli/delivery/project_preview_exclusion_test.exs
         test/oli/delivery/sections/preview_section_updates_test.exs test/oli_web/live/workspaces/course_author/
         test/oli_web/live/sections/preview_section_management_test.exs test/oli/publishing_test.exs
       result: '2026-12-15 (after final review): 475 tests, 0 failures (1 excluded)'
+    - path: repo:test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs
+      supports: One click retries a failed first creation or requests a replacement.
+        The replacement action has a visible, associated shared-progress notice.
+      command: mix test test/oli/delivery/project_preview_test.exs
+        test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs
+      result: '2026-12-16: 59 tests, 0 failures'
   - id: AC-020
     title: Status changes are announced without moving focus; temporary check failures
       show feedback and retry without inventing a final state; duplicate reset submissions
@@ -371,12 +386,17 @@ requirements:
       supports: Status text lives in one polite live region that stays identical across
         repeated checks, without moving focus; the retry note has its own region; a check
         that fails shows temporary feedback, keeps the status unchanged and retries with
-        backoff until the check succeeds. Pending in later sub-tasks, duplicate reset
-        submissions (MER-6237).
+        backoff until the check succeeds.
       command: mix test test/oli/delivery/project_preview_test.exs test/oli/delivery/project_preview_exclusion_test.exs
         test/oli/delivery/sections/preview_section_updates_test.exs test/oli_web/live/workspaces/course_author/
         test/oli_web/live/sections/preview_section_management_test.exs test/oli/publishing_test.exs
       result: '2026-12-15 (after final review): 475 tests, 0 failures (1 excluded)'
+    - path: repo:test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs
+      supports: Author and admin requests from different tabs enqueue one replacement.
+        An unavailable queue shows accessible feedback and allows a retry.
+      command: mix test test/oli/delivery/project_preview_test.exs
+        test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs
+      result: '2026-12-16: 59 tests, 0 failures'
   - id: AC-021
     title: Unauthorized users and never-published projects are denied; readiness checks
       never create tabs or update jobs
@@ -396,14 +416,62 @@ requirements:
   - id: AC-022
     title: Authorized authors and admins can replace a failed preview (failed, cancelled,
       exhausted or pruned updates) with a fresh section from the latest publication
+    evidence:
+    - path: repo:test/oli/delivery/project_preview_test.exs
+      supports: Failed readiness survives terminal-job pruning or cancellation, and the
+        replacement has a new identity, the latest publication and fresh progress.
+      command: mix test test/oli/delivery/project_preview_test.exs
+        test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs
+      result: '2026-12-16: 59 tests, 0 failures'
+    - path: repo:test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs
+      supports: A regular author and an admin can request the same recovery and enter
+        the replacement through the existing readiness flow.
+      command: mix test test/oli/delivery/project_preview_test.exs
+        test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs
+      result: '2026-12-16: 59 tests, 0 failures'
   - id: AC-023
     title: Reset is rejected for unauthorized users, other projects, ordinary sections
       or products, ready previews and previews with applicable live updates, rechecking
       state server-side
+    evidence:
+    - path: repo:test/oli/delivery/project_preview_test.exs
+      supports: A nonmatching section, an unpublished project, a ready preview and
+        each applicable live job state cannot enqueue a replacement.
+      command: mix test test/oli/delivery/project_preview_test.exs
+        test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs
+      result: '2026-12-16: 59 tests, 0 failures'
+    - path: repo:test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs
+      supports: Revoked access prevents submission, forged project and section parameters
+        cannot choose a target, and a Publish after a displayed failure suppresses reset.
+      command: mix test test/oli/delivery/project_preview_test.exs
+        test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs
+      result: '2026-12-16: 59 tests, 0 failures'
   - id: AC-024
     title: The replacement is switched in atomically; a failed reset keeps the previous
       association recoverable, and retired sections are rejected even through admin
       bypass paths
+    evidence:
+    - path: repo:test/oli/delivery/project_preview_test.exs
+      supports: A failure inserting contained pages rolls back retirement and the attempted
+        replacement. A retry succeeds. Success preserves the retired preview marker,
+        project association and attempts.
+      command: mix test test/oli/delivery/project_preview_test.exs
+        test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs
+      result: '2026-12-16: 59 tests, 0 failures'
+    - path: repo:test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs
+      supports: A retired Learn page and activity request are denied even for an admin,
+        and LiveView blocks events from the old open preview. A learner enrolled in the
+        replacement can open Learn.
+      command: mix test test/oli/delivery/project_preview_test.exs
+        test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs
+      result: '2026-12-16: 59 tests, 0 failures'
+    - path: repo:test/oli_web/controllers/api/page_lifecycle_controller_test.exs
+      supports: A retired attempt cannot finalize or mark progress complete through
+        the page lifecycle endpoint, including when addressed by resource access id.
+    - path: repo:test/oli_web/controllers/lti_controller_test.exs
+      supports: An LTI login hint issued before retirement cannot continue the launch.
+    - path: repo:test/oli_web/live/delivery/student/lesson/components/one_at_a_time_question_test.exs
+      supports: A question component mounted before retirement rejects subsequent events.
 - id: FR-009
   title: '[MER-6241] Full Course Preview uses the author''s preview user without changing
     real logins'

@@ -4,6 +4,7 @@ defmodule OliWeb.LtiController do
 
   alias Oli.Accounts
   alias Oli.Delivery.Sections
+  alias Oli.Delivery.Sections.Section
   alias Oli.Delivery.SecureAssessments
   alias Oli.Institutions
   alias Oli.Institutions.PendingRegistration
@@ -412,12 +413,12 @@ defmodule OliWeb.LtiController do
                   {context, configuration}
                 )
 
-              %{"section" => section_slug, "resource_id" => activity_resource_id} ->
+              %{"section" => _, "resource_id" => activity_resource_id} ->
                 build_authorization_for(
                   :delivery,
                   conn,
                   platform_instance,
-                  section_slug,
+                  configuration,
                   activity_resource_id,
                   session_user_id,
                   context
@@ -441,7 +442,7 @@ defmodule OliWeb.LtiController do
               {_section, deployment} ->
                 deployment
 
-              nil ->
+              %Section{} ->
                 Oli.Lti.PlatformExternalTools.get_lti_external_tool_activity_deployment_by(
                   platform_instance_id: platform_instance.id
                 )
@@ -509,8 +510,8 @@ defmodule OliWeb.LtiController do
     end
   end
 
-  # Rechecks the initiating account and deployment for section configuration and
-  # authoring. Ordinary delivery keeps its existing path without configuration context.
+  # Rechecks the initiating account and deployment for configuration and authoring,
+  # and resolves the current section for delivery.
   defp authorize_configuration(
          conn,
          %{"configure_deep_linking" => "true"} = context,
@@ -553,7 +554,21 @@ defmodule OliWeb.LtiController do
     end
   end
 
-  defp authorize_configuration(_conn, _context, _user_id, _params), do: {:ok, nil}
+  defp authorize_configuration(_conn, %{"section" => slug}, _user_id, _params) do
+    case Sections.get_section_by_slug(slug) do
+      %Section{type: :preview, status: status} when status != :active ->
+        {:error, :configuration_unavailable}
+
+      %Section{} = section ->
+        {:ok, section}
+
+      nil ->
+        {:error, :configuration_unavailable}
+    end
+  end
+
+  defp authorize_configuration(_conn, _context, _user_id, _params),
+    do: {:error, :configuration_unavailable}
 
   # Regular authoring needs no configuration request token. Deep Linking must
   # recover and validate the request captured after the editor's pending saves.
@@ -677,14 +692,13 @@ defmodule OliWeb.LtiController do
          :delivery,
          conn,
          platform_instance,
-         section_slug,
+         %Section{} = section,
          activity_resource_id,
          user_id,
          _launch_context
        ) do
     user = conn.assigns[:current_user] || Accounts.get_user!(user_id, preload: [:platform_roles])
     author = conn.assigns[:current_author]
-    section = Sections.get_section_by_slug(section_slug)
 
     context_roles = Lti_1p3.Roles.Lti_1p3_User.get_context_roles(user, section.slug)
     platform_roles = Lti_1p3.Roles.Lti_1p3_User.get_platform_roles(user)
