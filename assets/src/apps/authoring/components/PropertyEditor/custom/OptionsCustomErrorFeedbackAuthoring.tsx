@@ -82,6 +82,7 @@ export const OptionsCustomErrorFeedbackAuthoring: React.FC<CorrectOptionProps> =
               dispatch(setCurrentPartPropertyFocus({ focus: true }));
             }}
             key={index}
+            textareaId={`${id}-option-${index}-feedback`}
             index={index}
             option={option}
             feedback={value[index] || ''}
@@ -97,6 +98,7 @@ export const OptionsCustomErrorFeedbackAuthoring: React.FC<CorrectOptionProps> =
 };
 
 interface OptionFeedbackProps {
+  textareaId: string;
   option: string;
   feedback: string;
   index: number;
@@ -105,6 +107,7 @@ interface OptionFeedbackProps {
   onFocusHandler: () => void;
 }
 const OptionFeedback: React.FC<OptionFeedbackProps> = ({
+  textareaId,
   option,
   index,
   onBlur,
@@ -120,11 +123,12 @@ const OptionFeedback: React.FC<OptionFeedbackProps> = ({
   return (
     <div className="form-group">
       {labelHtml ? (
-        <label dangerouslySetInnerHTML={{ __html: labelHtml }} />
+        <label htmlFor={textareaId} dangerouslySetInnerHTML={{ __html: labelHtml }} />
       ) : (
-        <label>{`Option ${index + 1}`}</label>
+        <label htmlFor={textareaId}>{`Option ${index + 1}`}</label>
       )}
       <textarea
+        id={textareaId}
         onBlur={onBlur}
         className="form-control"
         value={feedback}

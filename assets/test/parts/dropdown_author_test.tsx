@@ -35,7 +35,7 @@ const baseModel = (overrides: any = {}) => ({
 
 // The canvas trigger is read-only, so it has no combobox role to query by.
 const canvasTrigger = (container: HTMLElement) =>
-  container.querySelector('.janus-dropdown-rich-trigger') as HTMLButtonElement;
+  container.querySelector('.janus-dropdown-rich-trigger') as HTMLElement;
 
 const renderAuthor = (overrides: any = {}) =>
   render(
@@ -89,22 +89,45 @@ describe('DropdownAuthor', () => {
     expect(screen.queryByRole('listbox')).toBeNull();
   });
 
-  it('does not expose the read-only trigger as a focusable combobox', () => {
+  it('renders the read-only trigger as a plain element with no role or focus', () => {
     const { container } = renderAuthor({ optionLabels: [RICH, 'two'] });
     const trigger = canvasTrigger(container);
+    expect(trigger.tagName).toBe('DIV');
+    expect(screen.queryByRole('button')).toBeNull();
     expect(screen.queryByRole('combobox')).toBeNull();
+    expect(container.querySelector('button, [tabindex]')).toBeNull();
     expect(trigger.tabIndex).toBe(-1);
-    [
-      'role',
-      'aria-expanded',
-      'aria-controls',
-      'aria-haspopup',
-      'aria-autocomplete',
-      'aria-activedescendant',
-    ].forEach((attr) => expect([attr, trigger.getAttribute(attr)]).toEqual([attr, null]));
-    // still the same element and styling hook, and not rendered as disabled
+    expect(
+      trigger.getAttributeNames().filter((a) => a === 'role' || a.startsWith('aria-')),
+    ).toEqual([]);
+    // same id, styling hook and content as the interactive trigger
     expect(trigger.id).toBe('dd1-select');
-    expect(trigger.disabled).toBe(false);
+    expect(trigger.style.display).toBe('flex');
+    expect(trigger.querySelector('.janus-rich-dropdown-option-inner')?.textContent).toBe(
+      'Select one',
+    );
+  });
+
+  it('lets mouse events on the read-only trigger reach the canvas for drag and select', () => {
+    const onMouseDown = jest.fn();
+    const onClick = jest.fn();
+    const { container } = render(
+      <div onMouseDown={onMouseDown} onClick={onClick}>
+        <DropdownRichSelect
+          id="dd3"
+          optionLabels={[RICH]}
+          selectedIndex={1}
+          disabled={false}
+          readOnly
+          onChange={jest.fn()}
+        />
+      </div>,
+    );
+    const trigger = canvasTrigger(container);
+    expect(fireEvent.mouseDown(trigger)).toBe(true);
+    expect(fireEvent.click(trigger)).toBe(true);
+    expect(onMouseDown).toHaveBeenCalledTimes(1);
+    expect(onClick).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -296,6 +319,29 @@ describe('OptionsCustomErrorFeedbackAuthoring', () => {
     );
     const label = container.querySelector('label') as HTMLLabelElement;
     expect(label.innerHTML).toBe('Option 2');
+  });
+
+  it.each([
+    ['rich', RICH, 'that3'],
+    ['fallback', '<p><br></p>', 'Option 2'],
+  ])('links the %s label to its textarea', (_branch, option, name) => {
+    mockLabels(['one', option], 1);
+    const { container } = render(
+      <OptionsCustomErrorFeedbackAuthoring
+        label="Feedback"
+        id="x"
+        value={[]}
+        onChange={jest.fn()}
+        onBlur={jest.fn()}
+      />,
+    );
+    const label = container.querySelector('label') as HTMLLabelElement;
+    const textarea = container.querySelector('textarea') as HTMLTextAreaElement;
+    expect(label.textContent).toBe(name);
+    expect(textarea.id).toBe('x-option-1-feedback');
+    expect(label.htmlFor).toBe(textarea.id);
+    // accessible-name computation may add whitespace between the inline and block parts
+    expect(screen.getByRole('textbox', { name: /^(that ?3|Option 2)$/ })).toBe(textarea);
   });
 
   it('renders option labels formatted, with a fallback for empty options', () => {
