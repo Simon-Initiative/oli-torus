@@ -16,8 +16,9 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLive do
   previous one finished. Failed and Never published keep checking at a slower interval, so a
   recovery started elsewhere (a Publish, or a reset from another tab) is still detected. A
   check that fails unexpectedly shows temporary feedback and is retried with a growing delay;
-  it never produces a Ready or Failed result. A reconnect remounts the view and requests the
-  preview again. Each check reloads the author and the project and rechecks access, so
+  it never produces a Ready or Failed result. Only a fresh page load requests the preview; a
+  socket reconnect remounts the view with a read-only `status/1` check, so it never retries a
+  failed creation on its own. Each check reloads the author and the project and rechecks access, so
   revoked access stops the preview.
 
   `OliWeb.LiveSessionPlugs.AuthorizeProject` authorizes the author on mount. MER-6241 adds
@@ -49,7 +50,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLive do
         state: :checking,
         check_failed?: false,
         failed_checks: 0,
-        next_check: :request,
+        next_check: initial_check(get_connect_params(socket)),
         check_ref: nil
       )
 
@@ -58,6 +59,15 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLive do
       false -> {:ok, socket}
     end
   end
+
+  @doc """
+  Returns the first check a mount runs: `:request` on a fresh page load, `:status` when the
+  LiveView client rejoins after a reconnect (its `"_mounts"` connect param is above zero), so
+  a reconnect never retries a failed creation on its own.
+  """
+  @spec initial_check(map() | nil) :: :request | :status
+  def initial_check(%{"_mounts" => mounts}) when is_integer(mounts) and mounts > 0, do: :status
+  def initial_check(_connect_params), do: :request
 
   @impl Phoenix.LiveView
   def handle_info({:check, ref}, %{assigns: %{check_ref: ref}} = socket),
@@ -173,7 +183,13 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLive do
         class="flex flex-wrap justify-center gap-3"
       >
         <%!-- MER-6237 adds Reset Preview here. --%>
-        <.button id="exit-preview" variant={:primary} type="button" onclick="window.close()">
+        <%!-- Closes the tab; when the browser blocks closing it, the link opens the project. --%>
+        <.button
+          id="exit-preview"
+          variant={:primary}
+          href={~p"/workspaces/course_author/#{@project.slug}/overview"}
+          onclick="window.close()"
+        >
           Exit Preview
         </.button>
       </div>

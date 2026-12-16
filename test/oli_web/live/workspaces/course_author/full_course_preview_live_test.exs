@@ -15,6 +15,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLiveTest do
   alias Oli.Publishing
   alias Oli.Repo
   alias Oli.Seeder
+  alias OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLive
 
   @updating_text "Preview is updating. You will be taken to the course when it is ready."
 
@@ -204,7 +205,13 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLiveTest do
       |> Repo.update_all(set: [state: "discarded"])
 
       assert eventually(fn -> render(view) =~ "The preview couldn&#39;t be created." end)
-      assert has_element?(view, "button#exit-preview[onclick='window.close()']", "Exit Preview")
+
+      assert has_element?(
+               view,
+               "a#exit-preview[onclick='window.close()'][href='/workspaces/course_author/#{project.slug}/overview']",
+               "Exit Preview"
+             )
+
       refute render(view) =~ @updating_text
 
       # The same request a reset or a new launch makes.
@@ -228,7 +235,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLiveTest do
       html = render_async(view)
 
       assert html =~ "The preview couldn&#39;t be updated to the latest publication."
-      assert has_element?(view, "button#exit-preview", "Exit Preview")
+      assert has_element?(view, "#exit-preview", "Exit Preview")
       refute_enqueued(worker: Worker)
 
       publish(project, author)
@@ -236,6 +243,25 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLiveTest do
 
       drain_preview_jobs()
       assert_redirect(view, learn_path(section.slug), 1_000)
+    end
+
+    test "a reconnect checks the status, so a failed creation stays failed and nothing is enqueued",
+         %{project: project, author: author} do
+      # The test client always joins with `_mounts: 0`, so the rejoin decision is checked
+      # directly and the check it selects is run against a failed creation.
+      assert FullCoursePreviewLive.initial_check(%{"_mounts" => 0}) == :request
+      assert FullCoursePreviewLive.initial_check(nil) == :request
+      assert FullCoursePreviewLive.initial_check(%{"_mounts" => 1}) == :status
+
+      publish(project, author)
+      assert ProjectPreview.request(project) == {:updating, nil}
+
+      from(j in Oban.Job, where: j.worker == ^inspect(Worker))
+      |> Repo.update_all(set: [state: "discarded"])
+
+      # What a rejoin runs: the failure stays visible and nothing new is enqueued.
+      assert ProjectPreview.status(project.id) == {:failed, nil}
+      refute_enqueued(worker: Worker)
     end
 
     test "a reopened launch requests the creation again", %{
