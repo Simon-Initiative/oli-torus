@@ -32,6 +32,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLive do
   alias Oli.Authoring.Course
   alias Oli.Authoring.Course.Project
   alias Oli.Delivery.ProjectPreview
+  alias OliWeb.Icons
 
   @default_check_interval_ms 3_000
 
@@ -229,11 +230,18 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLive do
       <h1 class="text-2xl font-semibold">Full Course Preview</h1>
 
       <div id="preview-spinner" hidden={@state not in [:checking, :updating]} aria-hidden="true">
-        <.loading_spinner size_px={48} />
+        <.loading_spinner />
       </div>
 
       <div class="max-w-xl space-y-2">
-        <p id="preview-status" role="status" aria-live="polite">{status_message(@state)}</p>
+        <p
+          id="preview-status"
+          role="status"
+          aria-live="polite"
+          class={@state in [:creation_failed, :update_failed] && "text-lg font-semibold"}
+        >
+          {status_message(@state)}
+        </p>
         <%!-- A separate region, always rendered, so the retry note never re-announces the status. --%>
         <p id="preview-check-status" role="status" aria-live="polite" class="text-sm">
           <span :if={@check_failed?} id="preview-check-failed">
@@ -247,14 +255,21 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLive do
         id="preview-recovery"
         class="flex max-w-xl flex-col items-center gap-3"
       >
-        <p id="preview-reset-warning" hidden={@state != :update_failed}>
-          Resetting starts progress over for everyone using this project preview.
-          Anyone with the old preview open may need to reopen it from the project.
-        </p>
+        <div id="preview-reset-warning" hidden={@state != :update_failed}>
+          <div class="flex items-start gap-3 rounded-md border border-amber-300 bg-amber-50 p-4 text-left text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-500/10 dark:text-amber-100">
+            <span aria-hidden="true" class="shrink-0">
+              <Icons.warning_triangle />
+            </span>
+            <p>
+              Resetting starts progress over for everyone using this project preview.
+              Anyone with the old preview open may need to reopen it from the project.
+            </p>
+          </div>
+        </div>
         <div id="preview-recovery-actions" class="flex flex-wrap justify-center gap-3">
           <.button
             id="reset-preview"
-            variant={:secondary}
+            variant={:outline}
             type="button"
             phx-click={
               if @state in [:creation_failed, :update_failed] and not @resetting?,
