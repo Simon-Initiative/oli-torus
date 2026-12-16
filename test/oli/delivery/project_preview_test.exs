@@ -50,7 +50,7 @@ defmodule Oli.Delivery.ProjectPreviewTest do
       # The sync job enqueued by Publish finds the section up to date.
       drain_preview_jobs()
 
-      assert {:ready, %Section{id: id}} = ProjectPreview.request(project)
+      assert {:ready, %{id: id}} = ProjectPreview.request(project)
       assert id == section.id
       refute_enqueued(worker: Worker, args: %{"mode" => "ensure"})
     end
@@ -259,7 +259,7 @@ defmodule Oli.Delivery.ProjectPreviewTest do
       assert Sections.get_current_publication(section.id, project.id).id == first.id
       assert section_resources(section) == before
       # The retryable job is still live, so the preview keeps updating.
-      assert {:updating, %Section{}} = ProjectPreview.status(project.id)
+      assert {:updating, %{id: _, slug: _}} = ProjectPreview.status(project.id)
 
       allow_contained_pages_inserts()
 
@@ -469,10 +469,10 @@ defmodule Oli.Delivery.ProjectPreviewTest do
 
     test "is updating while a job is available or retryable", %{project: project} do
       job = insert_sync_job(project)
-      assert {:updating, %Section{}} = ProjectPreview.status(project.id)
+      assert {:updating, %{id: _, slug: _}} = ProjectPreview.status(project.id)
 
       set_job_state(job, "retryable")
-      assert {:updating, %Section{}} = ProjectPreview.status(project.id)
+      assert {:updating, %{id: _, slug: _}} = ProjectPreview.status(project.id)
     end
 
     test "is failed for a stale section with no live job (discarded or pruned)", %{
@@ -480,14 +480,14 @@ defmodule Oli.Delivery.ProjectPreviewTest do
     } do
       # The job enqueued by Publish ran out of attempts and was pruned.
       delete_preview_jobs()
-      assert {:failed, %Section{}} = ProjectPreview.status(project.id)
+      assert {:failed, %{id: _, slug: _}} = ProjectPreview.status(project.id)
 
       job = insert_sync_job(project)
       set_job_state(job, "discarded")
-      assert {:failed, %Section{}} = ProjectPreview.status(project.id)
+      assert {:failed, %{id: _, slug: _}} = ProjectPreview.status(project.id)
 
       set_job_state(job, "cancelled")
-      assert {:failed, %Section{}} = ProjectPreview.status(project.id)
+      assert {:failed, %{id: _, slug: _}} = ProjectPreview.status(project.id)
     end
 
     test "counts an executing job only until it is considered orphaned", %{project: project} do
@@ -530,7 +530,7 @@ defmodule Oli.Delivery.ProjectPreviewTest do
       # Publishing the other project enqueues its own sync job.
       {:ok, _} = Publishing.publish_project(other, "other", other_author.id)
 
-      assert ProjectPreview.status(project.id) == {:failed, Repo.get(Section, section.id)}
+      assert ProjectPreview.status(project.id) == {:failed, %{id: section.id, slug: section.slug}}
     end
   end
 

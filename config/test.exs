@@ -174,6 +174,9 @@ config :appsignal, :config, active: false
 
 config :oli, :section_cache, dispatcher: Oli.TestHelpers.CustomDispatcher
 
+# Full Course Preview launch view polls readiness quickly in tests.
+config :oli, :full_course_preview_check_interval_ms, 20
+
 config :assent, http_adapter: Oli.Test.MockHTTP
 
 config :ex_aws,
