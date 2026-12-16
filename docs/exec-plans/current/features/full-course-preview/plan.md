@@ -175,7 +175,7 @@ Decisions (2026-12-15):
 - **States.**
   - Ready: redirect to Learn at once.
   - Updating, including the first creation: "Preview is updating. You will be taken to the course when it is ready." Redirect automatically in the same tab when ready. No Check Again button.
-  - Failed: a reason derived from the section's presence, "The preview couldn't be created." (no section) or "The preview couldn't be updated to the latest publication." (stale section), plus Exit Preview, which closes the tab. Exit is not tracked; it is a link to the project overview, so it still leaves the view when the browser blocks closing the tab (PR review).
+  - Failed: a reason derived from the section's presence, "The preview couldn't be created." (no section) or "The preview couldn't be updated to the latest publication." (stale section), plus Exit Preview, which closes the tab. Exit is not tracked and has no fallback redirect, as the ticket and PRD require.
   - Temporary check failure: feedback that the status couldn't be checked, with automatic retry. It never produces a Ready or Failed result.
   - Never published: a message that publishing is required, with a link to Publish (PRD use case). No job is enqueued.
   - Unauthorized: `AuthorizeProject` redirects with its existing flash.

@@ -183,13 +183,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLive do
         class="flex flex-wrap justify-center gap-3"
       >
         <%!-- MER-6237 adds Reset Preview here. --%>
-        <%!-- Closes the tab; when the browser blocks closing it, the link opens the project. --%>
-        <.button
-          id="exit-preview"
-          variant={:primary}
-          href={~p"/workspaces/course_author/#{@project.slug}/overview"}
-          onclick="window.close()"
-        >
+        <.button id="exit-preview" variant={:primary} type="button" onclick="window.close()">
           Exit Preview
         </.button>
       </div>

@@ -206,11 +206,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLiveTest do
 
       assert eventually(fn -> render(view) =~ "The preview couldn&#39;t be created." end)
 
-      assert has_element?(
-               view,
-               "a#exit-preview[onclick='window.close()'][href='/workspaces/course_author/#{project.slug}/overview']",
-               "Exit Preview"
-             )
+      assert has_element?(view, "button#exit-preview[onclick='window.close()']", "Exit Preview")
 
       refute render(view) =~ @updating_text
 
@@ -235,7 +231,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLiveTest do
       html = render_async(view)
 
       assert html =~ "The preview couldn&#39;t be updated to the latest publication."
-      assert has_element?(view, "#exit-preview", "Exit Preview")
+      assert has_element?(view, "button#exit-preview", "Exit Preview")
       refute_enqueued(worker: Worker)
 
       publish(project, author)
