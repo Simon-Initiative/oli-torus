@@ -25,8 +25,8 @@ describe('objective attachment restrictions', () => {
     expect(getPlaceholderLabel(false, false)).toBe('Select a learning objective');
   });
 
-  it('only offers top-level objectives for well-formed page attachments', () => {
-    expect(objectivesForAttachment(objectives, 'page', true)).toEqual(objectives.slice(0, 2));
+  it('offers both objectives and sub-objectives for well-formed page attachments', () => {
+    expect(objectivesForAttachment(objectives, 'page', true)).toEqual(objectives);
   });
 
   it('disables top-level objectives for well-formed activity attachments', () => {
