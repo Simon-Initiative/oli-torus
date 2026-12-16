@@ -227,88 +227,173 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
     end
   end
 
-  describe "Change enrrolled user role" do
+  describe "Change enrolled user role" do
     setup [:instructor_conn, :section_without_pages, :enrolled_student_and_instructor]
 
-    test "gets rendered correctly", %{
+    test "direct delivery replaces all assigned roles without an override", %{
       section: section,
       conn: conn,
       student: student
     } do
-      {:ok, view, _html} =
+      {:ok, view, _} =
         live(conn, live_view_students_actions_route(section.slug, student.id, :actions))
 
-      # Actions tab is the selected one
+      refute has_element?(view, "#enrollment-role option", "Facilitator")
+      assert has_element?(view, "#enrollment-role option[selected]", "Student")
+
+      select_role(view, :context_instructor)
+      assert has_element?(view, "#change_role_modal", "Change the role")
+      view |> element("#change_role_modal button", "Cancel") |> render_click()
+      assert_roles(section, student, [:context_learner], false)
+
+      select_role(view, :context_instructor)
+      view |> element("#change_role_modal-confirm") |> render_click()
+      assert_roles(section, student, [:context_instructor], false)
+      assert has_element?(view, "#enrollment-role option[selected]", "Instructor")
+      refute has_element?(view, "#clear_role_override_modal")
+      refute has_element?(view, "button", "Override current role")
+
+      select_role(view, :context_learner)
+      view |> element("#change_role_modal-confirm") |> render_click()
+      assert_roles(section, student, [:context_learner], false)
+    end
+
+    test "an instructor can enable Facilitator in direct delivery and assign only Mentor", %{
+      section: section,
+      conn: conn,
+      student: student
+    } do
+      {:ok, settings, _} = live(conn, ~p"/sections/#{section.slug}/edit")
+
+      settings
+      |> form("#section-edit-form", section: %{uses_facilitator: true})
+      |> render_submit()
+
+      {:ok, view, _} =
+        live(conn, live_view_students_actions_route(section.slug, student.id, :actions))
+
+      assert has_element?(view, "#enrollment-role option", "Facilitator")
+      select_role(view, :context_mentor)
+      view |> element("#change_role_modal-confirm") |> render_click()
+      assert_roles(section, student, [:context_mentor], false)
+      assert has_element?(view, "#enrollment-role option[selected]", "Facilitator")
+      refute has_element?(view, "button", "Override current role")
+      refute has_element?(view, "button", "Clear role override")
+    end
+
+    test "LTI designates only Mentor and clearing releases the override without changing roles",
+         %{section: section, conn: conn, student: student} do
+      section =
+        section
+        |> Ecto.Changeset.change(open_and_free: false, uses_facilitator: true)
+        |> Oli.Repo.update!()
+
+      Sections.enroll(
+        student.id,
+        section.id,
+        Enum.map([:context_instructor, :context_learner], &ContextRoles.get_role/1)
+      )
+
+      path = live_view_students_actions_route(section.slug, student.id, :actions)
+      {:ok, view, _} = live(conn, path)
+      select_role(view, :context_mentor)
+      view |> element("#change_role_modal-confirm") |> render_click()
+      assert_roles(section, student, [:context_mentor], true)
+
+      {:ok, view, _} = live(conn, path)
+      assert has_element?(view, "#enrollment-role option[selected]", "Facilitator")
+      assert has_element?(view, "span", "Role override active")
+      view |> element("#enrolled_student_actions button", "Clear role override") |> render_click()
+
       assert has_element?(
                view,
-               ~s{a[href="#{live_view_students_actions_route(section.slug, student.id, :actions)}"].border-b-2},
-               "Actions"
+               "#clear_role_override_modal",
+               "The current role will stay in place"
              )
 
-      assert has_element?(view, "span", "Change enrolled user role")
-      assert has_element?(view, "select[name=filter_by_role_id]")
+      view |> element("#clear_role_override_modal button", "Cancel") |> render_click()
+      assert_roles(section, student, [:context_mentor], true)
+      view |> element("#enrolled_student_actions button", "Clear role override") |> render_click()
+      view |> element("#clear_role_override_modal-confirm") |> render_click()
+      assert_roles(section, student, [:context_mentor], false)
+      refute has_element?(view, "#clear_role_override_modal")
+      view |> element("button", "Override current role") |> render_click()
+      view |> element("#change_role_modal-confirm") |> render_click()
+      assert_roles(section, student, [:context_mentor], true)
     end
 
-    test "instructor can change student role", %{
-      section: section,
-      conn: conn,
-      student: student
-    } do
-      user_role_id =
-        Sections.get_user_role_from_enrollment(Sections.get_enrollment(section.slug, student.id))
-
-      {:ok, view, _html} =
+    test "losing instructor access while the dialog is open prevents the role change",
+         %{section: section, conn: conn, student: student, instructor: actor} do
+      {:ok, view, _} =
         live(conn, live_view_students_actions_route(section.slug, student.id, :actions))
 
-      assert view |> element("option[value=#{Integer.to_string(user_role_id)}]")
-
-      view
-      |> element("form[phx-change='display_confirm_modal']")
-      |> render_change(%{filter_by_role_id: "3"})
-
-      assert view
-             |> element("div.modal-body")
-             |> render() =~
-               "Are you sure you want to change user role to #{student.given_name} #{student.family_name}"
-
-      view
-      |> element("button", "Ok")
-      |> render_click()
-
-      user_role_id_changed =
-        Sections.get_user_role_from_enrollment(Sections.get_enrollment(section.slug, student.id))
-
-      assert view |> element("option[value=#{Integer.to_string(user_role_id_changed)}]")
+      select_role(view, :context_instructor)
+      Sections.enroll(actor.id, section.id, [ContextRoles.get_role(:context_learner)])
+      view |> element("#change_role_modal-confirm") |> render_click()
+      assert_roles(section, student, [:context_learner], false)
+      refute has_element?(view, "#enrollment-role")
     end
 
-    test "instructor can cancel the student's role change", %{
+    test "rechecks the section setting at confirmation", %{
       section: section,
       conn: conn,
-      student: student
+      student: student,
+      instructor: actor
     } do
-      user_role_id =
-        Sections.get_user_role_from_enrollment(Sections.get_enrollment(section.slug, student.id))
+      section =
+        section
+        |> Ecto.Changeset.change(open_and_free: false, uses_facilitator: true)
+        |> Oli.Repo.update!()
 
-      {:ok, view, _html} =
+      {:ok, view, _} =
         live(conn, live_view_students_actions_route(section.slug, student.id, :actions))
 
-      assert view |> element("option[value=#{Integer.to_string(user_role_id)}]")
-
-      view
-      |> element("form[phx-change='display_confirm_modal']")
-      |> render_change(%{filter_by_role_id: "3"})
-
-      assert view
-             |> element("div.modal-body")
-             |> render() =~
-               "Are you sure you want to change user role to #{student.given_name} #{student.family_name}"
-
-      view
-      |> element("button", "Cancel")
-      |> render_click()
-
-      assert view |> element("option[value=#{Integer.to_string(user_role_id)}]")
+      select_role(view, :context_mentor)
+      {:ok, _} = Sections.update_section_details(section, %{"uses_facilitator" => "false"}, actor)
+      view |> element("#change_role_modal-confirm") |> render_click()
+      assert_roles(section, student, [:context_learner], false)
+      refute has_element?(view, "#enrollment-role option", "Facilitator")
     end
+  end
+
+  describe "administrator role designation" do
+    setup [:admin_conn, :section_without_pages]
+
+    test "can designate an LTI learner or instructor with Facilitator disabled", %{
+      conn: conn,
+      section: section
+    } do
+      section = section |> Ecto.Changeset.change(open_and_free: false) |> Oli.Repo.update!()
+      student = insert(:user)
+      Sections.enroll(student.id, section.id, [ContextRoles.get_role(:context_learner)])
+
+      {:ok, view, _} =
+        live(conn, live_view_students_actions_route(section.slug, student.id, :actions))
+
+      refute has_element?(view, "#enrollment-role option", "Facilitator")
+
+      for role <- [:context_instructor, :context_learner] do
+        select_role(view, role)
+        view |> element("#change_role_modal-confirm") |> render_click()
+        assert_roles(section, student, [role], true)
+      end
+    end
+  end
+
+  defp select_role(view, role) do
+    view
+    |> element("form[phx-change=display_confirm_modal]")
+    |> render_change(%{filter_by_role_id: to_string(ContextRoles.get_role(role).id)})
+  end
+
+  defp assert_roles(section, user, roles, overridden) do
+    enrollment =
+      Sections.get_enrollment(section.slug, user.id) |> Oli.Repo.preload(:context_roles)
+
+    assert enrollment.role_overridden == overridden
+
+    assert Enum.map(enrollment.context_roles, & &1.id) ==
+             Enum.map(roles, &ContextRoles.get_role(&1).id)
   end
 
   describe "Bypass payment as an admin user" do
@@ -744,11 +829,10 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
 
     test "skips payment queries on component updates for the same enrollment", %{
       section: section,
-      student: student,
-      enrollment: enrollment
+      student: student
     } do
       other_section = insert(:section)
-      {:ok, other_enrollment} = enroll_learner(student, other_section)
+      {:ok, _} = enroll_learner(student, other_section)
       handler = make_ref()
 
       :ok =
@@ -761,18 +845,12 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
 
       on_exit(fn -> :telemetry.detach(handler) end)
 
-      enrollment_info = %{
-        enrollment: enrollment,
-        user_role_id: 4,
-        bypassed_by_user_id: student.id,
-        is_suspended?: false
-      }
-
       assigns = %{
         section: section,
         user: student,
         is_admin: true,
-        enrollment_info: enrollment_info
+        actor: nil,
+        bypassed_by_user_id: student.id
       }
 
       {:ok, socket} = Actions.update(assigns, %Phoenix.LiveView.Socket{})
@@ -785,8 +863,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
         Actions.update(
           %{
             assigns
-            | section: other_section,
-              enrollment_info: %{enrollment_info | enrollment: other_enrollment}
+            | section: other_section
           },
           socket
         )

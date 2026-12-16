@@ -16,6 +16,7 @@ defmodule Oli.Delivery.Sections do
   alias Oli.Delivery.Sections.{
     Section,
     SectionCache,
+    RoleDesignation,
     ContainedPage,
     DisplayLabels,
     SectionResource,
@@ -80,6 +81,11 @@ defmodule Oli.Delivery.Sections do
 
   @instructor_role_ids Enum.map(@instructor_roles, & &1.id)
   @context_administrator_role_id ContextRoles.get_role(:context_administrator).id
+  @platform_admin_roles [
+    PlatformRoles.get_role(:system_administrator),
+    PlatformRoles.get_role(:institution_administrator)
+  ]
+  @platform_admin_role_ids Enum.map(@platform_admin_roles, & &1.id)
 
   @doc """
   Returns whether a section participates in at least one native experiment.
@@ -548,17 +554,10 @@ defmodule Oli.Delivery.Sections do
   def is_independent_instructor?(_), do: false
 
   @doc """
-  Determines if a user is an administrator in a given section.
+  Checks for an LMS administrator of the section's deployment institution or a section context administrator.
   """
   def is_admin?(%User{} = user, section_slug) do
-    PlatformRoles.has_roles?(
-      user,
-      [
-        PlatformRoles.get_role(:system_administrator),
-        PlatformRoles.get_role(:institution_administrator)
-      ],
-      :any
-    ) ||
+    platform_admin_for_section?(user, section_slug) ||
       ContextRoles.has_role?(user, section_slug, ContextRoles.get_role(:context_administrator))
   end
 
@@ -566,18 +565,25 @@ defmodule Oli.Delivery.Sections do
     false
   end
 
+  @doc "Checks the user's current LMS administrator role and institution against the section's deployment."
+  def platform_admin_for_section?(%User{id: user_id}, section_slug) do
+    Repo.exists?(
+      from section in Section,
+        join: deployment in assoc(section, :lti_1p3_deployment),
+        join: u in User,
+        on: u.lti_institution_id == deployment.institution_id,
+        join: role in assoc(u, :platform_roles),
+        where:
+          u.id == ^user_id and section.slug == ^section_slug and
+            role.id in ^@platform_admin_role_ids
+    )
+  end
+
   @doc """
   Determines if a user is a platform (institution) administrator.
   """
   def is_institution_admin?(%User{} = user) do
-    PlatformRoles.has_roles?(
-      user,
-      [
-        PlatformRoles.get_role(:system_administrator),
-        PlatformRoles.get_role(:institution_administrator)
-      ],
-      :any
-    )
+    PlatformRoles.has_roles?(user, @platform_admin_roles, :any)
   end
 
   @doc """
@@ -1673,6 +1679,77 @@ defmodule Oli.Delivery.Sections do
     |> Repo.insert()
   end
 
+  @doc "Builds the section details form, excluding ownership fields managed by LTI."
+  def change_section_details(section, attrs) do
+    attrs = Map.drop(attrs, [:lti_1p3_deployment_id, "lti_1p3_deployment_id"])
+
+    attrs =
+      case section.lti_1p3_deployment_id do
+        nil -> attrs
+        _ -> Map.drop(attrs, [:institution_id, "institution_id"])
+      end
+
+    section
+    |> change_section(attrs)
+    |> Ecto.Changeset.cast(attrs, [:uses_facilitator])
+    |> Ecto.Changeset.validate_required(:uses_facilitator)
+  end
+
+  @doc "Saves section details using the deployment's institution and checks for stale Facilitator changes."
+  def update_section_details(section, attrs, actor) do
+    Repo.transact(fn ->
+      current = Repo.one!(from s in Section, where: s.id == ^section.id, lock: "FOR UPDATE")
+
+      current
+      |> change_section_details(attrs)
+      |> put_deployment_institution(current.lti_1p3_deployment_id)
+      |> validate_facilitator_update(actor, section.uses_facilitator)
+      |> persist_section_update()
+    end)
+  end
+
+  defp put_deployment_institution(changeset, nil), do: changeset
+
+  defp put_deployment_institution(changeset, deployment_id) do
+    institution_id =
+      Repo.one!(from d in Deployment, where: d.id == ^deployment_id, select: d.institution_id)
+
+    Ecto.Changeset.put_change(changeset, :institution_id, institution_id)
+  end
+
+  defp validate_facilitator_update(
+         %{params: %{"uses_facilitator" => _}} = changeset,
+         actor,
+         original_value
+       ) do
+    current = changeset.data
+    facilitator_change = Ecto.Changeset.fetch_change(changeset, :uses_facilitator)
+
+    cond do
+      !RoleDesignation.can_manage?(actor, current) ->
+        Ecto.Changeset.add_error(changeset, :uses_facilitator, "You cannot change this setting.")
+
+      facilitator_change != :error and current.uses_facilitator != original_value ->
+        Ecto.Changeset.add_error(
+          changeset,
+          :uses_facilitator,
+          "The Facilitator setting has changed. Reload the page before saving."
+        )
+
+      facilitator_change == {:ok, false} and RoleDesignation.mentor_only_enrollment?(current.id) ->
+        Ecto.Changeset.add_error(
+          changeset,
+          :uses_facilitator,
+          "Assign another role to every enrolled Facilitator before disabling this setting."
+        )
+
+      true ->
+        changeset
+    end
+  end
+
+  defp validate_facilitator_update(changeset, _actor, _original_value), do: changeset
+
   @doc """
   Updates a section.
   ## Examples
@@ -1682,10 +1759,11 @@ defmodule Oli.Delivery.Sections do
       {:error, %Ecto.Changeset{}}
   """
   def update_section(%Section{} = section, attrs) do
-    attrs = normalize_unnumbered_unit_ids_param(attrs)
+    section |> change_section(attrs) |> persist_section_update()
+  end
 
-    section
-    |> Section.changeset(attrs)
+  defp persist_section_update(changeset) do
+    changeset
     |> validate_unnumbered_unit_ids()
     |> Repo.update()
     |> case do
