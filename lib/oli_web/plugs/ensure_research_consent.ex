@@ -15,7 +15,12 @@ defmodule Oli.Plugs.EnsureResearchConsent do
   def call(conn, _opts) do
     user = conn.assigns[:current_user]
 
-    with false <- conn.assigns[:is_admin] == true,
+    with false <-
+           Oli.Delivery.AuthorizationPolicy.access(
+             conn.assigns[:current_author],
+             :bypass_research_consent,
+             conn.assigns[:section]
+           ),
          true <- Delivery.user_research_consent_pending?(user, conn.assigns[:section]) do
       # Either answer completes the form; nil still needs an explicit choice.
       conn

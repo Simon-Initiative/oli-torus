@@ -1,8 +1,7 @@
 defmodule OliWeb.Delivery.Actions.TransferEnrollment do
   use Phoenix.LiveComponent
 
-  alias Oli.Accounts
-  alias Oli.Delivery.{Sections, Transfer}
+  alias Oli.Delivery.{AuthorizationPolicy, Sections, Transfer}
   alias OliWeb.Common.{PagedTable, Params, SearchInput}
   alias OliWeb.Common.Table.SortableTableModel
   alias OliWeb.Delivery.Actions.{SectionsToTransferTableModel, StudentsToTransferTableModel}
@@ -35,6 +34,7 @@ defmodule OliWeb.Delivery.Actions.TransferEnrollment do
 
     {:ok,
      assign(socket,
+       actor: assigns.actor,
        current_section: assigns.section,
        current_student: assigns.user,
        list_sections: list_sections,
@@ -277,6 +277,7 @@ defmodule OliWeb.Delivery.Actions.TransferEnrollment do
         params: @default_params,
         transfer_data_step: :step_1,
         selected_section_to_transfer: nil,
+        list_students: nil,
         selected_student_to_transfer: nil
       )
     )
@@ -291,6 +292,13 @@ defmodule OliWeb.Delivery.Actions.TransferEnrollment do
     )
   end
 
+  def handle_event(
+        "finish_transfer_enrollment",
+        _,
+        %{assigns: %{transfer_data_step: step}} = socket
+      )
+      when step != :step_3, do: {:noreply, socket}
+
   def handle_event("finish_transfer_enrollment", _params, socket) do
     %{
       current_section: current_section,
@@ -300,6 +308,7 @@ defmodule OliWeb.Delivery.Actions.TransferEnrollment do
     } = socket.assigns
 
     case Transfer.transfer_enrollment(
+           socket.assigns.actor,
            current_section,
            current_student.id,
            target_section,
@@ -320,34 +329,40 @@ defmodule OliWeb.Delivery.Actions.TransferEnrollment do
         %{"id" => selected_section_id},
         socket
       ) do
-    selected_target_section = Sections.get_section!(String.to_integer(selected_section_id))
-
-    set_students_table_model(
-      assign(
-        socket,
-        list_students:
-          Sections.get_students_for_section_with_enrollment_date(selected_target_section.id),
-        params: update_params(socket.assigns.params, %{sort_by: :name, offset: 0}),
-        selected_section_to_transfer: selected_target_section,
-        selected_student_to_transfer: nil
+    with :ok <-
+           AuthorizationPolicy.authorize_current(
+             socket.assigns.actor,
+             :transfer_enrollment,
+             socket.assigns.current_section
+           ),
+         %{} = target <-
+           Enum.find(
+             socket.assigns.list_sections,
+             &(to_string(&1.id) == to_string(selected_section_id))
+           ) do
+      set_students_table_model(
+        assign(socket,
+          list_students: Sections.get_students_for_section_with_enrollment_date(target.id),
+          params: update_params(socket.assigns.params, %{sort_by: :name, offset: 0}),
+          selected_section_to_transfer: target,
+          selected_student_to_transfer: nil
+        )
       )
-    )
+    else
+      _ -> {:noreply, socket}
+    end
   end
 
-  def handle_event(
-        "paged_table_selection_student_change",
-        %{"id" => selected_student_id},
-        socket
-      ) do
-    target_student = Accounts.get_user!(String.to_integer(selected_student_id))
+  def handle_event("paged_table_selection_student_change", %{"id" => id}, socket) do
+    case Enum.find(socket.assigns.list_students || [], &(to_string(&1.id) == to_string(id))) do
+      nil ->
+        {:noreply, socket}
 
-    update_table_model(
-      assign(
-        socket,
-        selected_student_to_transfer: target_student,
-        transfer_data_step: :step_3
-      )
-    )
+      student ->
+        update_table_model(
+          assign(socket, selected_student_to_transfer: student, transfer_data_step: :step_3)
+        )
+    end
   end
 
   def handle_event(

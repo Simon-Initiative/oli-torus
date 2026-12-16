@@ -383,6 +383,13 @@ defmodule OliWeb.Components.Delivery.InstructorDashboard.IntelligentDashboard.Ti
 
   def handle_event("send_email", _params, socket) do
     cond do
+      Oli.Delivery.AuthorizationPolicy.authorize_current(
+        socket.assigns[:actor],
+        :send_emails,
+        socket.assigns[:section_slug]
+      ) != :ok ->
+        {:noreply, assign(socket, :error, "You no longer have permission to send email.")}
+
       # Transient: a draft is being generated; the button shows that state already.
       socket.assigns.generating ->
         {:noreply, socket}

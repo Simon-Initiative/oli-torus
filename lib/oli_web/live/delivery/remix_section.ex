@@ -14,7 +14,6 @@ defmodule OliWeb.Delivery.RemixSection do
   alias Oli.Resources
   alias Oli.Resources.Revision
   alias OliWeb.Router.Helpers, as: Routes
-  alias Oli.Accounts
 
   alias Oli.Accounts.{
     User,
@@ -143,18 +142,18 @@ defmodule OliWeb.Delivery.RemixSection do
       %Section{type: :enrollable} = section ->
         case {socket.assigns[:current_user], socket.assigns[:current_author]} do
           {%User{hidden: true} = current_user, _current_author} ->
-            if OliWeb.ViewHelpers.is_section_instructor_or_admin?(section.slug, current_user) do
+            if Oli.Delivery.AuthorizationPolicy.access(current_user, :remix_section, section) do
               {:user, current_user, section}
             else
-              Mount.for(section_slug, socket)
+              Mount.for(section_slug, socket, :remix_section)
             end
 
           _ ->
-            Mount.for(section_slug, socket)
+            Mount.for(section_slug, socket, :remix_section)
         end
 
       _ ->
-        Mount.for(section_slug, socket)
+        Mount.for(section_slug, socket, :remix_section)
     end
   end
 
@@ -208,9 +207,9 @@ defmodule OliWeb.Delivery.RemixSection do
         current_author
       ) do
     if Oli.Delivery.Sections.Blueprint.is_author_of_blueprint?(section.slug, current_author.id) or
-         Accounts.at_least_content_admin?(current_author) do
+         Oli.Delivery.AuthorizationPolicy.access(current_author, :remix_section, section) do
       {:ok, state} =
-        if Accounts.at_least_content_admin?(current_author) do
+        if Oli.Delivery.AuthorizationPolicy.access(current_author, :remix_section, section) do
           Remix.init_open_and_free(section)
         else
           Remix.init(section, current_author)

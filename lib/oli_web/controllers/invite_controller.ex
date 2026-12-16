@@ -1,5 +1,6 @@
 defmodule OliWeb.InviteController do
   use OliWeb, :controller
+  plug OliWeb.Plugs.DeliveryAccess, :invite when action == :create_bulk
 
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Repo

@@ -6,7 +6,7 @@ defmodule OliWeb.PageDeliveryController do
   import OliWeb.Common.FormatDateTime
 
   alias OliWeb.Components.SecureAssessment
-  alias Oli.Accounts
+  alias Oli.Delivery.AuthorizationPolicy
   alias Oli.Activities
   alias Oli.Delivery.Attempts.{Core, PageLifecycle}
   alias Oli.Delivery.LearningObjectives.PageElement, as: LearningObjectivesPageElement
@@ -41,16 +41,18 @@ defmodule OliWeb.PageDeliveryController do
 
     context = conn.assigns[:ctx]
 
-    if Sections.is_enrolled?(user.id, section_slug) do
+    permissions = AuthorizationPolicy.user_permissions(conn.assigns, section_slug)
+
+    if AuthorizationPolicy.allowed?(permissions, :enter_section) do
       case section
            |> Oli.Repo.preload([:base_project, :root_section_resource]) do
         nil ->
           render(conn, "error.html")
 
         section ->
-          user_roles = Sections.get_user_roles(user, section_slug)
+          user_roles = Sections.get_user_roles(permissions)
 
-          if user_roles.is_instructor? do
+          if AuthorizationPolicy.allowed?(permissions, :manage_section) do
             conn
             |> redirect(to: ~p"/sections/#{section_slug}/manage")
           else
@@ -114,10 +116,12 @@ defmodule OliWeb.PageDeliveryController do
   end
 
   def exploration(conn, %{"section_slug" => section_slug}) do
-    user = conn.assigns.current_user
     section = conn.assigns.section
 
-    if Sections.is_enrolled?(user.id, section_slug) do
+    if AuthorizationPolicy.allowed?(
+         AuthorizationPolicy.user_permissions(conn.assigns, section_slug),
+         :read_curriculum
+       ) do
       case section
            |> Oli.Repo.preload([:base_project, :root_section_resource]) do
         nil ->
@@ -148,10 +152,12 @@ defmodule OliWeb.PageDeliveryController do
   end
 
   def deliberate_practice(conn, %{"section_slug" => section_slug}) do
-    user = conn.assigns.current_user
     section = conn.assigns.section
 
-    if Sections.is_enrolled?(user.id, section_slug) do
+    if AuthorizationPolicy.allowed?(
+         AuthorizationPolicy.user_permissions(conn.assigns, section_slug),
+         :read_activity
+       ) do
       case section
            |> Oli.Repo.preload([:base_project, :root_section_resource]) do
         nil ->
@@ -185,7 +191,10 @@ defmodule OliWeb.PageDeliveryController do
     user = conn.assigns.current_user
     section = conn.assigns.section
 
-    if Sections.is_enrolled?(user.id, section_slug) do
+    if AuthorizationPolicy.allowed?(
+         AuthorizationPolicy.user_permissions(conn.assigns, section_slug),
+         :read_curriculum
+       ) do
       assignments = Sections.get_graded_pages(section_slug, user.id)
 
       render(
@@ -213,7 +222,10 @@ defmodule OliWeb.PageDeliveryController do
     user = conn.assigns.current_user
     section = conn.assigns.section
 
-    if Sections.is_enrolled?(user.id, section_slug) do
+    if AuthorizationPolicy.allowed?(
+         AuthorizationPolicy.user_permissions(conn.assigns, section_slug),
+         :read_discussions
+       ) do
       case section
            |> Oli.Repo.preload([:base_project, :root_section_resource]) do
         nil ->
@@ -247,10 +259,12 @@ defmodule OliWeb.PageDeliveryController do
 
   def container(conn, %{"section_slug" => section_slug, "revision_slug" => revision_slug}) do
     user = conn.assigns.current_user
-    author = conn.assigns.current_author
     section = conn.assigns.section
 
-    if Accounts.at_least_content_admin?(author) or Sections.is_enrolled?(user.id, section_slug) do
+    if AuthorizationPolicy.allowed?(
+         AuthorizationPolicy.resolve(conn.assigns, section_slug),
+         :read_curriculum
+       ) do
       container_type_id = Oli.Resources.ResourceType.id_for_container()
       page_type_id = Oli.Resources.ResourceType.id_for_page()
 
@@ -346,7 +360,10 @@ defmodule OliWeb.PageDeliveryController do
     section = conn.assigns.section
     datashop_session_id = Plug.Conn.get_session(conn, :datashop_session_id)
 
-    if Sections.is_enrolled?(user.id, section_slug) do
+    if AuthorizationPolicy.allowed?(
+         AuthorizationPolicy.user_permissions(conn.assigns, section_slug),
+         :resume_attempt
+       ) do
       # Adaptive pages run without query params, so the Return destination is handed off through
       # the session by the redirect that opened this page (see RedirectByAttemptState). The iframe
       # of an adaptive page with chrome also lands here; the page around it already shows the
@@ -357,7 +374,13 @@ defmodule OliWeb.PageDeliveryController do
           false -> conn
         end
 
-      PageContext.create_for_visit(section, revision_slug, user, datashop_session_id)
+      PageContext.create_for_visit(
+        section,
+        revision_slug,
+        user,
+        datashop_session_id,
+        conn.assigns[:delivery_permissions]
+      )
       |> render_adaptive_fullscreen_content(conn, section_slug, false)
     else
       render(conn, "not_authorized.html")
@@ -841,12 +864,12 @@ defmodule OliWeb.PageDeliveryController do
               else: String.to_integer(System.get_env("SCREEN_IDLE_TIMEOUT_IN_SECONDS", "1800"))
             ),
           isAuthor: !is_nil(author),
-          isAdmin: Accounts.is_admin?(author),
+          isAdmin: AuthorizationPolicy.access(author, :administer_section, section_slug),
           isInstructor: context.is_instructor,
           reviewingOwnAttempt: reviewing_own_attempt,
           debuggerURL:
             if context.review_mode && !reviewing_own_attempt &&
-                 Accounts.at_least_content_admin?(author) do
+                 AuthorizationPolicy.access(author, :administer_section, section_slug) do
               ~p"/sections/#{section_slug}/debugger/#{resource_attempt.attempt_guid}"
             end
         }
@@ -1132,8 +1155,11 @@ defmodule OliWeb.PageDeliveryController do
   defp authorized_instructor_preview?(conn) do
     section_slug = preview_section_slug(conn)
 
-    Accounts.is_admin?(conn.assigns[:current_author]) or
-      Sections.is_instructor?(conn.assigns[:current_user], section_slug)
+    AuthorizationPolicy.access(
+      conn.assigns,
+      :preview_instructor_content,
+      section_slug
+    )
   end
 
   defp safe_preview_return_to(conn) do
@@ -1201,7 +1227,9 @@ defmodule OliWeb.PageDeliveryController do
     activity_types = Activities.activities_for_section()
     attempt_guid = conn.params["attempt_guid"]
     author = conn.assigns[:current_author]
-    is_admin? = Accounts.at_least_content_admin?(author)
+
+    is_admin? =
+      AuthorizationPolicy.access(author, :review_student_attempt, section_slug)
 
     with {:ok, page_revision, screen_revision} <-
            resolve_adaptive_preview_revisions(
@@ -1430,7 +1458,7 @@ defmodule OliWeb.PageDeliveryController do
     section = conn.assigns.section
     password = Map.get(conn.body_params, "password", nil)
 
-    if Sections.is_enrolled?(user.id, section_slug) do
+    if AuthorizationPolicy.access(user, :start_attempt, section_slug) do
       revision = Resolver.from_revision_slug(section_slug, revision_slug)
 
       effective_settings = Settings.get_combined_settings(revision, section.id, user.id)
@@ -1534,19 +1562,22 @@ defmodule OliWeb.PageDeliveryController do
 
     section = conn.assigns.section
 
-    is_admin? = Accounts.at_least_content_admin?(author)
+    is_admin? =
+      AuthorizationPolicy.access(author, :review_student_attempt, section_slug)
 
-    if is_admin? or
-         PageLifecycle.can_access_attempt?(attempt_guid, user, section) do
-      page_context = PageContext.create_for_review(section_slug, attempt_guid, user, is_admin?)
+    access = PageLifecycle.attempt_access(attempt_guid, conn.assigns, section)
 
-      if Oli.Delivery.Attempts.ReviewPolicy.allowed?(
-           attempt_guid,
-           user,
-           section,
-           page_context,
-           is_admin?: is_admin?
-         ) do
+    if access != :denied do
+      page_context =
+        PageContext.create_for_review(
+          section_slug,
+          attempt_guid,
+          user,
+          is_admin?,
+          conn.assigns[:delivery_permissions]
+        )
+
+      if Oli.Delivery.Attempts.ReviewPolicy.allowed?(access, page_context) do
         # Only an instructor reviewing their own attempt is in Student Preview; like the adaptive
         # lesson, the review gets the Return from the session hand-off.
         conn =
@@ -1643,11 +1674,13 @@ defmodule OliWeb.PageDeliveryController do
 
   # This is for index based navigation between page
   def navigate_by_index(conn, %{"section_slug" => section_slug}) do
-    user = conn.assigns.current_user
     page_number = Map.get(conn.body_params, "page_number", nil) |> safe_to_integer()
     instructor_view = Map.get(conn.body_params, "instructor_view") == "true"
 
-    if Sections.is_enrolled?(user.id, section_slug) do
+    if AuthorizationPolicy.allowed?(
+         AuthorizationPolicy.user_permissions(conn.assigns, section_slug),
+         :read_curriculum
+       ) do
       revision = Sections.get_revision_by_index(section_slug, page_number)
 
       case revision do

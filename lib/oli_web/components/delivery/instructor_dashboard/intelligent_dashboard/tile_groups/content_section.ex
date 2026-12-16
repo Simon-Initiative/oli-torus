@@ -35,6 +35,7 @@ defmodule OliWeb.Components.Delivery.InstructorDashboard.IntelligentDashboard.Ti
   attr :ctx, :map, default: nil
   attr :section_id, :integer, default: nil
   attr :section_title, :string, default: nil
+  attr :actor, :map, default: %{}
   attr :instructor_email, :string, default: nil
   attr :instructor_name, :string, default: nil
   attr :show_objectives_tile, :boolean, default: true
@@ -100,6 +101,7 @@ defmodule OliWeb.Components.Delivery.InstructorDashboard.IntelligentDashboard.Ti
         >
           <.live_component
             module={AssessmentsTile}
+            actor={@actor}
             id="assessments_tile"
             projection={@assessments_projection}
             expanded_assessment_id={Map.get(@assessments_tile_state, :expanded_assessment_id)}

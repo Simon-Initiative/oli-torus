@@ -24,7 +24,6 @@ defmodule OliWeb.DeliveryController do
   alias OliWeb.Delivery.InstructorDashboard.Helpers
   alias OliWeb.Delivery.InstructorDashboard.IntelligentDashboardTab
   alias OliWeb.Delivery.Student.Utils
-  import OliWeb.ViewHelpers, only: [is_section_instructor_or_admin?: 2]
   alias Timex
 
   require Logger
@@ -1082,16 +1081,8 @@ defmodule OliWeb.DeliveryController do
   defp quiz_score_students(_section, student_id), do: [Accounts.get_user!(student_id)]
 
   defp authorized_instructor?(conn, section) do
-    conn.assigns[:is_instructor] ||
-      is_section_instructor_or_admin?(section.slug, conn.assigns[:current_user]) ||
-      author_can_download_dashboard_export?(conn.assigns[:current_author])
+    Oli.Delivery.AuthorizationPolicy.access(conn.assigns, :export_dashboard, section)
   end
-
-  defp author_can_download_dashboard_export?(author) when is_map(author) do
-    Accounts.at_least_content_admin?(author)
-  end
-
-  defp author_can_download_dashboard_export?(_author), do: false
 
   defp render_forbidden(conn) do
     conn

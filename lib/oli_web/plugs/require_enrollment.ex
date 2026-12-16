@@ -4,7 +4,7 @@ defmodule OliWeb.Plugs.RequireEnrollment do
   import Plug.Conn
   import Phoenix.Controller
 
-  alias Oli.Delivery.Sections
+  alias Oli.Delivery.{AuthorizationPolicy, Sections}
 
   @suspended_message "This enrollment has been suspended. Please contact your instructor or technical support for further details or to reinstate the enrollment."
   @lti_only_message "This course is only available through your LMS."
@@ -14,8 +14,19 @@ defmodule OliWeb.Plugs.RequireEnrollment do
   def call(conn, _opts) do
     user = conn.assigns[:current_user]
     section = conn.assigns[:section]
-    is_admin = conn.assigns[:is_admin]
-    enrollment = Sections.get_enrollment(section.slug, user.id, filter_by_status: false)
+
+    is_admin =
+      AuthorizationPolicy.access(
+        conn.assigns[:current_author],
+        :bypass_enrollment,
+        section
+      )
+
+    enrollment =
+      case section.status do
+        :active -> AuthorizationPolicy.user_permissions(conn.assigns, section)
+        _ -> Sections.get_enrollment(section.slug, user.id, filter_by_status: false)
+      end
 
     cond do
       is_admin ->

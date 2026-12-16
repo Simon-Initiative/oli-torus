@@ -3,13 +3,9 @@ defmodule OliWeb.SectionChannelAccess do
   import Phoenix.Channel, only: [push: 3]
   import Phoenix.Socket, only: [assign: 3]
 
-  alias Oli.Delivery.Sections
+  alias Oli.Delivery.AuthorizationPolicy
   alias Oli.Delivery.Sections.Section
   alias Phoenix.PubSub
-
-  # Bound the lifetime of the cached decision for changes outside roster sync
-  # and missed notifications, without polling idle channels.
-  @recheck_ms 1_000
 
   @doc "Subscribes before checking membership so a concurrent roster change is queued."
   def join(socket, %Section{id: id, slug: slug}) do
@@ -29,14 +25,9 @@ defmodule OliWeb.SectionChannelAccess do
       else: {:noreply, socket}
   end
 
-  @doc "Delivers an event with a bounded cache for the active membership decision."
+  @doc "Checks the current role before pushing protected section data."
   def deliver(socket, event, payload) do
-    validation =
-      if System.monotonic_time(:millisecond) < socket.assigns.recheck_at,
-        do: {:noreply, socket},
-        else: recheck(socket)
-
-    case validation do
+    case recheck(socket) do
       {:noreply, socket} ->
         push(socket, event, payload)
         {:noreply, socket}
@@ -47,10 +38,12 @@ defmodule OliWeb.SectionChannelAccess do
   end
 
   defp recheck(socket) do
-    checked_at = System.monotonic_time(:millisecond)
-
-    if Sections.is_enrolled?(socket.assigns.user_id, socket.assigns.section_slug) do
-      {:noreply, assign(socket, :recheck_at, checked_at + @recheck_ms)}
+    if AuthorizationPolicy.access(
+         %Oli.Accounts.User{id: socket.assigns.user_id},
+         :read_section_state,
+         socket.assigns.section_slug
+       ) do
+      {:noreply, socket}
     else
       {:stop, :normal, socket}
     end

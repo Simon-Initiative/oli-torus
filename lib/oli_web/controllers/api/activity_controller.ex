@@ -1,13 +1,15 @@
 defmodule OliWeb.Api.ActivityController do
   use OliWeb, :controller
+
+  plug OliWeb.Plugs.DeliveryAccess,
+       :attempt when action in [:retrieve_delivery, :bulk_retrieve_delivery]
+
   use OpenApiSpex.Controller
 
-  alias Oli.Accounts
   alias Oli.Authoring.Editing.ActivityEditor
   alias Oli.Delivery.Attempts.ActivityLifecycle.Evaluate, as: ActivityEvaluation
   alias Oli.Delivery.Attempts.ActivityLifecycle
   alias Oli.Delivery.Attempts.Core.StudentInput
-  alias Oli.Delivery.Sections
   alias Oli.Publishing.DeliveryResolver
   alias OliWeb.ApiSchemas
 
@@ -544,13 +546,14 @@ defmodule OliWeb.Api.ActivityController do
   defp is_preview_mode?(_), do: false
 
   defp has_access?(conn, user, section_slug, is_preview_mode) do
-    current_author = conn.assigns[:current_author]
-
     if is_preview_mode,
       do:
-        Sections.is_instructor?(user, section_slug) or
-          Accounts.at_least_content_admin?(current_author),
-      else: Sections.is_enrolled?(user.id, section_slug)
+        Oli.Delivery.AuthorizationPolicy.access(
+          conn.assigns,
+          :preview_activity_bank,
+          section_slug
+        ),
+      else: Oli.Delivery.AuthorizationPolicy.access(user, :read_activity, section_slug)
   end
 
   # --------- END DELIVERY PREVIEW ---------

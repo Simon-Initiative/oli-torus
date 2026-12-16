@@ -71,6 +71,17 @@ defmodule OliWeb.Delivery.Student.PrologueLive do
   end
 
   def handle_event("begin_attempt", params, socket) do
+    case Oli.Delivery.AuthorizationPolicy.access(
+           socket.assigns.current_user,
+           :start_attempt,
+           socket.assigns.section
+         ) do
+      true -> begin_attempt(params, socket)
+      false -> {:noreply, redirect(socket, to: ~p"/unauthorized")}
+    end
+  end
+
+  defp begin_attempt(params, socket) do
     %{
       current_user: user,
       section: section,

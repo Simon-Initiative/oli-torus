@@ -15,11 +15,6 @@ defmodule Oli.Delivery.Sections.RoleDesignation do
   @instructor ContextRoles.get_role(:context_instructor)
   @learner ContextRoles.get_role(:context_learner)
   @mentor ContextRoles.get_role(:context_mentor)
-  @manager_ids Enum.map(
-                 [:context_administrator, :context_instructor, :context_content_developer],
-                 &ContextRoles.get_role(&1).id
-               )
-
   @doc "Whether this section can receive role updates from an LMS."
   def lti?(%Section{type: :enrollable, open_and_free: false}), do: true
   def lti?(_), do: false
@@ -46,26 +41,16 @@ defmodule Oli.Delivery.Sections.RoleDesignation do
   end
 
   @doc "Checks the current section roles or administrator rights of the signed-in actor."
-  def can_manage?(%Author{id: id}, %Section{type: :enrollable}),
-    do: Accounts.is_admin?(Accounts.get_author(id))
+  def can_manage?(%Author{id: id}, %Section{type: :enrollable} = section),
+    do:
+      Oli.Delivery.AuthorizationPolicy.access(
+        Accounts.get_author(id),
+        :designate_section_role,
+        section
+      )
 
-  def can_manage?(%User{is_preview: true}, _section), do: false
-
-  def can_manage?(%User{} = user, %Section{type: :enrollable} = section) do
-    case Sections.get_enrollment(section.slug, user.id) |> Repo.preload(:context_roles) do
-      nil ->
-        lti?(section) and Sections.platform_admin_for_section?(user, section.slug)
-
-      enrollment ->
-        ids = Enum.map(enrollment.context_roles, & &1.id)
-
-        cond do
-          facilitator?(section, enrollment.context_roles) -> false
-          Enum.any?(ids, &(&1 in @manager_ids)) -> true
-          true -> Sections.platform_admin_for_section?(user, section.slug)
-        end
-    end
-  end
+  def can_manage?(actor, %Section{type: :enrollable} = section),
+    do: Oli.Delivery.AuthorizationPolicy.access(actor, :designate_section_role, section)
 
   def can_manage?(_, _), do: false
 

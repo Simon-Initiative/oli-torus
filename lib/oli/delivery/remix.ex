@@ -31,7 +31,6 @@ defmodule Oli.Delivery.Remix do
   alias Oli.Authoring.Course.Project
   alias Oli.Resources
   alias Oli.Resources.Revision
-  alias Oli.Accounts
   alias Oli.Accounts.{User, Author}
   alias Oli.Repo
 
@@ -89,7 +88,7 @@ defmodule Oli.Delivery.Remix do
   """
   @spec init_admin_instructor(Section.t(), Author.t()) :: {:ok, State.t()} | {:error, term()}
   def init_admin_instructor(%Section{type: :enrollable} = section, %Author{} = author) do
-    case Accounts.at_least_content_admin?(author) do
+    case Oli.Delivery.AuthorizationPolicy.access(author, :remix_section, section) do
       true ->
         section = Repo.preload(section, :institution)
 
@@ -130,7 +129,7 @@ defmodule Oli.Delivery.Remix do
   end
 
   defp maybe_include_hidden_instructor_product_sources(sources, section, user) do
-    case Sections.is_instructor?(user, section.slug) do
+    case Oli.Delivery.AuthorizationPolicy.access(user, :read_remix_sources, section) do
       true -> include_community_sources(sources, section)
       false -> sources
     end

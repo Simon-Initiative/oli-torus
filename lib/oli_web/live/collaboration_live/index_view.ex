@@ -42,7 +42,7 @@ defmodule OliWeb.CollaborationLive.IndexView do
     ctx = socket.assigns.ctx
     section_slug = params["section_slug"]
 
-    case Mount.for(section_slug, socket) do
+    case Mount.for(section_slug, socket, :moderate_discussions) do
       {:error, e} ->
         Mount.handle_error(socket, {:error, e})
 

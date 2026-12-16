@@ -24,7 +24,14 @@ defmodule OliWeb.Components.Delivery.QuizScores do
   }
 
   def update(%{params: params, section: section} = assigns, socket) do
+    read_only = assigns[:read_only] || false
+    socket = assign(socket, read_only: read_only)
     params = decode_params(params, assigns[:student_id])
+
+    params =
+      if read_only,
+        do: Map.merge(params, %{status: :enrolled, show_all_links: false}),
+        else: params
 
     if is_nil(assigns[:student_id]) do
       get_grades_all_students(section, assigns[:view], assigns[:patch_url_type], params, socket)
@@ -60,6 +67,7 @@ defmodule OliWeb.Components.Delivery.QuizScores do
               Assessment Scores
             </div>
             <a
+              :if={!@read_only}
               role="button"
               download="gradebook.csv"
               class="flex items-center justify-center gap-x-2 text-Text-text-button hover:text-Text-text-button-hover font-bold leading-none hover:no-underline"
@@ -73,7 +81,7 @@ defmodule OliWeb.Components.Delivery.QuizScores do
           </div>
           <div class="flex flex-col gap-6 pl-[16px]">
             <%= if is_nil(assigns[:student_id]) do %>
-              <form phx-change="enrollment_status" phx-target={@myself}>
+              <form :if={!@read_only} phx-change="enrollment_status" phx-target={@myself}>
                 <label for="gradebook-status">{gettext("Enrollment status")}</label>
                 <select id="gradebook-status" name="status">
                   <option
@@ -91,7 +99,7 @@ defmodule OliWeb.Components.Delivery.QuizScores do
                   </option>
                 </select>
               </form>
-              <div class="form-check">
+              <div :if={!@read_only} class="form-check">
                 <input
                   type="checkbox"
                   id="toggle_show_all_links"
@@ -184,7 +192,7 @@ defmodule OliWeb.Components.Delivery.QuizScores do
      assign(
        socket,
        total_count: total_count,
-       grades_table_model: table_model,
+       grades_table_model: put_in(table_model.data[:read_only], socket.assigns.read_only),
        params: params,
        section_slug: section.slug,
        patch_url_type: patch_url_type,
@@ -238,13 +246,16 @@ defmodule OliWeb.Components.Delivery.QuizScores do
      assign(
        socket,
        total_count: determine_total(enrollments),
-       grades_table_model: table_model,
+       grades_table_model: put_in(table_model.data[:read_only], socket.assigns.read_only),
        params: params,
        section_slug: section.slug,
        patch_url_type: patch_url_type,
        view: view
      )}
   end
+
+  def handle_event("enrollment_status", _, %{assigns: %{read_only: true}} = socket),
+    do: {:noreply, socket}
 
   def handle_event("enrollment_status", %{"status" => status}, socket) do
     params = %{status: Grading.enrollment_status(status), offset: 0}
@@ -305,6 +316,9 @@ defmodule OliWeb.Components.Delivery.QuizScores do
     sort_by = String.to_existing_atom(sort_by)
     {:noreply, push_patch(socket, to: route_for(socket, %{sort_by: sort_by}, patch_url_type))}
   end
+
+  def handle_event("show_all_links", _, %{assigns: %{read_only: true}} = socket),
+    do: {:noreply, socket}
 
   def handle_event("show_all_links", _params, socket) do
     {:noreply,

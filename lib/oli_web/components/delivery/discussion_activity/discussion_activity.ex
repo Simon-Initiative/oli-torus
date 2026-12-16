@@ -25,7 +25,14 @@ defmodule OliWeb.Components.Delivery.DiscussionActivity do
         title: assigns.section.title,
         description: assigns.section.description,
         limit: safe_to_integer(assigns.params["limit"] || @default_params.limit),
-        filter: safe_to_atom(assigns.params["filter"] || @default_params.filter),
+        read_only: assigns[:read_only] || false,
+        actor: assigns[:actor],
+        section: assigns.section,
+        filter:
+          if(assigns[:read_only],
+            do: :approved_course,
+            else: safe_to_atom(assigns.params["filter"] || @default_params.filter)
+          ),
         offset: safe_to_integer(assigns.params["offset"] || @default_params.offset),
         section_slug: assigns.section.slug,
         ctx: assigns.ctx
@@ -49,6 +56,7 @@ defmodule OliWeb.Components.Delivery.DiscussionActivity do
     ~H"""
     <div class="p-10">
       <Modal.modal
+        :if={!@read_only}
         id="accept_post_modal"
         on_confirm={JS.push("accept_post", target: @myself) |> Modal.hide_modal("accept_post_modal")}
         on_cancel={JS.push("cancel_confirm_modal", target: @myself)}
@@ -60,6 +68,7 @@ defmodule OliWeb.Components.Delivery.DiscussionActivity do
       </Modal.modal>
 
       <Modal.modal
+        :if={!@read_only}
         id="reject_post_modal"
         on_confirm={JS.push("reject_post", target: @myself) |> Modal.hide_modal("reject_post_modal")}
         on_cancel={JS.push("cancel_confirm_modal", target: @myself)}
@@ -74,7 +83,10 @@ defmodule OliWeb.Components.Delivery.DiscussionActivity do
           Discussion Activity
         </h4>
 
-        <div class="flex items-end gap-2 px-10 py-6 border-b border-b-gray-200 dark:border-b-gray-700">
+        <div
+          :if={!@read_only}
+          class="flex items-end gap-2 px-10 py-6 border-b border-b-gray-200 dark:border-b-gray-700"
+        >
           <form phx-change="filter" phx-target={@myself}>
             <label class="cursor-pointer inline-flex flex-col gap-2">
               <small class="torus-small uppercase">Filter by</small>
@@ -125,6 +137,10 @@ defmodule OliWeb.Components.Delivery.DiscussionActivity do
   end
 
   @impl true
+  def handle_event(event, _, %{assigns: %{read_only: true}} = socket)
+      when event not in ["paged_table_page_change", "paged_table_limit_change"],
+      do: {:noreply, socket}
+
   def handle_event("filter", %{"filter" => filter}, socket) do
     push_with(socket, %{filter: filter, offset: 0})
   end
@@ -160,9 +176,36 @@ defmodule OliWeb.Components.Delivery.DiscussionActivity do
   end
 
   @impl true
-  def handle_event("accept_post", _, socket) do
-    post = Collaboration.get_post_by(%{id: socket.assigns.post_id})
+  def handle_event(event, _, socket) when event in ["accept_post", "reject_post"] do
+    %{actor: actor, section: section} = socket.assigns
 
+    with :ok <-
+           Oli.Delivery.AuthorizationPolicy.authorize_current(
+             actor,
+             :moderate_discussions,
+             section
+           ),
+         post_id when not is_nil(post_id) <- socket.assigns[:post_id],
+         %{} = post <- Collaboration.get_post_by(%{id: post_id, section_id: section.id}) do
+      moderate(event, post, socket)
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
+  def handle_event("display_reject_modal", %{"post_id" => post_id}, socket) do
+    {:noreply,
+     socket
+     |> assign(post_id: post_id)}
+  end
+
+  def handle_event("cancel_confirm_modal", _, socket) do
+    {:noreply,
+     socket
+     |> assign(post_id: nil)}
+  end
+
+  defp moderate("accept_post", post, socket) do
     case Collaboration.update_post(post, %{status: :approved}) do
       {:ok, _} ->
         {:noreply,
@@ -176,15 +219,7 @@ defmodule OliWeb.Components.Delivery.DiscussionActivity do
     end
   end
 
-  def handle_event("display_reject_modal", %{"post_id" => post_id}, socket) do
-    {:noreply,
-     socket
-     |> assign(post_id: post_id)}
-  end
-
-  def handle_event("reject_post", _, socket) do
-    post = Collaboration.get_post_by(%{id: socket.assigns.post_id})
-
+  defp moderate("reject_post", post, socket) do
     case Collaboration.delete_posts(post) do
       {number, nil} when number > 0 ->
         {:noreply,
@@ -196,12 +231,6 @@ defmodule OliWeb.Components.Delivery.DiscussionActivity do
          socket
          |> assign(post_id: nil)}
     end
-  end
-
-  def handle_event("cancel_confirm_modal", _, socket) do
-    {:noreply,
-     socket
-     |> assign(post_id: nil)}
   end
 
   defp do_filter(socket) do
@@ -254,7 +283,11 @@ defmodule OliWeb.Components.Delivery.DiscussionActivity do
 
         discussion_table_model =
           Map.put(discussion_table_model, :rows, rows)
-          |> Map.put(:data, %{section_slug: section_slug, target: socket.assigns.myself})
+          |> Map.put(:data, %{
+            section_slug: section_slug,
+            target: socket.assigns.myself,
+            read_only: socket.assigns.read_only
+          })
 
         assign(socket,
           discussion_table_model: discussion_table_model,

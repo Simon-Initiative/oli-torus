@@ -2,9 +2,7 @@ defmodule Oli.Delivery.Audience do
   @moduledoc """
   Audience mode conditionally renders content depending on the audience
   """
-  alias Oli.Accounts
   alias Oli.Accounts.{Author, User}
-  alias Oli.Delivery.Sections
 
   @type role() :: :instructor | :student
 
@@ -30,7 +28,7 @@ defmodule Oli.Delivery.Audience do
   end
 
   def audience_role(%User{} = user, section_slug) do
-    if Sections.is_instructor?(user, section_slug) do
+    if Oli.Delivery.AuthorizationPolicy.access(user, :read_instructor_content, section_slug) do
       :instructor
     else
       :student
@@ -38,7 +36,7 @@ defmodule Oli.Delivery.Audience do
   end
 
   def audience_role(%Author{} = author, _section_slug) do
-    if Accounts.is_admin?(author) do
+    if Oli.Delivery.AuthorizationPolicy.access(author, :read_instructor_content, nil) do
       :instructor
     else
       :student

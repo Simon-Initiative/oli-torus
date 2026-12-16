@@ -6,7 +6,6 @@ defmodule Oli.Delivery.Attempts.Core do
   alias Oli.Repo
   alias Oli.Repo.{Paging, Sorting}
 
-  alias Oli.Accounts
   alias Oli.Accounts.User
   alias Oli.Auditing
   alias Oli.Delivery.Sections.Section
@@ -698,7 +697,7 @@ defmodule Oli.Delivery.Attempts.Core do
           {:ok, ResourceAccess.t()}
           | {:error, :unauthorized | :not_found | :not_latest | Ecto.Changeset.t()}
   def delete_resource_attempt(attempt_guid, scoring_strategy_id \\ nil, actor \\ nil) do
-    case Accounts.is_system_admin?(actor) do
+    case Oli.Delivery.AuthorizationPolicy.access(actor, :delete_resource_attempt, attempt_guid) do
       true -> do_delete_resource_attempt(attempt_guid, scoring_strategy_id, actor)
       false -> {:error, :unauthorized}
     end

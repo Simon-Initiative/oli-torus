@@ -4,7 +4,7 @@ defmodule Oli.Plugs.RequireSection do
   import Phoenix.Controller
   import Plug.Conn
 
-  alias Oli.Delivery.Sections
+  alias Oli.Delivery.{AuthorizationPolicy, Sections}
   alias Oli.Delivery.Sections.{Section, SectionInvite, SectionInvites}
   alias Oli.Repo
 
@@ -36,12 +36,24 @@ defmodule Oli.Plugs.RequireSection do
   end
 
   defp require_current_membership(
-         %{assigns: %{current_user: %{id: id} = user}} = conn,
+         %{assigns: %{current_user: %{id: id}}} = conn,
          %Section{open_and_free: false, type: :enrollable} = section
        ) do
-    if Sections.roster_withdrawn?(section.id, id) and
-         not Oli.Accounts.is_admin?(conn.assigns[:current_author]) and
-         not Sections.platform_admin_for_section?(user, section.slug) do
+    {conn, withdrawn?} =
+      case section.status do
+        :active ->
+          permissions = AuthorizationPolicy.user_permissions(conn.assigns, section)
+          {assign(conn, :delivery_permissions, permissions), permissions.status == :unenrolled}
+
+        _ ->
+          {conn, Sections.roster_withdrawn?(section.id, id)}
+      end
+
+    if withdrawn? and
+         not AuthorizationPolicy.allowed?(
+           AuthorizationPolicy.resolve(conn.assigns, section),
+           :bypass_enrollment
+         ) do
       conn
       |> put_status(:forbidden)
       |> put_view(OliWeb.PageDeliveryView)

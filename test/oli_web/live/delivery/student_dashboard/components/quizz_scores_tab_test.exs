@@ -107,6 +107,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.QuizzScoresTabTest do
       page_revision: page_revision
     } do
       student = insert(:user)
+      Sections.enroll(student.id, section.id, [ContextRoles.get_role(:context_learner)])
       Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
 
       {:ok, view, _html} =
@@ -150,6 +151,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.QuizzScoresTabTest do
        page_2_revision: _page_2_revision} =
         section_with_assessment(nil)
 
+      Sections.enroll(student.id, section.id, [ContextRoles.get_role(:context_learner)])
       Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
 
       {:ok, view, _html} =
@@ -264,6 +266,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.QuizzScoresTabTest do
     } do
       student = insert(:user)
       section = insert(:section, type: :enrollable, open_and_free: true)
+      Sections.enroll(student.id, section.id, [ContextRoles.get_role(:context_learner)])
       Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
 
       {:ok, view, _html} =

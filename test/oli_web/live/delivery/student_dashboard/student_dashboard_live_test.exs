@@ -63,6 +63,28 @@ defmodule OliWeb.Delivery.StudentDashboard.StudentDashboardLiveTest do
   describe "instructor" do
     setup [:instructor_conn, :section_with_assessment, :enrolled_student]
 
+    test "a student from another section cannot be loaded by ID", %{
+      conn: conn,
+      instructor: actor,
+      section: section
+    } do
+      Sections.enroll(actor.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      other = insert(:user)
+
+      assert {:error, {:redirect, _}} =
+               live(conn, live_view_students_dashboard_route(section.slug, other.id))
+    end
+
+    test "an open student view loses instructor access when Mentor becomes effective",
+         %{conn: conn, section: section, instructor: actor, student: student} do
+      roles = Enum.map([:context_instructor, :context_mentor], &ContextRoles.get_role/1)
+      {:ok, _} = Sections.enroll(actor.id, section.id, roles)
+      {:ok, view, _} = live(conn, live_view_students_dashboard_route(section.slug, student.id))
+      section |> Ecto.Changeset.change(uses_facilitator: true) |> Oli.Repo.update!()
+      render_click(view, "show_modal", %{})
+      assert_redirect(view, "/sections/#{section.slug}/instructor_dashboard/overview/students")
+    end
+
     test "cannot access page if not enrolled to section", %{
       conn: conn,
       section: section,
@@ -103,6 +125,7 @@ defmodule OliWeb.Delivery.StudentDashboard.StudentDashboardLiveTest do
       %{section: section, survey: survey, survey_questions: survey_questions} =
         section_with_survey()
 
+      Sections.enroll(student.id, section.id, [ContextRoles.get_role(:context_learner)])
       complete_student_survey(student, section, survey, survey_questions)
 
       Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])

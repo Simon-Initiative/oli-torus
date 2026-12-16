@@ -29,7 +29,7 @@ defmodule OliWeb.Grades.GradesLive do
   end
 
   def mount(%{"section_slug" => section_slug}, _session, socket) do
-    case Mount.for(section_slug, socket) do
+    case Mount.for(section_slug, socket, :manage_grades) do
       {:error, e} ->
         Mount.handle_error(socket, {:error, e})
 

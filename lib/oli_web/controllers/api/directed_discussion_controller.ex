@@ -17,7 +17,6 @@ defmodule OliWeb.Api.DirectedDiscussionController do
   use OpenApiSpex.Controller
 
   alias Oli.Repo
-  alias Oli.Delivery.Sections
 
   alias Oli.Resources.Collaboration
   alias Phoenix.PubSub
@@ -50,7 +49,7 @@ defmodule OliWeb.Api.DirectedDiscussionController do
     # Parse resource_id to integer if it's a string
     case parse_integer(resource_id) do
       {:ok, resource_id_int} ->
-        if Sections.is_enrolled?(current_user.id, section_slug) do
+        if Oli.Delivery.AuthorizationPolicy.access(current_user, :post_discussion, section_slug) do
           Collaboration.create_post(%{
             status: :approved,
             user_id: current_user.id,
@@ -170,7 +169,11 @@ defmodule OliWeb.Api.DirectedDiscussionController do
                 if post.user_id == current_user.id and
                      post.section_id == section.id and
                      post.resource_id == resource_id_int and
-                     Sections.is_enrolled?(current_user.id, section_slug) do
+                     Oli.Delivery.AuthorizationPolicy.access(
+                       current_user,
+                       :delete_own_post,
+                       section_slug
+                     ) do
                   Collaboration.delete_posts(post)
 
                   PubSub.broadcast(
@@ -251,7 +254,7 @@ defmodule OliWeb.Api.DirectedDiscussionController do
     # Parse resource_id to integer if it's a string
     case parse_integer(resource_id) do
       {:ok, resource_id_int} ->
-        if Sections.is_enrolled?(current_user.id, section_slug) do
+        if Oli.Delivery.AuthorizationPolicy.access(current_user, :read_discussions, section_slug) do
           section = conn.assigns.section
 
           posts =

@@ -9,6 +9,20 @@ defmodule OliWeb.Plugs.SecureAssessment do
   alias Oli.Delivery.Sections.{Section, SectionResourceDepot}
   alias Oli.Repo
 
+  @doc "Returns the attempt operation and identifiers shared by Delivery authorization and secure sessions."
+  def attempt_request(controller, action, params) do
+    case classify(controller, action, params) do
+      {:attempts, kind, ids, operation} ->
+        {kind, ids, operation}
+
+      {:attempt_models, _} when is_map_key(params, "resource_attempt_guid") ->
+        {:resource, [params["resource_attempt_guid"]], :dependency_read}
+
+      _ ->
+        nil
+    end
+  end
+
   @doc false
   def init(opts), do: opts
 
@@ -451,6 +465,17 @@ defmodule OliWeb.Plugs.SecureAssessment do
         end
     end
   end
+
+  @doc "Checks that every part in a Delivery update belongs to its authorized activity."
+  def check_parts(conn, operation, %{activity_attempt_guid: guid}) when is_binary(guid) do
+    scope = get_in(conn.assigns, [:user_session, Access.key(:scope)])
+
+    nested_parts(scope, conn.assigns.current_user.id, operation, conn.params, %{
+      activity_attempt_guid: guid
+    })
+  end
+
+  def check_parts(_, _, _), do: :ok
 
   defp nested_parts(scope, user_id, operation, params, parent) do
     Enum.reduce_while(["partInputs", "evaluations"], :ok, fn key, :ok ->

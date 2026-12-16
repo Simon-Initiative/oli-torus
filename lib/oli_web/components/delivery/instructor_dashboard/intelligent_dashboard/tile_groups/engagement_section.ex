@@ -35,6 +35,7 @@ defmodule OliWeb.Components.Delivery.InstructorDashboard.IntelligentDashboard.Ti
   attr :section_slug, :string, required: true
   attr :section_id, :integer, required: true
   attr :section_title, :string, default: nil
+  attr :actor, :map, default: %{}
   attr :instructor_email, :string, default: nil
   attr :instructor_name, :string, default: nil
   attr :dashboard_scope, :string, default: "course"
@@ -98,6 +99,7 @@ defmodule OliWeb.Components.Delivery.InstructorDashboard.IntelligentDashboard.Ti
         >
           <.live_component
             module={StudentSupportTile}
+            actor={@actor}
             id="student_support_tile"
             projection={@student_support_projection}
             tile_state={@student_support_tile_state}

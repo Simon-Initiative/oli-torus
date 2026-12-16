@@ -6,6 +6,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.QuizzScoresTab do
     <div>
       <.live_component
         id="quiz_scores_table"
+        read_only={assigns[:read_only] || false}
         module={OliWeb.Components.Delivery.QuizScores}
         params={@params}
         section={@section}

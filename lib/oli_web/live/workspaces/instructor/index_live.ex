@@ -205,7 +205,7 @@ defmodule OliWeb.Workspaces.Instructor.IndexLive do
             title="You are currently logged in with a hidden delivery account:"
           />
           <div
-            :if={!is_independent_instructor?(@current_user)}
+            :if={!Oli.Delivery.AuthorizationPolicy.access(@current_user, :create_section, :direct)}
             data-role="create-section-instructions"
             class="dark:text-violet-100 text-base font-normal font-['Inter'] leading-normal"
           >
@@ -221,11 +221,15 @@ defmodule OliWeb.Workspaces.Instructor.IndexLive do
         </div>
         <div class="flex flex-col md:flex-row md:items-center w-full md:justify-between gap-3">
           <.link
-            href={if(is_independent_instructor?(@current_user), do: ~p"/sections/new")}
+            href={
+              if(Oli.Delivery.AuthorizationPolicy.access(@current_user, :create_section, :direct),
+                do: ~p"/sections/new"
+              )
+            }
             class={[
               "px-4 py-2 max-w-[220px] hover:no-underline rounded-md justify-center items-center gap-2 inline-flex",
               "text-Text-text-white hover:text-Text-text-white text-base font-normal font-['Inter'] leading-normal whitespace-nowrap",
-              if(is_independent_instructor?(@current_user),
+              if(Oli.Delivery.AuthorizationPolicy.access(@current_user, :create_section, :direct),
                 do: "bg-Fill-Buttons-fill-primary hover:bg-Fill-Buttons-fill-primary-hover",
                 else: "bg-zinc-600 cursor-not-allowed"
               )

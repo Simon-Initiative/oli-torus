@@ -15,6 +15,9 @@ defmodule OliWeb.Delivery.StudentDashboard.StudentDashboardLive do
 
     survey_responses =
       case socket.assigns.section do
+        _ when socket.assigns.read_only ->
+          []
+
         %{required_survey_resource_id: nil} ->
           []
 
@@ -125,6 +128,7 @@ defmodule OliWeb.Delivery.StudentDashboard.StudentDashboardLive do
     {render_modal(assigns)}
     <Helpers.student_details survey_responses={@survey_responses || []} student={@student} />
     <Helpers.tabs
+      hidden_tabs={if @read_only, do: [:actions], else: []}
       active_tab={@active_tab}
       section_slug={@section.slug}
       student_id={@student.id}
@@ -139,6 +143,7 @@ defmodule OliWeb.Delivery.StudentDashboard.StudentDashboardLive do
     ~H"""
     <.live_component
       id="content_tab"
+      read_only={@read_only}
       module={OliWeb.Delivery.StudentDashboard.Components.ContentTab}
       params={@params}
       section_slug={@section.slug}
@@ -153,6 +158,7 @@ defmodule OliWeb.Delivery.StudentDashboard.StudentDashboardLive do
     <div class="container mx-auto">
       <.live_component
         id="learning_objectives_tab"
+        read_only={@read_only}
         module={OliWeb.Delivery.StudentDashboard.Components.LearningObjectivesTab}
         params={@params}
         section={@section}
@@ -167,6 +173,7 @@ defmodule OliWeb.Delivery.StudentDashboard.StudentDashboardLive do
     ~H"""
     <.live_component
       id="quiz_scores_table"
+      read_only={@read_only}
       module={OliWeb.Delivery.StudentDashboard.Components.QuizzScoresTab}
       params={@params}
       section={@section}
@@ -182,6 +189,7 @@ defmodule OliWeb.Delivery.StudentDashboard.StudentDashboardLive do
     <div class="container mx-auto">
       <.live_component
         id="progress_tab"
+        read_only={@read_only}
         module={OliWeb.Delivery.StudentDashboard.Components.ProgressTab}
         params={@params}
         section_slug={@section.slug}
@@ -202,8 +210,9 @@ defmodule OliWeb.Delivery.StudentDashboard.StudentDashboardLive do
         user={@student}
         section={@section}
         actor={unless @preview_mode, do: @role_editor_actor}
-        bypassed_by_user_id={(@current_user || @current_author).id}
-        is_admin={@is_admin}
+        is_admin={@can_manage_payment}
+        can_transfer={@can_transfer}
+        can_manage_role={@can_manage_role}
       />
     </div>
     """

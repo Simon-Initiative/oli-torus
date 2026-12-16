@@ -27,7 +27,7 @@ defmodule OliWeb.PaymentProviders.CashnetController do
         _ -> Decimal.to_string(decimal)
       end
 
-    if Sections.is_enrolled?(user.id, section.slug) do
+    if Oli.Delivery.AuthorizationPolicy.access(user, :make_payment, section.slug) do
       # Now ask Cashnet to create a payment form, which also results in a %Payment record
       # created in the system but in a "pending" state
       case Cashnet.create_form(section, user, conn.host) do
@@ -168,7 +168,7 @@ defmodule OliWeb.PaymentProviders.CashnetController do
       user_id: user.id
     })
 
-    if Sections.is_enrolled?(user.id, section_slug) do
+    if Oli.Delivery.AuthorizationPolicy.access(user, :make_payment, section_slug) do
       # Lookup the section, determine the product, and determine the cost.
       case Sections.get_section_by_slug(section_slug) |> trap_nil() do
         {:ok, section} ->

@@ -175,8 +175,20 @@ defmodule OliWeb.Components.Delivery.Students.Certificates.EmailNotificationModa
     {:noreply, socket}
   end
 
-  def handle_event("send_email", %{"selected_modal" => selected_modal}, socket)
-      when selected_modal in ["approve", "deny"] do
+  def handle_event(event, params, socket) when event in ["send_email", "bulk_send_emails"] do
+    if Oli.Delivery.AuthorizationPolicy.authorize_current(
+         socket.assigns[:actor],
+         :send_emails,
+         socket.assigns.section_slug
+       ) == :ok do
+      send_notification(event, params, socket)
+    else
+      {:noreply, socket}
+    end
+  end
+
+  defp send_notification("send_email", %{"selected_modal" => selected_modal}, socket)
+       when selected_modal in ["approve", "deny"] do
     %{
       selected_student: student,
       granted_certificate_guid: granted_certificate_guid
@@ -195,7 +207,7 @@ defmodule OliWeb.Components.Delivery.Students.Certificates.EmailNotificationModa
     {:noreply, socket}
   end
 
-  def handle_event("bulk_send_emails", _, socket) do
+  defp send_notification("bulk_send_emails", _, socket) do
     GrantedCertificates.bulk_send_certificate_status_email(
       socket.assigns.section_slug,
       socket.assigns.instructor_email

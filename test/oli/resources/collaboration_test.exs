@@ -445,6 +445,7 @@ defmodule Oli.Resources.CollaborationTest do
     setup do
       section = insert(:section)
       owner = insert(:user)
+      Sections.enroll(owner.id, section.id, [ContextRoles.get_role(:context_learner)])
       other_user = insert(:user)
       instructor = insert(:user)
 

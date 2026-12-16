@@ -90,7 +90,7 @@ defmodule OliWeb.Sections.EditView do
            brands: available_brands,
            institutions: available_institutions,
            changeset: Sections.change_section(section),
-           is_admin: user_type == :admin,
+           is_admin: Oli.Delivery.AuthorizationPolicy.access(actor, :manage_payment, section),
            is_blueprint: section.type == :blueprint,
            user_type: user_type,
            actor: actor,
@@ -195,7 +195,13 @@ defmodule OliWeb.Sections.EditView do
   def handle_event("validate", %{"section" => params}, socket) do
     params =
       params
-      |> can_change_payment?(socket.assigns.is_admin)
+      |> can_change_payment?(
+        Oli.Delivery.AuthorizationPolicy.access(
+          socket.assigns.actor,
+          :manage_payment,
+          socket.assigns.section
+        )
+      )
       |> convert_dates(socket.assigns.ctx)
       |> decode_welcome_title()
 
@@ -207,7 +213,13 @@ defmodule OliWeb.Sections.EditView do
   def handle_event("save", %{"section" => params}, socket) do
     params =
       params
-      |> can_change_payment?(socket.assigns.is_admin)
+      |> can_change_payment?(
+        Oli.Delivery.AuthorizationPolicy.access(
+          socket.assigns.actor,
+          :manage_payment,
+          socket.assigns.section
+        )
+      )
       |> convert_dates(socket.assigns.ctx)
       |> decode_welcome_title()
 
@@ -284,8 +296,14 @@ defmodule OliWeb.Sections.EditView do
   # A user can make paywall edits only if they are logged in as an admin user
   defp can_change_payment?(params, is_admin?) do
     case is_admin? do
-      true -> params
-      false -> Map.delete(params, "requires_payment")
+      true ->
+        params
+
+      false ->
+        Map.drop(
+          params,
+          ~w(requires_payment amount payment_options pay_by_institution has_grace_period grace_period_days grace_period_strategy)
+        )
     end
   end
 

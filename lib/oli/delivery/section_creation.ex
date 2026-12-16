@@ -70,11 +70,15 @@ defmodule Oli.Delivery.SectionCreation do
   def authorize_actor(actor, section_spec)
 
   def authorize_actor(%Author{} = author, section_spec) do
-    if Accounts.is_admin?(author), do: complete_spec(section_spec), else: {:error, :unauthorized}
+    if Oli.Delivery.AuthorizationPolicy.access(author, :create_section, section_spec),
+      do: complete_spec(section_spec),
+      else: {:error, :unauthorized}
   end
 
   def authorize_actor(%User{} = user, %SectionSpecification.Direct{} = section_spec) do
-    if user.can_create_sections, do: {:ok, section_spec}, else: {:error, :unauthorized}
+    if Oli.Delivery.AuthorizationPolicy.access(user, :create_section, :direct),
+      do: {:ok, section_spec},
+      else: {:error, :unauthorized}
   end
 
   def authorize_actor(%User{} = user, %SectionSpecification.Lti{lti_params: lti_params}) do
@@ -293,7 +297,9 @@ defmodule Oli.Delivery.SectionCreation do
   end
 
   defp project_scoped_visibility(%Author{} = author, _institution) do
-    if Accounts.is_admin?(author), do: dynamic(true), else: dynamic(false)
+    if Oli.Delivery.AuthorizationPolicy.access(author, :create_section, :direct),
+      do: dynamic(true),
+      else: dynamic(false)
   end
 
   defp project_scoped_visibility(%User{} = user, institution) do
@@ -324,7 +330,9 @@ defmodule Oli.Delivery.SectionCreation do
   defp product_visibility(actor, institution), do: project_scoped_visibility(actor, institution)
 
   defp section_entitlement(%Author{} = author) do
-    if Accounts.is_admin?(author), do: dynamic(true), else: dynamic(false)
+    if Oli.Delivery.AuthorizationPolicy.access(author, :create_section, :direct),
+      do: dynamic(true),
+      else: dynamic(false)
   end
 
   defp section_entitlement(%User{id: user_id}) when is_integer(user_id) do

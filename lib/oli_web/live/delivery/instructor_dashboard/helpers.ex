@@ -1,5 +1,6 @@
 defmodule OliWeb.Delivery.InstructorDashboard.Helpers do
   alias Oli.Delivery.{Certificates, GrantedCertificates, Metrics, Sections}
+  alias Oli.Delivery.Sections.SectionResourceDepot
   alias Oli.Publishing.DeliveryResolver
   alias Oli.Resources
   alias Oli.Resources.Numbering
@@ -427,5 +428,54 @@ defmodule OliWeb.Delivery.InstructorDashboard.Helpers do
     Enum.map(students, fn student ->
       Map.put(student, :certificate, Map.get(certificates, student.id))
     end)
+  end
+
+  @doc "Loads only the assessment overview or positively identified practice questions."
+  def page_summary(permissions, section, slug) do
+    case Enum.find(SectionResourceDepot.get_lessons(section.id), &(&1.revision_slug == slug)) do
+      %{graded: true} = page ->
+        if Oli.Delivery.AuthorizationPolicy.allowed?(permissions, :read_graded_prologue), do: page
+
+      %{graded: false} = page ->
+        if Oli.Delivery.AuthorizationPolicy.allowed?(permissions, :inspect_practice_item),
+          do: Map.put(page, :questions, questions(section, page))
+
+      _ ->
+        nil
+    end
+  end
+
+  # A practice page can share questions with a scored page. Only display embedded
+  # questions whose section usage is unambiguously practice.
+  defp questions(section, page) do
+    protected =
+      SectionResourceDepot.graded_pages(section.id)
+      |> Enum.flat_map(& &1.related_activities)
+      |> MapSet.new()
+
+    ids = Enum.reject(page.related_activities, &MapSet.member?(protected, &1))
+
+    activities =
+      DeliveryResolver.from_resource_id(section.slug, ids)
+      |> Enum.filter(&match?(%{scope: :embedded, deleted: false, content: %{"stem" => _}}, &1))
+
+    metrics =
+      Oli.Analytics.Summary.summarize_activities_for_page(
+        section.id,
+        page.resource_id,
+        Enum.map(activities, & &1.resource_id)
+      )
+      |> Enum.group_by(& &1.resource_id)
+
+    for %{content: %{"stem" => stem} = model} = activity <- activities do
+      parts = Map.get(metrics, activity.resource_id, [])
+
+      %{
+        stem: stem,
+        choices: model["choices"] || [],
+        attempts: Enum.sum_by(parts, & &1.num_attempts),
+        correct: Enum.sum_by(parts, & &1.num_correct)
+      }
+    end
   end
 end

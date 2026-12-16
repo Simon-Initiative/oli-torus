@@ -232,6 +232,7 @@ defmodule OliWeb.Components.Delivery.InstructorDashboard.IntelligentDashboard.Sh
 
     ~H"""
     <EngagementSection.section
+      actor={Map.take(assigns, [:current_user, :current_author])}
       expanded={@section.expanded}
       show_move_handle={@show_move_handle}
       progress_projection={Map.get(@dashboard, :progress_projection, %{})}
@@ -277,6 +278,7 @@ defmodule OliWeb.Components.Delivery.InstructorDashboard.IntelligentDashboard.Sh
 
     ~H"""
     <ContentSection.section
+      actor={Map.take(assigns, [:current_user, :current_author])}
       expanded={@section.expanded}
       show_move_handle={@show_move_handle}
       objectives_projection={Map.get(@dashboard, :objectives_projection)}

@@ -96,6 +96,25 @@ defmodule OliWeb.SectionChannelAccessTest do
     assert {:ok, _, _} = subscribe_and_join(socket, topic)
   end
 
+  test "a newly effective Mentor cannot receive the next state update or rejoin", %{
+    section: section,
+    user: user,
+    socket: socket
+  } do
+    topic = "user_section_state:#{section.slug}:#{user.id}"
+    assert {:ok, _, state} = subscribe_and_join(socket, topic)
+    assert_push "state", %{}
+    ref = Process.monitor(state.channel_pid)
+    roles = Enum.map([:context_mentor, :context_learner], &ContextRoles.get_role/1)
+    Sections.enroll(user.id, section.id, roles)
+    section |> Ecto.Changeset.change(uses_facilitator: true) |> Repo.update!()
+
+    PubSub.broadcast(Oli.PubSub, topic, {:delta, %{"progress" => 1}})
+    assert_receive {:DOWN, ^ref, :process, _, :normal}
+    refute_push "delta", _
+    assert {:error, %{reason: "unauthorized"}} = subscribe_and_join(socket, topic)
+  end
+
   test "both delivery channels close on a roster withdrawal", context do
     %{section: section, socket: socket, user: user} = context
     activity = insert(:resource)

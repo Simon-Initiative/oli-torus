@@ -820,7 +820,7 @@ defmodule OliWeb.LtiControllerTest do
       {:ok, enrollment} = Sections.enroll(user.id, section.id, [learner])
       {:ok, _} = Sections.RoleDesignation.change_role(actor, section.id, user.id, instructor.id)
 
-      launch = fn ->
+      launch = fn roles ->
         state = UUID.uuid4()
         conn = init_launch_session(conn, state)
 
@@ -831,7 +831,7 @@ defmodule OliWeb.LtiControllerTest do
             ["https://purl.imsglobal.org/spec/lti/claim/context", "id"],
             section.context_id
           )
-          |> Map.put("https://purl.imsglobal.org/spec/lti/claim/roles", [learner.uri])
+          |> Map.put("https://purl.imsglobal.org/spec/lti/claim/roles", roles)
 
         {:ok, claims} =
           Joken.Config.default_claims(iss: registration.issuer, aud: registration.client_id)
@@ -841,17 +841,40 @@ defmodule OliWeb.LtiControllerTest do
         post(conn, Routes.lti_path(conn, :launch, %{state: state, id_token: id_token}))
       end
 
-      assert redirected_to(launch.()) == "/sections/#{section.slug}/manage"
+      assert redirected_to(launch.([learner.uri])) == "/sections/#{section.slug}/manage"
       assert Oli.Repo.reload!(enrollment).role_overridden
 
       {:ok, cleared} =
         Sections.RoleDesignation.change_role(actor, section.id, user.id, :clear_override)
 
       assert Enum.map(cleared.context_roles, & &1.id) == [instructor.id]
-      assert redirected_to(launch.()) == "/sections/#{section.slug}"
+      assert redirected_to(launch.([learner.uri])) == "/sections/#{section.slug}"
       enrollment = enrollment |> Oli.Repo.reload!() |> Oli.Repo.preload(:context_roles)
       assert Enum.map(enrollment.context_roles, & &1.id) == [learner.id]
       refute enrollment.role_overridden
+
+      mentor = ContextRoles.get_role(:context_mentor).uri
+      assert redirected_to(launch.([mentor, learner.uri])) == "/sections/#{section.slug}"
+      assert Oli.Delivery.AuthorizationPolicy.access(user, :start_attempt, section)
+
+      section |> Ecto.Changeset.change(uses_facilitator: true) |> Oli.Repo.update!()
+
+      for others <- [
+            [],
+            [instructor.uri],
+            [learner.uri],
+            [ContextRoles.get_role(:context_content_developer).uri],
+            [ContextRoles.get_role(:context_administrator).uri]
+          ] do
+        assert redirected_to(launch.([mentor | others])) == "/sections/#{section.slug}"
+        assert Oli.Delivery.AuthorizationPolicy.facilitator?(user, section)
+        refute Oli.Delivery.AuthorizationPolicy.access(user, :manage_section, section)
+        refute Oli.Delivery.AuthorizationPolicy.access(user, :start_attempt, section)
+      end
+
+      assert redirected_to(launch.(["Mentor", learner.uri])) == "/sections/#{section.slug}"
+      refute Oli.Delivery.AuthorizationPolicy.facilitator?(user, section)
+      assert Oli.Delivery.AuthorizationPolicy.access(user, :start_attempt, section)
     end
 
     test "launch does not re-enroll a suspended learner", %{

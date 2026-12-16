@@ -484,6 +484,7 @@ defmodule OliWeb.Components.Delivery.InstructorDashboard.IntelligentDashboard.Ti
                   :if={@show_email_modal}
                   id={"draft_email_modal_#{@id}"}
                   module={DraftEmailModal}
+                  actor={assigns[:actor]}
                   modal_dom_id={"draft_email_modal_#{@id}"}
                   students={@selected_students_data}
                   section_id={@section_id}

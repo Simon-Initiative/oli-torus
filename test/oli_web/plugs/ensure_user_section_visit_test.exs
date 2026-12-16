@@ -19,7 +19,10 @@ defmodule OliWeb.Plugs.EnsureUserSectionVisitTest do
       conn =
         conn
         |> assign(:current_user, user)
-        |> assign(:is_admin, true)
+        |> assign(
+          :current_author,
+          insert(:author, system_role_id: Oli.Accounts.SystemRole.role_id().content_admin)
+        )
 
       assert conn == conn |> EnsureUserSectionVisit.call([])
     end

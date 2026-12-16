@@ -85,6 +85,22 @@ defmodule OliWeb.Components.Delivery.Students do
         selected_students
       )
 
+    read_only = assigns[:read_only] || false
+
+    table_model =
+      if read_only do
+        %{
+          table_model
+          | column_specs:
+              Enum.reject(
+                table_model.column_specs,
+                &(&1.name in [:selection, :payment_status, :certificate_status])
+              )
+        }
+      else
+        table_model
+      end
+
     navigation_data = Jason.decode!(params.navigation_data)
 
     table_model =
@@ -160,6 +176,7 @@ defmodule OliWeb.Components.Delivery.Students do
        section_slug: section.slug,
        section_open_and_free: section.open_and_free,
        section_title: section.title,
+       read_only: read_only,
        email_scope_label: email_scope_label(active_tab, title),
        email_content_item: email_content_item(active_tab, title),
        section_certificate_enabled: section.certificate_enabled,
@@ -457,7 +474,7 @@ defmodule OliWeb.Components.Delivery.Students do
     ~H"""
     <div id={@id} class="flex flex-col gap-2 mb-10">
       <.live_component
-        :if={@tab_name == :students}
+        :if={!@read_only and @tab_name == :students}
         module={OliWeb.Components.LiveModal}
         id="students_table_add_enrollments_modal"
         title="Add enrollments"
@@ -535,7 +552,7 @@ defmodule OliWeb.Components.Delivery.Students do
           <h4 class="self-center text-black dark:text-white text-lg font-bold leading-normal">
             {@title}
           </h4>
-          <div class="flex flex-row items-center gap-x-4">
+          <div :if={!@read_only} class="flex flex-row items-center gap-x-4">
             <button
               :if={@section_open_and_free and @tab_name == :students}
               phx-click="open"
@@ -611,6 +628,7 @@ defmodule OliWeb.Components.Delivery.Students do
             />
 
             <SelectDropdown.render
+              :if={!@read_only}
               id="filter-select"
               name="filter"
               phx_change="filter_by"
@@ -629,6 +647,7 @@ defmodule OliWeb.Components.Delivery.Students do
             </button>
 
             <.live_component
+              :if={!@read_only}
               id="email_button_component"
               module={OliWeb.Components.Delivery.Students.EmailButton}
               selected_students={@selected_students}
@@ -641,6 +660,7 @@ defmodule OliWeb.Components.Delivery.Students do
             />
 
             <.live_component
+              :if={!@read_only}
               id="bulk_email_certificate_status_component"
               module={OliWeb.Components.Delivery.Students.Certificates.BulkCertificateStatusEmail}
               show_component={
@@ -665,15 +685,17 @@ defmodule OliWeb.Components.Delivery.Students do
           page_change={JS.push("paged_table_page_change", target: @myself)}
           limit_change={JS.push("paged_table_limit_change", target: @myself)}
           show_limit_change={true}
-          allow_selection={true}
+          allow_selection={!@read_only}
           selection_change={JS.push("paged_table_selection_change", target: @myself)}
           sticky_header_offset={56}
         />
         <HTMLComponents.view_example_student_progress_modal />
 
         <.live_component
+          :if={!@read_only}
           id="certificate_email_notification_modals"
           module={OliWeb.Components.Delivery.Students.Certificates.EmailNotificationModals}
+          actor={Map.take(assigns, [:current_user, :current_author])}
           selected_student={nil}
           platform_name={@platform_name}
           course_name={@section_title}
@@ -685,9 +707,10 @@ defmodule OliWeb.Components.Delivery.Students do
         />
 
         <.live_component
-          :if={@show_email_modal}
+          :if={!@read_only and @show_email_modal}
           id={"draft_email_modal_#{@id}"}
           module={DraftEmailModal}
+          actor={Map.take(assigns, [:current_user, :current_author])}
           modal_dom_id={"draft_email_modal_#{@id}"}
           students={
             StudentSelection.recipients(
@@ -1035,6 +1058,13 @@ defmodule OliWeb.Components.Delivery.Students do
     </div>
     """
   end
+
+  def handle_event("add_enrollments_" <> _, _, %{assigns: %{read_only: true}} = socket),
+    do: {:noreply, socket}
+
+  def handle_event(event, _, %{assigns: %{read_only: true}} = socket)
+      when event in ~w(select_inviter select_all_students paged_table_selection_change filter_by show_email_modal),
+      do: {:noreply, socket}
 
   def handle_event("toggle_selected", %{"_target" => [id]}, socket) do
     selected_id = String.to_integer(id)

@@ -8,7 +8,6 @@ defmodule Oli.Delivery.RosterSync do
   alias Oli.Accounts
   alias Oli.Accounts.{Author, User}
   alias Oli.Delivery.RosterSync.{Run, Store, Worker}
-  alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.{Enrollment, RoleDesignation, Section}
   alias Oli.Lti.NRPS.Client
   alias Oli.Repo
@@ -63,7 +62,7 @@ defmodule Oli.Delivery.RosterSync do
   def request(actor, section_id) do
     result =
       Repo.transact(fn ->
-        with {:ok, section} <- authorized(actor, section_id, true),
+        with {:ok, section} <- authorized(actor, section_id, true, :request_roster_sync),
              :ok <- scope(section) do
           case open_run(section_id) do
             nil ->
@@ -232,7 +231,7 @@ defmodule Oli.Delivery.RosterSync do
   def confirm(actor, section_id, %{run_id: id, preview_ref: ref}) when is_binary(ref) do
     result =
       Repo.transact(fn ->
-        with {:ok, section} <- authorized(actor, section_id, true),
+        with {:ok, section} <- authorized(actor, section_id, true, :approve_roster_sync),
              {:ok, run} <- find_run(section.id, id, true) do
           cond do
             run.preview_ref != ref ->
@@ -274,7 +273,7 @@ defmodule Oli.Delivery.RosterSync do
   def refresh_preview(actor, section_id, %{run_id: id, preview_ref: ref}) when is_binary(ref) do
     result =
       Repo.transact(fn ->
-        with {:ok, section} <- authorized(actor, section_id, true),
+        with {:ok, section} <- authorized(actor, section_id, true, :request_roster_sync),
              {:ok, run} <- find_run(section_id, id, true) do
           case {run.status, run.preview_ref} do
             {:awaiting_confirmation, ^ref} ->
@@ -302,13 +301,13 @@ defmodule Oli.Delivery.RosterSync do
   end
 
   @doc false
-  def authorized(actor, section_id, lock \\ false) do
+  def authorized(actor, section_id, lock \\ false, action \\ :read_roster_sync) do
     query = from s in Section, where: s.id == ^section_id
     query = if lock, do: lock(query, "FOR UPDATE"), else: query
     section = Repo.one(query) |> Repo.preload(lti_1p3_deployment: :registration)
 
     if section && section.status == :active && RoleDesignation.lti?(section) &&
-         manager?(current_actor(actor), section),
+         manager?(current_actor(actor), section, action),
        do: {:ok, section},
        else: {:error, :unauthorized}
   end
@@ -317,23 +316,13 @@ defmodule Oli.Delivery.RosterSync do
   defp current_actor(%User{id: id}), do: Repo.get(User, id)
   defp current_actor(_), do: nil
 
-  defp manager?(%Author{locked_at: nil} = author, _), do: Accounts.is_system_admin?(author)
+  defp manager?(%Author{locked_at: nil} = actor, section, action),
+    do: Oli.Delivery.AuthorizationPolicy.access(actor, action, section)
 
-  defp manager?(%User{is_preview: false, hidden: false, locked_at: nil} = user, section) do
-    enrollment = Sections.get_enrollment(section.slug, user.id) |> Repo.preload(:context_roles)
-    roles = if enrollment, do: enrollment.context_roles, else: []
+  defp manager?(%User{is_preview: false, hidden: false, locked_at: nil} = actor, section, action),
+    do: Oli.Delivery.AuthorizationPolicy.access(actor, action, section)
 
-    not RoleDesignation.facilitator?(section, roles) and
-      (Enum.any?(
-         roles,
-         &(&1.id in [
-             Lti_1p3.Roles.ContextRoles.get_role(:context_instructor).id,
-             Lti_1p3.Roles.ContextRoles.get_role(:context_administrator).id
-           ])
-       ) or Sections.platform_admin_for_section?(user, section.slug))
-  end
-
-  defp manager?(_, _), do: false
+  defp manager?(_, _, _), do: false
 
   @doc false
   def scope(section) do
@@ -414,22 +403,11 @@ defmodule Oli.Delivery.RosterSync do
 
       reason when reason in ["self_demotion", "empty_roster"] ->
         admin =
-          case actor do
-            %Author{} ->
-              Accounts.is_system_admin?(actor)
-
-            %User{} ->
-              Sections.platform_admin_for_section?(actor, section.slug) or
-                Lti_1p3.Roles.ContextRoles.has_roles?(
-                  actor,
-                  section.slug,
-                  [Lti_1p3.Roles.ContextRoles.get_role(:context_administrator)],
-                  :any
-                )
-
-            _ ->
-              false
-          end
+          Oli.Delivery.AuthorizationPolicy.access(
+            actor,
+            :approve_high_impact_roster_sync,
+            section
+          )
 
         if admin and independent_reviewer?(actor, run.requester),
           do: :ok,

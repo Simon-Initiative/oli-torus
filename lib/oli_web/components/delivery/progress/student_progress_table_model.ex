@@ -77,13 +77,15 @@ defmodule OliWeb.Components.Delivery.StudentProgressTabelModel do
     <ResourceTitle.render
       node={@row.node}
       url={
-        Routes.live_path(
-          OliWeb.Endpoint,
-          OliWeb.Progress.StudentResourceView,
-          @section_slug,
-          @user_id,
-          @row.resource_id
-        )
+        unless assigns[:read_only],
+          do:
+            Routes.live_path(
+              OliWeb.Endpoint,
+              OliWeb.Progress.StudentResourceView,
+              @section_slug,
+              @user_id,
+              @row.resource_id
+            )
       }
     />
     """

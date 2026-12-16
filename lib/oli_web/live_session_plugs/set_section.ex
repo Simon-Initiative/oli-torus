@@ -6,7 +6,7 @@ defmodule OliWeb.LiveSessionPlugs.SetSection do
 
   import Phoenix.Component, only: [assign: 2]
 
-  alias Oli.Delivery.Sections
+  alias Oli.Delivery.{AuthorizationPolicy, Sections}
 
   def on_mount(:default, %{"section_slug" => section_slug}, _session, socket) do
     case Sections.get_section_by_slug_with_base_project(section_slug) do
@@ -38,20 +38,37 @@ defmodule OliWeb.LiveSessionPlugs.SetSection do
     {:cont, assign(socket, section: nil, ctx: update_ctx_section(socket.assigns[:ctx], nil))}
   end
 
-  defp guard_membership(
-         %{assigns: %{current_user: %{id: id}}} = socket,
-         %{type: :enrollable, open_and_free: false} = section
+  @doc "Revalidates the active section when a connected session receives events or navigates."
+  def guard_membership(
+        %{assigns: %{current_user: %{id: id}}} = socket,
+        %{type: :enrollable} = section
+      ) do
+    if AuthorizationPolicy.access(
+         socket.assigns[:current_author],
+         :bypass_enrollment,
+         section
        ) do
-    if Oli.Accounts.is_admin?(socket.assigns[:current_author]) do
       {:cont, socket}
     else
-      mounted = Sections.access_membership(section.id, id)
+      socket = assign_permissions(socket, section.slug)
+      mounted = socket.assigns.delivery_permissions
 
       check = fn socket, current ->
         cond do
-          match?([{:unenrolled, _} | _], current) and
-              not Sections.platform_admin_for_section?(socket.assigns.current_user, section.slug) ->
+          current.status == :unenrolled and
+              not AuthorizationPolicy.allowed?(current, :bypass_enrollment) ->
             {:halt, redirect(socket, to: ~p"/workspaces/student")}
+
+          current.roles == [:facilitator] and
+              (current != mounted or
+                 socket.view not in [
+                   OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive,
+                   OliWeb.Delivery.StudentDashboard.StudentDashboardLive
+                 ]) ->
+            {:halt,
+             redirect(socket,
+               to: ~p"/sections/#{section.slug}/instructor_dashboard/overview/students"
+             )}
 
           current != mounted ->
             # Re-enter through delivery authorization with the newly assigned roles.
@@ -62,7 +79,9 @@ defmodule OliWeb.LiveSessionPlugs.SetSection do
         end
       end
 
-      recheck = fn socket -> check.(socket, Sections.access_membership(section.id, id)) end
+      recheck = fn socket ->
+        check.(socket, AuthorizationPolicy.resolve(socket.assigns.current_user, section))
+      end
 
       with {:cont, socket} <- check.(socket, mounted) do
         if connected?(socket) do
@@ -74,6 +93,15 @@ defmodule OliWeb.LiveSessionPlugs.SetSection do
           socket
           |> attach_hook(:active_roster_event, :handle_event, fn _, _, socket ->
             recheck.(socket)
+          end)
+          |> Phoenix.LiveView.put_private(:initial_roster_params, true)
+          |> attach_hook(:active_roster_params, :handle_params, fn _, _, socket ->
+            # Initial params run in the mount that just resolved membership.
+            if socket.private.initial_roster_params do
+              {:cont, Phoenix.LiveView.put_private(socket, :initial_roster_params, false)}
+            else
+              recheck.(socket)
+            end
           end)
           |> attach_hook(:active_roster_read, :handle_info, fn
             :recheck_roster_membership, socket ->
@@ -98,7 +126,19 @@ defmodule OliWeb.LiveSessionPlugs.SetSection do
     end
   end
 
-  defp guard_membership(socket, _), do: {:cont, socket}
+  def guard_membership(socket, _), do: {:cont, socket}
+
+  @doc "Shares the HTTP permission lookup with the disconnected mount and resolves again on connect."
+  def assign_permissions(socket, slug) do
+    socket =
+      Phoenix.Component.assign_new(socket, :delivery_permissions, fn ->
+        AuthorizationPolicy.resolve(socket.assigns[:current_user], slug)
+      end)
+
+    assign(socket,
+      delivery_permissions: AuthorizationPolicy.user_permissions(socket.assigns, slug)
+    )
+  end
 
   defp update_ctx_section(nil, _section), do: nil
   defp update_ctx_section(ctx, section), do: %{ctx | section: section}

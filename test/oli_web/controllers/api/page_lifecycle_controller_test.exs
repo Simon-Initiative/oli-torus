@@ -128,6 +128,11 @@ defmodule OliWeb.PageLifecycleTest do
 
     user = map.user1
 
+    {:ok, _} =
+      Oli.Delivery.Sections.enroll(user.id, map.section.id, [
+        Lti_1p3.Roles.ContextRoles.get_role(:context_learner)
+      ])
+
     Oli.Lti.TestHelpers.all_default_claims()
     |> put_in(["https://purl.imsglobal.org/spec/lti/claim/context", "id"], map.section.slug)
     |> cache_lti_params(user.id)

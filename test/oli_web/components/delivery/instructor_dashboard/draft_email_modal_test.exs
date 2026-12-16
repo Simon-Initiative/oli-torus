@@ -739,6 +739,28 @@ defmodule OliWeb.Components.Delivery.InstructorDashboard.DraftEmailModalTest do
       assert html =~ "body"
     end
 
+    test "rechecks permission before sending from an already open modal", %{conn: conn} do
+      section = insert(:section, uses_facilitator: true)
+      actor = insert(:user)
+
+      {:ok, _} =
+        Sections.enroll(actor.id, section.id, [
+          Lti_1p3.Roles.ContextRoles.get_role(:context_instructor)
+        ])
+
+      attrs = base_attrs(%{show_modal: true, section_id: section.id, actor: actor})
+      {:ok, view, _} = live_component_isolated(conn, DraftEmailModal, attrs)
+
+      {:ok, _} =
+        Sections.enroll(actor.id, section.id, [
+          Lti_1p3.Roles.ContextRoles.get_role(:context_mentor)
+        ])
+
+      view |> element(~s{[id$="_send_button"]}) |> render_click()
+      assert render(view) =~ "no longer have permission"
+      refute_enqueued(worker: SendWorker)
+    end
+
     test "editing a field clears a stale Send-validation message", %{conn: conn} do
       {:ok, view, _html} =
         live_component_isolated(conn, DraftEmailModal, base_attrs(%{show_modal: true}))
@@ -1025,6 +1047,10 @@ defmodule OliWeb.Components.Delivery.InstructorDashboard.DraftEmailModalTest do
             email: "student2@example.edu"
           }
         ],
+        actor:
+          Map.get_lazy(overrides, :actor, fn ->
+            insert(:author, system_role_id: Oli.Accounts.SystemRole.role_id().content_admin)
+          end),
         section_id: 1,
         section_title: "Demo Section",
         instructor_email: "instructor@example.edu",

@@ -969,6 +969,15 @@ defmodule Oli.Resources.Collaboration do
     |> return_results_with_count()
   end
 
+  def list_posts_in_section_for_instructor(section_slug, :approved_course, opts) do
+    root = Oli.Publishing.DeliveryResolver.root_container(section_slug)
+
+    do_list_posts_in_section_for_instructor(section_slug, opts[:offset], opts[:limit])
+    |> where([_, p], p.status == :approved and p.resource_id == ^root.resource_id)
+    |> Repo.all()
+    |> return_results_with_count()
+  end
+
   def list_posts_in_section_for_instructor(section_slug, :all, opts) do
     do_list_posts_in_section_for_instructor(
       section_slug,
@@ -1162,11 +1171,11 @@ defmodule Oli.Resources.Collaboration do
     end)
   end
 
-  defp authorized_to_delete?(%Post{user_id: user_id}, %{id: actor_id}) when user_id == actor_id,
-    do: true
+  defp authorized_to_delete?(%Post{user_id: id, section: section}, %User{id: id} = actor),
+    do: Oli.Delivery.AuthorizationPolicy.access(actor, :delete_own_post, section)
 
   defp authorized_to_delete?(%Post{section: %{slug: slug}}, actor) do
-    Sections.is_instructor?(actor, slug) || Sections.is_admin?(actor, slug)
+    Oli.Delivery.AuthorizationPolicy.access(actor, :moderate_discussions, slug)
   end
 
   defp authorized_to_delete?(_, _), do: false

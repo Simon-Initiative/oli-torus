@@ -5,7 +5,7 @@ defmodule OliWeb.CollaborationLive.CollabSpaceView do
 
   alias Oli.Accounts
   alias Oli.Accounts.{User}
-  alias Oli.Delivery.Sections
+  alias Oli.Delivery.{AuthorizationPolicy, Sections}
   alias Oli.Resources
   alias Oli.Resources.Collaboration
   alias Oli.Resources.Collaboration.CollabSpaceConfig
@@ -50,20 +50,79 @@ defmodule OliWeb.CollaborationLive.CollabSpaceView do
       ) do
     {:ok, enter_time} = DateTime.now("Etc/UTC")
 
-    {user, user_id} =
+    user =
       case Map.get(session, "current_user_id") do
         nil ->
           id = Map.get(session, "current_author_id")
-          {Accounts.get_author(id), id}
+          Accounts.get_author(id)
 
         id ->
-          {Accounts.get_user_by(%{id: id}), id}
+          Accounts.get_user_by(%{id: id})
       end
 
     section = Sections.get_section_by_slug(section_slug)
+
+    permissions = AuthorizationPolicy.resolve(user, section)
+
+    if AuthorizationPolicy.allowed?(permissions, :post_discussion) or
+         AuthorizationPolicy.allowed?(permissions, :moderate_discussions) do
+      socket = attach_hook(socket, :discussion_access, :handle_event, &authorize_event/3)
+
+      load_space(
+        socket,
+        user,
+        permissions,
+        session,
+        section,
+        resource_slug,
+        collab_space_config,
+        enter_time
+      )
+    else
+      {:ok, redirect(socket, to: "/sections/#{section_slug}")}
+    end
+  end
+
+  defp authorize_event(event, _params, socket) do
+    %{user: user, section: section, editing_post: post} = socket.assigns
+
+    action =
+      cond do
+        event in ~w(archive_post unarchive_post accept_post reject_post display_archive_modal display_unarchive_modal display_accept_modal display_reject_modal) ->
+          :moderate_discussions
+
+        event in ~w(delete_posts edit_post) and (is_nil(post) or post.user_id != user.id) ->
+          :moderate_discussions
+
+        event == "delete_posts" ->
+          :delete_own_post
+
+        true ->
+          :post_discussion
+      end
+
+    if Oli.Delivery.AuthorizationPolicy.access(user, action, section) do
+      {:cont, socket}
+    else
+      {:halt, redirect(socket, to: "/sections/#{section.slug}")}
+    end
+  end
+
+  defp load_space(
+         socket,
+         user,
+         permissions,
+         session,
+         section,
+         resource_slug,
+         collab_space_config,
+         enter_time
+       ) do
+    section_slug = section.slug
     resource = Resources.get_resource_from_slug(resource_slug)
-    is_instructor = Map.get(session, "is_instructor", false)
-    is_student = Map.get(session, "is_student", false)
+    user_id = user.id
+    is_instructor = AuthorizationPolicy.allowed?(permissions, :moderate_discussions)
+    is_student = AuthorizationPolicy.allowed?(permissions, :participate_as_student)
 
     title = Map.get(session, "title", "Discussion")
 
@@ -294,6 +353,13 @@ defmodule OliWeb.CollaborationLive.CollabSpaceView do
          do: Map.put(attrs, "status", :submitted),
          else: attrs
 
+    attrs =
+      Map.merge(attrs, %{
+        "section_id" => socket.assigns.section.id,
+        "resource_id" => socket.assigns.resource.id,
+        "user_id" => socket.assigns.user.id
+      })
+
     case Collaboration.create_post(attrs) do
       {:ok, %PostSchema{} = post} ->
         socket = put_flash(socket, :info, "Post successfully created")
@@ -320,8 +386,11 @@ defmodule OliWeb.CollaborationLive.CollabSpaceView do
 
     {is_edition_mode, post} =
       case editing_post && Integer.to_string(editing_post.id) == post_id do
-        true -> {false, nil}
-        _ -> {true, Collaboration.get_post_by(%{id: post_id})}
+        true ->
+          {false, nil}
+
+        _ ->
+          {true, scoped_post(socket, post_id)}
       end
 
     socket = assign(socket, editing_post: post, is_edition_mode: is_edition_mode)
@@ -338,7 +407,8 @@ defmodule OliWeb.CollaborationLive.CollabSpaceView do
         %{"id" => id, "index" => index},
         socket
       ) do
-    post = Collaboration.get_post_by(%{id: id})
+    post =
+      scoped_post(socket, id)
 
     {:noreply,
      assign(socket,
@@ -359,7 +429,8 @@ defmodule OliWeb.CollaborationLive.CollabSpaceView do
         %{"id" => id, "index" => index},
         socket
       ) do
-    post = Collaboration.get_post_by(%{id: id})
+    post =
+      scoped_post(socket, id)
 
     {:noreply,
      assign(socket,
@@ -379,7 +450,8 @@ defmodule OliWeb.CollaborationLive.CollabSpaceView do
         %{"id" => id, "index" => index},
         socket
       ) do
-    post = Collaboration.get_post_by(%{id: id})
+    post =
+      scoped_post(socket, id)
 
     {:noreply,
      assign(socket,
@@ -399,7 +471,8 @@ defmodule OliWeb.CollaborationLive.CollabSpaceView do
         %{"id" => id, "index" => index},
         socket
       ) do
-    post = Collaboration.get_post_by(%{id: id})
+    post =
+      scoped_post(socket, id)
 
     {:noreply,
      assign(socket,
@@ -419,7 +492,8 @@ defmodule OliWeb.CollaborationLive.CollabSpaceView do
         %{"id" => id, "index" => index},
         socket
       ) do
-    post = Collaboration.get_post_by(%{id: id})
+    post =
+      scoped_post(socket, id)
 
     {:noreply,
      assign(socket,
@@ -484,7 +558,11 @@ defmodule OliWeb.CollaborationLive.CollabSpaceView do
 
     posts =
       if post.status == :submitted do
-        if socket.assigns.is_instructor or
+        if Oli.Delivery.AuthorizationPolicy.access(
+             socket.assigns.user,
+             :moderate_discussions,
+             socket.assigns.section
+           ) or
              post.user.id == socket.assigns.user.id,
            do: all_posts ++ [post],
            else: all_posts
@@ -520,7 +598,11 @@ defmodule OliWeb.CollaborationLive.CollabSpaceView do
 
     posts =
       if post_edited.status == :submitted do
-        if socket.assigns.is_instructor or
+        if Oli.Delivery.AuthorizationPolicy.access(
+             socket.assigns.user,
+             :moderate_discussions,
+             socket.assigns.section
+           ) or
              post_edited.user.id == socket.assigns.user.id,
            do: update_in_all_posts(all_posts, post_edited),
            else: all_posts
@@ -569,6 +651,14 @@ defmodule OliWeb.CollaborationLive.CollabSpaceView do
        active_users: Presence.list_presences(socket.assigns.topic)
      )
      |> clear_flash()}
+  end
+
+  defp scoped_post(socket, id) do
+    Collaboration.get_post_by(%{
+      id: id,
+      section_id: socket.assigns.section.id,
+      resource_id: socket.assigns.resource.id
+    })
   end
 
   defp do_edit_post(post, attrs, socket) do

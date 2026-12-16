@@ -73,7 +73,8 @@ defmodule OliWeb.Sections.OverviewView do
              roster_sync_availability:
                Oli.Delivery.RosterSync.availability(Mount.roster_sync_actor(socket), section.id),
              is_lms_or_system_admin: Mount.is_lms_or_system_admin?(user, section),
-             is_admin: is_content_admin?(user),
+             is_admin:
+               Oli.Delivery.AuthorizationPolicy.access(user, :administer_section, section),
              breadcrumbs: set_breadcrumbs(type, section),
              instructors: fetch_instructors(section),
              user: user,
@@ -759,10 +760,4 @@ defmodule OliWeb.Sections.OverviewView do
     level = if type == :error, do: :error, else: :info
     {:noreply, put_flash(socket, level, message)}
   end
-
-  defp is_content_admin?(%Oli.Accounts.Author{} = user) do
-    Oli.Accounts.at_least_content_admin?(user)
-  end
-
-  defp is_content_admin?(_), do: false
 end

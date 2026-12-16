@@ -6,6 +6,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ContentTab do
     <div class="container mx-auto">
       <.live_component
         id="content_table"
+        read_only={assigns[:read_only] || false}
         module={OliWeb.Components.Delivery.Content}
         params={@params}
         section_slug={@section_slug}

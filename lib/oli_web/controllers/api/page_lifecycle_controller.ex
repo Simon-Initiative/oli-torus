@@ -1,5 +1,6 @@
 defmodule OliWeb.Api.PageLifecycleController do
   use OliWeb, :controller
+  plug OliWeb.Plugs.DeliveryAccess, :attempt
   alias Oli.Delivery.Attempts.PageLifecycle.FinalizationSummary
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Attempts.PageLifecycle

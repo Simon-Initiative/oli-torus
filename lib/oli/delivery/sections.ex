@@ -10,7 +10,7 @@ defmodule Oli.Delivery.Sections do
   alias Oli.Repo.{Paging, Sorting}
   alias Oli.Utils.Database
 
-  alias Oli.Delivery.Certificates
+  alias Oli.Delivery.{AuthorizationPolicy, Certificates}
   alias Oli.Delivery.Sections
 
   alias Oli.Delivery.Sections.{
@@ -206,17 +206,6 @@ defmodule Oli.Delivery.Sections do
     )
   end
 
-  @doc "Returns the membership and assigned roles used to invalidate a connected delivery session."
-  def access_membership(section_id, user_id) do
-    Repo.all(
-      from e in Enrollment,
-        left_join: r in assoc(e, :context_roles),
-        where: e.section_id == ^section_id and e.user_id == ^user_id,
-        order_by: r.id,
-        select: {e.status, r.id}
-    )
-  end
-
   @doc "Whether roster synchronization withdrew this user's current section membership."
   def roster_withdrawn?(section_id, user_id) do
     Repo.exists?(
@@ -240,7 +229,7 @@ defmodule Oli.Delivery.Sections do
   @doc "Lists students for the existing roster or an explicit enrollment status, including :all."
   def enrolled_students(section_slug, context_roles \\ @valid_contexts, status \\ :current_roster)
       when is_list(context_roles) do
-    section = get_section_by_slug(section_slug)
+    section = get_section_by_slug(section_slug) |> Repo.preload(:lti_1p3_deployment)
 
     context_ids = Enum.map(context_roles, &Lti_1p3.Roles.ContextRoles.get_role(&1).id)
 
@@ -261,7 +250,7 @@ defmodule Oli.Delivery.Sections do
       where: ecr.id in ^context_ids,
       where: ^filter,
       select: {u, ecr.id, e, p},
-      preload: [user: :platform_roles],
+      preload: [:context_roles, user: :platform_roles],
       distinct: u.id
     )
     |> Repo.all()
@@ -562,35 +551,16 @@ defmodule Oli.Delivery.Sections do
   @doc """
   Determines the user roles (student / instructor) in a given section
   """
-  def get_user_roles(%User{id: user_id}, section_slug) do
-    from(
-      e in Enrollment,
-      join: s in Section,
-      on: e.section_id == s.id,
-      where:
-        e.user_id == ^user_id and s.slug == ^section_slug and s.status == :active and
-          e.status == :enrolled,
-      preload: :context_roles
-    )
-    |> Repo.one()
-    |> reduce_to_roles(%{is_instructor?: false, is_student?: false})
+  def get_user_roles(%User{} = user, section_slug) do
+    user |> AuthorizationPolicy.resolve(section_slug) |> get_user_roles()
   end
 
-  defp reduce_to_roles(nil, roles), do: roles
-
-  defp reduce_to_roles(%Enrollment{} = enrollment, roles) do
-    Enum.reduce(enrollment.context_roles, roles, fn context_role, acum ->
-      case context_role do
-        %Lti_1p3.DataProviders.EctoProvider.ContextRole{id: id} when id in @instructor_role_ids ->
-          Map.put(acum, :is_instructor?, true)
-
-        %Lti_1p3.DataProviders.EctoProvider.ContextRole{id: 4} ->
-          Map.put(acum, :is_student?, true)
-
-        _ ->
-          acum
-      end
-    end)
+  @doc "Returns the delivery display flags for a resolved membership."
+  def get_user_roles(%{roles: roles}) do
+    %{
+      is_instructor?: :instructor in roles or :content_developer in roles,
+      is_student?: :student in roles
+    }
   end
 
   @doc """
@@ -662,16 +632,20 @@ defmodule Oli.Delivery.Sections do
 
   @doc "Checks the user's current LMS administrator role and institution against the section's deployment."
   def platform_admin_for_section?(%User{id: user_id}, section_slug) do
-    Repo.exists?(
-      from section in Section,
-        join: deployment in assoc(section, :lti_1p3_deployment),
-        join: u in User,
-        on: u.lti_institution_id == deployment.institution_id,
-        join: role in assoc(u, :platform_roles),
-        where:
-          u.id == ^user_id and section.slug == ^section_slug and
-            role.id in ^@platform_admin_role_ids
-    )
+    Repo.exists?(platform_admin_query(user_id, section_slug))
+  end
+
+  @doc "Institution-scoped LMS administrator check for standalone and embedded queries."
+  def platform_admin_query(user_id, section_slug) do
+    from section in Section,
+      join: deployment in assoc(section, :lti_1p3_deployment),
+      join: u in User,
+      on: u.lti_institution_id == deployment.institution_id,
+      join: role in assoc(u, :platform_roles),
+      where:
+        u.id == ^user_id and section.slug == ^section_slug and
+          role.id in ^@platform_admin_role_ids,
+      select: 1
   end
 
   @doc """
@@ -1009,6 +983,41 @@ defmodule Oli.Delivery.Sections do
     Oli.Delivery.Enrollments.track(section_id, [user_id], "manual_reenroll", nil, fn ->
       do_re_enroll_learner(user_id, section_id)
     end)
+  end
+
+  @doc "Checks the current dashboard actor under the same section lock used by roster sync."
+  def change_learner_status(actor, %Section{} = section, user_id, action)
+      when action in [:unenroll, :reenroll] do
+    {mechanism, status} =
+      case action do
+        :unenroll -> {"manual_unenroll", :enrolled}
+        :reenroll -> {"manual_reenroll", :suspended}
+      end
+
+    Oli.Delivery.Enrollments.track(section.id, [user_id], mechanism, actor, fn ->
+      with :ok <- AuthorizationPolicy.authorize_current(actor, :manage_enrollments, section),
+           %Enrollment{} <- learner_enrollment(section.id, user_id, status) do
+        case action do
+          :unenroll -> do_unenroll(user_id, section.id, [ContextRoles.get_role(:context_learner)])
+          :reenroll -> do_re_enroll_learner(user_id, section.id)
+        end
+      else
+        nil -> {:error, :not_found}
+        error -> error
+      end
+    end)
+  end
+
+  @doc "Finds a learner in the requested active section and enrollment state."
+  def learner_enrollment(section_id, user_id, status) do
+    Repo.one(
+      from e in Enrollment,
+        join: s in assoc(e, :section),
+        join: role in assoc(e, :context_roles),
+        where:
+          s.id == ^section_id and s.status == :active and e.user_id == ^user_id and
+            e.status == ^status and role.id == ^@student_role_id
+    )
   end
 
   defp do_re_enroll_learner(user_id, section_id) do
@@ -7335,7 +7344,7 @@ defmodule Oli.Delivery.Sections do
         join: user in User,
         on: enrollment.user_id == user.id,
         where:
-          enrollment.section_id == ^section_id and
+          enrollment.section_id == ^section_id and enrollment.status == :enrolled and
             enrollment_context_role.context_role_id == ^student_context_role_id,
         select: {user, enrollment}
       )

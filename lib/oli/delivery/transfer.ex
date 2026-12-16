@@ -6,6 +6,7 @@ defmodule Oli.Delivery.Transfer do
   import Ecto.Query, warn: false
 
   alias Oli.Delivery.Attempts.Core
+  alias Oli.Delivery.AuthorizationPolicy
   alias Oli.Delivery.Paywall
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.{Enrollment, Section, SectionsProjectsPublications}
@@ -16,6 +17,13 @@ defmodule Oli.Delivery.Transfer do
   """
 
   def get_sections_to_transfer_data(source_section) do
+    compatible_sections(source_section, true)
+    |> Enum.map(fn section ->
+      Map.put(section, :instructors, Sections.get_instructors_for_section(section.id))
+    end)
+  end
+
+  defp compatible_sections(source_section, scope) do
     data =
       Repo.all(
         from(
@@ -23,7 +31,10 @@ defmodule Oli.Delivery.Transfer do
           join: spp in SectionsProjectsPublications,
           on: spp.section_id == section.id,
           ## condition 1: sections must have the same base_project_id (taken from the sections table)
-          where: section.base_project_id == ^source_section.base_project_id,
+          where:
+            section.base_project_id == ^source_section.base_project_id and
+              section.status == :active,
+          where: ^scope,
           select: {spp, spp.section_id, section},
           order_by: [asc: section.title]
         )
@@ -56,7 +67,6 @@ defmodule Oli.Delivery.Transfer do
     end)
     |> Enum.map(fn {target_section_id, _target_section_data} ->
       section_mapper[target_section_id]
-      |> Map.put(:instructors, Sections.get_instructors_for_section(target_section_id))
     end)
     |> Enum.sort_by(fn section -> section.id end)
   end
@@ -97,17 +107,27 @@ defmodule Oli.Delivery.Transfer do
     end
   end
 
-  @doc """
-  Transfers a student's enrollment data from one section to another.
-  """
+  @doc "Transfers active learners only after rechecking the administrator and both sections."
+  def transfer_enrollment(
+        actor,
+        current_section,
+        current_student_id,
+        target_section,
+        target_student_id
+      ) do
+    Repo.transact(fn ->
+      ids = [current_section.id, target_section.id]
+      scope = dynamic([s], s.id in ^ids)
 
-  def transfer_enrollment(current_section, current_student_id, target_section, target_student_id) do
-    ## gets both enrollments (current and target)
-    current_enrollment = Sections.get_enrollment(current_section.slug, current_student_id)
-    target_enrollment = Sections.get_enrollment(target_section.slug, target_student_id)
-
-    Repo.transaction(fn ->
-      with {:ok, %Enrollment{}} <-
+      with :ok <-
+             AuthorizationPolicy.authorize_current(actor, :transfer_enrollment, current_section),
+           [target] <- compatible_sections(current_section, scope),
+           true <- target.id == target_section.id,
+           %Enrollment{} = current_enrollment <-
+             Sections.learner_enrollment(current_section.id, current_student_id, :enrolled),
+           %Enrollment{} = target_enrollment <-
+             Sections.learner_enrollment(target.id, target_student_id, :enrolled),
+           {:ok, %Enrollment{}} <-
              Sections.update_enrollment(target_enrollment, %{state: current_enrollment.state}),
            {:ok, _} <-
              maybe_transfer_payment(current_enrollment, target_enrollment, target_section.id),
@@ -125,7 +145,8 @@ defmodule Oli.Delivery.Transfer do
              ) do
         {:ok, "User successfully transfered"}
       else
-        error -> Repo.rollback(error)
+        {:error, _} = error -> error
+        _ -> {:error, :forbidden}
       end
     end)
   end

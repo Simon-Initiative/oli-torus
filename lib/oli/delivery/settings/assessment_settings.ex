@@ -103,14 +103,13 @@ defmodule Oli.Delivery.Settings.AssessmentSettings do
   end
 
   defp settings_editor?(section, %Author{} = author) do
-    Oli.Accounts.is_admin?(author) or
+    Oli.Delivery.AuthorizationPolicy.access(author, :manage_assessment_settings, section) or
       (section.type == :blueprint and
          Sections.Blueprint.is_author_of_blueprint?(section.slug, author.id))
   end
 
   defp settings_editor?(section, user) do
-    Sections.is_instructor?(user, section.slug) or
-      Sections.is_admin?(Oli.Accounts.preload_platform_roles(user), section.slug)
+    Oli.Delivery.AuthorizationPolicy.access(user, :manage_assessment_settings, section)
   end
 
   def do_update(:late_policy, asmt_set_id, new_value, resources) do

@@ -75,7 +75,7 @@ defmodule OliWeb.DirectedDiscussionChannel do
       )
 
     with [_ | _] <- pages, %User{} = user <- Accounts.get_user(user_id, preload: []) do
-      Sections.has_instructor_role?(user, section.slug) or
+      Oli.Delivery.AuthorizationPolicy.access(user, :read_instructor_content, section) or
         Gating.any_unblocked?(section, user, for({page_id, false} <- pages, do: page_id))
     else
       _ -> false

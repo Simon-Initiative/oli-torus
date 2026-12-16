@@ -4,10 +4,9 @@ defmodule OliWeb.LtiRedirect do
   import Ecto.Query
   import Phoenix.Controller
 
-  alias Lti_1p3.DataProviders.EctoProvider.Marshaler
   alias Oli.Accounts
   alias Oli.Delivery.Sections
-  alias Oli.Delivery.Sections.{RoleDesignation, SectionResource, SectionResourceMigration}
+  alias Oli.Delivery.Sections.{SectionResource, SectionResourceMigration}
   alias Oli.Repo
   alias Oli.Resources.Revision
   alias Oli.Lti.LtiParams
@@ -111,21 +110,8 @@ defmodule OliWeb.LtiRedirect do
     end
   end
 
-  defp manages_section?(nil, _section), do: false
-
-  defp manages_section?(user, section) do
-    case Sections.get_enrollment(section.slug, user.id) |> Repo.preload(:context_roles) do
-      nil ->
-        false
-
-      enrollment ->
-        roles = enrollment.context_roles
-
-        !RoleDesignation.facilitator?(section, roles) and
-          (LtiParams.can_configure_section?(MapSet.new(Marshaler.from(roles))) or
-             Sections.platform_admin_for_section?(user, section.slug))
-    end
-  end
+  defp manages_section?(user, section),
+    do: Oli.Delivery.AuthorizationPolicy.access(user, :manage_lti_section, section)
 
   defp section_destination(section, user, context_id, source, transport_method, target) do
     {outcome, path} =

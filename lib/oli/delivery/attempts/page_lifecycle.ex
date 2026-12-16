@@ -6,6 +6,7 @@ defmodule Oli.Delivery.Attempts.PageLifecycle do
   transitions and to access their state.
   """
 
+  alias Oli.Delivery.AuthorizationPolicy
   alias Oli.Repo
   use Appsignal.Instrumentation.Decorators
   import Oli.Delivery.Attempts.Core
@@ -18,10 +19,7 @@ defmodule Oli.Delivery.Attempts.PageLifecycle do
   alias Oli.Publishing.DeliveryResolver
   alias Oli.Publishing
 
-  alias Oli.Delivery.Attempts.Core.{
-    ResourceAccess,
-    ResourceAttempt
-  }
+  alias Oli.Delivery.Attempts.Core.ResourceAccess
 
   alias Oli.Delivery.Attempts.PageLifecycle.{
     VisitContext,
@@ -62,7 +60,7 @@ defmodule Oli.Delivery.Attempts.PageLifecycle do
     Repo.transaction(fn ->
       Repo.query!("set transaction isolation level SERIALIZABLE;")
 
-      check_roster_membership!(section_slug, user.id)
+      check_roster_membership!(section_slug, user)
 
       case DeliveryResolver.from_revision_slug(section_slug, revision_slug) do
         nil ->
@@ -136,7 +134,7 @@ defmodule Oli.Delivery.Attempts.PageLifecycle do
         activity_provider
       ) do
     Repo.transaction(fn ->
-      check_roster_membership!(section_slug, user.id)
+      check_roster_membership!(section_slug, user)
       # If this should somehow fail, it should not affect the overall transaction
       # and block the ability to view the page
       update_latest_visited_page(section_slug, user.id, page_revision.resource_id)
@@ -172,9 +170,18 @@ defmodule Oli.Delivery.Attempts.PageLifecycle do
     end)
   end
 
-  defp check_roster_membership!(section_slug, user_id) do
-    if Sections.lock_attempt_enrollment_status(section_slug, user_id) == :unenrolled,
-      do: Repo.rollback(:not_enrolled)
+  defp check_roster_membership!(section_slug, user) do
+    case Sections.lock_attempt_enrollment_status(section_slug, user.id) do
+      :unenrolled ->
+        Repo.rollback(:not_enrolled)
+
+      :enrolled ->
+        unless Oli.Delivery.AuthorizationPolicy.access(user, :start_attempt, section_slug),
+          do: Repo.rollback(:forbidden)
+
+      _ ->
+        :ok
+    end
   end
 
   @decorate transaction_event("PageLifeCycle: update_latest_visited_page")
@@ -311,21 +318,29 @@ defmodule Oli.Delivery.Attempts.PageLifecycle do
   instructor enrolled in that section, or the student that originated the attempt.
   """
   @decorate transaction_event("PageLifeCycle: can_access_attempt")
-  def can_access_attempt?(resource_attempt_guid, %User{id: user_id} = user, %Section{
-        slug: section_slug,
-        id: section_id
-      }) do
-    case Repo.one(
-           from(attempt in ResourceAttempt,
-             join: access in ResourceAccess,
-             on: access.id == attempt.resource_access_id,
-             where: attempt.attempt_guid == ^resource_attempt_guid,
-             select: access
-           )
-         ) do
-      %ResourceAccess{user_id: ^user_id, section_id: ^section_id} -> true
-      nil -> false
-      _ -> Oli.Delivery.Sections.has_instructor_role?(user, section_slug)
+  def can_access_attempt?(guid, actor, section),
+    do: attempt_access(guid, actor, section) != :denied
+
+  @doc "Verifies the attempt's section once and identifies which submission review rules apply."
+  def attempt_access(guid, actor, %Section{id: section_id} = section) do
+    case Oli.Delivery.Attempts.Core.get_resource_access_from_guid(guid) do
+      %ResourceAccess{section_id: ^section_id, user_id: owner} ->
+        permissions = AuthorizationPolicy.resolve(actor, section)
+
+        cond do
+          AuthorizationPolicy.allowed?(permissions, :review_student_attempt) ->
+            :staff
+
+          permissions.user_id == owner and
+              AuthorizationPolicy.allowed?(permissions, :review_own_attempt) ->
+            :owner
+
+          true ->
+            :denied
+        end
+
+      _ ->
+        :denied
     end
   end
 

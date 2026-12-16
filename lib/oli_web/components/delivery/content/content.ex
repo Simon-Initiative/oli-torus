@@ -108,6 +108,7 @@ defmodule OliWeb.Components.Delivery.Content do
 
     {:ok,
      assign(socket,
+       read_only: assigns[:read_only] || false,
        total_count: total_count,
        table_model: table_model,
        params: params,
@@ -167,6 +168,7 @@ defmodule OliWeb.Components.Delivery.Content do
           </div>
           <div>
             <a
+              :if={!@read_only}
               href={
                 Routes.delivery_path(
                   OliWeb.Endpoint,

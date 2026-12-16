@@ -178,6 +178,8 @@ defmodule OliWeb.Components.Delivery.InstructorDashboard do
   attr(:preview_mode, :boolean, default: false)
   attr(:view, :atom, values: [:manage, :overview, :reports, :discussions])
 
+  attr(:read_only, :boolean, default: false)
+
   def header(assigns) do
     ~H"""
     <div
@@ -203,12 +205,17 @@ defmodule OliWeb.Components.Delivery.InstructorDashboard do
             Overview
           </.header_link>
           <.header_link
-            path={header_link_path(@section, :insights, @preview_mode)}
+            path={
+              if @read_only,
+                do: ~p"/sections/#{@section.slug}/instructor_dashboard/insights/content",
+                else: header_link_path(@section, :insights, @preview_mode)
+            }
             active={is_active?(@view, :insights)}
           >
             Insights
           </.header_link>
           <.header_link
+            :if={!@read_only}
             path={~p"/sections/#{@section.slug}/manage"}
             active={is_active?(@view, :manage)}
           >
@@ -252,6 +259,8 @@ defmodule OliWeb.Components.Delivery.InstructorDashboard do
 
   attr(:section, Section)
 
+  attr(:instructors, :list, default: nil)
+
   def section_details_header(%{section: nil} = assigns) do
     ~H"""
     """
@@ -264,6 +273,17 @@ defmodule OliWeb.Components.Delivery.InstructorDashboard do
         <div class="flex-1 flex items-center text-[1.5em]">
           <div class="px-[4px] font-bold text-slate-300">
             {@section.title}
+            <div :if={@instructors} class="text-sm font-normal">
+              {gettext("Section")} {@section.id} · {@section.type} · {@section.institution &&
+                @section.institution.name} · {@section.base_project && @section.base_project.title}
+              <p>
+                {gettext("Instructors")} · {Enum.map_join(
+                  @instructors,
+                  ", ",
+                  &OliWeb.Components.Delivery.Utils.user_name/1
+                )}
+              </p>
+            </div>
           </div>
         </div>
       </div>

@@ -2,7 +2,7 @@ defmodule OliWeb.Components.Delivery.Actions do
   use OliWeb, :live_component
   use OliWeb.Common.Modal
 
-  alias Oli.Delivery.Paywall
+  alias Oli.Delivery.{AuthorizationPolicy, Paywall}
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.{Enrollment, RoleDesignation}
   alias Oli.Repo
@@ -14,14 +14,15 @@ defmodule OliWeb.Components.Delivery.Actions do
   def update(assigns, socket) do
     {:ok,
      socket
-     |> assign(Map.take(assigns, [:section, :user, :actor, :bypassed_by_user_id, :is_admin]))
+     |> assign(Map.take(assigns, [:section, :user, :actor, :is_admin, :can_transfer]))
+     |> assign_new(:can_manage_role, fn -> assigns[:can_manage_role] || false end)
      |> assign_new(:pending_role, fn -> nil end)
      |> assign_new(:payment_status_uuid, fn -> UUID.uuid4() end)
      |> refresh_enrollment()}
   end
 
   defp refresh_enrollment(socket) do
-    %{section: section, user: user, actor: actor, is_admin: is_admin} = socket.assigns
+    %{section: section, user: user, is_admin: is_admin} = socket.assigns
     section = Sections.get_section!(section.id)
 
     enrollment =
@@ -37,7 +38,6 @@ defmodule OliWeb.Components.Delivery.Actions do
       enrollment: enrollment,
       user_role_id: role_id,
       user_role_data: RoleDesignation.options(section),
-      can_manage_role: RoleDesignation.can_manage?(actor, section),
       is_suspended?: suspended?
     )
     |> maybe_load_payment_details(payment_scope)
@@ -237,10 +237,11 @@ defmodule OliWeb.Components.Delivery.Actions do
               </div>
             <% end %>
 
-            <%= if @is_admin do %>
+            <%= if assigns[:can_transfer] do %>
               <.live_component
                 id="transfer_enrollment"
                 module={OliWeb.Delivery.Actions.TransferEnrollment}
+                actor={@actor}
                 section={@section}
                 user={@user}
               />
@@ -344,58 +345,38 @@ defmodule OliWeb.Components.Delivery.Actions do
     {:noreply, assign(socket, payment_status_uuid: UUID.uuid4())}
   end
 
-  def handle_event("invalidate_payment", _params, socket) do
-    with {:ok, active_payment} <-
-           Paywall.get_active_payment_for(socket.assigns.enrollment.id, socket.assigns.section),
-         {:ok, _updated_payment} <-
-           Paywall.update_payment(active_payment, %{
-             type: :invalidated,
-             invalidated_by_user_id: socket.assigns.bypassed_by_user_id
-           }) do
-      {:noreply, load_payment_details(socket)}
-    else
-      _ ->
-        send(
-          self(),
-          {:put_flash, :error, "Could not update payment status."}
-        )
+  def handle_event(event, _, socket) when event in ["invalidate_payment", "bypass_payment"] do
+    %{actor: actor, section: section, user: student} = socket.assigns
+    action = if event == "invalidate_payment", do: :invalidate, else: :bypass
 
+    case Paywall.manage_payment(actor, section, student.id, action) do
+      {:ok, _} ->
+        {:noreply, load_payment_details(socket)}
+
+      {:error, _} ->
+        send(self(), {:put_flash, :error, "Could not update payment status."})
         {:noreply, socket}
     end
   end
 
-  def handle_event("unenroll", _params, socket) do
-    %{section: section, user: user} = socket.assigns
+  def handle_event(event, _, socket) when event in ["unenroll", "re_enroll"] do
+    %{section: section, user: user, actor: actor} = socket.assigns
+    action = if event == "unenroll", do: :unenroll, else: :reenroll
 
-    case Oli.Delivery.Sections.unenroll_learner(user.id, section.id) do
+    case Sections.change_learner_status(actor, section, user.id, action) do
       {:ok, _} ->
-        {:noreply,
-         redirect(socket,
-           to: ~p"/sections/#{socket.assigns.section.slug}/manage"
-         )}
+        {:noreply, redirect(socket, to: ~p"/sections/#{section.slug}/manage")}
 
-      _ ->
-        {:noreply, socket}
-    end
-  end
-
-  def handle_event("re_enroll", _params, socket) do
-    %{section: section, user: user} = socket.assigns
-
-    case Oli.Delivery.Sections.re_enroll_learner(user.id, section.id) do
-      {:ok, _} ->
-        {:noreply,
-         redirect(socket,
-           to: ~p"/sections/#{section.slug}/manage"
-         )}
-
-      {:error, :not_found} ->
+      {:error, :not_found} when action == :reenroll ->
         send(
           self(),
           {:put_flash, :info,
            "Could not re-enroll the student. Previous enrollment was not found."}
         )
 
+        {:noreply, socket}
+
+      {:error, _} ->
         {:noreply, socket}
     end
   end
@@ -430,40 +411,28 @@ defmodule OliWeb.Components.Delivery.Actions do
 
   # Bypass payment
 
-  def handle_event(
-        "bypass_payment",
-        %{"bypassed_by_user_id" => bypassed_by_user_id, "enrollment_id" => enrollment_id},
-        socket
-      ) do
-    case Paywall.create_payment(%{
-           type: :bypass,
-           generation_date: DateTime.utc_now(),
-           application_date: DateTime.utc_now(),
-           amount: Money.new(0, "USD"),
-           section_id: socket.assigns.section.id,
-           enrollment_id: enrollment_id,
-           bypassed_by_user_id: bypassed_by_user_id
-         }) do
-      {:ok, _payment} ->
-        {:noreply, load_payment_details(socket)}
-
-      {:error, _} ->
-        {:noreply, socket}
+  def handle_event("display_bypass_modal", _params, socket) do
+    if AuthorizationPolicy.authorize_current(
+         socket.assigns.actor,
+         :manage_payment,
+         socket.assigns.section
+       ) == :ok do
+      display_bypass_modal(socket)
+    else
+      {:noreply, socket}
     end
   end
 
-  def handle_event("display_bypass_modal", _params, socket) do
+  def handle_event("cancel_confirm_modal", _params, socket) do
+    send(self(), {:hide_modal})
+    {:noreply, socket}
+  end
+
+  defp display_bypass_modal(socket) do
     modal_assigns = %{
       title: "Bypass payment",
       id: "bypass_payment_modal",
-      ok:
-        JS.push("bypass_payment",
-          target: socket.assigns.myself,
-          value: %{
-            "bypassed_by_user_id" => socket.assigns.bypassed_by_user_id,
-            "enrollment_id" => socket.assigns.enrollment.id
-          }
-        ),
+      ok: JS.push("bypass_payment", target: socket.assigns.myself),
       cancel:
         JS.push("cancel_confirm_modal",
           target: socket.assigns.myself
@@ -494,12 +463,6 @@ defmodule OliWeb.Components.Delivery.Actions do
     {:noreply, socket}
   end
 
-  def handle_event("cancel_confirm_modal", _params, socket) do
-    send(self(), {:hide_modal})
-
-    {:noreply, socket}
-  end
-
   defp save_role(socket, choice) do
     %{actor: actor, section: section, user: user} = socket.assigns
 
@@ -514,6 +477,9 @@ defmodule OliWeb.Components.Delivery.Actions do
         send(self(), {:put_flash, :error, "Could not update this enrollment's role."})
     end
 
-    {:noreply, socket |> assign(:pending_role, nil) |> refresh_enrollment()}
+    {:noreply,
+     socket
+     |> assign(pending_role: nil, can_manage_role: RoleDesignation.can_manage?(actor, section))
+     |> refresh_enrollment()}
   end
 end

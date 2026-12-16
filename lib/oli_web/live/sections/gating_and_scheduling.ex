@@ -109,7 +109,7 @@ defmodule OliWeb.Sections.GatingAndScheduling do
           {Gating.get_gating_condition!(int_id), "Student Exceptions"}
       end
 
-    case Mount.for(section_slug, socket) do
+    case Mount.for(section_slug, socket, :manage_gating) do
       {:error, e} ->
         Mount.handle_error(socket, {:error, e})
 

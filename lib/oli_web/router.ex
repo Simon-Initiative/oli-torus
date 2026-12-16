@@ -162,6 +162,7 @@ defmodule OliWeb.Router do
 
     plug(:auto_enroll_admin)
     plug(:require_authenticated_user)
+    plug(OliWeb.Plugs.DeliveryAccess)
 
     plug(Oli.Plugs.RemoveXFrameOptions)
     plug(OliWeb.Plugs.SetToken)
@@ -245,6 +246,7 @@ defmodule OliWeb.Router do
     plug(OliWeb.Plugs.RedirectByAttemptState)
   end
 
+  pipeline :delivery_access, do: plug(OliWeb.Plugs.DeliveryAccess)
   pipeline :student, do: plug(Oli.Plugs.SetUserType, :student)
 
   pipeline :restrict_admin_access do
@@ -1481,6 +1483,7 @@ defmodule OliWeb.Router do
       :delivery,
       :ensure_datashop_id,
       :require_authenticated_user_or_guest,
+      :delivery_access,
       :student,
       :require_enrollment,
       :enforce_paywall,
@@ -1589,6 +1592,7 @@ defmodule OliWeb.Router do
       :browser,
       :require_section,
       :delivery,
+      :delivery_access,
       :redirect_by_attempt_state,
       :delivery_protected,
       :require_enrollment,

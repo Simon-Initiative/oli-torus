@@ -59,7 +59,7 @@ defmodule OliWeb.Delivery.ManageSourceMaterials do
         _ -> Map.get(params, "section_slug")
       end
 
-    case Mount.for(section_slug, socket) do
+    case Mount.for(section_slug, socket, :manage_source_materials) do
       {:error, e} ->
         Mount.handle_error(socket, {:error, e})
 

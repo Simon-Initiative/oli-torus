@@ -806,6 +806,11 @@ defmodule OliWeb.CollaborationLiveTest do
   describe "student - collab space view" do
     setup [:user_conn, :create_project_and_section]
 
+    setup %{user: actor, section: section} do
+      enroll_user_to_section(actor, section, :context_learner)
+      :ok
+    end
+
     test "displays the collab space",
          %{
            conn: conn,
@@ -1776,6 +1781,11 @@ defmodule OliWeb.CollaborationLiveTest do
 
   describe "instructor - collab space view" do
     setup [:lms_instructor_conn, :create_project_and_section]
+
+    setup %{instructor: actor, section: section} do
+      enroll_user_to_section(actor, section, :context_instructor)
+      :ok
+    end
 
     test "creating a post",
          %{

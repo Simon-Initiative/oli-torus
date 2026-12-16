@@ -38,7 +38,7 @@ defmodule Oli.Delivery.Paywall do
       ) do
     user = Repo.preload(user, :platform_roles)
 
-    if Sections.is_instructor?(user, slug) or Sections.is_admin?(user, slug) do
+    if Oli.Delivery.AuthorizationPolicy.access(user, :bypass_paywall, section) do
       AccessSummary.instructor()
     else
       enrollment = Sections.get_enrollment(slug, id)
@@ -85,14 +85,22 @@ defmodule Oli.Delivery.Paywall do
 
   def summarize_access(
         %User{} = user,
-        %Section{slug: slug, requires_payment: true, amount: amount} = section,
-        user_role_id,
+        %Section{requires_payment: true, amount: amount} = section,
+        _user_role_id,
         enrollment,
         payment
       ) do
-    user = Repo.preload(user, :platform_roles)
+    actor =
+      case enrollment do
+        %Enrollment{context_roles: roles, user: %User{platform_roles: platform}}
+        when is_list(roles) and is_list(platform) ->
+          enrollment
 
-    if user_role_id in Sections.get_instructor_role_ids() or Sections.is_admin?(user, slug) do
+        _ ->
+          user
+      end
+
+    if Oli.Delivery.AuthorizationPolicy.access(actor, :bypass_paywall, section) do
       AccessSummary.instructor()
     else
       if is_nil(enrollment) and section.requires_enrollment do
@@ -757,6 +765,54 @@ defmodule Oli.Delivery.Paywall do
   """
   def get_payment_by(clauses) do
     Repo.get_by(Payment, clauses)
+  end
+
+  @doc "Changes payment for the current section enrollment using the authenticated administrator."
+  def manage_payment(actor, %Section{} = section, student_id, action)
+      when action in [:bypass, :invalidate] do
+    Repo.transact(fn ->
+      with :ok <-
+             Oli.Delivery.AuthorizationPolicy.authorize_current(actor, :manage_payment, section),
+           %Enrollment{} = enrollment <-
+             Repo.one(
+               from e in Enrollment,
+                 join: s in assoc(e, :section),
+                 where:
+                   e.section_id == ^section.id and e.user_id == ^student_id and
+                     e.status == :enrolled and s.status == :active and s.requires_payment,
+                 lock: fragment("FOR UPDATE OF ?", e)
+             ) do
+        change_payment(action, enrollment, section, actor.id)
+      else
+        _ -> {:error, :forbidden}
+      end
+    end)
+  end
+
+  defp change_payment(:invalidate, enrollment, section, actor_id) do
+    with {:ok, payment} <- get_active_payment_for(enrollment.id, section) do
+      update_payment(payment, %{type: :invalidated, invalidated_by_user_id: actor_id})
+    end
+  end
+
+  defp change_payment(:bypass, enrollment, section, actor_id) do
+    case get_active_payment_for(enrollment.id, section) do
+      {:ok, _} ->
+        {:error, :already_paid}
+
+      {:error, :no_active_payment_found} ->
+        now = DateTime.utc_now()
+
+        create_payment(%{
+          type: :bypass,
+          generation_date: now,
+          application_date: now,
+          amount: Money.new(0, "USD"),
+          section_id: section.id,
+          enrollment_id: enrollment.id,
+          bypassed_by_user_id: actor_id
+        })
+    end
   end
 
   @doc """

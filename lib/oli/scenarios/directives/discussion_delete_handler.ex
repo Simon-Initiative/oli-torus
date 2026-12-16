@@ -3,7 +3,7 @@ defmodule Oli.Scenarios.Directives.DiscussionDeleteHandler do
   Deletes named discussion posts through the collaboration authorization path.
   """
 
-  alias Oli.Delivery.Sections
+  alias Oli.Delivery.AuthorizationPolicy
   alias Oli.Repo
   alias Oli.Resources.Collaboration
   alias Oli.Scenarios.DirectiveTypes.{DiscussionDeleteDirective, ExecutionState}
@@ -42,7 +42,7 @@ defmodule Oli.Scenarios.Directives.DiscussionDeleteHandler do
       post.user_id == actor.id ->
         :ok
 
-      post.section && Sections.is_instructor?(actor, post.section.slug) ->
+      post.section && AuthorizationPolicy.access(actor, :moderate_discussions, post.section) ->
         :ok
 
       true ->

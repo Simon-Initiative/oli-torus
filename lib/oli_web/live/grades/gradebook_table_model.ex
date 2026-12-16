@@ -202,15 +202,7 @@ defmodule OliWeb.Grades.GradebookTableModel do
     <div>
       <a
         class={grade_score_link_class(@score_status, @has_score?)}
-        href={
-          Routes.live_path(
-            OliWeb.Endpoint,
-            OliWeb.Progress.StudentResourceView,
-            @section_slug,
-            @student_id,
-            @row.resource_id
-          )
-        }
+        href={attempt_path(assigns[:read_only], @section_slug, @student_id, @row.resource_id)}
       >
         <%= if @has_score? do %>
           <ThresholdValue.render
@@ -281,15 +273,7 @@ defmodule OliWeb.Grades.GradebookTableModel do
         case assigns.show_all_links do
           true ->
             ~H"""
-            <a href={
-              Routes.live_path(
-                OliWeb.Endpoint,
-                OliWeb.Progress.StudentResourceView,
-                @row.section.slug,
-                @row.id,
-                @resource_id
-              )
-            }>
+            <a href={attempt_path(assigns[:read_only], @row.section.slug, @row.id, @resource_id)}>
               <span>Not Finished</span>
             </a>
             """
@@ -308,15 +292,7 @@ defmodule OliWeb.Grades.GradebookTableModel do
     case assigns.show_all_links do
       true ->
         ~H"""
-        <a href={
-          Routes.live_path(
-            OliWeb.Endpoint,
-            OliWeb.Progress.StudentResourceView,
-            @row.section.slug,
-            @row.id,
-            @resource_id
-          )
-        }>
+        <a href={attempt_path(assigns[:read_only], @row.section.slug, @row.id, @resource_id)}>
           <span class="text-muted">No Attempt</span>
         </a>
         """
@@ -347,15 +323,7 @@ defmodule OliWeb.Grades.GradebookTableModel do
 
     if out_of == 0 or out_of == 0.0 do
       ~H"""
-      <a href={
-        Routes.live_path(
-          OliWeb.Endpoint,
-          OliWeb.Progress.StudentResourceView,
-          @row.section.slug,
-          @row.id,
-          @resource_id
-        )
-      }>
+      <a href={attempt_path(assigns[:read_only], @row.section.slug, @row.id, @resource_id)}>
         <.score_badge score={@score} out_of={@out_of} />
       </a>
       """
@@ -386,15 +354,7 @@ defmodule OliWeb.Grades.GradebookTableModel do
         })
 
       ~H"""
-      <a href={
-        Routes.live_path(
-          OliWeb.Endpoint,
-          OliWeb.Progress.StudentResourceView,
-          @row.section.slug,
-          @row.id,
-          @resource_id
-        )
-      }>
+      <a href={attempt_path(assigns[:read_only], @row.section.slug, @row.id, @resource_id)}>
         <.score_badge score={@safe_score} out_of={@safe_out_of} score_status={@score_status} />
       </a>
       <%= if @was_late do %>
@@ -435,4 +395,15 @@ defmodule OliWeb.Grades.GradebookTableModel do
   defp grade_score_link_class(:bad, true), do: "text-red-500"
   defp grade_score_link_class(_score_status, true), do: "text-black dark:text-gray-300"
   defp grade_score_link_class(_score_status, false), do: "text-black dark:text-gray-300"
+  defp attempt_path(true, _, _, _), do: nil
+
+  defp attempt_path(_, slug, student_id, resource_id) do
+    Routes.live_path(
+      OliWeb.Endpoint,
+      OliWeb.Progress.StudentResourceView,
+      slug,
+      student_id,
+      resource_id
+    )
+  end
 end

@@ -119,6 +119,50 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
              )
     end
 
+    test "an instructor cannot bypass or invalidate payment through component events", ctx do
+      %{student: student, student_enrollment: enrollment} = enrolled_student_and_instructor(ctx)
+
+      {:ok, section} =
+        Sections.update_section(ctx.section, %{
+          requires_payment: true,
+          amount: Money.new(1000, "USD")
+        })
+
+      {:ok, view, _} = open_actions(ctx.conn, section, student)
+      target = with_target(view, "#student_actions")
+
+      render_click(target, "bypass_payment", %{
+        "enrollment_id" => enrollment.id,
+        "bypassed_by_user_id" => ctx.instructor.id
+      })
+
+      refute Paywall.has_paid?(enrollment)
+
+      {:ok, payment} =
+        Paywall.create_payment(%{
+          generation_date: DateTime.utc_now(),
+          amount: Money.new(50, "USD"),
+          section_id: section.id,
+          enrollment_id: enrollment.id
+        })
+
+      render_click(target, "invalidate_payment")
+      assert Oli.Repo.get!(Payment, payment.id).type == :direct
+    end
+
+    test "enrollment events recheck instructor privileges on an open component", ctx do
+      %{student: student, student_enrollment: enrollment} = enrolled_student_and_instructor(ctx)
+      {:ok, view, _} = open_actions(ctx.conn, ctx.section, student)
+      instructor_enrollment = Sections.get_enrollment(ctx.section.slug, ctx.instructor.id)
+      instructor_enrollment |> Ecto.Changeset.change(status: :suspended) |> Oli.Repo.update!()
+      target = with_target(view, "#student_actions")
+      render_click(target, "unenroll")
+      assert Oli.Repo.get!(Enrollment, enrollment.id).status == :enrolled
+      enrollment |> Ecto.Changeset.change(status: :suspended) |> Oli.Repo.update!()
+      render_click(target, "re_enroll")
+      assert Oli.Repo.get!(Enrollment, enrollment.id).status == :suspended
+    end
+
     test "can unenroll students", %{
       section: section,
       conn: conn,
@@ -427,6 +471,38 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
       assert has_element?(view, "#student-payment-details dd", "Not paid")
     end
 
+    test "bypass uses the mounted student and signed-in admin and ignores repeated requests", %{
+      conn: conn,
+      admin: admin,
+      section: section
+    } do
+      student = insert(:user)
+      {:ok, enrollment} = enroll_learner(student, section)
+      {:ok, other} = enroll_learner(insert(:user), insert(:section))
+      {:ok, view, _} = open_actions(conn, section, student)
+      target = with_target(view, "#student_actions")
+
+      render_click(target, "bypass_payment", %{
+        "enrollment_id" => other.id,
+        "bypassed_by_user_id" => -1
+      })
+
+      render_click(target, "bypass_payment", %{})
+      refute Paywall.has_paid?(other)
+
+      assert [%{type: :bypass, bypassed_by_user_id: id}] =
+               Oli.Repo.all(where(Payment, [p], p.enrollment_id == ^enrollment.id))
+
+      assert id == admin.id
+
+      admin
+      |> Ecto.Changeset.change(system_role_id: Oli.Accounts.SystemRole.role_id().author)
+      |> Oli.Repo.update!()
+
+      render_click(target, "invalidate_payment")
+      assert Paywall.has_paid?(enrollment)
+    end
+
     test "allow bypass payment for a user", %{conn: conn, section: section} do
       student = insert(:user)
 
@@ -530,6 +606,30 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
 
       assert has_element?(view, "span", "Transfer Enrollment")
       assert has_element?(view, "button", "Transfer Enrollment")
+    end
+
+    test "transfer rejects an unrelated section, a mismatched student, and a revoked administrator",
+         ctx do
+      %{section_1: source, section_2: target, user_1: student, user_2: recipient, admin: admin} =
+        ctx
+
+      {:ok, _} = enroll_learner(student, source)
+      {:ok, _} = enroll_learner(recipient, target)
+      other = insert(:section)
+      {:ok, _} = enroll_learner(recipient, other)
+
+      transfer = fn section, id ->
+        Oli.Delivery.Transfer.transfer_enrollment(admin, source, student.id, section, id)
+      end
+
+      assert {:error, :forbidden} = transfer.(other, recipient.id)
+      assert {:error, :forbidden} = transfer.(target, student.id)
+
+      admin
+      |> Ecto.Changeset.change(system_role_id: Oli.Accounts.SystemRole.role_id().author)
+      |> Oli.Repo.update!()
+
+      assert {:error, :forbidden} = transfer.(target, recipient.id)
     end
 
     test "allow transfer enrollment to another section", %{
@@ -849,8 +949,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
         section: section,
         user: student,
         is_admin: true,
-        actor: nil,
-        bypassed_by_user_id: student.id
+        actor: nil
       }
 
       {:ok, socket} = Actions.update(assigns, %Phoenix.LiveView.Socket{})

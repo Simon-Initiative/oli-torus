@@ -6,6 +6,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ProgressTab do
     <div>
       <.live_component
         id="progress_table"
+        read_only={assigns[:read_only] || false}
         module={OliWeb.Components.Delivery.Progress}
         params={@params}
         section_slug={@section_slug}
