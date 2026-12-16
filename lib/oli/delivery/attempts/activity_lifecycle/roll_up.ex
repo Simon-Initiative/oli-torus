@@ -62,6 +62,7 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
   alias Oli.Repo
   alias Oli.Delivery.Attempts.Scoring
   alias Oli.Resources.Revision
+  alias Oli.Resources.ScoringStrategy
   alias Oli.Delivery.Sections.Section
   alias Oli.Delivery.Sections.SectionResource
 
@@ -115,6 +116,8 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
     # details about the page they are on
     %{
       activity_attempt_id: activity_attempt_id,
+      selection_id: selection_id,
+      bank_page_content: bank_page_content,
       activity_id: activity_id,
       resource_attempt_id: resource_attempt_id,
       resource_access_id: resource_access_id,
@@ -131,8 +134,12 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
     # Record the time, so we apply it consistently to all records
     now = DateTime.utc_now()
 
+    bank_points =
+      bank_average_points(selection_id, activity_scoring_strategy_id, bank_page_content)
+
     %Result{score: score, out_of: out_of} =
       Scoring.calculate_score(activity_scoring_strategy_id, part_attempts)
+      |> rescale_score(bank_points)
 
     case score_as_you_go? do
       # Third query: retrieve portions of all of the activity attempts for this
@@ -156,6 +163,7 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
 
         %Result{score: aggregate_score, out_of: aggregate_out_of} =
           Scoring.calculate_score(page_scoring_strategy_id, all_attempts)
+          |> rescale_score(bank_points)
 
         # Now we calculate page attempt score - across the aggregate scores of all other
         # activities on this page and the one that we just calculated
@@ -451,6 +459,8 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
   end
 
   defp get_attempts_and_page_details(activity_attempt_guid) do
+    average_id = ScoringStrategy.get_id_by_type("average")
+
     from(
       a in ActivityAttempt,
       join: ra in ResourceAttempt,
@@ -468,6 +478,15 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
       where: a.attempt_guid == ^activity_attempt_guid,
       select: %{
         activity_attempt_id: a.id,
+        selection_id: a.selection_id,
+        bank_page_content:
+          fragment(
+            "CASE WHEN ? IS NOT NULL AND ? = ? THEN ? END",
+            a.selection_id,
+            rev.scoring_strategy_id,
+            ^average_id,
+            rev2.content
+          ),
         activity_out_of: a.out_of,
         resource_attempt_id: ra.id,
         activity_id: a.resource_id,
@@ -504,8 +523,18 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
   defp determine_activity_rollup_attrs(part_inputs, part_attempts, activity_attempt) do
     case determine_activity_rollup_state(part_inputs, part_attempts) do
       :evaluated ->
+        strategy = activity_attempt.revision.scoring_strategy_id
+
+        bank_points =
+          bank_average_points(
+            activity_attempt.selection_id,
+            strategy,
+            activity_attempt.resource_attempt.revision.content
+          )
+
         %Result{score: score, out_of: out_of} =
-          Scoring.calculate_score(activity_attempt.revision.scoring_strategy_id, part_attempts)
+          Scoring.calculate_score(strategy, part_attempts)
+          |> rescale_score(bank_points)
 
         %{
           score: score,

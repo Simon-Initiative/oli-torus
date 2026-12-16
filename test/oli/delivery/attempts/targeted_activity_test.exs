@@ -4,8 +4,10 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Activities
   alias Oli.Delivery.Attempts.ActivityLifecycle
+  alias Oli.Delivery.Attempts.ActivityLifecycle.Evaluate
   alias Oli.Delivery.Attempts.Core
   alias Oli.Delivery.Attempts.Core.ActivityAttempt
+  alias Oli.Delivery.Attempts.Core.StudentInput
   alias Oli.Delivery.Attempts.PageLifecycle
   alias Oli.Delivery.Attempts.PageLifecycle.FinalizationSummary
   alias Oli.Delivery.Sections
@@ -19,9 +21,18 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
     |> Jason.decode!()
   end
 
-  defp setup_targeted_activity(_) do
+  defp setup_targeted_activity(tags) do
     activity_type_id = Activities.get_registration_by_slug("oli_multi_input").id
     content = load_targeted_activity_content()
+
+    content =
+      case tags do
+        %{first_part_maximum: maximum} ->
+          update_in(content, ["authoring", "parts", Access.at(0), "outOf"], fn _ -> maximum end)
+
+        _ ->
+          content
+      end
 
     map =
       Seeder.base_project_with_resource2()
@@ -33,7 +44,7 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
           content: content,
           scope: "banked",
           activity_type_id: activity_type_id,
-          scoring_strategy_id: ScoringStrategy.get_id_by_type("total")
+          scoring_strategy_id: ScoringStrategy.get_id_by_type(Map.get(tags, :strategy, "total"))
         },
         :banked_activity
       )
@@ -46,7 +57,7 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
           "type" => "selection",
           "id" => "bank-selection-1",
           "count" => 1,
-          "pointsPerActivity" => 8,
+          "pointsPerActivity" => Map.get(tags, :points, 8),
           "logic" => %{"conditions" => nil}
         }
       ]
@@ -68,44 +79,47 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
     {:ok, map}
   end
 
+  defp start_bank_attempt(%{graded_page: %{revision: revision}, section: section, user1: user}) do
+    Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+
+    effective_settings =
+      Oli.Delivery.Settings.get_combined_settings(revision, section.id, user.id)
+
+    activity_provider = &Oli.Delivery.ActivityProvider.provide/6
+    datashop_session_id = UUID.uuid4()
+
+    Core.track_access(revision.resource_id, section.id, user.id)
+
+    {:ok,
+     %PageLifecycle.AttemptState{
+       resource_attempt: resource_attempt,
+       attempt_hierarchy: attempt_hierarchy
+     }} =
+      PageLifecycle.start(
+        revision.slug,
+        section.slug,
+        datashop_session_id,
+        user,
+        effective_settings,
+        activity_provider
+      )
+
+    {activity_attempt, part_attempts} =
+      attempt_hierarchy
+      |> Map.values()
+      |> hd()
+
+    {resource_attempt, activity_attempt, part_attempts, datashop_session_id}
+  end
+
   describe "bank selection grading" do
     setup [:setup_tags, :setup_targeted_activity]
 
     @tag isolation: "serializable"
-    test "finalize evaluates bank-selected activity using pointsPerActivity", %{
-      graded_page: %{revision: revision},
-      section: section,
-      user1: user,
-      banked_activity: banked_activity
-    } do
-      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
-
-      effective_settings =
-        Oli.Delivery.Settings.get_combined_settings(revision, section.id, user.id)
-
-      activity_provider = &Oli.Delivery.ActivityProvider.provide/6
-      datashop_session_id = UUID.uuid4()
-
-      Core.track_access(revision.resource_id, section.id, user.id)
-
-      {:ok,
-       %PageLifecycle.AttemptState{
-         resource_attempt: resource_attempt,
-         attempt_hierarchy: attempt_hierarchy
-       }} =
-        PageLifecycle.start(
-          revision.slug,
-          section.slug,
-          datashop_session_id,
-          user,
-          effective_settings,
-          activity_provider
-        )
-
-      {activity_attempt, part_attempts} =
-        attempt_hierarchy
-        |> Map.values()
-        |> hd()
+    test "finalize evaluates bank-selected activity using pointsPerActivity",
+         %{section: section, banked_activity: banked_activity} = context do
+      {resource_attempt, activity_attempt, part_attempts, datashop_session_id} =
+        start_bank_attempt(context)
 
       assert activity_attempt.resource_id == banked_activity.revision.resource_id
 
@@ -135,16 +149,6 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
       {:ok, %FinalizationSummary{resource_access: access}} =
         PageLifecycle.finalize(section.slug, resource_attempt.attempt_guid, datashop_session_id)
 
-      Core.get_latest_part_attempts(activity_attempt.attempt_guid)
-      |> Enum.map(fn pa ->
-        %{
-          part_id: pa.part_id,
-          lifecycle_state: pa.lifecycle_state,
-          score: pa.score,
-          out_of: pa.out_of
-        }
-      end)
-
       updated_activity_attempt =
         Repo.get_by!(ActivityAttempt, attempt_guid: activity_attempt.attempt_guid)
 
@@ -153,6 +157,97 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
       assert updated_activity_attempt.score == 8.0
       assert access.out_of == 8.0
       assert access.score == 8.0
+    end
+
+    @tag isolation: "serializable", strategy: "average", points: 2
+    test "finalize retains the bank value and scales part scores under Average",
+         %{section: section} = context do
+      {resource_attempt, activity_attempt, part_attempts, datashop_session_id} =
+        start_bank_attempt(context)
+
+      {:ok, _} =
+        ActivityLifecycle.save_student_input([
+          %{
+            attempt_guid: part_attempts["3677703835"].attempt_guid,
+            response: %{input: "1s^2 2s^2 2p^6 3s^2 3p^1"}
+          }
+        ])
+
+      {:ok, %FinalizationSummary{resource_access: access}} =
+        PageLifecycle.finalize(section.slug, resource_attempt.attempt_guid, datashop_session_id)
+
+      parts = Core.get_latest_part_attempts(activity_attempt.attempt_guid)
+      assert %{score: 2.0, out_of: 2.0} = Enum.find(parts, &(&1.part_id == "3677703835"))
+      assert %{score: +0.0, out_of: 2.0} = Enum.find(parts, &(&1.part_id == "1"))
+      assert %{score: 1.0, out_of: 2.0} = Core.get_activity_attempt_by(id: activity_attempt.id)
+      assert %{score: 1.0, out_of: 2.0} = access
+    end
+
+    @tag isolation: "serializable", strategy: "average", points: 2, first_part_maximum: 2
+    test "finalize retains the bank value when a part was scored before the fix",
+         %{section: section} = context do
+      {resource_attempt, activity_attempt, part_attempts, datashop_session_id} =
+        start_bank_attempt(context)
+
+      # The old divisor was 2 + 4, so a fully correct four-point part scored 4/3.
+      part_attempts["3677703835"]
+      |> Ecto.Changeset.change(score: 4 / 3, out_of: 4 / 3, lifecycle_state: :evaluated)
+      |> Repo.update!()
+
+      {:ok, %FinalizationSummary{resource_access: access}} =
+        PageLifecycle.finalize(section.slug, resource_attempt.attempt_guid, datashop_session_id)
+
+      assert %{score: 1.0, out_of: 2.0} = Core.get_activity_attempt_by(id: activity_attempt.id)
+      assert %{score: 1.0, out_of: 2.0} = access
+    end
+
+    @tag isolation: "serializable", strategy: "average", points: 2
+    test "score-as-you-go retry retains the bank value when an older Best attempt wins",
+         %{section: section, graded_page: %{revision: page}} = context do
+      {:ok, _} =
+        section.id
+        |> Sections.get_section_resource(page.resource_id)
+        |> Sections.update_section_resource(%{
+          batch_scoring: false,
+          scoring_strategy_id: ScoringStrategy.get_id_by_type("best")
+        })
+
+      {resource_attempt, activity_attempt, _, datashop_session_id} = start_bank_attempt(context)
+
+      # Simulate an attempt evaluated before strategy-aware bank scaling.
+      activity_attempt
+      |> Ecto.Changeset.change(score: 1.0, out_of: 1.0, lifecycle_state: :evaluated)
+      |> Repo.update!()
+
+      {:ok, {retry, _model}} =
+        ActivityLifecycle.reset_activity(
+          section.slug,
+          activity_attempt.attempt_guid,
+          datashop_session_id
+        )
+
+      assert %{out_of: 2.0} = Core.get_activity_attempt_by(attempt_guid: retry.attemptGuid)
+
+      inputs =
+        retry.attemptGuid
+        |> Core.get_latest_part_attempts()
+        |> Enum.map(fn part ->
+          input = if part.part_id == "1", do: "1s^2 2s^2 2p^3", else: "incorrect"
+          %{attempt_guid: part.attempt_guid, input: %StudentInput{input: input}}
+        end)
+
+      assert {:ok, _} =
+               Evaluate.evaluate_from_input(
+                 section.slug,
+                 retry.attemptGuid,
+                 inputs,
+                 datashop_session_id
+               )
+
+      assert %{score: 1.0, out_of: 2.0, aggregate_score: 2.0, aggregate_out_of: 2.0} =
+               Core.get_activity_attempt_by(attempt_guid: retry.attemptGuid)
+
+      assert %{score: 2.0, out_of: 2.0} = Repo.reload!(resource_attempt)
     end
   end
 end

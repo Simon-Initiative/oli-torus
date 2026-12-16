@@ -2,10 +2,60 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.Utils do
   alias Oli.Delivery.Attempts.Core.{ActivityAttempt}
   alias Oli.Activities.Model
   alias Oli.Delivery.Evaluation.{EvaluationContext, Standard}
+  alias Oli.Delivery.Evaluation.Actions.FeedbackAction
   alias Oli.Delivery.Evaluation.ExplanationContext
   alias Oli.Delivery.Evaluation.Explanation
+  alias Oli.Resources.{PageContent, ScoringStrategy}
 
   import Oli.Delivery.Attempts.Core
+
+  @average_strategy_id ScoringStrategy.get_id_by_type("average")
+
+  @doc """
+  Returns the selector's configured points for an Average-scored bank activity.
+
+  The page revision belongs to the resource attempt so the lookup remains stable
+  across retries, even when grading has already overwritten the activity's out_of.
+  """
+  def bank_average_points(
+        selection_id,
+        @average_strategy_id,
+        %{"model" => elements}
+      )
+      when is_binary(selection_id) do
+    case Enum.find_value(elements, &find_bank_selection(&1, selection_id)) do
+      %{"pointsPerActivity" => points} when is_number(points) and points >= 0 -> points
+      %{"pointsPerActivity" => _invalid} -> nil
+      %{} -> 1
+      nil -> nil
+    end
+  end
+
+  def bank_average_points(_, _, _), do: nil
+
+  defp find_bank_selection(%{"type" => "selection", "id" => id} = selection, id), do: selection
+
+  defp find_bank_selection(%{"children" => children} = element, id) when is_list(children) do
+    if PageContent.is_resource_group?(element),
+      do: Enum.find_value(children, &find_bank_selection(&1, id))
+  end
+
+  defp find_bank_selection(_, _), do: nil
+
+  @doc """
+  Reports an existing score out of a new maximum while preserving the fraction earned.
+  A nil maximum leaves the result on its existing scale.
+  """
+  def rescale_score(result, nil), do: result
+
+  def rescale_score(%{out_of: maximum} = result, maximum), do: result
+
+  def rescale_score(%{score: score, out_of: out_of} = result, maximum)
+      when is_number(score) and is_number(out_of) and out_of > 0 do
+    %{result | score: score / out_of * maximum, out_of: maximum}
+  end
+
+  def rescale_score(result, maximum), do: %{result | score: 0.0, out_of: maximum}
 
   # Filters out part_inputs whose attempts have already been evaluated.  This step
   # simply lowers the burden on an activity client for having to manage this - as
@@ -55,7 +105,23 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.Utils do
           # part id in the parsed model.
           part_map = Enum.reduce(parts, %{}, fn p, m -> Map.put(m, p.id, p) end)
 
-          scale_factor = determine_scale_factor(parts, activity_out_of)
+          bank_points =
+            case parts do
+              [_, _ | _] ->
+                bank_average_points(
+                  activity_attempt.selection_id,
+                  activity_attempt.revision.scoring_strategy_id,
+                  resource_attempt.revision.content
+                )
+
+              _ ->
+                nil
+            end
+
+          part_maxima = Map.new(parts, fn part -> {part.id, part_maximum(part)} end)
+
+          scale_factor =
+            determine_scale_factor(Map.values(part_maxima), activity_out_of, bank_points)
 
           attempt_map =
             Enum.reduce(part_attempts, %{}, fn p, m -> Map.put(m, p.attempt_guid, p) end)
@@ -80,6 +146,7 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.Utils do
             }
 
             Standard.perform(attempt_guid, context, part, scale_factor)
+            |> set_average_bank_part_maximum(bank_points, part_maxima[part.id] * scale_factor)
             |> Explanation.maybe_set_feedback_action_explanation(%ExplanationContext{
               part: part,
               part_attempt: attempt,
@@ -97,27 +164,31 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.Utils do
     {:ok, evaluations}
   end
 
-  # Determines the scaling factor to score and out_of to be applied at
-  # the part attempt level.
-  defp determine_scale_factor(parts, activity_out_of) do
-    total =
-      Enum.map(parts, fn p ->
-        max_response_score = Enum.reduce(p.responses, 0, fn r, max -> max(max, r.score) end)
-        part_out_of = if is_nil(p.out_of), do: 0, else: p.out_of
-        max(max_response_score, part_out_of)
-      end)
-      |> Enum.reduce(0, fn v, acc -> acc + v end)
-
-    case activity_out_of do
-      nil ->
-        1.0
-
-      _ ->
-        case total do
-          nil -> 1.0
-          0 -> 1.0
-          _ -> activity_out_of / total
-        end
-    end
+  defp part_maximum(part) do
+    Enum.reduce(part.responses, max(part.out_of || 0, 0), fn response, maximum ->
+      max(maximum, response.score)
+    end)
   end
+
+  # Average rolls up using the largest part maximum. Applying one factor to
+  # all parts preserves their percentages while scaling that maximum to the
+  # selector's points.
+  defp determine_scale_factor(part_maxima, activity_out_of, nil),
+    do: scale_factor(activity_out_of, Enum.sum(part_maxima))
+
+  defp determine_scale_factor(part_maxima, _activity_out_of, bank_points),
+    do: scale_factor(bank_points, Enum.max(part_maxima))
+
+  defp scale_factor(points, maximum) when is_number(points) and maximum > 0,
+    do: points / maximum
+
+  defp scale_factor(_, _), do: 1.0
+
+  # Some evaluation outcomes report only the response-score maximum. Preserve
+  # the fraction earned when reporting it out of the scaled authored maximum.
+  defp set_average_bank_part_maximum({:ok, %FeedbackAction{} = action}, bank_points, part_maximum)
+       when is_number(bank_points),
+       do: {:ok, rescale_score(action, part_maximum)}
+
+  defp set_average_bank_part_maximum(result, _, _), do: result
 end
