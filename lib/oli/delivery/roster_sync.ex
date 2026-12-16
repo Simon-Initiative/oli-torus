@@ -96,7 +96,7 @@ defmodule Oli.Delivery.RosterSync do
     end
   end
 
-  @doc "Pages through run history. Pass the last row's cursor to fetch the next page."
+  @doc "Pages through run history. The last row has a cursor only when another page exists."
   def list_runs(actor, section_id, opts \\ []) do
     scope = {:history, section_id}
 
@@ -107,7 +107,7 @@ defmodule Oli.Delivery.RosterSync do
         from r in Run,
           where: r.section_id == ^section.id,
           order_by: [desc: r.inserted_at, desc: r.id],
-          limit: ^limit
+          limit: ^(limit + 1)
 
       query =
         case cursor do
@@ -119,11 +119,11 @@ defmodule Oli.Delivery.RosterSync do
         end
 
       rows = present_runs(actor, section, Repo.all(query))
-      {:ok, add_cursor(rows, scope, &{&1.inserted_at, &1.id})}
+      {:ok, finish_page(rows, limit, scope, &{&1.inserted_at, &1.id})}
     end
   end
 
-  @doc "Pages through the exact proposed or committed changes, with an optional outcome filter."
+  @doc "Pages through proposed or committed changes, with a cursor only when more rows match."
   def list_changes(actor, section_id, id, opts \\ []) do
     result =
       Repo.transact(fn ->
@@ -149,7 +149,7 @@ defmodule Oli.Delivery.RosterSync do
                     i > offset and
                       (is_nil(opts[:outcome]) or row.outcome == opts[:outcome])
                   end)
-                  |> Enum.take(limit)
+                  |> Enum.take(limit + 1)
                   |> Enum.map(fn {row, i} ->
                     Map.take(row, [
                       :user_id,
@@ -164,7 +164,7 @@ defmodule Oli.Delivery.RosterSync do
                     |> Map.merge(%{id: i, preview_ref: run.preview_ref})
                   end)
 
-                {:ok, add_cursor(rows, scope, & &1.id)}
+                {:ok, finish_page(rows, limit, scope, & &1.id)}
               else
                 {:error, :plan_changed} ->
                   {:ok, {:invalidated, update!(run, reason: "stale_preview")}}
@@ -187,7 +187,7 @@ defmodule Oli.Delivery.RosterSync do
                     e.section_id == ^section_id and t.run_id == ^id and
                       t.id > ^offset,
                   order_by: t.id,
-                  limit: ^limit,
+                  limit: ^(limit + 1),
                   select: %{
                     id: t.id,
                     user_id: u.id,
@@ -204,7 +204,7 @@ defmodule Oli.Delivery.RosterSync do
                   do: where(query, [t], t.outcome == ^opts[:outcome]),
                   else: query
 
-              {:ok, add_cursor(Repo.all(query), scope, & &1.id)}
+              {:ok, finish_page(Repo.all(query), limit, scope, & &1.id)}
 
             _ ->
               {:ok, []}
@@ -559,13 +559,19 @@ defmodule Oli.Delivery.RosterSync do
     end
   end
 
-  defp add_cursor([], _, _), do: []
+  defp finish_page(rows, limit, scope, position) do
+    case Enum.split(rows, limit) do
+      {page, []} ->
+        page
 
-  defp add_cursor(rows, scope, position) do
-    List.update_at(rows, -1, fn last ->
-      token = Phoenix.Token.sign(OliWeb.Endpoint, "roster-sync-page", {scope, position.(last)})
-      Map.put(last, :cursor, token)
-    end)
+      {page, [_ | _]} ->
+        List.update_at(page, -1, fn last ->
+          token =
+            Phoenix.Token.sign(OliWeb.Endpoint, "roster-sync-page", {scope, position.(last)})
+
+          Map.put(last, :cursor, token)
+        end)
+    end
   end
 
   @doc false

@@ -1319,15 +1319,26 @@ defmodule OliWeb.Delivery.Student.Utils do
   end
 
   @doc """
-  Returns the localized name of an enrollment status.
+  Returns the localized name of an enrollment status from a schema or stored roster facts.
   """
 
-  @spec parse_enrollment_status(atom()) :: String.t()
-  def parse_enrollment_status(:enrolled), do: gettext("Enrolled")
-  def parse_enrollment_status(:unenrolled), do: gettext("Unenrolled")
-  def parse_enrollment_status(:suspended), do: gettext("Suspended")
-  def parse_enrollment_status(:pending_confirmation), do: gettext("Pending confirmation")
-  def parse_enrollment_status(:rejected), do: gettext("Rejected invitation")
+  @spec parse_enrollment_status(atom() | String.t()) :: String.t()
+  def parse_enrollment_status(status) when status in [:enrolled, "enrolled"],
+    do: gettext("Enrolled")
+
+  def parse_enrollment_status(status) when status in [:unenrolled, "unenrolled"],
+    do: gettext("Unenrolled")
+
+  def parse_enrollment_status(status) when status in [:suspended, "suspended"],
+    do: gettext("Suspended")
+
+  def parse_enrollment_status(status)
+      when status in [:pending_confirmation, "pending_confirmation"],
+      do: gettext("Pending confirmation")
+
+  def parse_enrollment_status(status) when status in [:rejected, "rejected"],
+    do: gettext("Rejected invitation")
+
   def parse_enrollment_status(_status), do: gettext("Unknown")
 
   @doc """

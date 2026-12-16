@@ -5,6 +5,7 @@ defmodule OliWeb.Sections.RosterSyncLive do
   alias Oli.Delivery.RosterSync
   alias OliWeb.Common.{Breadcrumb, FormatDateTime}
   alias OliWeb.Components.DesignTokens.Primitives.Button
+  alias OliWeb.Delivery.Student.Utils, as: StudentUtils
   alias OliWeb.Sections.{Mount, OverviewView}
   alias Lti_1p3.Roles.ContextRoles
 
@@ -203,8 +204,7 @@ defmodule OliWeb.Sections.RosterSyncLive do
   defp roster_path(section, params),
     do: ~p"/sections/#{section.slug}/manage/roster_sync?#{params}"
 
-  defp next_cursor(rows) when length(rows) == @page_size, do: List.last(rows).cursor
-  defp next_cursor(_), do: nil
+  defp next_cursor(rows), do: rows |> List.last(%{}) |> Map.get(:cursor)
   defp display_time(nil, _ctx), do: "—"
   defp display_time(value, ctx), do: FormatDateTime.date(value, ctx)
   defp status(:awaiting_confirmation), do: gettext("Awaiting confirmation")
@@ -278,10 +278,17 @@ defmodule OliWeb.Sections.RosterSyncLive do
     do: gettext("The run has changed. Check its current status.")
 
   defp reason_text(_), do: gettext("Contact Torus support with the run ID.")
+
+  defp lms_membership("active"), do: gettext("Active")
+  defp lms_membership("inactive"), do: gettext("Inactive")
+  defp lms_membership("absent"), do: gettext("Absent")
+  defp lms_membership(_), do: gettext("Unknown")
+
   defp membership(nil, _roles), do: "—"
 
   defp membership(facts, labels) do
     roles = Enum.map_join(facts["roles"], ", ", &Map.get(labels, &1, gettext("Unknown role")))
-    Enum.join(Enum.reject([Phoenix.Naming.humanize(facts["status"]), roles], &(&1 == "")), " · ")
+    status = StudentUtils.parse_enrollment_status(facts["status"])
+    Enum.join(Enum.reject([status, roles], &(&1 == "")), " · ")
   end
 end

@@ -264,9 +264,11 @@
               <td>{membership(row.before, @roles)}</td>
               <td>{membership(row.after, @roles)}</td>
               <td>
-                {Phoenix.Naming.humanize(row.reason)}<span :if={
+                {lms_membership(row.reason)}<span :if={
                   row.before && row.after && row.before["observation"] != row.after["observation"]
-                }> ({row.before["observation"]} → {row.after["observation"]})</span>
+                }> ({lms_membership(row.before["observation"])} → {lms_membership(
+                    row.after["observation"]
+                  )})</span>
               </td>
             </tr>
           </tbody>

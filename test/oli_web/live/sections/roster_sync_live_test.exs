@@ -88,6 +88,7 @@ defmodule OliWeb.Sections.RosterSyncLiveTest do
     end
 
     {:ok, view, _} = live(conn, path)
+    refute has_element?(view, "a", "Next runs")
     view |> element("#request-roster") |> render_click()
     {:ok, %{open: run}} = RosterSync.summary(admin, section.id)
     location = assert_patch(view)
@@ -102,6 +103,32 @@ defmodule OliWeb.Sections.RosterSyncLiveTest do
     returning |> element("a", "Next runs") |> render_click()
     assert has_element?(returning, "#roster-history tbody tr:only-child")
     assert has_element?(returning, "#roster-run", "Run ##{run.id}")
+  end
+
+  test "a full final page of roster changes has no next link", %{
+    conn: conn,
+    section: section,
+    path: path
+  } do
+    members =
+      for number <- 1..40 do
+        suffix = number |> Integer.to_string() |> String.pad_leading(2, "0")
+        %{user_id: "member-#{suffix}", name: "Member #{suffix}", roles: ["Learner"]}
+      end
+
+    Process.put(:lms_pages, %{@url => RosterSyncLMS.page(section, members)})
+
+    {:ok, view, _} = live(conn, path)
+    view |> element("#request-roster") |> render_click()
+    assert %{success: 1} = Oban.drain_queue(queue: :roster_sync)
+    send(view.pid, :refresh_progress)
+
+    view |> element("a", "View proposed changes") |> render_click()
+    assert has_element?(view, "#roster-changes tbody tr:last-child", "Member 20")
+    view |> element("a", "Next changes") |> render_click()
+    assert has_element?(view, "#roster-changes tbody tr:first-child", "Member 21")
+    assert has_element?(view, "#roster-changes tbody tr:last-child", "Member 40")
+    refute has_element?(view, "a", "Next changes")
   end
 
   test "only the displayed preview can be approved and committed results come from the worker", %{
