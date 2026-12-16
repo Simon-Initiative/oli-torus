@@ -2842,6 +2842,25 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       refute has_element?(view, "[data-instructor-preview-note] button")
     end
 
+    test "does not show notes in Instructor View", %{
+      conn: conn,
+      section: section,
+      user: user,
+      bank_page: bank_page
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
+      {:ok, view, _html} =
+        live(
+          conn,
+          OliWeb.Delivery.Instructor.PreviewRoutes.lesson_path(section.slug, bank_page.slug)
+        )
+
+      assert has_element?(view, "#instructor-preview-header[data-preview-view='instructor']")
+      assert has_element?(view, ".instructor-preview-activity-bank-selection-wrapper")
+      refute has_element?(view, "[data-instructor-preview-note]")
+    end
+
     test "does not show notes to learners", %{
       conn: conn,
       section: section,
