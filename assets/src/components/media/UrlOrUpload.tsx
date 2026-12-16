@@ -67,6 +67,7 @@ export const UrlOrUpload = (props: Props) => {
               selectionType={SELECTION_TYPES.SINGLE}
               initialSelectionPaths={props.initialSelectionPaths}
               onSelectionChange={props.onMediaSelectionChange}
+              showCurriculum={source === 'library'}
             />
           </ErrorBoundary>
         </div>

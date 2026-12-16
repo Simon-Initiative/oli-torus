@@ -297,3 +297,27 @@ export function fetchMedia(
 
   return makeRequest<PaginatedResponse<MediaItem>>(params);
 }
+
+export interface MediaCurriculumContainer {
+  id: number;
+  level: number;
+  label: string;
+}
+
+/** Fetches the draft hierarchy options displayed by the authoring media picker. */
+export async function fetchMediaCurriculum(project: ProjectSlug) {
+  const response = await makeRequest<{ containers: MediaCurriculumContainer[] }>({
+    url: `/media/project/${project}/curriculum`,
+  });
+  if ('containers' in response) return response.containers;
+  throw new Error(response.message);
+}
+
+/** Fetches all library items used in the selected container's saved draft pages. */
+export async function fetchMediaCurriculumItems(project: ProjectSlug, containerId: number) {
+  const response = await makeRequest<{ items: MediaItem[] }>({
+    url: `/media/project/${project}/curriculum/${containerId}`,
+  });
+  if ('items' in response) return response.items;
+  throw new Error(response.message);
+}

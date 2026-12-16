@@ -2,9 +2,10 @@ import React, { useState } from 'react';
 import { Provider } from 'react-redux';
 import { Transforms } from 'slate';
 import { Maybe } from 'tsmonad';
+import { CurriculumMediaModal } from 'components/media/MediaPickerFooter';
 import { UrlOrUpload } from 'components/media/UrlOrUpload';
 import { MIMETYPE_FILTERS, SELECTION_TYPES } from 'components/media/manager/MediaManager';
-import { Modal, ModalSize } from 'components/modal/Modal';
+import { ModalSize } from 'components/modal/Modal';
 import { modalActions } from 'actions/modal';
 import { configureStore } from 'state/store';
 import { MediaItem } from 'types/media';
@@ -51,7 +52,8 @@ export function selectPortrait(projectSlug: string): Promise<string | undefined>
 
       return (
         <Provider store={store}>
-          <Modal
+          <CurriculumMediaModal
+            clearMediaSelection={() => setSelection(Maybe.nothing<string>())}
             title="Select Image"
             size={ModalSize.X_LARGE}
             onOk={() => {
@@ -69,7 +71,7 @@ export function selectPortrait(projectSlug: string): Promise<string | undefined>
               mimeFilter={MIMETYPE_FILTERS.IMAGE}
               selectionType={SELECTION_TYPES.SINGLE}
             />
-          </Modal>
+          </CurriculumMediaModal>
         </Provider>
       );
     };
