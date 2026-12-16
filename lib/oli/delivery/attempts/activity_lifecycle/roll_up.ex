@@ -116,8 +116,7 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
     # details about the page they are on
     %{
       activity_attempt_id: activity_attempt_id,
-      selection_id: selection_id,
-      bank_page_content: bank_page_content,
+      bank_points: bank_points,
       activity_id: activity_id,
       resource_attempt_id: resource_attempt_id,
       resource_access_id: resource_access_id,
@@ -133,9 +132,6 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
 
     # Record the time, so we apply it consistently to all records
     now = DateTime.utc_now()
-
-    bank_points =
-      bank_average_points(selection_id, activity_scoring_strategy_id, bank_page_content)
 
     %Result{score: score, out_of: out_of} =
       Scoring.calculate_score(activity_scoring_strategy_id, part_attempts)
@@ -478,14 +474,42 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
       where: a.attempt_guid == ^activity_attempt_guid,
       select: %{
         activity_attempt_id: a.id,
-        selection_id: a.selection_id,
-        bank_page_content:
+        # Walk only the resource groups recognized by PageContent.is_resource_group?/1.
+        bank_points:
           fragment(
-            "CASE WHEN ? IS NOT NULL AND ? = ? THEN ? END",
+            """
+            CASE WHEN ? IS NOT NULL AND ? = ? THEN (
+              WITH RECURSIVE page_elements(element) AS (
+                SELECT jsonb_array_elements(
+                  CASE WHEN jsonb_typeof(? -> 'model') = 'array' THEN ? -> 'model' END
+                )
+                UNION ALL
+                SELECT jsonb_array_elements(
+                  CASE
+                    WHEN element ->> 'type' IN ('group', 'survey', 'alternatives', 'alternative')
+                      AND jsonb_typeof(element -> 'children') = 'array'
+                    THEN element -> 'children'
+                  END
+                )
+                FROM page_elements
+              )
+              SELECT CASE
+                WHEN element -> 'pointsPerActivity' IS NULL THEN 1.0
+                WHEN jsonb_typeof(element -> 'pointsPerActivity') = 'number'
+                  AND element -> 'pointsPerActivity' >= '0'::jsonb
+                THEN (element ->> 'pointsPerActivity')::double precision
+              END
+              FROM page_elements
+              WHERE element ->> 'type' = 'selection' AND element ->> 'id' = ?
+              LIMIT 1
+            ) END
+            """,
             a.selection_id,
             rev.scoring_strategy_id,
             ^average_id,
-            rev2.content
+            rev2.content,
+            rev2.content,
+            a.selection_id
           ),
         activity_out_of: a.out_of,
         resource_attempt_id: ra.id,

@@ -51,17 +51,28 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
 
     Seeder.ensure_published(map.publication.id)
 
-    page_content = %{
-      "model" => [
-        %{
-          "type" => "selection",
-          "id" => "bank-selection-1",
-          "count" => 1,
-          "pointsPerActivity" => Map.get(tags, :points, 8),
-          "logic" => %{"conditions" => nil}
-        }
-      ]
+    selection = %{
+      "type" => "selection",
+      "id" => "bank-selection-1",
+      "count" => 1,
+      "logic" => %{"conditions" => nil}
     }
+
+    selection =
+      case Map.get(tags, :points, 8) do
+        nil -> selection
+        points -> Map.put(selection, "pointsPerActivity", points)
+      end
+
+    elements =
+      case tags do
+        %{nested_selection: true} ->
+          inner = %{"type" => "group", "id" => "inner-group", "children" => [selection]}
+          [%{"type" => "group", "id" => "outer-group", "children" => [inner]}]
+
+        _ ->
+          [selection]
+      end
 
     map =
       Seeder.add_page(
@@ -69,7 +80,7 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
         %{
           title: "graded bank selection page",
           graded: true,
-          content: page_content
+          content: %{"model" => elements}
         },
         :container,
         :graded_page
@@ -201,53 +212,70 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
       assert %{score: 1.0, out_of: 2.0} = access
     end
 
-    @tag isolation: "serializable", strategy: "average", points: 2
-    test "score-as-you-go retry retains the bank value when an older Best attempt wins",
-         %{section: section, graded_page: %{revision: page}} = context do
-      {:ok, _} =
-        section.id
-        |> Sections.get_section_resource(page.resource_id)
-        |> Sections.update_section_resource(%{
-          batch_scoring: false,
-          scoring_strategy_id: ScoringStrategy.get_id_by_type("best")
-        })
+    for {label, points, expected_points} <- [{"configured", 2, 2.0}, {"default", nil, 1.0}] do
+      @tag isolation: "serializable", strategy: "average", nested_selection: true
+      @tag points: points, expected_points: expected_points
+      test "score-as-you-go retry retains the #{label} nested bank value when an older Best attempt wins",
+           %{section: section, graded_page: %{revision: page}, expected_points: expected_points} =
+             context do
+        {:ok, _} =
+          section.id
+          |> Sections.get_section_resource(page.resource_id)
+          |> Sections.update_section_resource(%{
+            batch_scoring: false,
+            scoring_strategy_id: ScoringStrategy.get_id_by_type("best")
+          })
 
-      {resource_attempt, activity_attempt, _, datashop_session_id} = start_bank_attempt(context)
+        {resource_attempt, activity_attempt, _, datashop_session_id} = start_bank_attempt(context)
 
-      # Simulate an attempt evaluated before strategy-aware bank scaling.
-      activity_attempt
-      |> Ecto.Changeset.change(score: 1.0, out_of: 1.0, lifecycle_state: :evaluated)
-      |> Repo.update!()
+        # Simulate an attempt evaluated before strategy-aware bank scaling.
+        old_maximum = expected_points / 2
 
-      {:ok, {retry, _model}} =
-        ActivityLifecycle.reset_activity(
-          section.slug,
-          activity_attempt.attempt_guid,
-          datashop_session_id
+        activity_attempt
+        |> Ecto.Changeset.change(
+          score: old_maximum,
+          out_of: old_maximum,
+          lifecycle_state: :evaluated
         )
+        |> Repo.update!()
 
-      assert %{out_of: 2.0} = Core.get_activity_attempt_by(attempt_guid: retry.attemptGuid)
+        {:ok, {retry, _model}} =
+          ActivityLifecycle.reset_activity(
+            section.slug,
+            activity_attempt.attempt_guid,
+            datashop_session_id
+          )
 
-      inputs =
-        retry.attemptGuid
-        |> Core.get_latest_part_attempts()
-        |> Enum.map(fn part ->
-          input = if part.part_id == "1", do: "1s^2 2s^2 2p^3", else: "incorrect"
-          %{attempt_guid: part.attempt_guid, input: %StudentInput{input: input}}
-        end)
+        assert %{out_of: ^expected_points} =
+                 Core.get_activity_attempt_by(attempt_guid: retry.attemptGuid)
 
-      assert {:ok, _} =
-               Evaluate.evaluate_from_input(
-                 section.slug,
-                 retry.attemptGuid,
-                 inputs,
-                 datashop_session_id
-               )
+        inputs =
+          retry.attemptGuid
+          |> Core.get_latest_part_attempts()
+          |> Enum.map(fn part ->
+            input = if part.part_id == "1", do: "1s^2 2s^2 2p^3", else: "incorrect"
+            %{attempt_guid: part.attempt_guid, input: %StudentInput{input: input}}
+          end)
 
-      assert %{score: 1.0, out_of: 2.0, aggregate_score: 2.0, aggregate_out_of: 2.0} =
-               Core.get_activity_attempt_by(attempt_guid: retry.attemptGuid)
+        assert {:ok, _} =
+                 Evaluate.evaluate_from_input(
+                   section.slug,
+                   retry.attemptGuid,
+                   inputs,
+                   datashop_session_id
+                 )
 
-      assert %{score: 2.0, out_of: 2.0} = Repo.reload!(resource_attempt)
+        assert %{
+                 score: ^old_maximum,
+                 out_of: ^expected_points,
+                 aggregate_score: ^expected_points,
+                 aggregate_out_of: ^expected_points
+               } =
+                 Core.get_activity_attempt_by(attempt_guid: retry.attemptGuid)
+
+        assert %{score: ^expected_points, out_of: ^expected_points} =
+                 Repo.reload!(resource_attempt)
+      end
     end
   end
 end
