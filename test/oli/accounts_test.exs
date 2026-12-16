@@ -536,6 +536,7 @@ defmodule Oli.AccountsTest do
         |> Repo.all()
 
       assert length(users) == 2
+      assert Enum.all?(users, &(&1.state == %{}))
     end
 
     test "update user data from edit account form successfully" do

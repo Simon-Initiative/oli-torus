@@ -76,7 +76,7 @@ defmodule Oli.Delivery.ExtrinsicState do
         {:error, {:not_found}}
 
       e ->
-        case Sections.update_enrollment(e, %{state: Map.merge(e.state, key_values)}) do
+        case Sections.update_enrollment(e, %{state: Map.merge(stored_state(e.state), key_values)}) do
           {:ok, u} ->
             notify_section(user_id, section_slug, :delta, key_values)
             {:ok, u.state}
@@ -97,7 +97,7 @@ defmodule Oli.Delivery.ExtrinsicState do
         {:error, {:not_found}}
 
       user ->
-        case Accounts.update_user(user, %{state: Map.merge(user.state, key_values)}) do
+        case Accounts.update_user(user, %{state: Map.merge(stored_state(user.state), key_values)}) do
           {:ok, u} ->
             notify_global(user_id, :delta, key_values)
             {:ok, u.state}
@@ -219,6 +219,12 @@ defmodule Oli.Delivery.ExtrinsicState do
     def has_visited_once(), do: "has_visited_once"
   end
 
+  # Users and enrollments created through `Repo.insert_all` (bulk invites, seeded
+  # accounts) can have a NULL state column, which is equivalent to empty state.
+  defp stored_state(nil), do: %{}
+  defp stored_state(state), do: state
+
+  defp filter_keys(nil, keys), do: filter_keys(%{}, keys)
   defp filter_keys(state, nil), do: state
 
   defp filter_keys(state, keys) do
@@ -231,6 +237,8 @@ defmodule Oli.Delivery.ExtrinsicState do
       end
     end)
   end
+
+  defp delete_keys(nil, _keys), do: %{}
 
   defp delete_keys(state, keys) do
     Map.keys(state)
