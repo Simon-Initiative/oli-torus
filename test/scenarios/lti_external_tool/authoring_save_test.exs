@@ -3,10 +3,8 @@ defmodule Oli.Scenarios.LtiExternalTool.AuthoringSaveTest do
 
   import Oli.Scenarios.LtiExternalTool.DeepLinkingHelpers
 
-  alias Oli.Accounts
   alias Oli.Authoring.Course
   alias Oli.Repo
-  alias Oli.Authoring.Editing.ActivityEditor
   alias Oli.Authoring.Locks
   alias Oli.Lti.AuthoringLaunch
   alias Oli.Publishing
@@ -55,9 +53,15 @@ defmodule Oli.Scenarios.LtiExternalTool.AuthoringSaveTest do
     }
 
     assert {:ok, [second]} =
-             ActivityEditor.bulk_edit(ctx.project.slug, ctx.page.resource_id, ctx.author.email, [
-               update
-             ])
+             Oli.Authoring.Audited.edit_activities(
+               Oli.TestHelpers.author_audit_context(),
+               ctx.project.slug,
+               ctx.page.resource_id,
+               ctx.author.email,
+               [
+                 update
+               ]
+             )
 
     assert second.id == first.id
     assert second.content["deepLink"] == ctx.activity.content["deepLink"]
@@ -70,6 +74,7 @@ defmodule Oli.Scenarios.LtiExternalTool.AuthoringSaveTest do
 
     assert {:ok, saved} =
              AuthoringLaunch.save_result(
+               Oli.TestHelpers.author_audit_context(),
                ctx.author,
                ctx.project.slug,
                ctx.activity.resource_id,
@@ -87,6 +92,7 @@ defmodule Oli.Scenarios.LtiExternalTool.AuthoringSaveTest do
 
     assert {:error, _} =
              AuthoringLaunch.save_result(
+               Oli.TestHelpers.author_audit_context(),
                ctx.author,
                ctx.project.slug,
                ctx.activity.resource_id,
@@ -104,6 +110,7 @@ defmodule Oli.Scenarios.LtiExternalTool.AuthoringSaveTest do
 
     assert {:error, _} =
              AuthoringLaunch.save_result(
+               Oli.TestHelpers.author_audit_context(),
                ctx.author,
                ctx.project.slug,
                ctx.activity.resource_id,
@@ -132,6 +139,7 @@ defmodule Oli.Scenarios.LtiExternalTool.AuthoringSaveTest do
 
     assert {:error, _} =
              AuthoringLaunch.save_result(
+               Oli.TestHelpers.author_audit_context(),
                ctx.author,
                ctx.project.slug,
                ctx.activity.resource_id,
@@ -147,10 +155,17 @@ defmodule Oli.Scenarios.LtiExternalTool.AuthoringSaveTest do
     other_id = Hooks.activity(ctx.state, "unconfigured").resource_id
 
     assert {:error, _} =
-             AuthoringLaunch.save_result(ctx.author, ctx.project.slug, other_id, token)
+             AuthoringLaunch.save_result(
+               Oli.TestHelpers.author_audit_context(),
+               ctx.author,
+               ctx.project.slug,
+               other_id,
+               token
+             )
 
     assert {:error, _} =
              AuthoringLaunch.save_result(
+               Oli.TestHelpers.author_audit_context(),
                ctx.author,
                ctx.project.slug,
                ctx.activity.resource_id,
@@ -167,6 +182,7 @@ defmodule Oli.Scenarios.LtiExternalTool.AuthoringSaveTest do
 
     assert {:error, _} =
              AuthoringLaunch.save_result(
+               Oli.TestHelpers.author_audit_context(),
                ctx.author,
                ctx.project.slug,
                ctx.activity.resource_id,
@@ -191,7 +207,11 @@ defmodule Oli.Scenarios.LtiExternalTool.AuthoringSaveTest do
 
   test "published revisions stay frozen when a later configuration is saved", ctx do
     assert {:ok, published} =
-             Publishing.publish_project(ctx.project, "Frozen selection", ctx.author.id)
+             Oli.TestHelpers.publish_project_fixture(
+               ctx.project,
+               "Frozen selection",
+               ctx.author.id
+             )
 
     assert {:acquired} =
              Locks.acquire(
@@ -207,6 +227,7 @@ defmodule Oli.Scenarios.LtiExternalTool.AuthoringSaveTest do
 
     assert {:ok, saved} =
              AuthoringLaunch.save_result(
+               Oli.TestHelpers.author_audit_context(),
                ctx.author,
                ctx.project.slug,
                ctx.activity.resource_id,
@@ -223,8 +244,9 @@ defmodule Oli.Scenarios.LtiExternalTool.AuthoringSaveTest do
     token = AuthoringLaunch.result_token(started.request, selection())
 
     assert {:ok, _} =
-             Oli.Lti.PlatformExternalTools.update_lti_external_tool_activity_deployment(
-               started.deployment,
+             Oli.Lti.Audited.update_external_tool_deployment(
+               Oli.TestHelpers.audit_context(),
+               started.deployment.deployment_id,
                %{deep_linking_enabled: false}
              )
 
@@ -238,6 +260,7 @@ defmodule Oli.Scenarios.LtiExternalTool.AuthoringSaveTest do
 
     assert {:error, _} =
              AuthoringLaunch.save_result(
+               Oli.TestHelpers.author_audit_context(),
                ctx.author,
                ctx.project.slug,
                ctx.activity.resource_id,
@@ -249,7 +272,7 @@ defmodule Oli.Scenarios.LtiExternalTool.AuthoringSaveTest do
 
   test "revoked accepted collaboration prevents every outstanding save", ctx do
     assert {:ok, author} =
-             Accounts.update_author(ctx.author, %{
+             Oli.TestHelpers.update_account_fixture(ctx.author, %{
                system_role_id: Oli.Accounts.SystemRole.role_id().author
              })
 
@@ -262,6 +285,7 @@ defmodule Oli.Scenarios.LtiExternalTool.AuthoringSaveTest do
 
     assert {:error, _} =
              AuthoringLaunch.save_result(
+               Oli.TestHelpers.author_audit_context(),
                author,
                ctx.project.slug,
                ctx.activity.resource_id,
@@ -281,6 +305,7 @@ defmodule Oli.Scenarios.LtiExternalTool.AuthoringSaveTest do
 
     assert {:error, :save_failed} =
              AuthoringLaunch.save_result(
+               Oli.TestHelpers.author_audit_context(),
                ctx.author,
                ctx.project.slug,
                ctx.activity.resource_id,
@@ -302,6 +327,7 @@ defmodule Oli.Scenarios.LtiExternalTool.AuthoringSaveTest do
 
     assert {:ok, saved} =
              AuthoringLaunch.save_result(
+               Oli.TestHelpers.author_audit_context(),
                ctx.author,
                ctx.project.slug,
                ctx.activity.resource_id,
@@ -369,9 +395,15 @@ defmodule Oli.Scenarios.LtiExternalTool.AuthoringSaveTest do
     assert {:error, {:invalid_update_field}} = edit(ctx, nil)
 
     assert {:error, {:invalid_update_field}} =
-             ActivityEditor.bulk_edit(ctx.project.slug, ctx.page.resource_id, ctx.author.email, [
-               %{"resource_id" => ctx.activity.resource_id, "content" => nil}
-             ])
+             Oli.Authoring.Audited.edit_activities(
+               Oli.TestHelpers.author_audit_context(),
+               ctx.project.slug,
+               ctx.page.resource_id,
+               ctx.author.email,
+               [
+                 %{"resource_id" => ctx.activity.resource_id, "content" => nil}
+               ]
+             )
 
     assert Hooks.activity(ctx.state).id == ctx.activity.id
     assert Hooks.activity(ctx.state).content == ctx.activity.content
@@ -466,6 +498,7 @@ defmodule Oli.Scenarios.LtiExternalTool.AuthoringSaveTest do
 
     assert {:error, _} =
              AuthoringLaunch.save_result(
+               Oli.TestHelpers.author_audit_context(),
                ctx.author,
                ctx.project.slug,
                ctx.activity.resource_id,
@@ -486,7 +519,8 @@ defmodule Oli.Scenarios.LtiExternalTool.AuthoringSaveTest do
 
   defp edit(ctx, content),
     do:
-      ActivityEditor.edit(
+      Oli.Authoring.Audited.edit_activity(
+        Oli.TestHelpers.author_audit_context(),
         ctx.project.slug,
         ctx.page.resource_id,
         ctx.activity.resource_id,

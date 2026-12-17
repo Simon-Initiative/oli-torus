@@ -136,7 +136,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.AddActivitiesAndToolsModal do
 
     with %Author{} = author <- Accounts.get_author(current_author.id),
          true <- Accounts.can_access?(author, project) do
-      save_selections(socket, project, Accounts.at_least_content_admin?(author))
+      save_selections(socket, author, project, Accounts.at_least_content_admin?(author))
     else
       _ ->
         send(self(), {:flash_message, {:error, "You don't have access to this project."}})
@@ -456,13 +456,16 @@ defmodule OliWeb.Workspaces.CourseAuthor.AddActivitiesAndToolsModal do
     {tools, activities}
   end
 
-  defp save_selections(socket, project, is_admin?) do
+  defp save_selections(socket, author, project, is_admin?) do
     %{pending_changes: pending_changes} = socket.assigns
 
     to_add = pending_changes.activities_to_add ++ pending_changes.tools_to_add
     to_remove = pending_changes.activities_to_remove ++ pending_changes.tools_to_remove
 
-    case Activities.bulk_update_project_activities(project.id, to_add, to_remove, is_admin?) do
+    context = Oli.Auditing.Context.for_actor(author, source: :ui)
+    changes = %{add: to_add, remove: to_remove}
+
+    case Oli.Activities.Audited.update_project_activities(context, project.id, changes, is_admin?) do
       :ok ->
         send(self(), {:flash_message, {:info, "Activities and tools updated successfully."}})
         send(self(), {:refresh_tools_and_activities})
@@ -472,8 +475,8 @@ defmodule OliWeb.Workspaces.CourseAuthor.AddActivitiesAndToolsModal do
         send(self(), {:flash_message, {:error, not_available_message(titles)}})
         {:noreply, socket}
 
-      {:error, message} ->
-        send(self(), {:flash_message, {:error, message}})
+      {:error, _reason} ->
+        send(self(), {:flash_message, {:error, "Failed to update project activities."}})
         {:noreply, socket}
     end
   end

@@ -1,8 +1,9 @@
 import React, { useCallback, useState } from 'react';
 import { Provider } from 'react-redux';
+import { CurriculumMediaModal } from 'components/media/MediaPickerFooter';
 import { UrlOrUpload } from 'components/media/UrlOrUpload';
 import { SELECTION_TYPES } from 'components/media/manager/MediaManager';
-import { Modal, ModalSize } from 'components/modal/Modal';
+import { ModalSize } from 'components/modal/Modal';
 import * as ContentModel from 'data/content/model/elements/types';
 import { configureStore } from 'state/store';
 import { MediaItem } from 'types/media';
@@ -60,14 +61,15 @@ export const WebpageModal = ({ onDone, onCancel, model, projectSlug }: ModalProp
   }, [alt, height, onDone, sanitizedTargetId, src, srcType, title, width]);
 
   return (
-    <Modal
+    <CurriculumMediaModal
+      clearMediaSelection={() => setSrc('')}
       title=""
       size={ModalSize.LARGE}
       okLabel="Save"
       cancelLabel="Cancel"
       onCancel={onCancel}
       onOk={onSave}
-      disableOk={targetIdInvalid}
+      disableOk={targetIdInvalid || (srcType === 'media_library' && !src)}
     >
       <div>
         <h3 className="mb-2">Settings</h3>
@@ -157,7 +159,7 @@ export const WebpageModal = ({ onDone, onCancel, model, projectSlug }: ModalProp
           </p>
         )}
       </div>
-    </Modal>
+    </CurriculumMediaModal>
   );
 };
 

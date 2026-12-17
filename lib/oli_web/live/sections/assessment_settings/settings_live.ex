@@ -4,6 +4,7 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsLive do
 
   alias Oli.Accounts
   alias Oli.Accounts.{Author, User}
+  alias Oli.Auditing.Context
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Settings.AssessmentSettings
   alias OliWeb.Icons
@@ -256,11 +257,11 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsLive do
     Accounts.get_author_preference(author, @scoring_mode_warning_dismissed_preference, false)
   end
 
-  defp dismiss_scoring_mode_warning(%User{} = user) do
-    Accounts.set_user_preference(user, @scoring_mode_warning_dismissed_preference, true)
-  end
-
-  defp dismiss_scoring_mode_warning(%Author{} = author) do
-    Accounts.set_author_preference(author, @scoring_mode_warning_dismissed_preference, true)
+  defp dismiss_scoring_mode_warning(%schema{} = account) when schema in [User, Author] do
+    Accounts.Audited.update_preferences(
+      Context.for_actor(account, source: :ui),
+      account,
+      %{@scoring_mode_warning_dismissed_preference => true}
+    )
   end
 end

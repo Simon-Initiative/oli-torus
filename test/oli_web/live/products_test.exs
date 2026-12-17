@@ -6,8 +6,6 @@ defmodule OliWeb.ProductsLiveTest do
   import Oli.Factory
   import Mox
 
-  alias Oli.Authoring.Course
-  alias Oli.Publishing
   alias Oli.Delivery.{Paywall, Sections}
   alias Oli.Delivery.Sections.Blueprint
   alias OliWeb.Router.Helpers, as: Routes
@@ -35,7 +33,7 @@ defmodule OliWeb.ProductsLiveTest do
     hierarchy = DbSeeder.base_project_with_larger_hierarchy()
 
     {:ok, publication} =
-      Publishing.publish_project(
+      Oli.TestHelpers.publish_project_fixture(
         hierarchy.project,
         "create template with units",
         hierarchy.author.id
@@ -62,7 +60,7 @@ defmodule OliWeb.ProductsLiveTest do
       insert(:section, type: :blueprint, requires_payment: true, amount: Money.new(10, "USD"))
 
     stub_real_current_time()
-    Paywall.create_payment_codes(product.slug, 20)
+    {:ok, _codes} = Paywall.create_payment_codes(product.slug, 20)
 
     [product: product]
   end
@@ -97,13 +95,13 @@ defmodule OliWeb.ProductsLiveTest do
     })
 
     {:ok, _initial_publication} =
-      Oli.Publishing.publish_project(project, "initial publication", admin.id)
+      Oli.TestHelpers.publish_project_fixture(project, "initial publication", admin.id)
 
     {:ok, product_with_updates} =
       Blueprint.create_blueprint(project.slug, "Updated Template", nil)
 
     {:ok, _follow_up_publication} =
-      Oli.Publishing.publish_project(project, "follow-up publication", admin.id)
+      Oli.TestHelpers.publish_project_fixture(project, "follow-up publication", admin.id)
 
     {:ok, product_without_updates} =
       Blueprint.create_blueprint(project.slug, "Current Template", nil)
@@ -117,7 +115,11 @@ defmodule OliWeb.ProductsLiveTest do
   describe "product overview content settings" do
     setup [:admin_conn, :create_product]
 
-    test "save event updates curriculum numbering visibility", %{conn: conn, product: product} do
+    test "save event updates curriculum numbering visibility", %{
+      conn: conn,
+      product: product,
+      admin: admin
+    } do
       {:ok, view, _html} = live(conn, live_view_details_route(product.slug))
 
       assert view
@@ -133,12 +135,59 @@ defmodule OliWeb.ProductsLiveTest do
       updated_section = Sections.get_section!(product.id)
       refute updated_section.display_curriculum_item_numbering
 
+      event =
+        assert_audited(:product_settings_changed,
+          section_id: product.id,
+          actor: admin,
+          source: :ui
+        )
+
+      assert event.changes["display_curriculum_item_numbering"]["after"] == false
+
       refute view
              |> element("#section_display_curriculum_item_numbering")
              |> render() =~ "checked"
     end
 
-    test "save event updates apply_major_updates", %{conn: conn, product: product} do
+    test "saving the content options keeps the welcome title", %{conn: conn, product: product} do
+      welcome_title = %{"type" => "p", "children" => [%{"text" => "Welcome!"}]}
+      {:ok, product} = put_section_fields(product, %{welcome_title: welcome_title})
+
+      {:ok, view, _html} = live(conn, live_view_details_route(product.slug))
+
+      view
+      |> element("form[phx-change='save']")
+      |> render_change(%{"section" => %{"display_curriculum_item_numbering" => "false"}})
+
+      assert Sections.get_section!(product.id).welcome_title == welcome_title
+
+      event = assert_audited(:product_settings_changed, section_id: product.id)
+      assert Map.keys(event.changes) == ["display_curriculum_item_numbering"]
+    end
+
+    test "save ignores fields the template forms do not render", %{conn: conn, product: product} do
+      {:ok, view, _html} = live(conn, live_view_details_route(product.slug))
+
+      view
+      |> element("form[phx-change='save']")
+      |> render_change(%{
+        "section" => %{
+          "display_curriculum_item_numbering" => "false",
+          "grade_passback_enabled" => "true",
+          "context_id" => "pushed-context",
+          "assistant_enabled" => "true"
+        }
+      })
+
+      updated_section = Sections.get_section!(product.id)
+      refute updated_section.display_curriculum_item_numbering
+
+      assert {updated_section.grade_passback_enabled, updated_section.context_id,
+              updated_section.assistant_enabled} ==
+               {product.grade_passback_enabled, product.context_id, product.assistant_enabled}
+    end
+
+    test "save event updates apply_major_updates", %{conn: conn, product: product, admin: admin} do
       {:ok, view, _html} = live(conn, live_view_details_route(product.slug))
 
       refute view
@@ -153,6 +202,18 @@ defmodule OliWeb.ProductsLiveTest do
 
       updated_section = Sections.get_section!(product.id)
       assert updated_section.apply_major_updates
+
+      event =
+        assert_audited(:publication_update_policy_changed,
+          section_id: product.id,
+          actor: admin,
+          source: :ui
+        )
+
+      assert {event.entity_type, event.changes["apply_major_updates"]["after"]} ==
+               {:product, true}
+
+      assert audit_events(:product_settings_changed, section_id: product.id) == []
 
       assert view
              |> element("#section_display_curriculum_item_numbering")
@@ -192,7 +253,7 @@ defmodule OliWeb.ProductsLiveTest do
       hierarchy: hierarchy
     } do
       {:ok, product} =
-        Sections.update_section(product, %{unnumbered_unit_ids: [hierarchy.unit1_resource.id]})
+        put_section_fields(product, %{unnumbered_unit_ids: [hierarchy.unit1_resource.id]})
 
       {:ok, view, _html} = live(conn, live_view_details_route(product.slug))
 
@@ -249,7 +310,7 @@ defmodule OliWeb.ProductsLiveTest do
     } do
       %{product_with_updates: archived_product} = create_products_with_and_without_updates(admin)
 
-      Oli.Delivery.Sections.update_section!(archived_product, %{status: :archived})
+      put_section_fields!(archived_product, %{status: :archived})
 
       {:ok, view, _html} = live(conn, @live_view_all_products)
 
@@ -311,7 +372,7 @@ defmodule OliWeb.ProductsLiveTest do
       [{_, product_2} | _] = create_product(conn)
 
       {:ok, product_2} =
-        Sections.update_section(product_2, %{
+        put_section_fields(product_2, %{
           amount: Money.new(250, "USD")
         })
 
@@ -483,6 +544,19 @@ defmodule OliWeb.ProductsLiveTest do
     end
   end
 
+  describe "user requests the products page of a project that does not exist" do
+    setup [:author_conn]
+
+    test "redirects to the course author workspace saying the project does not exist", %{
+      conn: conn
+    } do
+      conn = get(conn, live_view_products_route("no-such-project"))
+
+      assert redirected_to(conn, 302) == "/workspaces/course_author"
+      assert Phoenix.Flash.get(conn.assigns.flash, :info) == "That project does not exist"
+    end
+  end
+
   describe "details live view" do
     setup [:admin_conn, :create_product]
 
@@ -548,7 +622,7 @@ defmodule OliWeb.ProductsLiveTest do
              |> render() =~ "disabled"
     end
 
-    test "file is uploaded", %{conn: conn, product: product} do
+    test "file is uploaded", %{conn: conn, product: product, admin: admin} do
       Oli.Test.MockAws
       |> expect(:request, 1, fn %ExAws.Operation.S3{} ->
         {:ok, %{status_code: 200}}
@@ -582,6 +656,15 @@ defmodule OliWeb.ProductsLiveTest do
 
       assert has_element?(view, "#img-preview-gallery")
       assert has_element?(view, "#selected-image-preview #current-product-img")
+
+      event =
+        assert_audited(:product_settings_changed,
+          section_id: product.id,
+          actor: admin,
+          source: :ui
+        )
+
+      assert Map.keys(event.changes) == ["cover_image"]
     end
 
     test "canceling an upload restores previous rendered image", %{conn: conn} do
@@ -664,6 +747,21 @@ defmodule OliWeb.ProductsLiveTest do
       assert render(view) =~ "Create Template"
       assert render(view) =~ "This can be changed later"
       assert has_element?(view, "button[type='submit']", "Create")
+
+      view
+      |> form("form[phx-submit='create']",
+        create_product_form: %{"product_title" => "Authored product"}
+      )
+      |> render_submit()
+
+      product = Oli.Delivery.Sections.get_section_by_slug("authored_product")
+
+      assert_audited(:product_created,
+        section_id: product.id,
+        project_id: project.id,
+        actor: author,
+        source: :ui
+      )
     end
   end
 
@@ -758,7 +856,11 @@ defmodule OliWeb.ProductsLiveTest do
              )
     end
 
-    test "transfers payment codes to another product", %{conn: conn, product: product} do
+    test "transfers payment codes to another product", %{
+      conn: conn,
+      admin: admin,
+      product: product
+    } do
       product_2 =
         insert(:section,
           type: :blueprint,
@@ -792,11 +894,103 @@ defmodule OliWeb.ProductsLiveTest do
         )
 
       assert flash["info"] == "Payment codes transferred successfully"
+
+      event =
+        assert_audited(:payment_codes_transferred,
+          section_id: product.id,
+          actor: admin,
+          source: :ui
+        )
+
+      assert event.details == %{"transferred_count" => 20, "transferred_batch_count" => 1}
+    end
+
+    test "does not transfer payment codes to a product of another project", %{
+      conn: conn,
+      product: product
+    } do
+      foreign = insert(:section, type: :blueprint)
+      allow_transfer_payment_codes(product.base_project)
+
+      {:ok, view, _html} = live(conn, ~p"/authoring/products/#{product.slug}")
+
+      assert render_hook(view, "submit_transfer_payment_codes", %{
+               "product_id" => "#{foreign.id}"
+             }) =~ "Could not transfer payment codes"
+
+      assert Paywall.has_payment_codes?(product.id)
+      refute Paywall.has_payment_codes?(foreign.id)
+      assert audit_events(:payment_codes_transferred) == []
+    end
+
+    test "refuses a transfer submitted after the project stopped allowing transfers, and moves nothing",
+         %{conn: conn, product: product} do
+      product_2 =
+        insert(:section,
+          type: :blueprint,
+          requires_payment: true,
+          amount: Money.new(10, "USD"),
+          base_project: product.base_project,
+          base_project_id: product.base_project_id
+        )
+
+      allow_transfer_payment_codes(product.base_project)
+
+      {:ok, view, _html} = live(conn, ~p"/authoring/products/#{product.slug}")
+
+      view
+      |> element("button[phx-click='show_products_to_transfer']")
+      |> render_click()
+
+      Oli.Authoring.Course.get_project!(product.base_project_id)
+      |> Oli.TestHelpers.update_project_fixture(%{allow_transfer_payment_codes: false})
+
+      view
+      |> element("form[phx-submit='submit_transfer_payment_codes']")
+      |> render_submit(%{"product_id" => product_2.id})
+
+      assert Paywall.has_payment_codes?(product.id)
+      refute Paywall.has_payment_codes?(product_2.id)
+      assert render(view) =~ "Payment code transfers are disabled for this project."
+    end
+
+    test "shows an error when the transfer is confirmed without a destination", %{
+      conn: conn,
+      product: product
+    } do
+      allow_transfer_payment_codes(product.base_project)
+
+      {:ok, view, _html} = live(conn, ~p"/authoring/products/#{product.slug}")
+
+      view
+      |> element("button[phx-click='show_products_to_transfer']")
+      |> render_click()
+
+      view
+      |> element("form[phx-submit='submit_transfer_payment_codes']")
+      |> render_submit(%{})
+
+      assert Paywall.has_payment_codes?(product.id)
+      assert render(view) =~ "Could not transfer payment codes"
+    end
+
+    test "shows an error when the transfer names a destination id out of range", %{
+      conn: conn,
+      product: product
+    } do
+      allow_transfer_payment_codes(product.base_project)
+
+      {:ok, view, _html} = live(conn, ~p"/authoring/products/#{product.slug}")
+
+      render_hook(view, "submit_transfer_payment_codes", %{"product_id" => "9223372036854775808"})
+
+      assert Paywall.has_payment_codes?(product.id)
+      assert render(view) =~ "Could not transfer payment codes"
     end
   end
 
   defp allow_transfer_payment_codes(project) do
-    Course.update_project(project, %{
+    Oli.TestHelpers.update_project_fixture(project, %{
       allow_transfer_payment_codes: true
     })
   end

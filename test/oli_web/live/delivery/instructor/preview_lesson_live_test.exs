@@ -87,6 +87,20 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
       assert html =~ "id=\"bottom-bar-wrapper\""
     end
 
+    test "records the instructor's outline panel preference", %{
+      conn: conn,
+      section: section,
+      page_revision: page_revision,
+      user: user
+    } do
+      {:ok, view, _html} = live(conn, PreviewRoutes.lesson_path(section.slug, page_revision.slug))
+
+      render_hook(view, "toggle_outline_sidebar", %{})
+
+      event = assert_audited(:preferences_changed, actor: user, source: :ui)
+      assert event.changes["page_outline_panel_active?"]["after"] == true
+    end
+
     test "does not render the outline and notes toggles for graded preview pages", %{
       conn: conn,
       section: section,
@@ -1767,7 +1781,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
     map = Seeder.add_page(map, second_page_attrs, :container, :next_page)
 
     {:ok, publication} =
-      Oli.Publishing.publish_project(map.project, "preview lesson", map.author.id)
+      Oli.TestHelpers.publish_project_fixture(map.project, "preview lesson", map.author.id)
 
     map =
       map
@@ -1778,7 +1792,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
     page_section_resource = Sections.get_section_resource(map.section.id, map.page.resource.id)
 
     {:ok, _updated_section_resource} =
-      Sections.update_section_resource(page_section_resource, %{
+      put_section_resource_fields(page_section_resource, %{
         collab_space_config: %CollabSpaceConfig{status: :enabled}
       })
 
@@ -1994,7 +2008,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
     map = Seeder.add_page(map, page_attrs, :container, :page)
 
     {:ok, publication} =
-      Oli.Publishing.publish_project(map.project, "mixed preview page", map.author.id)
+      Oli.TestHelpers.publish_project_fixture(map.project, "mixed preview page", map.author.id)
 
     map =
       map
@@ -2081,7 +2095,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
     map = Seeder.add_page(map, page_attrs, :container, :page)
 
     {:ok, publication} =
-      Oli.Publishing.publish_project(map.project, "jump preview page", map.author.id)
+      Oli.TestHelpers.publish_project_fixture(map.project, "jump preview page", map.author.id)
 
     map =
       map
@@ -2188,7 +2202,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
     map = Seeder.add_page(map, page_attrs, :container, :page)
 
     {:ok, publication} =
-      Oli.Publishing.publish_project(map.project, "bank coverage preview", map.author.id)
+      Oli.TestHelpers.publish_project_fixture(map.project, "bank coverage preview", map.author.id)
 
     map =
       map
@@ -2371,7 +2385,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
     map = Seeder.add_page(map, page_attrs, :container, :page)
 
     {:ok, publication} =
-      Oli.Publishing.publish_project(map.project, "lo preview test", map.author.id)
+      Oli.TestHelpers.publish_project_fixture(map.project, "lo preview test", map.author.id)
 
     map =
       map

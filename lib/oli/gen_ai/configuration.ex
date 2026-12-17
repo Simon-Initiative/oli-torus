@@ -336,6 +336,15 @@ defmodule Oli.GenAI.Configuration do
     end
   end
 
+  @doc """
+  Takes the transaction-scoped lock that serializes configuration writes. Must run inside a
+  transaction; audited commands take it before reading the state they record.
+  """
+  def lock do
+    configuration_lock()
+    :ok
+  end
+
   defp configuration_lock, do: Repo.query!("SELECT pg_advisory_xact_lock(109492, 2)")
 
   defp lock_provider(id) do

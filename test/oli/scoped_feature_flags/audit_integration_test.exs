@@ -2,7 +2,6 @@ defmodule Oli.ScopedFeatureFlags.AuditIntegrationTest do
   use Oli.DataCase
 
   alias Oli.Auditing
-  alias Oli.Auditing.LogEvent
   alias Oli.ScopedFeatureFlags
 
   import Oli.Factory
@@ -12,11 +11,12 @@ defmodule Oli.ScopedFeatureFlags.AuditIntegrationTest do
       author = insert(:author)
       project = insert(:project)
 
-      # Clear any existing audit log entries
-      Repo.delete_all(LogEvent)
-
       assert {:ok, _flag_state} =
-               ScopedFeatureFlags.enable_feature(:mcp_authoring, project, author)
+               Oli.ScopedFeatureFlags.Audited.enable_feature(
+                 Oli.Auditing.Context.for_actor(author, source: :ui),
+                 :mcp_authoring,
+                 project
+               )
 
       # Check that an audit log entry was created
       events = Auditing.list_events()
@@ -35,29 +35,17 @@ defmodule Oli.ScopedFeatureFlags.AuditIntegrationTest do
       user = insert(:user)
       section = insert(:section)
 
-      # Clear any existing audit log entries
-      Repo.delete_all(LogEvent)
-
       # mcp_authoring should fail on section since it's authoring-scoped only
       assert {:error, %{invalid_scope: [error_msg]}} =
-               ScopedFeatureFlags.enable_feature(:mcp_authoring, section, user)
+               Oli.ScopedFeatureFlags.Audited.enable_feature(
+                 Oli.Auditing.Context.for_actor(user, source: :ui),
+                 :mcp_authoring,
+                 section
+               )
 
       assert error_msg =~ "does not support scope 'delivery'"
 
       # Check that no audit log entry was created for invalid operation
-      events = Auditing.list_events()
-      assert length(events) == 0
-    end
-
-    test "does not log when actor is nil" do
-      project = insert(:project)
-
-      # Clear any existing audit log entries
-      Repo.delete_all(LogEvent)
-
-      assert {:ok, _flag_state} = ScopedFeatureFlags.enable_feature(:mcp_authoring, project, nil)
-
-      # Check that no audit log entry was created
       events = Auditing.list_events()
       assert length(events) == 0
     end
@@ -69,20 +57,22 @@ defmodule Oli.ScopedFeatureFlags.AuditIntegrationTest do
       project = insert(:project)
 
       # First enable the feature
-      {:ok, _} = ScopedFeatureFlags.enable_feature(:mcp_authoring, project, author)
-
-      # Clear existing logs
-      Repo.delete_all(LogEvent)
+      {:ok, _} =
+        Oli.ScopedFeatureFlags.Audited.enable_feature(
+          Oli.Auditing.Context.for_actor(author, source: :ui),
+          :mcp_authoring,
+          project
+        )
 
       assert {:ok, _flag_state} =
-               ScopedFeatureFlags.disable_feature(:mcp_authoring, project, author)
+               Oli.ScopedFeatureFlags.Audited.disable_feature(
+                 Oli.Auditing.Context.for_actor(author, source: :ui),
+                 :mcp_authoring,
+                 project
+               )
 
-      # Check that an audit log entry was created
-      events = Auditing.list_events()
-      assert length(events) == 1
-
-      event = List.first(events)
-      assert event.event_type == :feature_flag_disabled
+      # Check that an audit log entry was created; enabling the feature recorded its own event.
+      assert [event] = Auditing.list_events(event_type: :feature_flag_disabled)
       assert event.author_id == author.id
       assert event.project_id == project.id
       assert event.details["feature_name"] == "mcp_authoring"
@@ -94,12 +84,13 @@ defmodule Oli.ScopedFeatureFlags.AuditIntegrationTest do
       user = insert(:user)
       section = insert(:section)
 
-      # Clear existing logs
-      Repo.delete_all(LogEvent)
-
       # mcp_authoring should fail on section since it's authoring-scoped only
       assert {:error, %{invalid_scope: [error_msg]}} =
-               ScopedFeatureFlags.disable_feature(:mcp_authoring, section, user)
+               Oli.ScopedFeatureFlags.Audited.disable_feature(
+                 Oli.Auditing.Context.for_actor(user, source: :ui),
+                 :mcp_authoring,
+                 section
+               )
 
       assert error_msg =~ "does not support scope 'delivery'"
 
@@ -115,20 +106,22 @@ defmodule Oli.ScopedFeatureFlags.AuditIntegrationTest do
       project = insert(:project)
 
       # First enable the feature
-      {:ok, _} = ScopedFeatureFlags.enable_feature(:mcp_authoring, project, author)
-
-      # Clear existing logs
-      Repo.delete_all(LogEvent)
+      {:ok, _} =
+        Oli.ScopedFeatureFlags.Audited.enable_feature(
+          Oli.Auditing.Context.for_actor(author, source: :ui),
+          :mcp_authoring,
+          project
+        )
 
       assert {:ok, _deleted_state} =
-               ScopedFeatureFlags.remove_feature(:mcp_authoring, project, author)
+               Oli.ScopedFeatureFlags.Audited.remove_feature(
+                 Oli.Auditing.Context.for_actor(author, source: :ui),
+                 :mcp_authoring,
+                 project
+               )
 
-      # Check that an audit log entry was created
-      events = Auditing.list_events()
-      assert length(events) == 1
-
-      event = List.first(events)
-      assert event.event_type == :feature_flag_removed
+      # Check that an audit log entry was created; enabling the feature recorded its own event.
+      assert [event] = Auditing.list_events(event_type: :feature_flag_removed)
       assert event.author_id == author.id
       assert event.project_id == project.id
       assert event.details["feature_name"] == "mcp_authoring"
@@ -140,12 +133,13 @@ defmodule Oli.ScopedFeatureFlags.AuditIntegrationTest do
       user = insert(:user)
       section = insert(:section)
 
-      # Clear existing logs
-      Repo.delete_all(LogEvent)
-
       # mcp_authoring doesn't exist for sections, so should return not found
       assert {:error, :not_found} =
-               ScopedFeatureFlags.remove_feature(:mcp_authoring, section, user)
+               Oli.ScopedFeatureFlags.Audited.remove_feature(
+                 Oli.Auditing.Context.for_actor(user, source: :ui),
+                 :mcp_authoring,
+                 section
+               )
 
       # Check that no audit log entry was created for failed operation
       events = Auditing.list_events()
@@ -156,11 +150,12 @@ defmodule Oli.ScopedFeatureFlags.AuditIntegrationTest do
       author = insert(:author)
       project = insert(:project)
 
-      # Clear existing logs
-      Repo.delete_all(LogEvent)
-
       assert {:error, :not_found} =
-               ScopedFeatureFlags.remove_feature(:mcp_authoring, project, author)
+               Oli.ScopedFeatureFlags.Audited.remove_feature(
+                 Oli.Auditing.Context.for_actor(author, source: :ui),
+                 :mcp_authoring,
+                 project
+               )
 
       # Check that no audit log entry was created for failed removal
       events = Auditing.list_events()
@@ -173,15 +168,16 @@ defmodule Oli.ScopedFeatureFlags.AuditIntegrationTest do
       author = insert(:author)
       project = insert(:project)
 
-      # Clear existing logs
-      Repo.delete_all(LogEvent)
-
       feature_settings = [
         {"mcp_authoring", true}
       ]
 
       assert {:ok, _flag_states} =
-               ScopedFeatureFlags.set_features_atomically(feature_settings, project, author)
+               Oli.ScopedFeatureFlags.Audited.set_features_atomically(
+                 Oli.Auditing.Context.for_actor(author, source: :ui),
+                 feature_settings,
+                 project
+               )
 
       # Check that audit log entries were created
       events = Auditing.list_events(order_by: [asc: :inserted_at])
@@ -200,16 +196,17 @@ defmodule Oli.ScopedFeatureFlags.AuditIntegrationTest do
       user = insert(:user)
       section = insert(:section)
 
-      # Clear existing logs
-      Repo.delete_all(LogEvent)
-
       feature_settings = [
         {"mcp_authoring", true}
       ]
 
       # Should fail due to scope constraint
       assert {:error, %{invalid_scope: [error_msg]}} =
-               ScopedFeatureFlags.set_features_atomically(feature_settings, section, user)
+               Oli.ScopedFeatureFlags.Audited.set_features_atomically(
+                 Oli.Auditing.Context.for_actor(user, source: :ui),
+                 feature_settings,
+                 section
+               )
 
       assert error_msg =~ "does not support scope 'delivery'"
 
@@ -222,51 +219,21 @@ defmodule Oli.ScopedFeatureFlags.AuditIntegrationTest do
       author = insert(:author)
       project = insert(:project)
 
-      # Clear existing logs
-      Repo.delete_all(LogEvent)
-
       # Use an invalid feature name to cause transaction failure
       feature_settings = [
         {"invalid_feature", true}
       ]
 
       assert {:error, _changeset} =
-               ScopedFeatureFlags.set_features_atomically(feature_settings, project, author)
+               Oli.ScopedFeatureFlags.Audited.set_features_atomically(
+                 Oli.Auditing.Context.for_actor(author, source: :ui),
+                 feature_settings,
+                 project
+               )
 
       # Check that no audit log entries were created due to transaction rollback
       events = Auditing.list_events()
       assert length(events) == 0
-    end
-  end
-
-  describe "audit log event descriptions" do
-    test "event_description returns proper description for feature flag events" do
-      # Test enabled event
-      enabled_event = %LogEvent{
-        event_type: :feature_flag_enabled,
-        details: %{"feature_name" => "mcp_authoring", "resource_type" => "project"}
-      }
-
-      assert LogEvent.event_description(enabled_event) ==
-               "Enabled feature flag 'mcp_authoring' for project"
-
-      # Test disabled event
-      disabled_event = %LogEvent{
-        event_type: :feature_flag_disabled,
-        details: %{"feature_name" => "mcp_authoring", "resource_type" => "section"}
-      }
-
-      assert LogEvent.event_description(disabled_event) ==
-               "Disabled feature flag 'mcp_authoring' for section"
-
-      # Test removed event
-      removed_event = %LogEvent{
-        event_type: :feature_flag_removed,
-        details: %{"feature_name" => "mcp_authoring", "resource_type" => "project"}
-      }
-
-      assert LogEvent.event_description(removed_event) ==
-               "Removed feature flag 'mcp_authoring' from project"
     end
   end
 
@@ -275,11 +242,12 @@ defmodule Oli.ScopedFeatureFlags.AuditIntegrationTest do
       author = insert(:author)
       project = insert(:project, title: "Test Project")
 
-      # Clear existing logs
-      Repo.delete_all(LogEvent)
-
       assert {:ok, _flag_state} =
-               ScopedFeatureFlags.enable_feature(:mcp_authoring, project, author)
+               Oli.ScopedFeatureFlags.Audited.enable_feature(
+                 Oli.Auditing.Context.for_actor(author, source: :ui),
+                 :mcp_authoring,
+                 project
+               )
 
       # Check that audit log includes project title
       events = Auditing.list_events()
@@ -293,12 +261,13 @@ defmodule Oli.ScopedFeatureFlags.AuditIntegrationTest do
       user = insert(:user)
       section = insert(:section, title: "Test Section")
 
-      # Clear existing logs
-      Repo.delete_all(LogEvent)
-
       # Should fail due to scope constraint
       assert {:error, %{invalid_scope: [error_msg]}} =
-               ScopedFeatureFlags.enable_feature(:mcp_authoring, section, user)
+               Oli.ScopedFeatureFlags.Audited.enable_feature(
+                 Oli.Auditing.Context.for_actor(user, source: :ui),
+                 :mcp_authoring,
+                 section
+               )
 
       assert error_msg =~ "does not support scope 'delivery'"
 
@@ -313,7 +282,12 @@ defmodule Oli.ScopedFeatureFlags.AuditIntegrationTest do
       project = insert(:project)
 
       # This should work without breaking - just no audit logging
-      assert {:ok, _flag_state} = ScopedFeatureFlags.enable_feature(:mcp_authoring, project)
+      assert {:ok, _flag_state} =
+               Oli.ScopedFeatureFlags.Audited.enable_feature(
+                 Oli.TestHelpers.audit_context(),
+                 :mcp_authoring,
+                 project
+               )
 
       # Verify the feature is enabled
       assert ScopedFeatureFlags.enabled?(:mcp_authoring, project)
@@ -323,10 +297,20 @@ defmodule Oli.ScopedFeatureFlags.AuditIntegrationTest do
       project = insert(:project)
 
       # Enable first
-      {:ok, _} = ScopedFeatureFlags.enable_feature(:mcp_authoring, project)
+      {:ok, _} =
+        Oli.ScopedFeatureFlags.Audited.enable_feature(
+          Oli.TestHelpers.audit_context(),
+          :mcp_authoring,
+          project
+        )
 
       # This should work without breaking - just no audit logging
-      assert {:ok, _flag_state} = ScopedFeatureFlags.disable_feature(:mcp_authoring, project)
+      assert {:ok, _flag_state} =
+               Oli.ScopedFeatureFlags.Audited.disable_feature(
+                 Oli.TestHelpers.audit_context(),
+                 :mcp_authoring,
+                 project
+               )
 
       # Verify the feature is disabled
       refute ScopedFeatureFlags.enabled?(:mcp_authoring, project)
@@ -336,10 +320,20 @@ defmodule Oli.ScopedFeatureFlags.AuditIntegrationTest do
       project = insert(:project)
 
       # Enable first
-      {:ok, _} = ScopedFeatureFlags.enable_feature(:mcp_authoring, project)
+      {:ok, _} =
+        Oli.ScopedFeatureFlags.Audited.enable_feature(
+          Oli.TestHelpers.audit_context(),
+          :mcp_authoring,
+          project
+        )
 
       # This should work without breaking - just no audit logging
-      assert {:ok, _deleted_state} = ScopedFeatureFlags.remove_feature(:mcp_authoring, project)
+      assert {:ok, _deleted_state} =
+               Oli.ScopedFeatureFlags.Audited.remove_feature(
+                 Oli.TestHelpers.audit_context(),
+                 :mcp_authoring,
+                 project
+               )
 
       # Verify the feature is no longer tracked
       refute ScopedFeatureFlags.enabled?(:mcp_authoring, project)
@@ -352,7 +346,11 @@ defmodule Oli.ScopedFeatureFlags.AuditIntegrationTest do
 
       # This should work without breaking - just no audit logging
       assert {:ok, _flag_states} =
-               ScopedFeatureFlags.set_features_atomically(feature_settings, project)
+               Oli.ScopedFeatureFlags.Audited.set_features_atomically(
+                 Oli.TestHelpers.audit_context(),
+                 feature_settings,
+                 project
+               )
 
       # Verify the features are set
       assert ScopedFeatureFlags.enabled?(:mcp_authoring, project)

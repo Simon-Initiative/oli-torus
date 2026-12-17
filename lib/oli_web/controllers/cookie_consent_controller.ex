@@ -1,6 +1,8 @@
 defmodule OliWeb.CookieConsentController do
   use OliWeb, :controller
 
+  alias Oli.Accounts
+  alias Oli.Auditing.Context
   alias Oli.Consent
 
   @doc "Persists validated consent cookies and reports whether that exact decision is stored."
@@ -24,7 +26,13 @@ defmodule OliWeb.CookieConsentController do
       user ->
         with {:ok, cookies} <- validate_cookies(params["cookies"]),
              {:ok, decision} <- validate_decision(Map.fetch(params, "decision")),
-             {:ok, persistence} <- Consent.persist_preferences(cookies, user.id, decision) do
+             {:ok, persistence} <-
+               Accounts.Audited.update_cookie_consent(
+                 Context.for_actor(user, source: :ui),
+                 user,
+                 cookies,
+                 decision
+               ) do
           choices =
             Enum.find_value(cookies, fn
               %{name: "_cky_opt_choices", value: value} -> value

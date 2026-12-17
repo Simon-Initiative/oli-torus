@@ -7,8 +7,9 @@ defmodule Oli.Accounts.PreviewUsers do
   users are marked with `is_preview`, owned through `preview_owner_author_id`, and are never
   linked through `author_id` nor logged in.
 
-  A reset supersedes the current preview user (`preview_superseded_at` is set) and creates a
-  new one; superseded users keep their enrollments, attempts and progress.
+  A reset (`Oli.Accounts.Audited.reset_preview_user/2`) supersedes the current preview user
+  (`preview_superseded_at` is set) and creates a new one; superseded users keep their
+  enrollments, attempts and progress.
 
   ## Contract for consumers
 
@@ -25,11 +26,10 @@ defmodule Oli.Accounts.PreviewUsers do
 
   import Ecto.Query, warn: false
 
-  alias Lti_1p3.Roles.ContextRoles
   alias Oli.Accounts
   alias Oli.Accounts.{Author, User}
-  alias Oli.Delivery.Sections
-  alias Oli.Delivery.Sections.{Enrollment, EnrollmentContextRole, Section}
+  alias Oli.Auditing.Context
+  alias Oli.Delivery.Sections.{Audited, Section}
   alias Oli.Repo
 
   @doc """
@@ -43,28 +43,6 @@ defmodule Oli.Accounts.PreviewUsers do
     Repo.transaction(fn ->
       with {:ok, _author} <- lock_author(author_id),
            {:ok, user} <- current_or_new_preview_user(author_id) do
-        user
-      else
-        {:error, reason} -> Repo.rollback(reason)
-      end
-    end)
-  end
-
-  @doc """
-  Replaces the author's current preview user with a new one.
-
-  The previous preview user is marked as superseded and keeps its enrollments, attempts and
-  progress; it is no longer returned by `resolve_preview_user/1`. If the author has no
-  current preview user, a new one is created. Both steps run in one transaction, so on
-  failure the previous preview user stays current.
-
-  Returns `{:ok, %User{}}` with the new preview user, or `{:error, reason}`.
-  """
-  def reset_preview_user(%Author{id: author_id}) do
-    Repo.transaction(fn ->
-      with {:ok, _author} <- lock_author(author_id),
-           :ok <- supersede_current_preview_user(author_id),
-           {:ok, user} <- insert_preview_user(author_id) do
         user
       else
         {:error, reason} -> Repo.rollback(reason)
@@ -89,17 +67,34 @@ defmodule Oli.Accounts.PreviewUsers do
   role from `preview_enrollment_role/1`, using the author's role as currently stored.
 
   If the preview user is already enrolled in the section, the existing enrollment and its
-  roles are kept (an inactive enrollment is reactivated). Returns `{:ok, %User{}}` with the
-  preview user, or `{:error, reason}` (for example, `{:error, :section_not_found}` when the
-  section no longer exists). The caller is responsible for authorizing the author's access
-  to the section.
+  roles are kept (an inactive enrollment is reactivated). Creation and reactivation record
+  `enrollment_changed` in the same transaction, with `context` as actor. `context` must be an
+  author context of `author` itself (for example `Context.for_actor(author, source: :ui)`);
+  any other context returns `{:error, :invalid_request}` and writes nothing.
+
+  Returns `{:ok, %User{}}` with the preview user, or `{:error, reason}` (for example,
+  `{:error, :section_not_found}` when the section no longer exists). The caller is responsible
+  for authorizing the author's access to the section.
   """
-  def enroll_preview_user(%Author{id: author_id}, %Section{id: section_id}) do
+  @spec enroll_preview_user(Context.t(), %Author{}, %Section{}) ::
+          {:ok, %User{}} | {:error, term()}
+  def enroll_preview_user(
+        %Context{actor_type: :author, author_id: author_id} = context,
+        %Author{id: author_id},
+        %Section{id: section_id}
+      )
+      when is_integer(author_id) do
     Repo.transaction(fn ->
       with {:ok, author} <- lock_author(author_id),
-           :ok <- lock_section(section_id),
+           {:ok, section} <- lock_section(section_id),
            {:ok, user} <- current_or_new_preview_user(author_id),
-           {:ok, _enrollment} <- ensure_enrollment(user, section_id, author) do
+           {:ok, _enrollment_id} <-
+             Audited.ensure_preview_enrollment(
+               context,
+               section,
+               user,
+               preview_enrollment_role(author)
+             ) do
         user
       else
         {:error, reason} -> Repo.rollback(reason)
@@ -107,105 +102,46 @@ defmodule Oli.Accounts.PreviewUsers do
     end)
   end
 
+  def enroll_preview_user(_context, _author, _section), do: {:error, :invalid_request}
+
   @doc """
-  Upgrades the enrollments of the author's current preview user to instructor when the
-  author changes from a non-admin to an admin role. Superseded preview users are not
-  changed, and no preview user is created. Any other role change is a no-op.
-
-  Must be called inside the transaction that updates the author's role.
+  Looks up the author's current preview user without creating one. Callers using this lookup
+  to change its enrollments must hold the author lock so a reset cannot supersede the user.
   """
-  def upgrade_on_admin_promotion(%Author{} = previous, %Author{} = updated) do
-    case {Accounts.is_admin?(previous), Accounts.is_admin?(updated)} do
-      {false, true} -> upgrade_enrollments_to_instructor(updated.id)
-      _ -> :ok
-    end
-  end
-
-  # Serializes preview user operations for the same author.
-  defp lock_author(author_id) do
-    case Repo.one(from a in Author, where: a.id == ^author_id, lock: "FOR NO KEY UPDATE") do
-      nil -> {:error, :author_not_found}
-      author -> {:ok, author}
-    end
-  end
-
-  # Keeps the section from being deleted until the enrollment is committed. `FOR KEY SHARE`
-  # only conflicts with deletes and key updates, so regular section edits are not blocked.
-  defp lock_section(section_id) do
-    case Repo.one(
-           from s in Section, where: s.id == ^section_id, select: s.id, lock: "FOR KEY SHARE"
-         ) do
-      nil -> {:error, :section_not_found}
-      _id -> :ok
-    end
-  end
-
-  defp ensure_enrollment(%User{id: user_id}, section_id, author) do
-    case Repo.get_by(Enrollment, user_id: user_id, section_id: section_id) do
-      nil ->
-        role = ContextRoles.get_role(preview_enrollment_role(author))
-        Sections.enroll(user_id, section_id, [role])
-
-      %Enrollment{status: :enrolled} = enrollment ->
-        {:ok, enrollment}
-
-      enrollment ->
-        enrollment
-        |> Enrollment.changeset(%{status: :enrolled})
-        |> Repo.update()
-    end
-  end
-
-  defp upgrade_enrollments_to_instructor(author_id) do
-    enrollments =
-      from(e in Enrollment,
-        join: u in subquery(current_preview_user_query(author_id)),
-        on: u.id == e.user_id
-      )
-
-    instructor_role_id = ContextRoles.get_role(:context_instructor).id
-
-    Repo.delete_all(
-      from ecr in EnrollmentContextRole,
-        where: ecr.enrollment_id in subquery(select(enrollments, [e], e.id))
-    )
-
-    Repo.insert_all(
-      EnrollmentContextRole,
-      select(enrollments, [e], %{enrollment_id: e.id, context_role_id: ^instructor_role_id})
-    )
-
-    :ok
-  end
-
-  defp current_or_new_preview_user(author_id) do
-    case current_preview_user(author_id) do
-      nil -> insert_preview_user(author_id)
-      user -> {:ok, user}
-    end
-  end
-
-  defp current_preview_user(author_id),
+  @spec current_preview_user(pos_integer()) :: User.t() | nil
+  def current_preview_user(author_id),
     do: author_id |> current_preview_user_query() |> Repo.one()
 
-  defp current_preview_user_query(author_id) do
+  @doc """
+  Returns the query of the author's current preview user (at most one, by a unique index).
+  """
+  @spec current_preview_user_query(pos_integer()) :: Ecto.Query.t()
+  def current_preview_user_query(author_id) do
     from u in User,
       where:
         u.is_preview and u.preview_owner_author_id == ^author_id and
           is_nil(u.preview_superseded_at)
   end
 
-  defp supersede_current_preview_user(author_id) do
-    now = DateTime.utc_now() |> DateTime.truncate(:second)
-
-    author_id
-    |> current_preview_user_query()
-    |> Repo.update_all(set: [preview_superseded_at: now, updated_at: now])
-
-    :ok
+  @doc """
+  Locks the author row (`FOR NO KEY UPDATE`), which serializes the preview user operations of
+  that author. Must run inside a transaction. Returns `{:ok, %Author{}}`, or
+  `{:error, :author_not_found}`.
+  """
+  @spec lock_author(pos_integer()) :: {:ok, %Author{}} | {:error, :author_not_found}
+  def lock_author(author_id) do
+    case Repo.one(from a in Author, where: a.id == ^author_id, lock: "FOR NO KEY UPDATE") do
+      nil -> {:error, :author_not_found}
+      author -> {:ok, author}
+    end
   end
 
-  defp insert_preview_user(author_id) do
+  @doc """
+  Returns the insert changeset of a new current preview user owned by the author. It writes
+  nothing; the caller inserts it while holding the author lock (`lock_author/1`).
+  """
+  @spec new_preview_user_changeset(pos_integer()) :: Ecto.Changeset.t()
+  def new_preview_user_changeset(author_id) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
     %User{
@@ -227,6 +163,30 @@ defmodule Oli.Accounts.PreviewUsers do
     |> Ecto.Changeset.check_constraint(:preview_owner_author_id,
       name: :preview_owner_requires_is_preview
     )
-    |> Repo.insert()
   end
+
+  # Keeps the section from being deleted until the enrollment is committed. `FOR KEY SHARE`
+  # only conflicts with deletes and key updates, so regular section edits are not blocked.
+  defp lock_section(section_id) do
+    case Repo.one(
+           from(s in Section,
+             where: s.id == ^section_id,
+             lock: "FOR KEY SHARE",
+             select: struct(s, [:id, :base_project_id, :institution_id])
+           )
+         ) do
+      nil -> {:error, :section_not_found}
+      section -> {:ok, section}
+    end
+  end
+
+  defp current_or_new_preview_user(author_id) do
+    case current_preview_user(author_id) do
+      nil -> insert_preview_user(author_id)
+      user -> {:ok, user}
+    end
+  end
+
+  defp insert_preview_user(author_id),
+    do: author_id |> new_preview_user_changeset() |> Repo.insert()
 end

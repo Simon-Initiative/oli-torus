@@ -154,7 +154,7 @@ defmodule OliWeb.Delivery.Student.DiscussionsLiveTest do
       Oli.Delivery.Sections.get_section_resource(section.id, container_revision.resource_id)
 
     {:ok, _} =
-      Oli.Delivery.Sections.update_section_resource(root_container_sr, %{
+      put_section_resource_fields(root_container_sr, %{
         collab_space_config: build(:collab_space_config, status: :enabled)
       })
 
@@ -208,7 +208,7 @@ defmodule OliWeb.Delivery.Student.DiscussionsLiveTest do
 
     test "can not access when not enrolled to course", %{conn: conn, section: section} do
       {:ok, section} =
-        Sections.update_section(section, %{
+        put_section_fields(section, %{
           requires_enrollment: true
         })
 
@@ -279,6 +279,51 @@ defmodule OliWeb.Delivery.Student.DiscussionsLiveTest do
       assert view
              |> element("div[id=\"post-#{course_discussion.id}\"]")
              |> render() =~ "My first discussion"
+    end
+
+    test "can delete their own course discussion", %{
+      conn: conn,
+      student: student,
+      section: section,
+      root_container: root_container
+    } do
+      Sections.enroll(student.id, section.id, [ContextRoles.get_role(:context_learner)])
+      Sections.mark_section_visited_for_student(section, student)
+
+      course_discussion =
+        insert(:post, %{
+          section: section,
+          resource: root_container.resource,
+          user: student,
+          content: %{message: "A discussion to delete"}
+        })
+
+      {:ok, view, _html} = live(conn, live_view_discussions_live_route(section.slug))
+
+      view
+      |> element("div[phx-click='select_tab'][phx-value-tab='discussions']")
+      |> render_click()
+
+      render_click(view, "set_delete_post_id", %{
+        "post-id" => "#{course_discussion.id}",
+        "visibility" => "public"
+      })
+
+      view |> form("#delete_post_form") |> render_submit()
+
+      assert Oli.Resources.Collaboration.get_post_by(%{id: course_discussion.id}).status ==
+               :deleted
+
+      event =
+        assert_audited(:post_deleted,
+          section_id: section.id,
+          entity_id: "#{course_discussion.id}",
+          affected_user_id: student.id,
+          actor: student,
+          source: :ui
+        )
+
+      assert event.details["post_kind"] == "discussion"
     end
 
     test "can see all details for a course discussion", %{
@@ -376,6 +421,7 @@ defmodule OliWeb.Delivery.Student.DiscussionsLiveTest do
       |> render_click
 
       refute render(view) =~ "My first discussion :)"
+      audit_count = audit_event_count()
 
       form(view, "form[id=\"new_discussion_form\"]")
       |> render_submit(%{
@@ -390,6 +436,9 @@ defmodule OliWeb.Delivery.Student.DiscussionsLiveTest do
       })
 
       assert render(view) =~ "My first discussion :)"
+
+      # Creating a post is learner activity, not administration
+      assert audit_event_count() == audit_count
     end
 
     test "can create a new discussion anonymously", %{
@@ -696,7 +745,7 @@ defmodule OliWeb.Delivery.Student.DiscussionsLiveTest do
       %{conn: conn, student: student, section: section} = ctx
       Sections.enroll(student.id, section.id, [ContextRoles.get_role(:context_learner)])
       Sections.mark_section_visited_for_student(section, student)
-      section = Sections.update_section!(section, %{certificate_enabled: true})
+      section = put_section_fields!(section, %{certificate_enabled: true})
 
       {:ok, view, _html} = live(conn, live_view_discussions_live_route(section.slug))
 
@@ -723,7 +772,7 @@ defmodule OliWeb.Delivery.Student.DiscussionsLiveTest do
       %{conn: conn, student: student, section: section, root_container: root_container} = ctx
       Sections.enroll(student.id, section.id, [ContextRoles.get_role(:context_learner)])
       Sections.mark_section_visited_for_student(section, student)
-      section = Sections.update_section!(section, %{certificate_enabled: true})
+      section = put_section_fields!(section, %{certificate_enabled: true})
 
       post =
         insert(:post, %{
@@ -809,7 +858,7 @@ defmodule OliWeb.Delivery.Student.DiscussionsLiveTest do
            section: section
          } do
       Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
-      section = Sections.update_section!(section, %{certificate_enabled: true})
+      {:ok, section} = put_section_fields(section, %{certificate_enabled: true})
 
       {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}/instructor/discussions")
 
@@ -873,7 +922,7 @@ defmodule OliWeb.Delivery.Student.DiscussionsLiveTest do
       assert has_element?(view, "button[data-role=\"new-discussion\"]", "New Discussion")
 
       {:ok, _root_container_sr} =
-        Oli.Delivery.Sections.update_section_resource(root_container_sr, %{
+        put_section_resource_fields(root_container_sr, %{
           collab_space_config: build(:collab_space_config, status: :disabled)
         })
 

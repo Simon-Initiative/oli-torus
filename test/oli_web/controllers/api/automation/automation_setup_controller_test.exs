@@ -97,9 +97,29 @@ defmodule OliWeb.Api.AutomationSetupControllerTest do
       {:ok, project} =
         Oli.Authoring.Course.get_project_by_slug(project_slug) |> trap_nil("Project not found")
 
+      setup_actor = [actor: {:system, :playwright_setup}, source: :api, project_id: project.id]
+      assert_audited(:project_imported, setup_actor)
+      assert [_ | _] = audit_events(:project_published, setup_actor)
+
       section = Oli.Delivery.Sections.get_section_by(slug: section_slug)
       assert section.id == section_id
       assert section.title == "Automation test section"
+      assert_audited(:section_created, [section_id: section_id] ++ setup_actor)
+
+      # The educator's enrollment is part of the creation; the learner's is its own event
+      assert Oli.Delivery.Sections.is_instructor?(
+               %Oli.Accounts.User{id: educator_id},
+               section_slug
+             )
+
+      assert audit_events(:instructor_access_changed, affected_user_id: educator_id) == []
+
+      assert_audited(:enrollment_changed,
+        section_id: section_id,
+        affected_user_id: learner_id,
+        actor: {:system, :playwright_setup},
+        source: :api
+      )
 
       publication = Repo.one!(from p in Publication, where: p.project_id == ^project.id, limit: 1)
 
@@ -156,6 +176,9 @@ defmodule OliWeb.Api.AutomationSetupControllerTest do
         },
         "section_deleted" => %{"success" => true}
       } = response
+
+      # The section teardown records its deletion as the teardown system actor
+      assert_audited(:section_deleted, actor: {:system, :playwright_teardown}, source: :api)
 
       assert is_integer(project_teardown_job_id)
 
@@ -280,11 +303,9 @@ defmodule OliWeb.Api.AutomationSetupControllerTest do
       target = automation_author()
 
       {:ok, _} =
-        Accounts.admin_update_author(
-          target,
-          %{"system_role_id" => SystemRole.role_id().system_admin},
-          grantor
-        )
+        Oli.TestHelpers.update_account_fixture(target, %{
+          "system_role_id" => SystemRole.role_id().system_admin
+        })
 
       response =
         teardown(conn, api_key, project, [
@@ -407,6 +428,7 @@ defmodule OliWeb.Api.AutomationSetupControllerTest do
       assert Map.has_key?(response, "author_deleted")
       refute Map.has_key?(response, "additional_authors_deleted")
       refute Map.has_key?(response, "community_deleted")
+      assert audit_events(:community_settings_changed) == []
     end
   end
 
@@ -416,7 +438,9 @@ defmodule OliWeb.Api.AutomationSetupControllerTest do
       api_key: api_key,
       project: project
     } do
-      community = insert(:community, name: "Automation test community 123")
+      community =
+        insert(:community, name: "Automation test community 123", key_contact: nil)
+
       insert(:community_project_visibility, community: community)
       insert(:community_product_visibility, community: community)
       insert(:community_user_account, community: community)
@@ -430,6 +454,53 @@ defmodule OliWeb.Api.AutomationSetupControllerTest do
       for schema <- [CommunityVisibility, CommunityAccount, CommunityInstitution] do
         refute Repo.exists?(from(r in schema, where: r.community_id == ^community.id))
       end
+
+      event =
+        assert_audited(:community_settings_changed,
+          entity_id: to_string(community.id),
+          actor: {:system, :playwright_teardown},
+          source: :api
+        )
+
+      assert event.entity_type == :community
+      assert event.event_key == "community:#{community.id}:deleted"
+      assert event.outcome == :succeeded
+      assert event.entity_snapshot == %{"id" => community.id, "name" => community.name}
+
+      assert event.changes == %{
+               "name" => %{"operation" => "set", "before" => community.name},
+               "description" => %{"operation" => "set", "before" => community.description},
+               "key_contact" => %{"operation" => "set", "before" => nil},
+               "global_access" => %{"operation" => "set", "before" => true},
+               "status" => %{"operation" => "set", "before" => "active"}
+             }
+
+      response = teardown_community(conn, api_key, project, community.name)
+
+      assert response["community_deleted"] == %{
+               "success" => false,
+               "message" => "Community not found"
+             }
+
+      assert [_event] = audit_events(:community_settings_changed)
+    end
+
+    test "reports a failure and keeps the community when its audit event cannot be written", %{
+      conn: conn,
+      api_key: api_key,
+      project: project
+    } do
+      community = insert(:community, name: "Automation test community 456", key_contact: nil)
+      reject_audit_inserts()
+
+      response = teardown_community(conn, api_key, project, community.name)
+
+      assert response["community_deleted"] == %{
+               "success" => false,
+               "message" => "Could not delete community"
+             }
+
+      assert Repo.get(Community, community.id)
     end
 
     test "refuses a community that was not created for automation", %{
@@ -443,6 +514,7 @@ defmodule OliWeb.Api.AutomationSetupControllerTest do
 
       assert %{"success" => false, "message" => _} = response["community_deleted"]
       assert Repo.get(Community, community.id)
+      assert audit_events(:community_settings_changed) == []
     end
 
     test "rejects a non-string community_name before deleting anything", %{
@@ -467,6 +539,7 @@ defmodule OliWeb.Api.AutomationSetupControllerTest do
       assert conn.status == 400
       assert Jason.decode!(conn.resp_body) == %{"error" => "community_name must be a string"}
       assert Accounts.get_author_by_email(author.email)
+      assert audit_events(:community_settings_changed) == []
     end
 
     test "reports a missing automation community", %{
@@ -480,6 +553,8 @@ defmodule OliWeb.Api.AutomationSetupControllerTest do
                "success" => false,
                "message" => "Community not found"
              }
+
+      assert audit_events(:community_settings_changed) == []
     end
   end
 
@@ -595,8 +670,10 @@ defmodule OliWeb.Api.AutomationSetupControllerTest do
     # Create an API key we can use to call the api endpoint with
     code = UUID.uuid4()
 
-    {:ok, api_key} = Oli.Interop.create_key(code, "Unit Test Key")
-    Oli.Interop.update_key(api_key, %{automation_setup_enabled: true})
+    {:ok, api_key} =
+      Oli.Interop.Audited.create_key(Oli.TestHelpers.audit_context(), code, "Unit Test Key")
+
+    Oli.TestHelpers.update_api_key_fixture(api_key, %{automation_setup_enabled: true})
 
     {:ok,
      %{

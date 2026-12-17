@@ -4,6 +4,7 @@ defmodule OliWeb.Users.Invitations.UsersInviteView do
   alias Oli.Accounts
   alias Oli.Accounts.User
   alias Oli.Accounts.UserToken
+  alias Oli.Auditing.Context
   alias Oli.Delivery.Sections
 
   import OliWeb.Backgrounds
@@ -210,7 +211,6 @@ defmodule OliWeb.Users.Invitations.UsersInviteView do
     %{
       current_user: current_user,
       user: user,
-      enrollment: enrollment,
       section: section
     } =
       socket.assigns
@@ -233,9 +233,13 @@ defmodule OliWeb.Users.Invitations.UsersInviteView do
         # the already logged in user is the one being invited
         # we can just mark the enrollment as :enrolled
         # and redirect to the section
-        Sections.update_enrollment(enrollment, %{status: :enrolled})
+        case accept(socket) do
+          {:ok, _enrollment} ->
+            {:noreply, redirect(socket, to: ~p"/sections/#{section.slug}")}
 
-        {:noreply, redirect(socket, to: ~p"/sections/#{section.slug}")}
+          {:error, _reason} ->
+            {:noreply, put_flash(socket, :error, "We couldn't accept the invitation.")}
+        end
 
       {false, false} ->
         # the existing invited user is not logged in
@@ -247,12 +251,19 @@ defmodule OliWeb.Users.Invitations.UsersInviteView do
   end
 
   def handle_event("reject_invitation", _, socket) do
-    Sections.update_enrollment(socket.assigns.enrollment, %{status: :rejected})
+    %{user: user, section: section} = socket.assigns
 
-    {:noreply,
-     socket
-     |> put_flash(:info, "Your invitation has been rejected.")
-     |> redirect(to: ~p"/")}
+    # Whoever holds the invitation link acts for the invitee, who proved control of the email
+    case Sections.Audited.reject_invitation(Context.for_actor(user, source: :ui), section, user) do
+      {:ok, _enrollment} ->
+        {:noreply,
+         socket
+         |> put_flash(:info, "Your invitation has been rejected.")
+         |> redirect(to: ~p"/")}
+
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "We couldn't reject the invitation.")}
+    end
   end
 
   def handle_event("validate", %{"user" => user_params}, socket) do
@@ -314,7 +325,7 @@ defmodule OliWeb.Users.Invitations.UsersInviteView do
   end
 
   def handle_event("log_in_existing_user", params, socket) do
-    %{user: user, enrollment: enrollment} = socket.assigns
+    %{user: user} = socket.assigns
 
     case Accounts.get_independent_user_by_email_and_password(
            user.email,
@@ -324,10 +335,20 @@ defmodule OliWeb.Users.Invitations.UsersInviteView do
         {:noreply, put_flash(socket, :error, "Invalid email or password")}
 
       _user ->
-        Sections.update_enrollment(enrollment, %{status: :enrolled})
+        case accept(socket) do
+          {:ok, _enrollment} ->
+            {:noreply, assign(socket, trigger_submit: true)}
 
-        {:noreply, assign(socket, trigger_submit: true)}
+          {:error, _reason} ->
+            {:noreply, put_flash(socket, :error, "We couldn't accept the invitation.")}
+        end
     end
+  end
+
+  # The invitee is the actor: they proved control of the email with the invitation token
+  defp accept(socket) do
+    %{user: user, section: section} = socket.assigns
+    Sections.Audited.accept_invitation(Context.for_actor(user, source: :ui), section, user)
   end
 
   defp maybe_add_email_error(changeset, email, email_param) do
