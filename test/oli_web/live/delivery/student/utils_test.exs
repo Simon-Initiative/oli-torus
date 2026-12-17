@@ -114,6 +114,37 @@ defmodule OliWeb.Delivery.Student.UtilsTest do
     end
   end
 
+  describe "required_survey_submitted?/1" do
+    test "recognizes a submitted standalone activity on the current page" do
+      page_context = %{
+        resource_attempts: [
+          %{content: %{"model" => [%{"type" => "activity-reference", "activity_id" => 1}]}}
+        ],
+        activities: %{1 => %{lifecycle_state: :evaluated}}
+      }
+
+      assert Utils.required_survey_submitted?(page_context)
+    end
+
+    test "requires every current page activity to be submitted" do
+      page_context = %{
+        resource_attempts: [
+          %{
+            content: %{
+              "model" => [
+                %{"type" => "activity-reference", "activity_id" => 1},
+                %{"type" => "activity-reference", "activity_id" => 2}
+              ]
+            }
+          }
+        ],
+        activities: %{1 => %{lifecycle_state: :evaluated}, 2 => %{lifecycle_state: :active}}
+      }
+
+      refute Utils.required_survey_submitted?(page_context)
+    end
+  end
+
   describe "build_html/3" do
     test "renders Learning Objectives elements with objectives from the current container" do
       %{section: section, resources: resources, revisions: revisions, project: project} =

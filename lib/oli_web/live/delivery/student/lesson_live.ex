@@ -62,7 +62,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   }
 
   @default_selected_view :gallery
-  @survey_completion_retry_delays [500, 1_500, 3_500]
+  @survey_completion_retry_delays [500, 1_500, 3_500, 7_500, 15_000, 30_000, 60_000]
 
   @decorate transaction_event()
   def mount(params, _session, %{assigns: %{view: :practice_page}} = socket) do
@@ -360,12 +360,24 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   end
 
   def handle_event("survey_submitted", _params, socket) do
-    if socket.assigns[:required_survey_completion_refresh_pending?] do
+    if socket.assigns[:required_survey_page?] &&
+         not is_nil(socket.assigns.page_context.user) do
+      generation = socket.assigns[:required_survey_completion_generation] + 1
+
+      socket =
+        socket
+        |> cancel_async(:required_survey_completion)
+        |> cancel_async(:required_survey_completion_refresh)
+        |> assign(
+          required_survey_completion_generation: generation,
+          required_survey_completion_refresh_pending?: true
+        )
+
+      schedule_required_survey_completion_check(0, generation)
+
       {:noreply, socket}
     else
-      schedule_required_survey_completion_check(0)
-
-      {:noreply, assign(socket, required_survey_completion_refresh_pending?: true)}
+      {:noreply, socket}
     end
   end
 
@@ -374,6 +386,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       socket
       |> cancel_async(:required_survey_completion)
       |> cancel_async(:required_survey_completion_refresh)
+      |> update(:required_survey_completion_generation, &(&1 + 1))
 
     {:noreply,
      assign(socket,
@@ -919,8 +932,9 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     {:noreply, push_event(socket, "disable_question_inputs", %{"question_id" => question_id})}
   end
 
-  def handle_info({:refresh_required_survey_completion, attempt}, socket) do
-    if socket.assigns[:required_survey_completion_refresh_pending?] do
+  def handle_info({:refresh_required_survey_completion, attempt, generation}, socket) do
+    if socket.assigns[:required_survey_completion_refresh_pending?] &&
+         generation == socket.assigns[:required_survey_completion_generation] do
       %{section: section, page_context: page_context} = socket.assigns
 
       socket =
@@ -932,7 +946,8 @@ defmodule OliWeb.Delivery.Student.LessonLive do
                 page_context.page.resource_id,
                 page_context.user.id
               ),
-            attempt: attempt
+            attempt: attempt,
+            generation: generation
           }
         end)
 
@@ -972,32 +987,53 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     {:noreply, socket}
   end
 
-  def handle_async(:required_survey_completion_refresh, {:ok, %{completed?: true}}, socket) do
-    {:noreply,
-     assign(socket,
-       required_survey_completed?: true,
-       required_survey_submitted?: true,
-       required_survey_completion_refresh_pending?: false
-     )}
+  def handle_async(
+        :required_survey_completion_refresh,
+        {:ok, %{completed?: true, generation: generation}},
+        socket
+      ) do
+    if generation == socket.assigns[:required_survey_completion_generation] do
+      {:noreply,
+       assign(socket,
+         required_survey_completed?: true,
+         required_survey_submitted?: true,
+         required_survey_completion_refresh_pending?: false
+       )}
+    else
+      {:noreply, socket}
+    end
   end
 
   def handle_async(
         :required_survey_completion_refresh,
-        {:ok, %{completed?: false, attempt: attempt}},
+        {:ok, %{completed?: false, attempt: attempt, generation: generation}},
         socket
       ) do
-    case Enum.at(@survey_completion_retry_delays, attempt + 1) do
-      nil ->
+    case {generation == socket.assigns[:required_survey_completion_generation],
+          Enum.at(@survey_completion_retry_delays, attempt + 1)} do
+      {false, _} ->
+        {:noreply, socket}
+
+      {true, nil} ->
         {:noreply, assign(socket, required_survey_completion_refresh_pending?: false)}
 
-      delay ->
-        schedule_required_survey_completion_check(attempt + 1, delay)
+      {true, delay} ->
+        schedule_required_survey_completion_check(attempt + 1, generation, delay)
         {:noreply, socket}
     end
   end
 
-  def handle_async(:required_survey_completion, {:ok, completed?}, socket) do
-    {:noreply, assign(socket, required_survey_completed?: completed?)}
+  def handle_async(
+        :required_survey_completion,
+        {:ok, %{completed?: completed?, generation: generation}},
+        socket
+      ) do
+    if generation != socket.assigns[:required_survey_completion_generation] or
+         socket.assigns[:required_survey_completion_refresh_pending?] do
+      {:noreply, socket}
+    else
+      {:noreply, assign(socket, required_survey_completed?: completed?)}
+    end
   end
 
   def handle_async(
@@ -1785,10 +1821,15 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     """
   end
 
-  defp schedule_required_survey_completion_check(attempt, delay \\ nil) do
+  defp schedule_required_survey_completion_check(attempt, generation, delay \\ nil) do
     delay = delay || Enum.at(@survey_completion_retry_delays, attempt, 0)
     jitter = :rand.uniform(250) - 1
-    Process.send_after(self(), {:refresh_required_survey_completion, attempt}, delay + jitter)
+
+    Process.send_after(
+      self(),
+      {:refresh_required_survey_completion, attempt, generation},
+      delay + jitter
+    )
   end
 
   attr :show_sidebar, :boolean, default: false
@@ -1866,18 +1907,23 @@ defmodule OliWeb.Delivery.Student.LessonLive do
         required_survey_completed?: false,
         required_survey_page?: required_survey_page?,
         required_survey_submitted?: required_survey_submitted?,
-        required_survey_completion_refresh_pending?: false
+        required_survey_completion_refresh_pending?: false,
+        required_survey_completion_generation: 0
       )
       |> assign_scripts()
       |> assign_html()
 
     if required_survey_page? && not is_nil(page_context.user) do
       start_async(socket, :required_survey_completion, fn ->
-        Oli.Delivery.required_survey_completed?(
-          section,
-          page_context.page.resource_id,
-          page_context.user.id
-        ) and required_survey_submitted?
+        %{
+          completed?:
+            Oli.Delivery.required_survey_completed?(
+              section,
+              page_context.page.resource_id,
+              page_context.user.id
+            ) and required_survey_submitted?,
+          generation: 0
+        }
       end)
     else
       socket

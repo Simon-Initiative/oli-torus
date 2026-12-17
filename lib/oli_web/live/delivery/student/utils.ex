@@ -975,17 +975,17 @@ defmodule OliWeb.Delivery.Student.Utils do
     end)
   end
 
-  @doc "Returns whether every survey activity in the current page attempt is submitted."
+  @doc "Returns whether every activity in the current page attempt is submitted."
   def required_survey_submitted?(%{
         resource_attempts: [resource_attempt | _],
         activities: activities
       }) do
-    survey_activities = PageContent.survey_activities(resource_attempt.content)
+    activity_ids =
+      resource_attempt.content
+      |> PageContent.flat_filter(&match?(%{"type" => "activity-reference"}, &1))
+      |> Enum.map(& &1["activity_id"])
 
-    map_size(survey_activities) > 0 and
-      Enum.all?(survey_activities, fn {_survey_id, activity_ids} ->
-        survey_submitted?(activity_ids, activities)
-      end)
+    activity_ids != [] and survey_submitted?(activity_ids, activities)
   end
 
   def required_survey_submitted?(_page_context), do: false
