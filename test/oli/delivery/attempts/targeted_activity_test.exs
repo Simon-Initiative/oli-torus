@@ -42,11 +42,11 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
         %{
           title: "targeted activity",
           content: content,
-          scope: "banked",
+          scope: Map.get(tags, :activity_scope, "banked"),
           activity_type_id: activity_type_id,
           scoring_strategy_id: ScoringStrategy.get_id_by_type(Map.get(tags, :strategy, "total"))
         },
-        :banked_activity
+        :targeted_activity
       )
 
     Seeder.ensure_published(map.publication.id)
@@ -66,6 +66,14 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
 
     elements =
       case tags do
+        %{activity_scope: "embedded"} ->
+          [
+            %{
+              "type" => "activity-reference",
+              "activity_id" => map.targeted_activity.revision.resource_id
+            }
+          ]
+
         %{nested_selection: true} ->
           inner = %{"type" => "group", "id" => "inner-group", "children" => [selection]}
           [%{"type" => "group", "id" => "outer-group", "children" => [inner]}]
@@ -90,7 +98,7 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
     {:ok, map}
   end
 
-  defp start_bank_attempt(%{graded_page: %{revision: revision}, section: section, user1: user}) do
+  defp start_attempt(%{graded_page: %{revision: revision}, section: section, user1: user}) do
     Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
 
     effective_settings =
@@ -128,11 +136,11 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
 
     @tag isolation: "serializable"
     test "finalize evaluates bank-selected activity using pointsPerActivity",
-         %{section: section, banked_activity: banked_activity} = context do
+         %{section: section, targeted_activity: targeted_activity} = context do
       {resource_attempt, activity_attempt, part_attempts, datashop_session_id} =
-        start_bank_attempt(context)
+        start_attempt(context)
 
-      assert activity_attempt.resource_id == banked_activity.revision.resource_id
+      assert activity_attempt.resource_id == targeted_activity.revision.resource_id
 
       part1_attempt = Map.fetch!(part_attempts, "1")
       part2_attempt = Map.fetch!(part_attempts, "3677703835")
@@ -174,7 +182,7 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
     test "finalize retains the bank value and scales part scores under Average",
          %{section: section} = context do
       {resource_attempt, activity_attempt, part_attempts, datashop_session_id} =
-        start_bank_attempt(context)
+        start_attempt(context)
 
       {:ok, _} =
         ActivityLifecycle.save_student_input([
@@ -198,7 +206,7 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
     test "finalize retains the bank value when a part was scored before the fix",
          %{section: section} = context do
       {resource_attempt, activity_attempt, part_attempts, datashop_session_id} =
-        start_bank_attempt(context)
+        start_attempt(context)
 
       # The old divisor was 2 + 4, so a fully correct four-point part scored 4/3.
       part_attempts["3677703835"]
@@ -226,7 +234,7 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
             scoring_strategy_id: ScoringStrategy.get_id_by_type("best")
           })
 
-        {resource_attempt, activity_attempt, _, datashop_session_id} = start_bank_attempt(context)
+        {resource_attempt, activity_attempt, _, datashop_session_id} = start_attempt(context)
 
         # Simulate an attempt evaluated before strategy-aware bank scaling.
         old_maximum = expected_points / 2
@@ -275,6 +283,50 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
 
         assert %{score: ^expected_points, out_of: ^expected_points} =
                  Repo.reload!(resource_attempt)
+      end
+    end
+  end
+
+  describe "individual multipart submission" do
+    setup [:setup_tags, :setup_targeted_activity]
+
+    for {scope, strategy} <- [{"embedded", "total"}, {"banked", "average"}] do
+      @tag isolation: "serializable", activity_scope: scope, strategy: strategy, points: 2
+      test "evaluates a multipart #{scope} question without a preloaded page revision",
+           %{graded_page: %{revision: page}, section: section, user1: user, activity_scope: scope} =
+             context do
+        {_, activity_attempt, part_attempts, datashop_session_id} = start_attempt(context)
+        part = part_attempts["3677703835"]
+
+        assert {:ok, _} =
+                 ActivityLifecycle.save_student_input([
+                   %{
+                     attempt_guid: part.attempt_guid,
+                     response: %{input: "1s^2 2s^2 2p^6 3s^2 3p^1"}
+                   }
+                 ])
+
+        # Match the associations loaded by the one-at-a-time Submit Response handler.
+        attempt =
+          Core.get_activity_attempt_by(attempt_guid: activity_attempt.attempt_guid)
+          |> Repo.preload([:resource_attempt, :part_attempts, :revision])
+
+        refute Ecto.assoc_loaded?(attempt.resource_attempt.revision)
+        settings = Oli.Delivery.Settings.get_combined_settings(page, section.id, user.id)
+
+        assert {:ok, _} =
+                 Evaluate.update_part_attempts_for_activity(
+                   attempt,
+                   datashop_session_id,
+                   settings
+                 )
+
+        scored_part = Core.get_part_attempt_by(attempt_guid: part.attempt_guid)
+        assert scored_part.lifecycle_state == :evaluated
+        assert scored_part.score == scored_part.out_of
+        assert scored_part.score > 0
+
+        if scope == "banked", do: assert(scored_part.out_of == 2.0)
       end
     end
   end

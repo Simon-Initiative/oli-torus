@@ -5,6 +5,7 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.Utils do
   alias Oli.Delivery.Evaluation.Actions.FeedbackAction
   alias Oli.Delivery.Evaluation.ExplanationContext
   alias Oli.Delivery.Evaluation.Explanation
+  alias Oli.Repo
   alias Oli.Resources.{PageContent, ScoringStrategy}
 
   import Oli.Delivery.Attempts.Core
@@ -105,19 +106,7 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.Utils do
           # part id in the parsed model.
           part_map = Enum.reduce(parts, %{}, fn p, m -> Map.put(m, p.id, p) end)
 
-          bank_points =
-            case parts do
-              [_, _ | _] ->
-                bank_average_points(
-                  activity_attempt.selection_id,
-                  activity_attempt.revision.scoring_strategy_id,
-                  resource_attempt.revision.content
-                )
-
-              _ ->
-                nil
-            end
-
+          bank_points = bank_points_for_evaluation(activity_attempt, parts)
           part_maxima = Map.new(parts, fn part -> {part.id, part_maximum(part)} end)
 
           scale_factor =
@@ -163,6 +152,21 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.Utils do
 
     {:ok, evaluations}
   end
+
+  defp bank_points_for_evaluation(
+         %ActivityAttempt{
+           selection_id: selection_id,
+           revision: %{scoring_strategy_id: @average_strategy_id},
+           resource_attempt: resource_attempt
+         },
+         [_, _ | _]
+       )
+       when is_binary(selection_id) do
+    resource_attempt = Repo.preload(resource_attempt, :revision)
+    bank_average_points(selection_id, @average_strategy_id, resource_attempt.revision.content)
+  end
+
+  defp bank_points_for_evaluation(_, _), do: nil
 
   defp part_maximum(part) do
     Enum.reduce(part.responses, max(part.out_of || 0, 0), fn response, maximum ->
