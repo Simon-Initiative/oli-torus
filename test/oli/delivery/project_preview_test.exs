@@ -346,6 +346,191 @@ defmodule Oli.Delivery.ProjectPreviewTest do
     end
   end
 
+  describe "reset" do
+    setup %{project: project, author: author} = context do
+      {:ok, first} = Publishing.publish_project(project, "first", author.id)
+
+      section =
+        if context[:without_worker_lock] do
+          # The sandbox keeps transaction locks acquired during setup until the test ends.
+          # Seed the section outside the worker so a second connection can take its lock.
+          {:ok, section} =
+            Sections.create_section_from_source(
+              %{title: project.title, base_project_id: project.id, context_id: UUID.uuid4()},
+              project,
+              %Section{type: :preview}
+            )
+
+          {:ok, section} = Sections.create_section_resources(section, first)
+          section
+        else
+          {:ok, {:created, section}} = ProjectPreview.bring_up_to_date(project.id, :ensure)
+          section
+        end
+
+      {:ok, latest} = Publishing.publish_project(project, "second", author.id)
+      delete_preview_jobs()
+      %{first: first, section: section, latest: latest}
+    end
+
+    test "replaces a failed preview once and preserves progress on the retired section", %{
+      project: project,
+      section: section,
+      first: first,
+      latest: latest,
+      page1: page,
+      revision1: revision
+    } do
+      access = insert(:resource_access, section: section, resource: page, user: insert(:user))
+      attempt = insert(:resource_attempt, resource_access: access, revision: revision)
+      old_id = section.id
+
+      assert {:updating, %{id: ^old_id}} = ProjectPreview.request_reset(project.id, old_id)
+      assert {:updating, %{id: ^old_id}} = ProjectPreview.request_reset(project.id, old_id)
+      assert [%Oban.Job{args: %{"mode" => "reset", "section_id" => ^old_id}}] = preview_jobs()
+
+      assert %{success: 1} = drain_preview_jobs()
+      replacement = ProjectPreview.current_section(project.id)
+      assert replacement.id != old_id
+      assert {:ready, %{id: id}} = ProjectPreview.status(project.id)
+      assert id == replacement.id
+      assert Sections.get_current_publication(replacement.id, project.id).id == latest.id
+      assert page.id in hierarchy_ids(replacement)
+      assert Sections.get_current_publication(old_id, project.id).id == first.id
+
+      assert %Section{type: :preview, status: :deleted, base_project_id: project_id} =
+               Repo.get!(Section, old_id)
+
+      assert project_id == project.id
+      assert Repo.get!(ResourceAttempt, attempt.id).resource_access_id == access.id
+
+      refute Repo.exists?(from(a in ResourceAccess, where: a.section_id == ^replacement.id))
+    end
+
+    test "retries failed initial creation, and a delayed ensure leaves an existing preview alone",
+         %{project: project, section: section, author: author} do
+      {:ok, _} = Sections.soft_delete_section(section)
+      assert {:failed, nil} = ProjectPreview.status(project.id)
+      assert {:updating, nil} = ProjectPreview.request_reset(project.id, nil)
+      assert [%Oban.Job{args: %{"mode" => "ensure"} = args}] = preview_jobs()
+      assert %{success: 1} = drain_preview_jobs()
+
+      {:ok, _} = Publishing.publish_project(project, "third", author.id)
+      delete_preview_jobs()
+      assert :ok = perform_job(Worker, args)
+      assert {:failed, %{id: id}} = ProjectPreview.status(project.id)
+      refute id == section.id
+    end
+
+    test "does not enqueue for inconsistent targets, applicable live work or a ready preview", %{
+      project: project,
+      section: section
+    } do
+      id = section.id
+      assert {:failed, %{id: ^id}} = ProjectPreview.request_reset(project.id, id + 1)
+      assert {:failed, %{id: ^id}} = ProjectPreview.request_reset(project.id, nil)
+      assert [] = preview_jobs()
+
+      job = insert_sync_job(project)
+
+      for state <- ["available", "scheduled", "retryable", "executing"] do
+        set_job_state(job, state, DateTime.utc_now())
+        assert {:updating, %{id: ^id}} = ProjectPreview.request_reset(project.id, id)
+        assert [_sync] = preview_jobs()
+      end
+
+      set_job_state(job, "available")
+      drain_preview_jobs()
+      assert {:ready, %{id: ^id}} = ProjectPreview.request_reset(project.id, id)
+
+      %{project: unpublished} = Seeder.base_project_with_resource2()
+      assert :unpublished = ProjectPreview.request_reset(unpublished.id, nil)
+    end
+
+    @tag capture_log: true
+    test "a late build failure rolls back retirement and remains recoverable", %{
+      project: project,
+      section: section,
+      first: first
+    } do
+      id = section.id
+      assert {:updating, _} = ProjectPreview.request_reset(project.id, id)
+      fail_contained_pages_inserts()
+
+      assert %{failure: 1} = drain_preview_jobs()
+      assert [%Section{id: ^id, status: :active}] = Repo.all(ProjectPreview.preview_sections())
+      assert Sections.get_current_publication(id, project.id).id == first.id
+      assert {:updating, %{id: ^id}} = ProjectPreview.status(project.id)
+
+      allow_contained_pages_inserts()
+      assert %{success: 1} = drain_preview_jobs()
+      assert {:ready, %{id: new_id}} = ProjectPreview.status(project.id)
+      refute new_id == id
+    end
+
+    @tag without_worker_lock: true
+    test "a reset snoozes on contention and rechecks when Publish committed while it waited", %{
+      project: project,
+      section: section,
+      author: author
+    } do
+      id = section.id
+      assert {:updating, _} = ProjectPreview.request_reset(project.id, id)
+      assert [%Oban.Job{args: args}] = preview_jobs()
+      conn = hold_project_lock(project.id)
+      assert {:snooze, _} = perform_job(Worker, args)
+
+      {:ok, latest} = Publishing.publish_project(project, "during reset", author.id)
+
+      assert %{rows: [[true]]} =
+               Postgrex.query!(conn, "SELECT pg_advisory_unlock($1, $2)", [62_170, project.id])
+
+      assert %{success: 2} = drain_preview_jobs()
+      assert {:ready, %{id: ^id}} = ProjectPreview.status(project.id)
+      assert Sections.get_current_publication(id, project.id).id == latest.id
+    end
+
+    test "obsolete reset and sync jobs leave a subsequently failed replacement alone", %{
+      project: project,
+      author: author,
+      latest: latest,
+      section: section
+    } do
+      assert {:updating, _} = ProjectPreview.request_reset(project.id, section.id)
+      assert [%Oban.Job{args: reset_args}] = preview_jobs()
+
+      obsolete_sync = %{
+        "project_id" => project.id,
+        "mode" => "sync",
+        "publication_id" => latest.id
+      }
+
+      assert %{success: 1} = drain_preview_jobs()
+      id = ProjectPreview.current_section(project.id).id
+      {:ok, _} = Publishing.publish_project(project, "third", author.id)
+      delete_preview_jobs()
+
+      Oban.insert!(Worker.new(reset_args))
+      Oban.insert!(Worker.new(obsolete_sync))
+      assert {:failed, %{id: ^id}} = ProjectPreview.status(project.id)
+      assert %{success: 2} = drain_preview_jobs()
+      assert {:failed, %{id: ^id}} = ProjectPreview.status(project.id)
+      assert Sections.get_current_publication(id, project.id).id == latest.id
+    end
+
+    test "a reset queued before project deletion leaves its preview alone", %{
+      project: project,
+      section: section
+    } do
+      assert {:updating, _} = ProjectPreview.request_reset(project.id, section.id)
+      Repo.update!(Ecto.Changeset.change(project, status: :deleted))
+      assert %{success: 1} = drain_preview_jobs()
+
+      assert [%Section{id: id, status: :active}] = Repo.all(ProjectPreview.preview_sections())
+      assert id == section.id
+    end
+  end
+
   describe "publish integration" do
     test "a successful publish enqueues a preview sync without pushing to sections", %{
       project: project,
@@ -605,8 +790,10 @@ defmodule Oli.Delivery.ProjectPreviewTest do
   # Holds the project's preview lock from a connection outside the test sandbox, as a
   # concurrent run in another process would.
   defp hold_project_lock(project_id) do
-    conn = start_supervised!({Postgrex, Keyword.delete(Repo.config(), :pool)})
+    options = Repo.config() |> Keyword.delete(:pool) |> Keyword.put(:pool_size, 1)
+    conn = start_supervised!({Postgrex, options})
     Postgrex.query!(conn, "SELECT pg_advisory_lock($1, $2)", [62_170, project_id])
+    conn
   end
 
   defp delete_preview_jobs(opts \\ []) do

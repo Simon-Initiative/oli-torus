@@ -2,7 +2,9 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestionTest do
   use OliWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import LiveComponentTests
+  import Oli.Factory
 
+  alias Oli.Delivery.Sections
   alias OliWeb.Common.SessionContext
   alias OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion
 
@@ -339,6 +341,21 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestionTest do
                lcd,
                ~s{nav[data-role="questions-footer"][aria-label="Question navigation"]}
              )
+    end
+
+    test "a mounted preview component refuses events after the section is retired", %{
+      conn: conn,
+      component_params: component_params
+    } do
+      section = insert(:section, type: :preview)
+      params = put_in(component_params.ctx.section, section)
+      {:ok, view, _html} = live_component_isolated(conn, OneAtATimeQuestion, params)
+      {:ok, _retired} = Sections.soft_delete_section(section)
+
+      view |> element("#question_2_button") |> render_click()
+
+      assert %{"error" => "Reopen the preview from the project to continue."} =
+               assert_redirect(view, "/workspaces/student")
     end
 
     test "can be navigated through the questions menu or the footer buttons", %{

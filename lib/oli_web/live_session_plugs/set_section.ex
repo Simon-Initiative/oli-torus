@@ -1,18 +1,19 @@
 defmodule OliWeb.LiveSessionPlugs.SetSection do
   use OliWeb, :verified_routes
 
-  import Phoenix.LiveView, only: [push_navigate: 2, put_flash: 3]
+  import Phoenix.LiveView, only: [attach_hook: 4, push_navigate: 2, put_flash: 3]
   import Phoenix.Component, only: [assign: 2]
 
-  alias Oli.Delivery.Sections
+  alias Oli.Delivery.{ProjectPreview, Sections}
+  alias Oli.Delivery.Sections.Section
 
   def on_mount(:default, %{"section_slug" => section_slug}, _session, socket) do
     case Sections.get_section_by_slug_with_base_project(section_slug) do
       nil ->
-        {:halt,
-         socket
-         |> put_flash(:error, "Section not found")
-         |> push_navigate(to: ~p"/workspaces/student")}
+        {:halt, section_unavailable(socket, "Section not found")}
+
+      %Section{type: :preview, status: status} when status != :active ->
+        {:halt, section_unavailable(socket, "Reopen the preview from the project to continue.")}
 
       section ->
         section =
@@ -22,16 +23,42 @@ defmodule OliWeb.LiveSessionPlugs.SetSection do
           end
 
         {:cont,
-         assign(socket,
+         socket
+         |> assign(
            section: section,
            license: get_license_from_section(section),
            ctx: update_ctx_section(socket.assigns[:ctx], section)
-         )}
+         )
+         |> guard_open_preview(section)}
     end
   end
 
   def on_mount(:default, _params, _session, socket) do
     {:cont, assign(socket, section: nil, ctx: update_ctx_section(socket.assigns[:ctx], nil))}
+  end
+
+  defp guard_open_preview(socket, %Section{type: :preview, id: section_id}) do
+    guard = fn _arg1, _arg2, socket ->
+      case ProjectPreview.active_section?(section_id) do
+        true ->
+          {:cont, socket}
+
+        false ->
+          {:halt, section_unavailable(socket, "Reopen the preview from the project to continue.")}
+      end
+    end
+
+    socket
+    |> attach_hook(:active_project_preview, :handle_params, guard)
+    |> attach_hook(:active_project_preview, :handle_event, guard)
+  end
+
+  defp guard_open_preview(socket, _section), do: socket
+
+  defp section_unavailable(socket, message) do
+    socket
+    |> put_flash(:error, message)
+    |> push_navigate(to: ~p"/workspaces/student")
   end
 
   defp update_ctx_section(nil, _section), do: nil

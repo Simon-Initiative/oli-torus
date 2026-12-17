@@ -15,6 +15,9 @@ defmodule Oli.Plugs.RequireSection do
       nil ->
         section_not_found(conn)
 
+      %Section{type: :preview, status: status} when status != :active ->
+        retired_preview_not_found(conn)
+
       section ->
         conn
         |> section_assigns(section)
@@ -26,8 +29,14 @@ defmodule Oli.Plugs.RequireSection do
     with sec_inv = %SectionInvite{} <- SectionInvites.get_section_invite(section_invite_slug),
          false <- SectionInvites.link_expired?(sec_inv) do
       case SectionInvites.get_section_by_invite_slug(section_invite_slug) do
-        nil -> section_not_found(conn)
-        section -> section_assigns(conn, section)
+        nil ->
+          section_not_found(conn)
+
+        %Section{type: :preview, status: status} when status != :active ->
+          retired_preview_not_found(conn)
+
+        section ->
+          section_assigns(conn, section)
       end
     else
       _ -> redirect(conn, to: ~p"/sections/join/invalid") |> halt()
@@ -46,11 +55,24 @@ defmodule Oli.Plugs.RequireSection do
   defp skip_email_verification?(%Section{skip_email_verification: true}), do: true
   defp skip_email_verification?(_section), do: false
 
-  defp section_not_found(conn) do
+  defp retired_preview_not_found(conn) do
+    case get_format(conn) do
+      "html" ->
+        conn
+        |> put_root_layout({OliWeb.LayoutView, :secure_restricted})
+        |> put_layout(false)
+        |> section_not_found(true)
+
+      _ ->
+        section_not_found(conn)
+    end
+  end
+
+  defp section_not_found(conn, retired_preview? \\ false) do
     conn
     |> put_view(OliWeb.DeliveryView)
     |> put_status(404)
-    |> render("section_not_found.html")
+    |> render("section_not_found.html", retired_preview?: retired_preview?)
     |> halt()
   end
 end

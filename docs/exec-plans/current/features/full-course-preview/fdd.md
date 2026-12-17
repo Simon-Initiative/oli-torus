@@ -62,24 +62,26 @@ A new context module, `lib/oli/delivery/project_preview.ex`, and a worker, `lib/
 ### 4.1 Worker
 
 - Queue `:updates`, shared with ordinary updates so resource limits stay the same. `max_attempts: 3`, as in `Updates.Worker`. An explicit `timeout/1` (proposed 30 minutes) bounds a stuck run.
-- Args: `%{"project_id" => id, "mode" => "ensure" | "sync"}`, plus `"reset"` from MER-6237.
-  - `ensure` is enqueued on launch: create the section if it is missing, otherwise bring it up to date.
-  - `sync` is enqueued on Publish: bring an existing section up to date, and never create one.
-- Unique: `keys: [:project_id, :mode, :publication_id]`, `states: [:available, :scheduled, :retryable]`, `period: :infinity`. A `sync` carries the publication whose Publish enqueued it, so each Publish gets its own job (PR review). Deduplicating against a waiting job from an earlier Publish was unsafe: that job could start before the new publication committed, apply the previous one, and leave the new publication with no job. Redundant syncs find the section up to date. `ensure` jobs carry no publication and stay deduplicated per project.
+- Args contain `project_id` and `mode`.
+  - `ensure` creates a missing section on launch or after a failed first creation.
+  - `sync` carries the `publication_id` from Publish. It updates an existing section if that publication is still the latest. Every Publish enqueues its own job transactionally, so a superseded job can exit without changing the section.
+  - `reset` carries the `section_id` shown to the author. It can replace only that failed section.
+- Unique: `keys: [:project_id, :mode, :publication_id, :section_id]`, `states: [:available, :scheduled, :retryable]`, `period: :infinity`.
 - `perform/1` runs one `Repo.transaction`:
   1. `pg_try_advisory_xact_lock(<preview namespace>, project_id)` serializes all preview work for the project: ensure, sync and reset. When another run holds the lock, the job snoozes for 30 seconds instead of waiting (changed in final review). An unknown mode is cancelled, not retried.
   2. Resolve `latest` (the latest published publication) and `section` (the current preview section).
   3. Decide what to do:
      - no `latest`: no-op, the project is unpublished.
      - no `section`: create it in `ensure` mode (section 4.2); no-op in `sync` mode.
-     - `section` exists: lock the section row, read its pinned publication *inside* the lock, and if it differs from `latest` apply the update (section 4.3).
+     - applicable `sync`: lock the section row, read its pinned publication *inside* the lock, and if it differs from `latest` apply the update (section 4.3).
+     - `reset`: use the transaction in section 7.
   4. Any `{:error, _}` or raise rolls back the whole transaction. Oban retries with its standard backoff, and after the last attempt the job is `discarded`.
 - After commit, run the existing cache invalidation and progress broadcast (section 4.3) for the section that changed.
 
 This shape gives the robustness guarantees:
 
 - **No duplicate sections (AC-002):** the advisory lock serializes creators, and the partial unique index is the backstop.
-- **Never backward and never touching retired or replacement sections (AC-013):** every run applies "latest", and the section is resolved under the lock.
+- **Never backward and never touching retired or replacement sections (AC-013):** the worker resolves the current section and latest publication under the lock and checks that the job still applies.
 - **No partial state (AC-011):** one transaction.
 
 ### 4.2 Creation
@@ -113,8 +115,8 @@ In `do_update/4`, case 1 also accepts `type == :preview` (base project, no bluep
 
 It reads three things in a single SQL statement, so they share one snapshot: the latest publication, the current preview section with its pinned publication, and whether a live worker job exists for the project. (A `REPEATABLE READ` transaction was the original design; one statement gives the same guarantee more simply and also works inside the test sandbox.)
 
-- **Updating:** if a live job exists. Live means `available`, `scheduled`, `retryable`, or `executing` with `attempted_at` within the worker timeout plus a margin. Without a section only `ensure` jobs count, because a `sync` job never creates one (found in final review).
-- **Ready:** otherwise, if a section exists and its pinned publication is the latest. Any live job keeps the preview updating, even for an up-to-date section, because the worker clears the section caches after its transaction commits and only then completes the job (PR review).
+- **Updating:** if an applicable live job exists. Live means `available`, `scheduled`, `retryable`, or `executing` with `attempted_at` within the worker timeout plus a margin. An `ensure` targets a missing section, a `sync` targets the latest publication on an existing section, and a `reset` targets the current section.
+- **Ready:** otherwise, if a section exists and its pinned publication is the latest. Any applicable live job keeps the preview updating, even for an up-to-date section, because the worker clears the section caches after its transaction commits and only then completes the job (PR review).
 - **Failed:** otherwise. This covers a stale section with no live job, and a missing section whose `ensure` job was discarded or pruned.
 
 Why one snapshot is enough:
@@ -131,7 +133,8 @@ Why one snapshot is enough:
   - If no current section exists, it inserts an `ensure` job (deduplicated while one is pending). A live `sync` job is not enough, because `sync` never creates a section (found in phase 3).
   - It then returns `status/1`.
 
-  This is the only operation that enqueues on behalf of launch. Plain `status/1` checks never enqueue (AC-021).
+  Plain `status/1` checks never enqueue (AC-021).
+- `ProjectPreview.request_reset(project_id, expected_section_id)` enqueues recovery only for a matching Failed state. With no section, it enqueues `ensure`. The application must authorize the author before calling it.
 - `ProjectPreview.current_section(project_id)` and the query helpers `preview_sections/0` (current and retired) and `exclude_preview/1` are composable `Ecto.Query` filters.
 
 ## 5. Exclusion from listings and management (FR-006)
@@ -207,10 +210,10 @@ These are refined in each sub-task's own work.
   - Authorization is the project-author check used by the Review and Publish pages.
   - A Failed state with no section means initial creation failed, and the view shows the actionable error.
 - **MER-6237:**
-  - Reset enqueues a `reset` job, after rechecking authorization and `{:failed, _}`.
-  - Under the advisory lock the job checks that the state is still failed. In one transaction it soft-deletes the old section, builds the replacement from the latest publication, and commits. The old row must be set to `deleted` before the new active row is inserted, because the partial unique index is checked per statement. A failure anywhere rolls back to the old active section.
-  - A failure rolls back and leaves the old association.
-  - Requests to a retired section are rejected because only the current section is resolved for launch and delivery context.
+  - After rechecking authorization, the action requests recovery for the displayed Failed state.
+  - Under the advisory lock, a reset job checks that its target is still the current failed section. It ignores reset jobs when checking feasibility, since this lock serializes competing resets and the first successful swap invalidates all their targets.
+  - In one transaction it soft-deletes the old section, builds the replacement from the latest publication, and commits. The old row must be set to `deleted` before the new active row is inserted, because the partial unique index is checked per statement. The replacement becomes visible at commit. A failure anywhere rolls back to the old active section.
+  - Delivery rejects retired preview sections, including for admins and requests from a tab that already had the section open.
 - **MER-6241:** enrolls the author's preview user in the current section. Delivery paths that pattern-match `type: :enrollable` are audited there, as noted in Jira on 2026-12-10.
 - **MER-6238 and MER-6239:** UI only. They call MER-6236's launch route and add no state of their own.
 

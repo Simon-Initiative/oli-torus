@@ -9,16 +9,14 @@
 
 How to read this plan:
 
-- **Phases 1 to 4 are MER-6235** and are detailed.
-- **Later phases are one per sub-task** and stay coarse. Each one is refined in this file when its sub-task starts, keeping the AC mapping.
+- Phases 1 to 4 cover MER-6235, phases 5 and 6 cover MER-6236, and phases 7 and 8 cover MER-6237.
+- The remaining sub-tasks are outlined below. Refine each in this file when it starts, keeping the AC mapping.
 
 Sub-task order and dependencies:
 
 ```
-6235 (phases 1-4) ──> 6236 ──> 6237
-                        │
-       MER-6225 ──> 6241 ┤
-                        └──> 6238 ──> 6239
+6235 (phases 1–4) → 6236 → 6237 → 6238 → 6239
+6236 and MER-6225 → 6241 → 6238
 ```
 
 6236 can be built and tested up to the redirect to Learn before 6241 lands. The end-to-end launch as the preview user needs 6241.
@@ -263,10 +261,45 @@ Checks after the fixes: `mix format --check-formatted` and `mix compile --warnin
 
 ## MER-6237: Reset Preview (FR-008)
 
-- [ ] A `reset` worker mode, as in FDD section 7: recheck failed state under the lock, soft-delete the old section and build the replacement in one transaction.
-- [ ] An authorized, CSRF-protected action that rechecks authorization and state, wired into the 6236 Failed state.
-- [ ] Rejection of retired-section contexts, including admin bypass paths.
-- [ ] Verification: AC-022 to AC-024, including a reset concurrent with Publish and a failed reset that keeps the old association.
+Scope: [MER-6237](https://eliterate.atlassian.net/browse/MER-6237) under [MER-6217](https://eliterate.atlassian.net/browse/MER-6217), refining [FDD section 7](fdd.md#7-provisional-boundaries-for-later-sub-tasks) and the completed MER-6236 launch flow. Jira's Blocks links place it after MER-6236 and before MER-6238. Deliver one PR to the integration branch with one tested commit per phase. Review both phases against the recorded branch base `8f31602ab5fd20758b42759c8524e465dccc8e6a`.
+
+**Interaction decision (2026-12-16):** One click on **Reset Preview** starts recovery. When a failed section exists, the visible notice beside the button explains that everyone using the shared project preview starts fresh in the replacement and that anyone with the old preview open may need to reopen it from the project. When initial creation failed and there is no section, the same action retries creation and the shared-progress notice is omitted.
+
+### Phase 7: recover the failed preview atomically (AC-013, AC-014, AC-022 to AC-024)
+
+- [x] Add the reset request to `ProjectPreview`. Re-read the persisted readiness and verify that the failure still matches the current section shown in the view (or the absence of one). Enqueue `ensure` for a failed first creation. Scope a replacement job to the project and expected failed section, and deduplicate repeat requests. Ready, unpublished, changed and actively updating previews cannot enqueue a replacement.
+- [x] Extend the preview worker with `reset` under the existing per-project advisory lock. Before replacing, verify that the expected section is still current, readiness is still failed, and no other applicable work is live. Count an applicable reset as Updating for consumers, exclude the executing reset itself from its eligibility check, and ignore obsolete work when deriving readiness. Use the existing retry and lock-contention behavior. A job for a previous section cannot reset the replacement, even if the replacement fails later.
+- [x] Resolve the latest published version under the lock and reuse the full section-creation path. Soft-delete the old section before inserting the new active row to satisfy the partial unique index, as described in the FDD. Both writes and the full build happen in the same transaction, so the externally visible switch happens only at commit, after the replacement is complete. A failure restores the old active association. Preserve the retired row's preview marker, project link and attempts, and let the new section start with fresh progress.
+- [x] Preserve transactional Publish scheduling and check that Publish, updates and competing resets converge to one complete preview of the latest publication. An earlier job must leave the retired section and the replacement untouched when its work is obsolete.
+
+Verification:
+
+- Exercise real worker and database paths for failed, cancelled, exhausted and pruned work, including the missing-section case. Verify the replacement has a new identity, the latest publication and a complete hierarchy. Check that the old section remains queryable as a retired preview with its attempts and that other sections are untouched.
+- Reject Ready, unpublished, changed or arbitrary targets, and cover available, scheduled, retryable and executing work. Exercise duplicate submissions, retries and delayed jobs against an already-replaced section. Check the status sequence through completion and after terminal history is pruned.
+- Inject a failure during the build, after retirement, and verify that the previous association is recoverable and no partial replacement is visible. Verify Reset against Publish and competing work on separate database connections using existing test patterns, with explicit synchronization and cleanup of committed test data.
+
+Phase 7 verification: all 40 preview context tests passed in the focused run. The automated lock test uses a second PostgreSQL connection to hold the project lock and verifies that Reset snoozes and yields to a newer Publish. In a separate scratch database, Publish committed while the reset transaction was paused before retirement. A second connection still observed the old active section, competing jobs snoozed, and the next sync brought the only active replacement to the latest publication.
+
+### Phase 8: expose recovery and reject retired preview access (AC-018 to AC-024)
+
+- [x] Wire Reset into the existing authenticated, CSRF-protected launch LiveView. Resolve the project and current failure from server-side state. Require the click to match the failure rendered to the tab. At submission, reload the author and active project and reuse the project-access check before asking `ProjectPreview` to reset. Use the same readiness path when a race makes the rendered failure stale.
+- [x] Render the agreed action and notice in the Failed states. Make the button keyboard operable, associate the notice with it, and expose the pending reset with disabled submission and accessible busy/status feedback. Reuse the authorized readiness snapshot for the same-tab redirect to Learn. Delivery revalidates the section on entry. Keep Exit and the existing focus behavior. A request that fails to enqueue shows recoverable feedback and can be retried.
+- [x] Gate retired `:preview` sections in the affected delivery and request paths before any enrollment or admin bypass. Check requests from an already-open preview, including navigation or activity requests that could reuse stale context. Keep active preview and ordinary learner/template access working. Verify the replacement works with ordinary enrollment where needed for delivery coverage. MER-6241 owns the preview-user context and its end-to-end launch.
+
+Verification:
+
+- LiveView tests cover authorized regular authors and admins, unauthorized and revoked access, stale Failed actions, both failure states, visible notice and duplicate submissions across tabs. Check that polling observes recovery started elsewhere, that enqueue failure allows retry, and that completion redirects to the replacement slug in the same tab.
+- Exercise retired-section denial on affected delivery boundaries, including an admin and a request from a stale tab. Run the relevant delivery, template-preview and ordinary learner regressions. Check the one-click flow, focus and status announcements in the browser.
+
+Before the MER-6237 PR, run format, compile and the affected preview, Publish, launch and delivery test suites. Record evidence in `requirements.yml` for AC-022 to AC-024 and complete the pending MER-6237 evidence for AC-018 to AC-020. Update AC-013 with the obsolete-work coverage and validate the trace. Run one final review of the complete MER-6237 diff using the applicable `.review/` guidelines and record the results here. The shared integration checks below still apply.
+
+Phase 8 browser verification: Chromium activated Reset with Enter, kept focus on the disabled button while the status announced the wait, and requested Learn for the replacement in the same tab. The isolated test also committed Publish while the reset transaction was open.
+
+Manual Orca QA found that opening the retired Learn URL as an author could fail while mounting the authoring layout. The retired-preview 404 now uses the static access-restriction layout. QA confirmed that the old URL shows the reopen message and that launching the preview again goes straight to the student login for the replacement. The launch and delivery regression run passed (161 tests, 0 failures (39 excluded), seed 534361).
+
+Final review: independent security, performance, Elixir and UI reviews. The follow-ups keep the recovery controls mounted during Updating, keep readiness checks asynchronous, and reject retired previews on page lifecycle requests, in the graded-question component and in LTI continuations. Browser requests to the retired section explain how to reopen the preview. The end-to-end launch as the author’s preview user remains a MER-6241 check.
+
+Final MER-6237 verification: 839 tests, 0 failures (43 excluded), seed 948423. The related suites cover preview creation and updates, Publish, the author workspace, delivery, template previews, activity and page lifecycle, graded questions and LTI. ExUnit output was clean. `mix format --check-formatted`, `MIX_ENV=test mix compile --warnings-as-errors` and requirements trace validation all passed.
 
 ## MER-6241: preview identity (FR-009; needs MER-6225)
 

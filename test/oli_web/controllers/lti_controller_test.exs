@@ -1132,6 +1132,24 @@ defmodule OliWeb.LtiControllerTest do
       refute html_response(conn, 200) =~ "/js/app.js"
     end
 
+    test "an LTI continuation refuses a section retired after its login hint was issued", %{
+      conn: conn
+    } do
+      user = user_fixture()
+      section = insert(:section, type: :preview)
+
+      {:ok, %LoginHint{value: hint}} =
+        LoginHints.create_login_hint(user.id, %{
+          "section" => section.slug,
+          "resource_id" => "1"
+        })
+
+      {:ok, _retired} = Sections.soft_delete_section(section)
+
+      conn = get(conn, Routes.lti_path(conn, :authorize_redirect, %{"login_hint" => hint}))
+      assert response(conn, 403) == "Tool configuration is unavailable"
+    end
+
     test "authorize_redirect get successful for author", %{conn: conn} do
       %{author: author, project: project} = Oli.Seeder.base_project_with_resource2()
 

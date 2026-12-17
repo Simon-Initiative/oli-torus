@@ -171,6 +171,34 @@ defmodule Oli.Analytics.XAPITest do
       refute Map.has_key?(attribution, "user_id")
     end
 
+    test "drops video events whose page attempt belongs to a retired preview" do
+      %{user: user, resource_attempt: resource_attempt} = setup_video_experiment_context()
+
+      %{section_id: section_id} =
+        Repo.get!(Oli.Delivery.Attempts.Core.ResourceAccess, resource_attempt.resource_access_id)
+
+      Oli.Delivery.Sections.Section
+      |> Repo.get!(section_id)
+      |> Ecto.Changeset.change(type: :preview, status: :deleted)
+      |> Repo.update!()
+
+      assert {:error, "page attempt not found"} =
+               XAPI.construct_bundle(
+                 %{
+                   "category" => "video",
+                   "event_type" => "played",
+                   "host_name" => "http://example.edu",
+                   "key" => %{"page_attempt_guid" => resource_attempt.attempt_guid},
+                   "video_url" => "https://example.edu/video.mp4",
+                   "video_title" => "Example video",
+                   "video_length" => 60,
+                   "video_play_time" => 0,
+                   "content_element_id" => "video-in-unselected-branch"
+                 },
+                 user.id
+               )
+    end
+
     test "does not attach attributions when video is outside the assigned alternatives branch" do
       %{user: user, resource_attempt: resource_attempt} = setup_video_experiment_context()
 

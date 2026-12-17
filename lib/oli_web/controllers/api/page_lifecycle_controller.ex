@@ -3,7 +3,10 @@ defmodule OliWeb.Api.PageLifecycleController do
   alias Oli.Delivery.Attempts.PageLifecycle.FinalizationSummary
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Attempts.PageLifecycle
+  alias Oli.Delivery.ProjectPreview
   require Logger
+
+  plug :reject_retired_progress when action == :transition
 
   def transition(conn, %{
         "action" => "finalize",
@@ -132,6 +135,22 @@ defmodule OliWeb.Api.PageLifecycleController do
       redirectTo: Routes.page_delivery_path(conn, :page, section_slug, revision_slug)
     })
   end
+
+  defp reject_retired_progress(%{params: %{"attempt_guid" => target}} = conn, _opts)
+       when is_binary(target) or is_integer(target) do
+    case ProjectPreview.retired_progress?(target) do
+      true ->
+        conn
+        |> put_status(:not_found)
+        |> json(%{error: "Reopen the preview from the project to continue."})
+        |> halt()
+
+      false ->
+        conn
+    end
+  end
+
+  defp reject_retired_progress(conn, _opts), do: conn
 
   defp error(reason) do
     error_msg = Kernel.inspect(reason)

@@ -8,6 +8,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLiveTest do
   import Oli.Factory
   import Phoenix.LiveViewTest
 
+  alias Lti_1p3.Roles.ContextRoles
   alias Oli.Accounts.{Author, SystemRole}
   alias Oli.Delivery.ProjectPreview
   alias Oli.Delivery.ProjectPreview.Worker
@@ -210,8 +211,9 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLiveTest do
 
       refute render(view) =~ @updating_text
 
-      # The same request a reset or a new launch makes.
-      assert ProjectPreview.request(project) == {:updating, nil}
+      assert has_element?(view, "#preview-reset-warning[hidden]")
+      view |> element("#reset-preview", "Reset Preview") |> render_click()
+      assert render_async(view) =~ @updating_text
       finish_launch(view, project)
     end
 
@@ -275,6 +277,156 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLiveTest do
       assert [_one] = all_enqueued(worker: Worker, args: %{"mode" => "ensure"})
 
       finish_launch(view, project)
+    end
+  end
+
+  describe "Reset Preview" do
+    setup %{project: project, author: author} do
+      publish(project, author)
+      {:ok, {:created, section}} = ProjectPreview.bring_up_to_date(project.id, :ensure)
+      publish(project, author)
+      delete_preview_jobs()
+      %{section: section}
+    end
+
+    test "starts with one click and deduplicates requests from an author and an admin", %{
+      conn: conn,
+      project: project,
+      section: section
+    } do
+      admin = insert(:author, system_role_id: SystemRole.role_id().content_admin)
+      {:ok, author_view, _html} = live(conn, launch_path(project))
+      {:ok, admin_view, _html} = live(log_in_author(conn, admin), launch_path(project))
+      render_async(author_view)
+      render_async(admin_view)
+
+      assert has_element?(author_view, "#preview-reset-warning", "everyone using this project")
+
+      assert has_element?(
+               admin_view,
+               "button#reset-preview[aria-describedby='preview-reset-warning']",
+               "Reset Preview"
+             )
+
+      render_click(admin_view, "reset_preview", %{"target" => "-1", "project_id" => -1})
+      refute_enqueued(worker: Worker, args: %{"mode" => "reset"})
+
+      render_click(admin_view, "reset_preview", %{"target" => to_string(section.id)})
+      render_click(author_view, "reset_preview", %{"target" => to_string(section.id)})
+      assert render_async(admin_view) =~ @updating_text
+      assert render_async(author_view) =~ @updating_text
+      assert has_element?(admin_view, "#reset-preview[aria-busy='true'][disabled]")
+
+      assert [%{args: %{"section_id" => id}}] =
+               all_enqueued(worker: Worker, args: %{"mode" => "reset"})
+
+      assert id == section.id
+
+      drain_preview_jobs()
+      %{slug: slug} = ProjectPreview.current_section(project.id)
+      refute slug == section.slug
+      assert_redirect(admin_view, learn_path(slug), 1_000)
+      assert_redirect(author_view, learn_path(slug), 1_000)
+    end
+
+    test "checks revoked access at submission", %{
+      conn: conn,
+      project: project,
+      author: author,
+      section: section
+    } do
+      {:ok, view, _html} = live(conn, launch_path(project))
+      render_async(view)
+      assert has_element?(view, "#reset-preview")
+
+      from(ap in "authors_projects",
+        where: ap.author_id == ^author.id and ap.project_id == ^project.id
+      )
+      |> Repo.delete_all()
+
+      render_click(view, "reset_preview", %{"target" => to_string(section.id)})
+      assert_redirect(view, "/workspaces/course_author", 1_000)
+      refute_enqueued(worker: Worker, args: %{"mode" => "reset"})
+    end
+
+    test "follows the latest readiness when Publish makes the displayed failure stale", %{
+      conn: conn,
+      project: project,
+      author: author,
+      section: section
+    } do
+      {:ok, view, _html} = live(conn, launch_path(project))
+      render_async(view)
+      assert has_element?(view, "#reset-preview")
+      publish(project, author)
+
+      render_click(view, "reset_preview", %{"target" => to_string(section.id)})
+      assert render_async(view) =~ @updating_text
+      refute_enqueued(worker: Worker, args: %{"mode" => "reset"})
+      drain_preview_jobs()
+      assert_redirect(view, learn_path(section.slug), 1_000)
+    end
+
+    @tag capture_log: true
+    test "shows recoverable feedback when the reset request cannot be queued", %{
+      conn: conn,
+      project: project
+    } do
+      {:ok, view, _html} = live(conn, launch_path(project))
+      render_async(view)
+      assert has_element?(view, "#reset-preview")
+
+      Repo.query!("ALTER TABLE oban_jobs RENAME TO oban_jobs_unavailable")
+      view |> element("#reset-preview") |> render_click()
+      assert render_async(view) =~ "Try Reset Preview again."
+      assert has_element?(view, "#reset-preview:not([disabled])")
+
+      Repo.query!("ALTER TABLE oban_jobs_unavailable RENAME TO oban_jobs")
+      view |> element("#reset-preview") |> render_click()
+      assert render_async(view) =~ @updating_text
+      finish_launch(view, project)
+    end
+
+    test "blocks retired HTTP and LiveView requests, including admin auto-enrollment", %{
+      conn: conn,
+      project: project,
+      section: section
+    } do
+      user = insert(:user)
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+      Sections.mark_section_visited_for_student(section, user)
+      learner_conn = log_in_user(build_conn(), user)
+      {:ok, open_preview, _html} = live(learner_conn, learn_path(section.slug))
+
+      assert {:updating, _} = ProjectPreview.request_reset(project.id, section.id)
+      assert %{success: 1} = drain_preview_jobs()
+      render_click(open_preview, "clear_search", %{})
+
+      assert %{"error" => "Reopen the preview from the project to continue."} =
+               assert_redirect(open_preview, "/workspaces/student")
+
+      assert learner_conn |> get(learn_path(section.slug)) |> html_response(404) =~
+               "Reopen the preview from the project"
+
+      author_html = conn |> get(learn_path(section.slug)) |> html_response(404)
+      assert author_html =~ "Reopen the preview from the project"
+      refute author_html =~ ~s(data-layout-id="authoring")
+
+      admin = insert(:author, system_role_id: SystemRole.role_id().content_admin)
+      assert conn |> log_in_author(admin) |> get(learn_path(section.slug)) |> response(404)
+
+      path = ~p"/api/v1/state/course/#{section.slug}/activity_attempt/stale"
+
+      assert build_conn()
+             |> log_in_author(admin)
+             |> put_req_header("accept", "application/json")
+             |> patch(path, %{"partInputs" => []})
+             |> response(404)
+
+      replacement = ProjectPreview.current_section(project.id)
+      Sections.enroll(user.id, replacement.id, [ContextRoles.get_role(:context_learner)])
+      Sections.mark_section_visited_for_student(replacement, user)
+      assert {:ok, _view, _html} = live(learner_conn, learn_path(replacement.slug))
     end
   end
 
