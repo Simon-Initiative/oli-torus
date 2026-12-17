@@ -114,6 +114,15 @@ defmodule Oli.Delivery.RosterSyncTest do
     assert initial.counts["unmapped"] == 0
     apply_preview(admin, s, initial)
 
+    assert Repo.get_by!(Oli.Auditing.LogEvent,
+             event_type: :roster_sync_applied,
+             section_id: s.id,
+             author_id: admin.id,
+             source: :job
+           ).details["run_id"] == initial.id
+
+    refute Repo.exists?(from p in "roster_sync_preview_rows", where: p.run_id == ^initial.id)
+
     teacher = Repo.get_by!(User, sub: "teacher", lti_institution_id: s.institution_id)
     student = Repo.get_by!(User, sub: "student", lti_institution_id: s.institution_id)
     assert [%{id: id}] = Lti_1p3.Roles.Lti_1p3_User.get_context_roles(teacher, s.slug)
@@ -155,8 +164,11 @@ defmodule Oli.Delivery.RosterSyncTest do
     assert {:ok, [%{id: 1, outcome: "new", cursor: cursor}]} =
              RosterSync.list_changes(admin, s.id, initial.id, limit: 1)
 
-    assert {:ok, [%{id: 2}]} =
+    assert {:ok, [%{id: 2, previous_cursor: previous}]} =
              RosterSync.list_changes(admin, s.id, initial.id, limit: 1, cursor: cursor)
+
+    assert {:ok, [%{id: 1}]} =
+             RosterSync.list_changes(admin, s.id, initial.id, limit: 1, cursor: previous)
 
     assert {:error, :invalid_page} = RosterSync.list_runs(admin, s.id, cursor: cursor)
     apply_preview(admin, s, initial)
@@ -174,6 +186,14 @@ defmodule Oli.Delivery.RosterSyncTest do
     run = preview(admin, s)
     assert run.counts["unenrolled"] == 1
     assert run.counts["new"] == 1
+    assert {:ok, [%{id: latest, cursor: next}]} = RosterSync.list_runs(admin, s.id, limit: 1)
+    assert latest == run.id
+
+    assert {:ok, [%{id: previous_id, previous_cursor: back}]} =
+             RosterSync.list_runs(admin, s.id, limit: 1, cursor: next)
+
+    assert previous_id == initial.id
+    assert {:ok, [%{id: ^latest}]} = RosterSync.list_runs(admin, s.id, limit: 1, cursor: back)
     apply_preview(admin, s, run)
     assert %{status: :unenrolled, role_overridden: true} = Repo.reload!(enrollment)
     refute Sections.lms_grade_eligible?(s.id, user.id)

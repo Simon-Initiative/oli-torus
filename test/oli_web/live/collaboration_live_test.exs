@@ -1575,7 +1575,14 @@ defmodule OliWeb.CollaborationLiveTest do
 
       view
       |> element("#new_post_form")
-      |> render_submit(%{"post" => %{content: %{message: message}}})
+      |> render_submit(%{
+        "post" => %{
+          content: %{message: message},
+          status: "approved",
+          visibility: "private",
+          thread_root_id: "999999"
+        }
+      })
 
       assert view
              |> element("div.alert.alert-info")
@@ -1595,6 +1602,10 @@ defmodule OliWeb.CollaborationLiveTest do
           user.id
         )
         |> Enum.find(&(&1.content.message == message))
+
+      assert created_post.status == :submitted
+      assert created_post.visibility == :public
+      assert is_nil(created_post.thread_root_id)
 
       assert has_element?(
                view,

@@ -83,7 +83,10 @@ defmodule Oli.Delivery.RosterSync.ReconcilerTest do
       })
 
     plan = Reconciler.plan([entry], @section, %{})
-    assert plan.changes == []
+    assert [%{after: %{"roles" => []}}] = plan.changes
+    assert plan.reason == "last_manager"
+    overridden = put_in(entry, [:before, "override"], true)
+    assert Reconciler.plan([overridden], @section, %{}).changes == []
     assert plan.counts["unmapped"] == 1
 
     assert [%{after: %{"roles" => []}}] =

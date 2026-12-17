@@ -202,6 +202,14 @@
       id="roster-changes"
       class="space-y-3 border-t border-Border-border-default p-4 sm:px-6"
     >
+      <h3
+        id="roster-changes-heading"
+        tabindex="-1"
+        phx-mounted={Phoenix.LiveView.JS.focus()}
+        class="text-base font-semibold"
+      >
+        {gettext("Enrollment changes")}
+      </h3>
       <nav aria-label={gettext("Filter changes")} class="flex flex-wrap gap-2">
         <.link
           :for={key <- [nil | ~w(new reactivated unenrolled updated)]}
@@ -286,6 +294,13 @@
           {gettext("First changes")}
         </.link>
         <.link
+          :if={previous_cursor(@changes)}
+          patch={roster_path(@section, Map.put(@params, "changes", previous_cursor(@changes)))}
+          class="text-Text-text-link underline"
+        >
+          {gettext("Previous changes")}
+        </.link>
+        <.link
           :if={next_cursor(@changes)}
           patch={roster_path(@section, Map.put(@params, "changes", next_cursor(@changes)))}
           class="text-Text-text-link underline"
@@ -366,6 +381,13 @@
         class="text-Text-text-link underline"
       >
         {gettext("First runs")}
+      </.link>
+      <.link
+        :if={previous_cursor(@history)}
+        patch={roster_path(@section, Map.put(@params, "history", previous_cursor(@history)))}
+        class="text-Text-text-link underline"
+      >
+        {gettext("Previous runs")}
       </.link>
       <.link
         :if={next_cursor(@history)}

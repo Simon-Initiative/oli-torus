@@ -137,7 +137,7 @@ defmodule Oli.Delivery.RosterSync.Reconciler do
 
     case {state["owner"], state["status"], observation} do
       {"lms", status, "active"} when status in ["enrolled", "unenrolled"] ->
-        granted = if state["override"] or roles == [], do: state["roles"], else: roles
+        granted = if state["override"], do: state["roles"], else: roles
         %{state | "status" => "enrolled", "roles" => granted}
 
       {"lms", "enrolled", "inactive"} ->

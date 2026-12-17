@@ -393,6 +393,12 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
       view |> element("#clear_role_override_modal-confirm") |> render_click()
       assert_roles(section, student, [:context_mentor], false)
       refute has_element?(view, "#clear_role_override_modal")
+
+      assert assert_audited(:enrollment_changed,
+               section_id: section.id,
+               affected_user_id: student.id
+             ).changes["role_overridden"]["after"] == false
+
       view |> element("button", "Override current role") |> render_click()
       view |> element("#change_role_modal-confirm") |> render_click()
       assert_roles(section, student, [:context_mentor], true)

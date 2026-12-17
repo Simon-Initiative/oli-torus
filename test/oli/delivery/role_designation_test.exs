@@ -11,6 +11,25 @@ defmodule Oli.Delivery.RoleDesignationTest do
   @learner ContextRoles.get_role(:context_learner)
   @mentor ContextRoles.get_role(:context_mentor)
 
+  test "a locked administrator cannot use stale credentials for role or setting changes" do
+    section = insert(:section, type: :enrollable, uses_facilitator: false)
+    admin = insert(:author, system_role_id: Oli.Accounts.SystemRole.role_id().system_admin)
+    target = insert(:user)
+    Sections.enroll(target.id, section.id, [@learner])
+
+    admin
+    |> Ecto.Changeset.change(locked_at: DateTime.utc_now() |> DateTime.truncate(:second))
+    |> Repo.update!()
+
+    assert {:error, :not_allowed} =
+             RoleDesignation.change_role(admin, section.id, target.id, @instructor.id)
+
+    assert {:error, changeset} =
+             Sections.update_section_details(section, %{"uses_facilitator" => true}, admin)
+
+    assert changeset.errors[:uses_facilitator]
+  end
+
   test "checks current permissions, target enrollment, role choice and delivery mode on each write" do
     section = insert(:section, type: :enrollable)
     actor = insert(:user)

@@ -12,6 +12,7 @@ defmodule OliWeb.LtiController do
   alias Oli.Lti.KeysetCache
   alias Oli.Lti.LaunchErrors
   alias Oli.Lti.LaunchIdentity
+  alias Oli.Lti.LmsIdentity
   alias Oli.Lti.LtiParams
   alias Oli.Lti.SecureLaunch
   alias Oli.Delivery.Attempts.Core
@@ -179,11 +180,11 @@ defmodule OliWeb.LtiController do
     Oli.Repo.transaction(fn ->
       with {:ok, institution, registration} <-
              get_institution_and_registration(issuer, client_id, deployment_id),
-           {:ok, section} <- get_and_update_lti_section_details(lti_params, registration),
+           {:ok, section, unchanged_user_id} <- launch_section(lti_params, registration),
            {:ok, user} <- create_or_update_lti_user(lti_params, institution, registration),
            :ok <- create_or_update_lti_params(user, lti_params),
            :ok <- update_user_platform_roles(user, lti_params),
-           :ok <- enroll_user(user, section, lti_params) do
+           :ok <- enroll_user(user, section, lti_params, unchanged_user_id) do
         target = LtiRedirect.resolve_target(lti_params, section)
 
         with {:ok, admission} <- SecureLaunch.admission(user, target, lti_params),
@@ -252,19 +253,47 @@ defmodule OliWeb.LtiController do
     end
   end
 
-  defp get_and_update_lti_section_details(lti_params, registration) do
-    case Sections.get_section_from_lti_params(lti_params, lock: true) do
-      nil ->
-        {:ok, nil}
+  # Returning users can hold compatible share locks. Recheck the section version
+  # before touching the user so a concurrent roster change falls back to the
+  # section-first write path without upgrading a shared lock.
+  defp launch_section(params, registration) do
+    services = %{
+      grade_passback_enabled: AGS.grade_passback_enabled?(params),
+      line_items_service_url: AGS.get_line_items_url(params, registration),
+      nrps_enabled: NRPS.nrps_enabled?(params),
+      nrps_context_memberships_url: NRPS.get_context_memberships_url(params)
+    }
 
-      section ->
-        Sections.sync_lti_services(section, %{
-          grade_passback_enabled: AGS.grade_passback_enabled?(lti_params),
-          line_items_service_url: AGS.get_line_items_url(lti_params, registration),
-          nrps_enabled: NRPS.nrps_enabled?(lti_params),
-          nrps_context_memberships_url: NRPS.get_context_memberships_url(lti_params)
-        })
+    with %{roster_authority: authority} = section when not is_nil(authority) <-
+           Sections.get_section_from_lti_params(params),
+         true <- Map.take(section, Map.keys(services)) == services,
+         subject when is_binary(subject) <- params["sub"],
+         %{user_id: id} <-
+           Oli.Repo.get_by(LmsIdentity, registration_id: registration.id, subject: subject),
+         %{lms_membership_status: :active} = enrollment <-
+           Sections.get_enrollment(section.slug, id),
+         {:ok, uris} <- lti_roles_claim(params),
+         true <- enrollment.role_overridden or same_roles?(enrollment, uris),
+         %{} = locked <- Sections.get_section_from_lti_params(params, lock: {:unchanged, section}) do
+      with :ok <- LmsIdentity.pin_authority(locked) do
+        {:ok, locked, id}
+      end
+    else
+      _ ->
+        case Sections.get_section_from_lti_params(params, lock: true) do
+          nil ->
+            {:ok, nil, nil}
+
+          section ->
+            with {:ok, updated} <- Sections.sync_lti_services(section, services),
+                 do: {:ok, updated, nil}
+        end
     end
+  end
+
+  defp same_roles?(enrollment, uris) do
+    current = Oli.Repo.preload(enrollment, :context_roles).context_roles
+    MapSet.new(current, & &1.id) == MapSet.new(ContextRoles.get_roles_by_uris(uris), & &1.id)
   end
 
   defp create_or_update_lti_user(lti_params, institution, registration) do
@@ -319,9 +348,14 @@ defmodule OliWeb.LtiController do
     end
   end
 
-  defp enroll_user(_user, nil, _lti_params), do: :ok
+  defp enroll_user(_user, nil, _lti_params, _), do: :ok
 
-  defp enroll_user(user, section, lti_params) do
+  defp enroll_user(%{id: id} = user, section, _, id),
+    do: Sections.ensure_enrollment_allowed(user, section)
+
+  defp enroll_user(_, _, _, id) when not is_nil(id), do: {:error, :ambiguous_identity}
+
+  defp enroll_user(user, section, lti_params, nil) do
     roles =
       ContextRoles.get_roles_by_uris(
         lti_params["https://purl.imsglobal.org/spec/lti/claim/roles"]

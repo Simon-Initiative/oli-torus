@@ -81,6 +81,8 @@ defmodule Oli.Delivery.AuthorizationPolicy do
     rows =
       Repo.all(
         from(s in Section,
+          join: account in User,
+          on: account.id == ^id and is_nil(account.locked_at),
           left_join: e in Enrollment,
           on: e.section_id == s.id and e.user_id == ^id and s.status == :active,
           left_join: role in assoc(e, :context_roles),
@@ -111,6 +113,29 @@ defmodule Oli.Delivery.AuthorizationPolicy do
   end
 
   def resolve(_, _), do: %__MODULE__{}
+
+  @doc "Resolves active, unlocked discussion subscribers together for one broadcast."
+  def discussion_permissions(section, ids) do
+    Repo.all(
+      from e in Enrollment,
+        join: u in assoc(e, :user),
+        join: role in assoc(e, :context_roles),
+        where:
+          e.section_id == ^section.id and e.status == :enrolled and is_nil(u.locked_at) and
+            e.user_id in ^ids,
+        select: {e.user_id, role}
+    )
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {id, roles} ->
+      {id,
+       %__MODULE__{
+         user_id: id,
+         slug: section.slug,
+         status: :enrolled,
+         roles: resolve_roles(section.uses_facilitator, roles)
+       }}
+    end)
+  end
 
   @doc "Checks a resolved capability without querying the database."
   def allowed?(%__MODULE__{preview?: true}, :designate_section_role), do: false

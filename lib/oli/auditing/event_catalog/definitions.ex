@@ -358,6 +358,9 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
            {:roster_sync_requested, "Roster sync requested",
             "A roster sync preview was requested for the section.",
             entity_types: [:section], detail_keys: ~w(run_id)},
+           {:roster_sync_applied, "Roster sync applied",
+            "The approved roster changes were committed for the section.",
+            entity_types: [:section], detail_keys: ~w(run_id)},
            {:roster_sync_approved, "Roster sync approved",
             "The roster sync preview was approved for application.",
             entity_types: [:section], detail_keys: ~w(run_id)}

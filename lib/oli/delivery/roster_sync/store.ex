@@ -146,6 +146,45 @@ defmodule Oli.Delivery.RosterSync.Store do
       name: e.user.name
     }
 
+  @doc "Materializes the approved shape of a preview for indexed paging until the run closes."
+  def stage_preview(run, ref, changes) do
+    rows =
+      Enum.with_index(changes, 1)
+      |> Enum.map(fn {row, i} ->
+        row
+        |> Map.take([
+          :subject,
+          :user_id,
+          :enrollment_id,
+          :name,
+          :outcome,
+          :reason,
+          :before,
+          :after
+        ])
+        |> Map.merge(%{run_id: run.id, preview_ref: ref, id: i, unmapped: row.unmapped?})
+      end)
+
+    insert_rows("roster_sync_preview_rows", rows, [])
+  end
+
+  @doc "Checks for new cross-section identities that do not advance the section version."
+  def preview_current?(section, run) do
+    rows =
+      from p in "roster_sync_preview_rows",
+        where: p.run_id == ^run.id and p.preview_ref == ^run.preview_ref
+
+    registration_id = section.lti_1p3_deployment.registration.id
+
+    Repo.exists?(rows) and
+      not Repo.exists?(
+        from p in rows,
+          join: i in LmsIdentity,
+          on: i.registration_id == ^registration_id and i.subject == p.subject,
+          where: is_nil(p.user_id) or p.user_id != i.user_id
+      )
+  end
+
   @doc "Applies a verified diff inside the caller's section-locked transaction."
   def apply!(section, run, changes) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)

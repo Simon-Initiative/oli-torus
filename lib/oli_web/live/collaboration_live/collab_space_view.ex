@@ -348,32 +348,41 @@ defmodule OliWeb.CollaborationLive.CollabSpaceView do
   def handle_event("create_post", %{"post" => attrs} = _params, socket) do
     socket = clear_flash(socket)
 
-    attrs =
-      if not socket.assigns.collab_space_config.auto_accept and
-           socket.assigns.is_student,
-         do: Map.put(attrs, "status", :submitted),
-         else: attrs
+    config = socket.assigns.collab_space_config
 
-    attrs =
-      Map.merge(attrs, %{
-        "section_id" => socket.assigns.section.id,
-        "resource_id" => socket.assigns.resource.id,
-        "user_id" => socket.assigns.user.id
-      })
+    learner? =
+      AuthorizationPolicy.access(
+        socket.assigns.user,
+        :participate_as_student,
+        socket.assigns.section
+      )
 
-    case Collaboration.create_post(attrs) do
+    attrs = %{
+      "content" => attrs["content"],
+      "parent_post_id" => attrs["parent_post_id"],
+      "anonymous" =>
+        learner? and config.anonymous_posting and attrs["anonymous"] in [true, "true"],
+      "status" => if(learner? and not config.auto_accept, do: :submitted, else: :approved),
+      "visibility" => :public,
+      "section_id" => socket.assigns.section.id,
+      "resource_id" => socket.assigns.resource.id,
+      "user_id" => socket.assigns.user.id
+    }
+
+    case create_scoped_post(socket, attrs) do
       {:ok, %PostSchema{} = post} ->
         socket = put_flash(socket, :info, "Post successfully created")
 
         PubSub.broadcast(
           Oli.PubSub,
           socket.assigns.topic,
-          {:post_created, Repo.preload(post, :user), socket.assigns.user.id}
+          {:post_created, Repo.preload(post, :user), socket.assigns.user.id},
+          OliWeb.DirectedDiscussionChannel
         )
 
         {:noreply, assign(socket, modal_assigns: nil)}
 
-      {:error, %Ecto.Changeset{} = _changeset} ->
+      {:error, _} ->
         {:noreply,
          socket
          |> put_flash(:error, "Couldn't create post")
@@ -654,6 +663,26 @@ defmodule OliWeb.CollaborationLive.CollabSpaceView do
      |> clear_flash()}
   end
 
+  defp create_scoped_post(_, %{"parent_post_id" => id} = attrs) when id in [nil, ""],
+    do: Collaboration.create_post(attrs)
+
+  defp create_scoped_post(socket, attrs) do
+    user_id = socket.assigns.user.id
+
+    with {:ok, id} when id in 1..9_223_372_036_854_775_807 <-
+           Ecto.Type.cast(:integer, attrs["parent_post_id"]),
+         %PostSchema{visibility: :public} = parent <- scoped_post(socket, id),
+         true <-
+           parent.status == :approved or
+             (parent.status == :submitted and parent.user_id == user_id) do
+      Collaboration.create_post(
+        Map.put(attrs, "thread_root_id", parent.thread_root_id || parent.id)
+      )
+    else
+      _ -> {:error, :invalid_parent}
+    end
+  end
+
   defp scoped_post(socket, id) do
     Collaboration.get_post_by(%{
       id: id,
@@ -741,7 +770,8 @@ defmodule OliWeb.CollaborationLive.CollabSpaceView do
         PubSub.broadcast(
           Oli.PubSub,
           socket.assigns.topic,
-          {:post_deleted, post_id, socket.assigns.user.id}
+          {:post_deleted, post_id, socket.assigns.user.id},
+          OliWeb.DirectedDiscussionChannel
         )
 
         {:noreply,

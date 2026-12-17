@@ -546,7 +546,10 @@ defmodule Oli.Analytics.Datasets do
 
     result =
       Oli.Analytics.Datasets.Utils.context_sql(config.section_ids, include_users?)
-      |> Repo.query([project_id, project_id, project_id, project_id])
+      |> Repo.query(
+        List.duplicate(project_id, 4) ++
+          if(include_users?, do: [config.ignored_student_ids], else: [])
+      )
 
     case result do
       {:ok, %Postgrex.Result{rows: [[context]]}} ->

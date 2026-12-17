@@ -773,9 +773,20 @@ defmodule Oli.Delivery.Sections do
   def enroll(user_ids, section_id, context_roles, status \\ :enrolled)
 
   def enroll(user_ids, section_id, context_roles, status) do
-    Oli.Delivery.Enrollments.track(section_id, List.wrap(user_ids), "local_enrollment", nil, fn ->
-      do_enroll(user_ids, section_id, context_roles, status)
-    end)
+    enroll(user_ids, section_id, context_roles, status, nil)
+  end
+
+  @doc "Enrolls users with the initiating actor for the enrollment transition history."
+  def enroll(user_ids, section_id, context_roles, status, actor) do
+    Oli.Delivery.Enrollments.track(
+      section_id,
+      List.wrap(user_ids),
+      "local_enrollment",
+      actor,
+      fn ->
+        do_enroll(user_ids, section_id, context_roles, status)
+      end
+    )
   end
 
   defp do_enroll(user_ids, section_id, context_roles, status) when is_list(user_ids) do
@@ -1418,8 +1429,21 @@ defmodule Oli.Delivery.Sections do
 
     # Keep the section ahead of the user and enrollment in the launch/apply lock order.
     case opts[:lock] do
-      true -> Repo.one(lock(query, [s], fragment("FOR UPDATE OF ?", s)))
-      _ -> Repo.one(query)
+      {:unchanged, snapshot} ->
+        query
+        |> where(
+          [s],
+          s.id == ^snapshot.id and s.roster_version == ^snapshot.roster_version and
+            s.updated_at == ^snapshot.updated_at
+        )
+        |> lock([s], fragment("FOR SHARE OF ?", s))
+        |> Repo.one()
+
+      true ->
+        Repo.one(lock(query, [s], fragment("FOR UPDATE OF ?", s)))
+
+      _ ->
+        Repo.one(query)
     end
   end
 
@@ -6924,29 +6948,55 @@ defmodule Oli.Delivery.Sections do
 
   def get_revision_by_index(_, _), do: nil
 
-  @doc """
-  Get all students for a given section with their enrollment date.
-  """
-
-  def get_students_for_section_with_enrollment_date(section_id) do
-    student_context_role_id = ContextRoles.get_role(:context_learner).id
-
-    Repo.all(
-      from(enrollment in Enrollment,
-        join: enrollment_context_role in EnrollmentContextRole,
-        on: enrollment_context_role.enrollment_id == enrollment.id,
-        join: user in User,
-        on: enrollment.user_id == user.id,
+  @doc "Returns one page of enrolled transfer candidates and the matching count."
+  def transfer_students(section_id, params) do
+    query =
+      from e in Enrollment,
+        join: role in assoc(e, :context_roles),
+        join: user in assoc(e, :user),
         where:
-          enrollment.section_id == ^section_id and enrollment.status == :enrolled and
-            enrollment_context_role.context_role_id == ^student_context_role_id,
-        select: {user, enrollment}
+          e.section_id == ^section_id and e.status == :enrolled and role.id == ^@student_role_id
+
+    query =
+      case params.text_search do
+        text when is_binary(text) and text != "" ->
+          where(query, [_, _, u], fragment("strpos(lower(?), lower(?)) > 0", u.name, ^text))
+
+        _ ->
+          query
+      end
+
+    sort =
+      case params.sort_by do
+        :enrollment_date -> dynamic([e], e.inserted_at)
+        _ -> dynamic([_, _, u], fragment("lower(?)", u.name))
+      end
+
+    rows =
+      Repo.all(
+        from [e, _, u] in query,
+          order_by: ^[{params.sort_order, sort}, {:asc, dynamic([_, _, u], u.id)}],
+          limit: ^params.limit,
+          offset: ^params.offset,
+          select: %{id: u.id, name: u.name, enrollment_date: e.inserted_at}
       )
+
+    {Repo.aggregate(query, :count), rows}
+  end
+
+  @doc "Loads instructors for transfer destinations in a single query."
+  def instructors_by_section(section_ids) do
+    Repo.all(
+      from e in Enrollment,
+        join: role in assoc(e, :context_roles),
+        join: user in assoc(e, :user),
+        where:
+          e.section_id in ^section_ids and e.status == :enrolled and
+            role.id in ^@instructor_role_ids,
+        distinct: true,
+        select: {e.section_id, user}
     )
-    |> Enum.map(fn {user, enrollment} ->
-      Map.put(user, :enrollment_date, enrollment.inserted_at)
-    end)
-    |> Enum.sort_by(fn user -> user.name end)
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
 
   @doc """

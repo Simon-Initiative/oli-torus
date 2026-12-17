@@ -110,6 +110,12 @@ defmodule Oli.Delivery.Enrollments do
   @doc "Identifies an authenticated actor for a durable command."
   def actor_key(%Author{id: id}), do: %{"author" => id}
   def actor_key(%User{id: id}), do: %{"user" => id}
+  def actor_key(%Oli.Auditing.Context{actor_type: :user, user_id: id}), do: %{"user" => id}
+  def actor_key(%Oli.Auditing.Context{actor_type: :author, author_id: id}), do: %{"author" => id}
+
+  def actor_key(%Oli.Auditing.Context{actor_type: :system, system_key: key}),
+    do: %{"system" => key}
+
   def actor_key(nil), do: nil
 
   @doc "Resolves the verified account shared by a delivery user and a linked author."

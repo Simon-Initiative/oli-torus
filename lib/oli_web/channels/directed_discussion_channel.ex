@@ -2,9 +2,7 @@ defmodule OliWeb.DirectedDiscussionChannel do
   use Phoenix.Channel
   import Ecto.Query
 
-  alias Oli.Accounts
-  alias Oli.Accounts.User
-  alias Oli.Delivery.{Gating, Sections}
+  alias Oli.Delivery.{AuthorizationPolicy, Gating, Sections}
   alias Oli.Delivery.InstructorCustomizations.ActivityExclusion
   alias Oli.Delivery.Sections.{Section, SectionResource}
   alias Oli.Repo
@@ -20,16 +18,12 @@ defmodule OliWeb.DirectedDiscussionChannel do
          true <- Integer.to_string(resource_id) == id,
          %Section{} = section <- Sections.get_section_by(slug: slug),
          {:ok, socket} <- SectionChannelAccess.join(socket, section),
-         :ok <-
-           SecureAssessment.check_if_supported(
-             nil,
-             OliWeb.Api.DirectedDiscussionController,
-             :get_discussion,
-             %{"section_slug" => slug, "resource_id" => resource_id}
-           ),
-         true <- accessible_discussion?(section, user_id, resource_id) do
-      PubSub.subscribe(Oli.PubSub, collab_space_topic(slug, resource_id))
-      {:ok, socket}
+         true <- MapSet.member?(recipients(section, resource_id, [user_id]), user_id) do
+      PubSub.subscribe(Oli.PubSub, collab_space_topic(slug, resource_id),
+        metadata: {:discussion, slug, resource_id, user_id}
+      )
+
+      {:ok, assign(socket, :resource_id, resource_id)}
     else
       _ ->
         {:error, %{reason: "unauthorized"}}
@@ -40,22 +34,73 @@ defmodule OliWeb.DirectedDiscussionChannel do
     {:error, %{reason: "unauthorized"}}
   end
 
-  def handle_info({:post_created, post, user_id}, socket) do
-    SectionChannelAccess.deliver(socket, "post_created", %{
-      post: Post.post_response(post),
-      user_id: user_id
-    })
+  # Producers use this dispatcher to share the resource and membership lookups
+  # across local subscribers. Non-channel subscribers keep their ordinary message.
+  @doc false
+  def dispatch(entries, from, message) do
+    {channels, others} =
+      Enum.split_with(entries, fn {_, meta} -> match?({:discussion, _, _, _}, meta) end)
+
+    PubSub.dispatch(others, from, message)
+
+    channels
+    |> Enum.group_by(fn {_, {:discussion, slug, resource_id, _}} -> {slug, resource_id} end)
+    |> Enum.each(fn {{slug, resource_id}, subscribers} ->
+      ids = Enum.map(subscribers, fn {_, {_, _, _, id}} -> id end)
+      allowed = recipients(Sections.get_section_by(slug: slug), resource_id, ids)
+
+      for {pid, {_, _, _, id}} <- subscribers, pid != from do
+        send(
+          pid,
+          if(MapSet.member?(allowed, id),
+            do: {:authorized_discussion, message},
+            else: :discussion_revoked
+          )
+        )
+      end
+    end)
   end
 
-  def handle_info({:post_deleted, post_id, user_id}, socket) do
-    SectionChannelAccess.deliver(socket, "post_deleted", %{post_id: post_id, user_id: user_id})
+  def handle_info(:discussion_revoked, socket), do: {:stop, :normal, socket}
+  def handle_info({:authorized_discussion, message}, socket), do: deliver(message, socket)
+
+  def handle_info({event, _, _} = message, socket) when event in [:post_created, :post_deleted] do
+    %{section_slug: slug, resource_id: resource_id, user_id: id} = socket.assigns
+    allowed = recipients(Sections.get_section_by(slug: slug), resource_id, [id])
+    if MapSet.member?(allowed, id), do: deliver(message, socket), else: {:stop, :normal, socket}
   end
 
   def handle_info({:roster_access_changed, users}, socket) do
     SectionChannelAccess.roster_changed(socket, users)
   end
 
-  defp accessible_discussion?(section, user_id, resource_id) do
+  defp deliver({:post_created, post, user_id}, socket) do
+    push(socket, "post_created", %{post: Post.post_response(post), user_id: user_id})
+    {:noreply, socket}
+  end
+
+  defp deliver({:post_deleted, id, user_id}, socket) do
+    push(socket, "post_deleted", %{post_id: id, user_id: user_id})
+    {:noreply, socket}
+  end
+
+  defp recipients(%Section{status: :active} = section, resource_id, ids) do
+    params = %{"section_slug" => section.slug, "resource_id" => resource_id}
+
+    case SecureAssessment.check_if_supported(
+           nil,
+           OliWeb.Api.DirectedDiscussionController,
+           :get_discussion,
+           params
+         ) do
+      :ok -> accessible_recipients(section, resource_id, ids)
+      _ -> MapSet.new()
+    end
+  end
+
+  defp recipients(_, _, _), do: MapSet.new()
+
+  defp accessible_recipients(section, resource_id, ids) do
     page_type = ResourceType.id_for_page()
 
     excluded =
@@ -74,12 +119,19 @@ defmodule OliWeb.DirectedDiscussionChannel do
           select: {p.resource_id, p.hidden}
       )
 
-    with [_ | _] <- pages, %User{} = user <- Accounts.get_user(user_id, preload: []) do
-      Oli.Delivery.AuthorizationPolicy.access(user, :read_instructor_content, section) or
-        Gating.any_unblocked?(section, user, for({page_id, false} <- pages, do: page_id))
-    else
-      _ -> false
-    end
+    visible = for {id, false} <- pages, do: id
+
+    {staff, learners} =
+      AuthorizationPolicy.discussion_permissions(section, ids)
+      |> Enum.filter(fn {_, permissions} ->
+        pages != [] and AuthorizationPolicy.allowed?(permissions, :read_section_state)
+      end)
+      |> Enum.split_with(fn {_, permissions} ->
+        AuthorizationPolicy.allowed?(permissions, :read_instructor_content)
+      end)
+
+    allowed = Gating.unblocked_users(section, Enum.map(learners, &elem(&1, 0)), visible)
+    MapSet.union(allowed, MapSet.new(staff, &elem(&1, 0)))
   end
 
   @doc "Returns the PubSub topic for a section's discussion activity."

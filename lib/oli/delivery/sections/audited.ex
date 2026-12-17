@@ -61,9 +61,9 @@ defmodule Oli.Delivery.Sections.Audited do
   alias Oli.Publishing.Publications.Publication
   alias Oli.Resources.Collaboration.CollabSpaceConfig
 
-  @doc "Records a roster preview request or approval inside the sync transaction."
+  @doc "Records a roster preview request, approval or application inside the sync transaction."
   def record_roster_sync(%Context{} = context, event, %Section{} = section, run_id)
-      when event in [:roster_sync_requested, :roster_sync_approved] do
+      when event in [:roster_sync_requested, :roster_sync_applied, :roster_sync_approved] do
     Support.record(context, %{
       event_type: event,
       entity: {:section, section.id, section},

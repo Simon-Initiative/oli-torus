@@ -121,7 +121,8 @@ defmodule Oli.Delivery.RosterSync.Worker do
   end
 
   defp retrieve(section, run) do
-    with {:ok, _} <- Sync.authorized(Sync.actor(run.requester), section.id),
+    with {:ok, _} <-
+           Sync.authorized(Sync.actor(run.requester), section.id, false, :request_roster_sync),
          :ok <- same_binding(section, run),
          :ok <-
            Client.retrieve(
@@ -147,6 +148,8 @@ defmodule Oli.Delivery.RosterSync.Worker do
               complete(locked, counts)
 
             _ ->
+              Store.stage_preview(locked, ref, plan.changes)
+
               {:ok,
                Sync.update!(locked,
                  step: :preview,
@@ -196,7 +199,7 @@ defmodule Oli.Delivery.RosterSync.Worker do
     in_section(run, fn section, locked ->
       reviewer = Sync.actor(locked.approver)
 
-      with {:ok, _} <- Sync.authorized(reviewer, section.id),
+      with {:ok, _} <- Sync.authorized(reviewer, section.id, false, :approve_roster_sync),
            :ok <- Sync.current_preview(section, locked),
            :ok <- Sync.reviewer(reviewer, section, locked),
            {:ok, plan} <- Store.plan(section, locked),
@@ -204,6 +207,16 @@ defmodule Oli.Delivery.RosterSync.Worker do
              Sync.preview_ref(section, locked, plan, locked.expires_at) == locked.preview_ref do
         :ok = Oli.Lti.LmsIdentity.pin_authority(section)
         Store.apply!(section, locked, plan.changes)
+        context = Oli.Auditing.Context.for_actor(reviewer, source: :job)
+
+        :ok =
+          Oli.Delivery.Sections.Audited.record_roster_sync(
+            context,
+            :roster_sync_applied,
+            section,
+            locked.id
+          )
+
         {:ok, result} = complete(locked, locked.counts)
 
         changed_users =
@@ -225,7 +238,13 @@ defmodule Oli.Delivery.RosterSync.Worker do
   defp in_section(run, fun) do
     Repo.transact(
       fn ->
-        with {:ok, section} <- Sync.authorized(Sync.actor(run.requester), run.section_id, true),
+        with {:ok, section} <-
+               Sync.authorized(
+                 Sync.actor(run.requester),
+                 run.section_id,
+                 true,
+                 :request_roster_sync
+               ),
              {:ok, locked} <- Sync.find_run(run.section_id, run.id, true),
              :ok <- fence(run, locked) do
           fun.(section, locked)
@@ -355,6 +374,8 @@ defmodule Oli.Delivery.RosterSync.Worker do
     )
   end
 
-  defp clear_members(id),
-    do: Repo.delete_all(from m in "roster_sync_members", where: m.run_id == ^id)
+  defp clear_members(id) do
+    Repo.delete_all(from p in "roster_sync_preview_rows", where: p.run_id == ^id)
+    Repo.delete_all(from m in "roster_sync_members", where: m.run_id == ^id)
+  end
 end

@@ -71,9 +71,11 @@ defmodule Oli.Analytics.Datasets.Utils do
               )
       end
 
+    # Each enrollment is unique to a section and user. The EMR job accepts only a
+    # global exclusion list, so a disallowed enrollment must veto that user.
     excluded =
       from e in all,
-        where: e.user_id not in subquery(from l in learners, select: l.user_id),
+        where: e.id not in subquery(from l in learners, select: l.id),
         distinct: true,
         select: e.user_id
 
@@ -94,7 +96,7 @@ defmodule Oli.Analytics.Datasets.Utils do
                       SELECT DISTINCT ON (u.id) u.id, u.email
                       FROM users u
                       JOIN enrollments e ON e.user_id = u.id
-                      WHERE e.section_id in (#{section_ids})
+                      WHERE e.section_id in (#{section_ids}) AND NOT (u.id = ANY($5::bigint[]))
                 ) AS subquery
            ),
         """

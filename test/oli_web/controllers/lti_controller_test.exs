@@ -430,7 +430,9 @@ defmodule OliWeb.LtiControllerTest do
         verified_at =
           case mode do
             :stale -> now - 301
-            :future -> now + 31
+            # The unit test covers the exact skew boundary with a fixed clock.
+            # Allow for a second to roll over during the signed HTTP request.
+            :future -> now + 60
             _ -> now
           end
 
@@ -972,6 +974,7 @@ defmodule OliWeb.LtiControllerTest do
         insert(:section,
           lti_1p3_deployment: deployment,
           institution: institution,
+          type: :enrollable,
           context_id: "new-learner-context",
           status: :active
         )
@@ -993,6 +996,8 @@ defmodule OliWeb.LtiControllerTest do
         )
 
       launch = fn state ->
+        claims = Map.put(claims, "nonce", UUID.uuid4())
+
         {:ok, claims} =
           Joken.Config.default_claims(iss: registration.issuer, aud: registration.client_id)
           |> Joken.generate_claims(claims)
@@ -1028,7 +1033,10 @@ defmodule OliWeb.LtiControllerTest do
       assert event.entity_id == to_string(enrollment.id)
       assert event.changes["context_roles"] == %{"operation" => "set", "after" => ["learner"]}
 
-      launch.("second-launch-state")
+      assert enrollment.lms_membership_status == :active
+      version = Oli.Repo.reload!(section).roster_version
+      assert launch.("second-launch-state").status == 302
+      assert Oli.Repo.reload!(section).roster_version == version
 
       assert length(audit_events(:enrollment_changed, affected_user_id: lti_user.id)) == 1
     end

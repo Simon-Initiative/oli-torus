@@ -204,6 +204,7 @@ defmodule OliWeb.Sections.RosterSyncLive do
   defp roster_path(section, params),
     do: ~p"/sections/#{section.slug}/manage/roster_sync?#{params}"
 
+  defp previous_cursor(rows), do: rows |> List.first(%{}) |> Map.get(:previous_cursor)
   defp next_cursor(rows), do: rows |> List.last(%{}) |> Map.get(:cursor)
   defp display_time(nil, _ctx), do: "—"
   defp display_time(value, ctx), do: FormatDateTime.date(value, ctx)

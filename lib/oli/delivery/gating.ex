@@ -7,6 +7,7 @@ defmodule Oli.Delivery.Gating do
   import Ecto.Query, warn: false
 
   alias Oli.Repo
+  alias Oli.Delivery.Attempts.Core.{ResourceAccess, ResourceAttempt}
   alias Oli.Repo.{Paging, Sorting}
   alias Oli.Delivery.Gating.GatingCondition
   alias Oli.Publishing.DeliveryResolver
@@ -372,32 +373,66 @@ defmodule Oli.Delivery.Gating do
     end
   end
 
-  @doc "Tests whether any candidate resource passes its own and its ancestors' gates."
-  def any_unblocked?(_section, _user, []), do: false
+  @doc "Returns the subscriber IDs with at least one accessible page, including ancestor gates."
+  def unblocked_users(_, [], _), do: MapSet.new()
+  def unblocked_users(_, _, []), do: MapSet.new()
 
-  def any_unblocked?(%Section{} = section, %User{} = user, resource_ids) do
-    gate_ids_by_resource =
-      Enum.map(resource_ids, &Map.get(section.resource_gating_index, Integer.to_string(&1), []))
+  def unblocked_users(section, user_ids, page_ids) do
+    paths = Enum.map(page_ids, &Map.get(section.resource_gating_index, Integer.to_string(&1), []))
 
-    if [] in gate_ids_by_resource do
-      true
+    if [] in paths do
+      MapSet.new(user_ids)
     else
-      gate_ids = gate_ids_by_resource |> List.flatten() |> Enum.uniq()
+      gate_ids = paths |> List.flatten() |> Enum.uniq()
 
-      conditions =
-        section.id
-        |> list_gating_conditions(user.id, gate_ids)
-        |> Enum.group_by(& &1.resource_id)
+      gates =
+        Repo.all(
+          from g in GatingCondition,
+            where: g.section_id == ^section.id and g.resource_id in ^gate_ids,
+            where: is_nil(g.user_id) or g.user_id in ^user_ids
+        )
 
-      gate_ids_by_resource
-      |> Enum.reduce_while(ConditionContext.init(user, section), fn ids, context ->
-        case ids |> Enum.flat_map(&Map.get(conditions, &1, [])) |> evaluate_gates(context) do
-          {_, []} -> {:halt, true}
-          {context, _} -> {:cont, context}
-        end
-      end)
-      |> Kernel.==(true)
+      prerequisites =
+        for %{type: type, data: %{resource_id: id}} <- gates,
+            type in [:started, :finished, :progress],
+            is_integer(id),
+            do: id
+
+      accesses = prerequisite_accesses(section.id, user_ids, Enum.uniq(prerequisites))
+      by_user = Enum.group_by(gates, & &1.user_id)
+      shared = Map.get(by_user, nil, [])
+
+      for id <- user_ids,
+          conditions = Enum.group_by(shared ++ Map.get(by_user, id, []), & &1.resource_id),
+          context = %ConditionContext{
+            section: section,
+            user: %User{id: id},
+            resource_accesses: Map.get(accesses, id, %{})
+          },
+          Enum.any?(paths, fn path ->
+            blocks_access(Enum.flat_map(path, &Map.get(conditions, &1, [])), context) == []
+          end),
+          into: MapSet.new(),
+          do: id
     end
+  end
+
+  defp prerequisite_accesses(_, _, []), do: %{}
+
+  defp prerequisite_accesses(section_id, user_ids, resource_ids) do
+    Repo.all(
+      from a in ResourceAccess,
+        left_join: attempt in ResourceAttempt,
+        on: attempt.resource_access_id == a.id,
+        where:
+          a.section_id == ^section_id and a.user_id in ^user_ids and
+            a.resource_id in ^resource_ids,
+        group_by: a.id,
+        select: a,
+        select_merge: %{resource_attempts_count: count(attempt.id)}
+    )
+    |> Enum.group_by(& &1.user_id)
+    |> Map.new(fn {id, rows} -> {id, Map.new(rows, &{&1.resource_id, &1})} end)
   end
 
   # Returns true if the gating condition passes

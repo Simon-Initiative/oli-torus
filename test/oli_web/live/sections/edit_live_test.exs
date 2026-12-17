@@ -184,6 +184,13 @@ defmodule OliWeb.Sections.EditLiveTest do
 
       assert has_element?(view, "#section_title[value='Recovered title']")
       assert has_element?(view, "#section_uses_facilitator[checked]")
+
+      render_change(view, "recover_details", %{
+        "original_facilitator" => "true",
+        "section" => %{"title" => "Recovered title", "uses_facilitator" => "false"}
+      })
+
+      refute has_element?(view, "#section_uses_facilitator[checked]")
     end
   end
 

@@ -134,6 +134,7 @@ defmodule OliWeb.Sections.EditView do
       phx-submit="save"
       autocomplete="off"
     >
+      <input type="hidden" name="original_facilitator" value={to_string(@section.uses_facilitator)} />
       <Groups.render>
         <Group.render
           label="Settings"
@@ -189,9 +190,27 @@ defmodule OliWeb.Sections.EditView do
     """
   end
 
-  def handle_event("recover_details", %{"section" => params}, socket) do
-    # A reconnect mounts the latest section before LiveView replays the old form values.
-    handle_event("validate", %{"section" => Map.delete(params, "uses_facilitator")}, socket)
+  def handle_event("recover_details", %{"section" => params} = form, socket) do
+    section = socket.assigns.section
+
+    cond do
+      not Map.has_key?(params, "uses_facilitator") ->
+        handle_event("validate", form, socket)
+
+      form["original_facilitator"] == to_string(section.uses_facilitator) and
+          RoleDesignation.can_manage?(socket.assigns.actor, section) ->
+        handle_event("validate", form, socket)
+
+      true ->
+        socket =
+          put_flash(
+            socket,
+            :info,
+            "The current Facilitator setting was restored. Review it before saving."
+          )
+
+        handle_event("validate", %{"section" => Map.delete(params, "uses_facilitator")}, socket)
+    end
   end
 
   def handle_event("validate", %{"section" => params}, socket) do

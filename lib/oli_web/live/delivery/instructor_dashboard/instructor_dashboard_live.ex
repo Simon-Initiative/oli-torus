@@ -99,6 +99,7 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
         )
       else
         socket
+        |> assign(:selected_container, nil)
         |> assign(
           :navigator_items,
           SectionResourceDepot.containers(socket.assigns.section.id)
@@ -106,8 +107,8 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
         )
       end
 
-    case {active_tab, socket.assigns[:selected_container]} do
-      {"content", nil} ->
+    case {active_tab, params.container_id, socket.assigns[:selected_container]} do
+      {"content", id, nil} when not is_nil(id) ->
         {:noreply,
          redirect(socket,
            to:

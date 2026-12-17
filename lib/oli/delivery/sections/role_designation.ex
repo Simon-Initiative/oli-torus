@@ -6,8 +6,7 @@ defmodule Oli.Delivery.Sections.RoleDesignation do
 
   alias Lti_1p3.DataProviders.EctoProvider.Marshaler
   alias Lti_1p3.Roles.ContextRoles
-  alias Oli.Accounts
-  alias Oli.Accounts.{Author, User}
+  alias Oli.Accounts.User
   alias Oli.Delivery.{Enrollments, Sections}
   alias Oli.Delivery.Sections.{Enrollment, Section}
   alias Oli.Repo
@@ -41,16 +40,10 @@ defmodule Oli.Delivery.Sections.RoleDesignation do
   end
 
   @doc "Checks the current section roles or administrator rights of the signed-in actor."
-  def can_manage?(%Author{id: id}, %Section{type: :enrollable} = section),
-    do:
-      Oli.Delivery.AuthorizationPolicy.access(
-        Accounts.get_author(id),
-        :designate_section_role,
-        section
-      )
-
   def can_manage?(actor, %Section{type: :enrollable} = section),
-    do: Oli.Delivery.AuthorizationPolicy.access(actor, :designate_section_role, section)
+    do:
+      Oli.Delivery.AuthorizationPolicy.authorize_current(actor, :designate_section_role, section) ==
+        :ok
 
   def can_manage?(_, _), do: false
 

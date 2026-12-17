@@ -104,20 +104,26 @@ defmodule Oli.Delivery.RosterSync do
       query =
         from r in Run,
           where: r.section_id == ^section.id,
-          order_by: [desc: r.inserted_at, desc: r.id],
           limit: ^(limit + 1)
 
       query =
         case cursor do
           nil ->
-            query
+            order_by(query, [r], desc: r.inserted_at, desc: r.id)
 
-          {time, id} ->
-            where(query, [r], r.inserted_at < ^time or (r.inserted_at == ^time and r.id < ^id))
+          {:previous, {time, id}} ->
+            from r in query,
+              where: r.inserted_at > ^time or (r.inserted_at == ^time and r.id > ^id),
+              order_by: [asc: r.inserted_at, asc: r.id]
+
+          {:next, {time, id}} ->
+            from r in query,
+              where: r.inserted_at < ^time or (r.inserted_at == ^time and r.id < ^id),
+              order_by: [desc: r.inserted_at, desc: r.id]
         end
 
       rows = present_runs(actor, section, Repo.all(query))
-      {:ok, finish_page(rows, limit, scope, &{&1.inserted_at, &1.id})}
+      {:ok, finish_page(rows, limit, scope, cursor, &{&1.inserted_at, &1.id})}
     end
   end
 
@@ -125,53 +131,42 @@ defmodule Oli.Delivery.RosterSync do
   def list_changes(actor, section_id, id, opts \\ []) do
     result =
       Repo.transact(fn ->
-        with {:ok, section} <- authorized(actor, section_id, true),
-             {:ok, run} <- find_run(section.id, id),
+        with {:ok, section} <- authorized(actor, section_id),
+             {:ok, run} <- find_run(section.id, id, true),
              {:ok, limit} <- page_size(opts),
              scope = {:changes, section.id, run.id, run.status, run.preview_ref, opts[:outcome]},
              {:ok, cursor} <- read_cursor(opts, scope) do
           # A reviewer can commit between loading the header and loading its rows.
           if opts[:status] && opts[:status] != run.status, do: Repo.rollback(:stale_preview)
-          offset = cursor || 0
 
           case run.status do
             :awaiting_confirmation ->
               with :ok <- current_preview(section, run),
-                   true <- is_nil(opts[:preview_ref]) or opts[:preview_ref] == run.preview_ref,
-                   {:ok, plan} <- Store.plan(section, run),
-                   :ok <- verify_plan(section, run, plan) do
-                rows =
-                  plan.changes
-                  |> Enum.with_index(1)
-                  |> Enum.filter(fn {row, i} ->
-                    i > offset and
-                      (is_nil(opts[:outcome]) or row.outcome == opts[:outcome])
-                  end)
-                  |> Enum.take(limit + 1)
-                  |> Enum.map(fn {row, i} ->
-                    Map.take(row, [
-                      :user_id,
-                      :enrollment_id,
-                      :name,
-                      :outcome,
-                      :reason,
-                      :before,
-                      :after,
-                      :unmapped?
-                    ])
-                    |> Map.merge(%{id: i, preview_ref: run.preview_ref})
-                  end)
+                   true <- is_nil(opts[:preview_ref]) or opts[:preview_ref] == run.preview_ref do
+                if Store.preview_current?(section, run) do
+                  query =
+                    from p in "roster_sync_preview_rows",
+                      where: p.run_id == ^run.id and p.preview_ref == ^run.preview_ref,
+                      select: %{
+                        id: p.id,
+                        user_id: p.user_id,
+                        enrollment_id: p.enrollment_id,
+                        name: p.name,
+                        outcome: p.outcome,
+                        reason: p.reason,
+                        before: p.before,
+                        after: p.after,
+                        unmapped?: p.unmapped,
+                        preview_ref: p.preview_ref
+                      }
 
-                {:ok, finish_page(rows, limit, scope, & &1.id)}
-              else
-                {:error, :plan_changed} ->
+                  changes_page(query, cursor, opts[:outcome], limit, scope)
+                else
                   {:ok, {:invalidated, update!(run, reason: "stale_preview")}}
-
-                false ->
-                  {:error, :stale_preview}
-
-                error ->
-                  error
+                end
+              else
+                false -> {:error, :stale_preview}
+                error -> error
               end
 
             :completed ->
@@ -181,11 +176,7 @@ defmodule Oli.Delivery.RosterSync do
                   on: e.id == t.enrollment_id,
                   join: u in User,
                   on: e.user_id == u.id,
-                  where:
-                    e.section_id == ^section_id and t.run_id == ^id and
-                      t.id > ^offset,
-                  order_by: t.id,
-                  limit: ^(limit + 1),
+                  where: e.section_id == ^section_id and t.run_id == ^id,
                   select: %{
                     id: t.id,
                     user_id: u.id,
@@ -197,12 +188,7 @@ defmodule Oli.Delivery.RosterSync do
                     after: t.after
                   }
 
-              query =
-                if opts[:outcome],
-                  do: where(query, [t], t.outcome == ^opts[:outcome]),
-                  else: query
-
-              {:ok, finish_page(Repo.all(query), limit, scope, & &1.id)}
+              changes_page(query, cursor, opts[:outcome], limit, scope)
 
             _ ->
               {:ok, []}
@@ -229,17 +215,26 @@ defmodule Oli.Delivery.RosterSync do
     end
   end
 
-  defp verify_plan(section, run, plan) do
-    if preview_ref(section, run, plan, run.expires_at) == run.preview_ref,
-      do: :ok,
-      else: {:error, :plan_changed}
+  defp changes_page(query, cursor, outcome, limit, scope) do
+    query = if outcome, do: where(query, [t], t.outcome == ^outcome), else: query
+
+    query =
+      case cursor do
+        nil -> order_by(query, [t], asc: t.id)
+        {:next, id} -> from t in query, where: t.id > ^id, order_by: [asc: t.id]
+        {:previous, id} -> from t in query, where: t.id < ^id, order_by: [desc: t.id]
+      end
+
+    rows = Repo.all(limit(query, ^(limit + 1)))
+    {:ok, finish_page(rows, limit, scope, cursor, & &1.id)}
   end
 
   @doc "Approves only the displayed preview and queues application atomically."
   def confirm(actor, section_id, %{run_id: id, preview_ref: ref}) when is_binary(ref) do
     result =
       Repo.transact(fn ->
-        with {:ok, section} <- authorized(actor, section_id, true, :approve_roster_sync),
+        with {:ok, section, actor} <-
+               authorized_actor(actor, section_id, true, :approve_roster_sync),
              {:ok, run} <- find_run(section.id, id, true) do
           cond do
             run.preview_ref != ref ->
@@ -251,14 +246,20 @@ defmodule Oli.Delivery.RosterSync do
             run.status != :awaiting_confirmation ->
               {:error, :not_reviewable}
 
-            current_preview(section, run) == {:error, :stale_preview} ->
-              {:ok, {:refresh, refresh!(run)}}
-
             true ->
-              with :ok <- current_preview(section, run), :ok <- reviewer(actor, section, run) do
-                run = update!(run, approver: actor_key(actor), step: :apply, status: :queued)
-                enqueue!(run)
-                record_sync(actor, :roster_sync_approved, section, run)
+              case current_preview(section, run) do
+                {:error, :stale_preview} ->
+                  {:ok, {:refresh, refresh!(run)}}
+
+                :ok ->
+                  with :ok <- reviewer(actor, section, run) do
+                    run = update!(run, approver: actor_key(actor), step: :apply, status: :queued)
+                    enqueue!(run)
+                    record_sync(actor, :roster_sync_approved, section, run)
+                  end
+
+                error ->
+                  error
               end
           end
         end
@@ -309,13 +310,20 @@ defmodule Oli.Delivery.RosterSync do
 
   @doc false
   def authorized(actor, section_id, lock \\ false, action \\ :read_roster_sync) do
+    with {:ok, section, _} <- authorized_actor(actor, section_id, lock, action),
+         do: {:ok, section}
+  end
+
+  defp authorized_actor(actor, section_id, lock, action) do
     query = from s in Section, where: s.id == ^section_id
     query = if lock, do: lock(query, "FOR UPDATE"), else: query
     section = Repo.one(query) |> Repo.preload(lti_1p3_deployment: :registration)
 
+    actor = current_actor(actor)
+
     if section && section.status == :active && RoleDesignation.lti?(section) &&
-         manager?(current_actor(actor), section, action),
-       do: {:ok, section},
+         manager?(actor, section, action),
+       do: {:ok, section, actor},
        else: {:error, :unauthorized}
   end
 
@@ -535,8 +543,11 @@ defmodule Oli.Delivery.RosterSync do
 
       token when is_binary(token) and byte_size(token) < 2048 ->
         case Phoenix.Token.verify(OliWeb.Endpoint, "roster-sync-page", token, max_age: 86_400) do
-          {:ok, {^scope, position}} -> {:ok, position}
-          _ -> {:error, :invalid_page}
+          {:ok, {^scope, {direction, _} = cursor}} when direction in [:next, :previous] ->
+            {:ok, cursor}
+
+          _ ->
+            {:error, :invalid_page}
         end
 
       _ ->
@@ -544,19 +555,32 @@ defmodule Oli.Delivery.RosterSync do
     end
   end
 
-  defp finish_page(rows, limit, scope, position) do
-    case Enum.split(rows, limit) do
-      {page, []} ->
-        page
+  defp finish_page(rows, limit, scope, cursor, position) do
+    {page, extra} = Enum.split(rows, limit)
+    reverse? = match?({:previous, _}, cursor)
+    page = if reverse?, do: Enum.reverse(page), else: page
+    more? = extra != []
+    previous? = if reverse?, do: more?, else: cursor != nil
+    next? = if reverse?, do: true, else: more?
 
-      {page, [_ | _]} ->
-        List.update_at(page, -1, fn last ->
-          token =
-            Phoenix.Token.sign(OliWeb.Endpoint, "roster-sync-page", {scope, position.(last)})
+    page
+    |> put_cursor(previous?, 0, :previous_cursor, :previous, scope, position)
+    |> put_cursor(next?, -1, :cursor, :next, scope, position)
+  end
 
-          Map.put(last, :cursor, token)
-        end)
-    end
+  defp put_cursor(page, false, _, _, _, _, _), do: page
+
+  defp put_cursor(page, true, index, key, direction, scope, position) do
+    List.update_at(page, index, fn row ->
+      token =
+        Phoenix.Token.sign(
+          OliWeb.Endpoint,
+          "roster-sync-page",
+          {scope, {direction, position.(row)}}
+        )
+
+      Map.put(row, key, token)
+    end)
   end
 
   @doc false

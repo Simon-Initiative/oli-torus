@@ -39,8 +39,40 @@ defmodule OliWeb.SectionChannelAccessTest do
     topic = "directed_discussion:#{section.slug}:#{activity.id}"
     assert {:error, %{reason: "unauthorized"}} = subscribe_and_join(socket, topic)
 
-    page |> Ecto.Changeset.change(hidden: false) |> Repo.update!()
-    assert {:ok, _, _} = subscribe_and_join(socket, topic)
+    page = page |> Ecto.Changeset.change(hidden: false) |> Repo.update!()
+    assert {:ok, _, channel} = subscribe_and_join(socket, topic)
+    ref = Process.monitor(channel.channel_pid)
+    page |> Ecto.Changeset.change(hidden: true) |> Repo.update!()
+
+    PubSub.broadcast(
+      Oli.PubSub,
+      DirectedDiscussionChannel.collab_space_topic(section.slug, activity.id),
+      {:post_deleted, 1, context.user.id},
+      DirectedDiscussionChannel
+    )
+
+    assert_receive {:DOWN, ^ref, :process, _, :normal}
+    refute_push "post_deleted", _
+  end
+
+  test "locked accounts lose the section channel on the next push", %{
+    socket: socket,
+    section: section,
+    user: user
+  } do
+    assert {:ok, _, state} =
+             subscribe_and_join(socket, "user_section_state:#{section.slug}:#{user.id}")
+
+    assert_push "state", %{}
+    ref = Process.monitor(state.channel_pid)
+
+    user
+    |> Ecto.Changeset.change(locked_at: DateTime.utc_now() |> DateTime.truncate(:second))
+    |> Repo.update!()
+
+    PubSub.broadcast(Oli.PubSub, state.topic, {:delta, %{"progress" => 1}})
+    assert_receive {:DOWN, ^ref, :process, _, :normal}
+    refute_push "delta", _
   end
 
   test "a discussion on multiple pages requires at least one unblocked, included page", context do

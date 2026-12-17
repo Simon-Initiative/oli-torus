@@ -59,7 +59,7 @@ columns an event sets; omitted columns are `NULL`, `{}`, or `[]`.
 | Learner intervention | `resource_attempt_deleted`, `learner_progress_merged`, `enrollment_transferred`, `learner_score_overridden`, `manual_scoring_applied`, `stale_attempt_resolved`, `attempt_submitted_for_learner` |
 | Project settings | `project_settings_changed` |
 | Authoring configuration | `authoring_settings_changed`, `learning_objectives_changed`, `curriculum_changed` |
-| Section lifecycle and settings | `section_created`, `section_deleted`, `section_archived`, `section_settings_changed`, `product_created`, `product_deleted`, `product_archived`, `product_settings_changed`, `roster_sync_requested`, `roster_sync_approved` |
+| Section lifecycle and settings | `section_created`, `section_deleted`, `section_archived`, `section_settings_changed`, `product_created`, `product_deleted`, `product_archived`, `product_settings_changed`, `roster_sync_requested`, `roster_sync_applied`, `roster_sync_approved` |
 | Enrollment and access | `invitation_created`, `invitation_revoked`, `invitation_accepted`, `enrollment_changed`, `instructor_access_changed` |
 | Publication application | `publication_applied`, `publication_update_policy_changed` |
 | Gating and scheduling | `gating_changed`, `prerequisite_changed`, `curriculum_schedule_changed` |
@@ -2878,6 +2878,48 @@ Example:
 }
 ```
 
+### `roster_sync_applied`
+
+**Roster sync applied.** The approved roster changes were committed for the section.
+
+| Rule | Value |
+| --- | --- |
+| Actors | `user`, `author` |
+| Entity types | `section` |
+| Required columns | `section_id` |
+| At least one of | none |
+| Affected person | none |
+| Outcomes | `succeeded` |
+| No-op policy | `lifecycle` (written without changes) |
+| Change fields | `agenda`, `apply_major_updates`, `brand_id`, `class_days`, `class_modality`, `contains_deliberate_practice`, `contains_discussions`, `contains_explorations`, `course_section_number`, `cover_image`, `customizations`, `description`, `display_curriculum_item_numbering`, `encouraging_subtitle`, `end_date`, `institution_id`, `invite_token` (secret), `open_and_free`, `passcode` (secret), `preferred_scheduling_time`, `publisher_id`, `registration_open`, `required_survey_resource_id`, `requires_enrollment`, `skip_email_verification`, `start_date`, `status`, `timezone`, `title`, `unnumbered_unit_ids`, `uses_facilitator`, `visibility`, `welcome_title` |
+| Detail keys | `run_id` |
+| Reference roles | none |
+| Status | active |
+
+Example:
+
+```json
+{
+  "inserted_at": "2026-10-29T14:05:08.123456Z",
+  "occurred_at": "2026-10-29T14:05:08.123456Z",
+  "schema_version": 2,
+  "event_type": "roster_sync_applied",
+  "outcome": "succeeded",
+  "actor_type": "user",
+  "user_id": 41,
+  "actor_snapshot": {"email":"grace.hopper@example.edu","id":41,"name":"Grace Hopper"},
+  "entity_type": "section",
+  "entity_id": "301",
+  "entity_snapshot": {"id":301,"slug":"bio_101_fall_2026","title":"Biology 101 - Fall 2026"},
+  "section_id": 301,
+  "details": {"run_id":42},
+  "source": "job",
+  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "event_key": "roster_sync:42:roster_sync_applied",
+  "search_text": "Grace Hopper grace.hopper@example.edu Biology 101 - Fall 2026 bio_101_fall_2026"
+}
+```
+
 ### `roster_sync_approved`
 
 **Roster sync approved.** The roster sync preview was approved for application.
@@ -2935,7 +2977,7 @@ Example:
 | Affected person | `user`, `author` (optional) |
 | Outcomes | `succeeded` |
 | No-op policy | `lifecycle` (written without changes) |
-| Change fields | `context_roles`, `date_expires`, `status` |
+| Change fields | `context_roles`, `date_expires`, `managed_by`, `role_overridden`, `status` |
 | Detail keys | none |
 | Reference roles | none |
 | Status | active |
@@ -2977,7 +3019,7 @@ Example:
 | Affected person | `user`, `author` (optional) |
 | Outcomes | `succeeded` |
 | No-op policy | `lifecycle` (written without changes) |
-| Change fields | `context_roles`, `date_expires`, `status` |
+| Change fields | `context_roles`, `date_expires`, `managed_by`, `role_overridden`, `status` |
 | Detail keys | none |
 | Reference roles | none |
 | Status | active |
@@ -3018,7 +3060,7 @@ Example:
 | Affected person | `user`, `author` (required) |
 | Outcomes | `succeeded` |
 | No-op policy | `lifecycle` (written without changes) |
-| Change fields | `context_roles`, `date_expires`, `status` |
+| Change fields | `context_roles`, `date_expires`, `managed_by`, `role_overridden`, `status` |
 | Detail keys | none |
 | Reference roles | none |
 | Status | active |
@@ -3060,7 +3102,7 @@ Example:
 | Affected person | `user`, `author` (required) |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `context_roles`, `date_expires`, `status` |
+| Change fields | `context_roles`, `date_expires`, `managed_by`, `role_overridden`, `status` |
 | Detail keys | none |
 | Reference roles | none |
 | Status | active |
@@ -3102,7 +3144,7 @@ Example:
 | Affected person | `user`, `author` (required) |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `context_roles`, `date_expires`, `status` |
+| Change fields | `context_roles`, `date_expires`, `managed_by`, `role_overridden`, `status` |
 | Detail keys | none |
 | Reference roles | none |
 | Status | active |

@@ -179,7 +179,7 @@ defmodule Oli.Auditing.EventCatalog.Fields do
 
   @doc "Enrollment and instructor access state."
   @spec enrollment() :: policy()
-  def enrollment, do: values(~w(status context_roles date_expires)a)
+  def enrollment, do: values(~w(status context_roles date_expires role_overridden managed_by)a)
 
   @doc "Publication application and update policy."
   @spec publication() :: policy()
@@ -572,8 +572,6 @@ defmodule Oli.Auditing.EventCatalog.Fields do
           row(:enrollment)
           |> Map.merge(scope([:section_id]))
           |> Map.merge(%{
-            managed_by: "enrollment provenance tracked in enrollment history",
-            role_overridden: "manual override tracked in enrollment history",
             lms_membership_status: "LMS membership tracked in enrollment history",
             user_id: "the enrolled learner; recorded in affected_user_id",
             most_recently_visited_resource_id: "navigation state, not access",

@@ -15,9 +15,11 @@ defmodule Oli.Delivery.Transfer do
   """
 
   def get_sections_to_transfer_data(source_section) do
-    compatible_sections(source_section)
-    |> Enum.map(fn section ->
-      Map.put(section, :instructors, Sections.get_instructors_for_section(section.id))
+    sections = compatible_sections(source_section)
+    instructors = Sections.instructors_by_section(Enum.map(sections, & &1.id))
+
+    Enum.map(sections, fn section ->
+      Map.put(section, :instructors, Map.get(instructors, section.id, []))
     end)
   end
 

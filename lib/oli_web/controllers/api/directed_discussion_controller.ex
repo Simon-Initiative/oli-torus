@@ -68,7 +68,8 @@ defmodule OliWeb.Api.DirectedDiscussionController do
               PubSub.broadcast(
                 Oli.PubSub,
                 topic_name(section_slug, resource_id_int),
-                {:post_created, Repo.preload(post, :user), current_user.id}
+                {:post_created, Repo.preload(post, :user), current_user.id},
+                OliWeb.DirectedDiscussionChannel
               )
 
               # Check if participation requirements are met and evaluate if so
@@ -184,7 +185,8 @@ defmodule OliWeb.Api.DirectedDiscussionController do
                       PubSub.broadcast(
                         Oli.PubSub,
                         topic_name(section_slug, resource_id_int),
-                        {:post_deleted, post_id_int, current_user.id}
+                        {:post_deleted, post_id_int, current_user.id},
+                        OliWeb.DirectedDiscussionChannel
                       )
 
                       # Check if participation requirements are still met after deletion
