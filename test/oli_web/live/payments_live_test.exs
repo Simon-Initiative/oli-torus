@@ -752,7 +752,11 @@ defmodule OliWeb.PaymentsLiveTest do
 
       refute unused_row =~ "<a"
 
-      assert has_element?(view, "#download-batch[aria-label=\"Download Batch: Summer Pilot\"]")
+      assert has_element?(
+               view,
+               "#download-batch[aria-label=\"Download Payment Codes: Summer Pilot\"]",
+               "Download Payment Codes"
+             )
     end
 
     test "returning restores the list's page and sort and focuses the batch's link", %{

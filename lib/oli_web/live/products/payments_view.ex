@@ -894,6 +894,7 @@ defmodule OliWeb.Products.PaymentsView do
       <PaymentCodes.download_button
         :if={@batch}
         id="download-batch"
+        label="Download Payment Codes"
         href={
           download_path(
             @product,
