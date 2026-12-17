@@ -23,6 +23,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   alias Oli.Delivery.Experiments.PageDecisions
   alias Oli.Publishing.DeliveryResolver, as: Resolver
   alias Oli.Auditing.Context
+  alias Oli.Resources.PageContent
   alias Oli.Resources.Collaboration
   alias Oli.Resources.Collaboration.CollabSpaceConfig
   alias Oli.Resources.Collaboration.Post
@@ -1032,7 +1033,11 @@ defmodule OliWeb.Delivery.Student.LessonLive do
          socket.assigns[:required_survey_completion_refresh_pending?] do
       {:noreply, socket}
     else
-      {:noreply, assign(socket, required_survey_completed?: completed?)}
+      {:noreply,
+       assign(socket,
+         required_survey_completed?: completed?,
+         required_survey_submitted?: completed?
+       )}
     end
   end
 
@@ -1145,8 +1150,9 @@ defmodule OliWeb.Delivery.Student.LessonLive do
         <.go_to_course_button
           :if={
             not SecureAssessment.restrict_navigation?(@user_session) &&
-              @required_survey_completed? &&
-              @required_survey_submitted?
+              @required_survey_page? &&
+              (not @required_survey_block_present? ||
+                 (@required_survey_completed? && @required_survey_submitted?))
           }
           section_slug={@section.slug}
           instructor_view={@instructor_view}
@@ -1297,8 +1303,9 @@ defmodule OliWeb.Delivery.Student.LessonLive do
         <.go_to_course_button
           :if={
             not SecureAssessment.restrict_navigation?(@user_session) &&
-              @required_survey_completed? &&
-              @required_survey_submitted?
+              @required_survey_page? &&
+              (not @required_survey_block_present? ||
+                 (@required_survey_completed? && @required_survey_submitted?))
           }
           section_slug={@section.slug}
           instructor_view={@instructor_view}
@@ -1899,13 +1906,18 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     required_survey_page? = required_survey_page?(section, page_context)
 
     required_survey_submitted? =
-      required_survey_page? && Utils.required_survey_submitted?(page_context)
+      required_survey_page? &&
+        required_survey_block_present?(page_context) &&
+        Utils.required_survey_submitted?(page_context)
+
+    required_survey_block_present? = required_survey_block_present?(page_context)
 
     socket =
       socket
       |> assign(
         required_survey_completed?: false,
         required_survey_page?: required_survey_page?,
+        required_survey_block_present?: required_survey_block_present?,
         required_survey_submitted?: required_survey_submitted?,
         required_survey_completion_refresh_pending?: false,
         required_survey_completion_generation: 0
@@ -1913,7 +1925,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       |> assign_scripts()
       |> assign_html()
 
-    if required_survey_page? && not is_nil(page_context.user) do
+    if required_survey_page? && required_survey_block_present? && not is_nil(page_context.user) do
       start_async(socket, :required_survey_completion, fn ->
         %{
           completed?:
@@ -1921,7 +1933,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
               section,
               page_context.page.resource_id,
               page_context.user.id
-            ) and required_survey_submitted?,
+            ),
           generation: 0
         }
       end)
@@ -1937,6 +1949,12 @@ defmodule OliWeb.Delivery.Student.LessonLive do
        do: required_survey_resource_id == resource_id
 
   defp required_survey_page?(_section, _page_context), do: false
+
+  defp required_survey_block_present?(%{resource_attempts: [resource_attempt | _]}) do
+    PageContent.survey_activities(resource_attempt.content) |> map_size() > 0
+  end
+
+  defp required_survey_block_present?(_page_context), do: false
 
   defp assign_experiment_decisions(socket) do
     %{section: section, page_context: page_context} = socket.assigns
