@@ -213,8 +213,8 @@ defmodule OliWeb.GenAI.RegisteredModelsView do
 
         _provider ->
           case socket.assigns.selected.id do
-            nil -> GenAI.create_registered_model(attrs)
-            _ -> GenAI.update_registered_model(socket.assigns.selected, attrs)
+            nil -> Oli.GenAI.Audited.create(audit_context(socket), :registered_model, attrs)
+            id -> Oli.GenAI.Audited.update(audit_context(socket), :registered_model, id, attrs)
           end
       end
 
@@ -251,7 +251,11 @@ defmodule OliWeb.GenAI.RegisteredModelsView do
   end
 
   def handle_event("delete", _, socket) do
-    case GenAI.delete_registered_model(socket.assigns.selected) do
+    case Oli.GenAI.Audited.delete(
+           audit_context(socket),
+           :registered_model,
+           socket.assigns.selected.id
+         ) do
       {:ok, _} ->
         models = GenAI.registered_models()
         model = List.first(models) || %RegisteredModel{}
@@ -289,6 +293,9 @@ defmodule OliWeb.GenAI.RegisteredModelsView do
 
   def handle_async(:model_test, {:exit, _}, socket),
     do: {:noreply, assign(socket, testing: false, test_results: "Test failed: request_error")}
+
+  defp audit_context(socket),
+    do: Oli.Auditing.Context.for_actor(socket.assigns.current_author, source: :ui)
 
   defp form(socket, model),
     do: assign(socket, form: to_form(Ecto.Changeset.change(model), as: :registered_model))

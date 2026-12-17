@@ -113,7 +113,7 @@ defmodule OliWeb.CollaborationLiveTest do
     {:ok, _sr} = Sections.create_section_resources(section, publication)
 
     sr = Sections.get_section_resource(section.id, page_resource_cs.id)
-    Sections.update_section_resource(sr, %{collab_space_config: collab_space_config})
+    put_section_resource_fields(sr, %{collab_space_config: collab_space_config})
 
     Sections.enroll(user.id, section.id, [
       Lti_1p3.Roles.ContextRoles.get_role(:context_learner)
@@ -201,7 +201,7 @@ defmodule OliWeb.CollaborationLiveTest do
       conn: conn,
       section: section
     } do
-      {:ok, section} = Sections.update_section(section, %{requires_enrollment: true})
+      {:ok, section} = put_section_fields(section, %{requires_enrollment: true})
 
       conn =
         conn
@@ -219,7 +219,7 @@ defmodule OliWeb.CollaborationLiveTest do
       section: section,
       page_revision: page_revision
     } do
-      {:ok, section} = Sections.update_section(section, %{requires_enrollment: true})
+      {:ok, section} = put_section_fields(section, %{requires_enrollment: true})
 
       conn =
         conn
@@ -286,7 +286,7 @@ defmodule OliWeb.CollaborationLiveTest do
            page_revision: page_revision
          } do
       {:ok, section} =
-        Sections.update_section(section, %{
+        put_section_fields(section, %{
           requires_enrollment: true
         })
 
@@ -348,6 +348,16 @@ defmodule OliWeb.CollaborationLiveTest do
       assert has_element?(view, "button[phx-click='archive']", "Archive")
 
       assert_receive {:updated_collab_space_config, %CollabSpaceConfig{status: :enabled}}
+
+      event =
+        assert_audited(:notes_settings_changed,
+          section_id: section.id,
+          resource_id: page_revision.resource_id,
+          actor: instructor,
+          source: :ui
+        )
+
+      assert event.changes["status"]["after"] == "enabled"
     end
 
     test "returns the collab space config as enabled when there is config in the page and change status correctly",
@@ -423,7 +433,7 @@ defmodule OliWeb.CollaborationLiveTest do
              )
     end
 
-    test "can enable Collab spaces for all pages in course", %{
+    test "the toggle for every page does nothing in a section", %{
       conn: conn,
       instructor: instructor,
       section: section,
@@ -443,61 +453,30 @@ defmodule OliWeb.CollaborationLiveTest do
           }
         )
 
-      assert element(view, "div[role='collab_space_page_summary']")
-             |> render() =~ "1 page currently has Notes enabled"
-
-      # can not trigger a JS command from a test to show the confirmation modal (hidden to the user),
-      # so we directly submit the form in the modal
-      element(view, ~s{form[phx-submit="enable_all_page_collab_spaces"]})
-      |> render_submit(%{
-        section_resource: %{
-          collab_space_config: %{
-            anonymous_posting: false,
-            auto_accept: true,
-            participation_min_posts: 0,
-            participation_min_replies: 0,
-            show_full_history: true,
-            status: :enabled,
-            threaded: true
+      # Sections turn notes on or off for every page from the notes component; the events are
+      # pushed directly, as a crafted request would
+      render_submit(view, "enable_all_page_collab_spaces", %{
+        "section_resource" => %{
+          "collab_space_config" => %{
+            "anonymous_posting" => "false",
+            "auto_accept" => "true",
+            "participation_min_posts" => "0",
+            "participation_min_replies" => "0",
+            "show_full_history" => "true",
+            "threaded" => "true"
           }
         }
       })
 
-      assert element(view, "div[role='collab_space_page_summary']")
-             |> render() =~ "All 2 pages currently have Notes enabled"
-    end
-
-    test "can disable Collab spaces for all pages in course", %{
-      conn: conn,
-      instructor: instructor,
-      section: section,
-      page_revision_cs: page_revision_cs
-    } do
-      {:ok, view, _html} =
-        live_isolated(
-          conn,
-          CollabSpaceConfigView,
-          session: %{
-            "current_user_id" => instructor.id,
-            "collab_space_config" => page_revision_cs.collab_space_config,
-            "section_slug" => section.slug,
-            "is_delivery" => true,
-            "resource_slug" => page_revision_cs.slug,
-            "is_overview_render" => true
-          }
-        )
+      render_click(view, "disable_all_page_collab_spaces", %{})
 
       assert element(view, "div[role='collab_space_page_summary']")
              |> render() =~ "1 page currently has Notes enabled"
 
-      # can not trigger a JS command from a test to show the confirmation modal (hidden to the user),
-      # so we directly confirm the modal
-      view
-      |> element(~s{div[id="disable_collab_space_modal"] button}, "OK")
-      |> render_click()
+      assert Collaboration.count_collab_spaces_enabled_in_pages_for_section(section.slug) ==
+               {1, 2}
 
-      assert element(view, "div[role='collab_space_page_summary']")
-             |> render() =~ "0 pages currently have Notes enabled"
+      assert audit_events(:notes_settings_changed, section_id: section.id) == []
     end
   end
 
@@ -505,7 +484,13 @@ defmodule OliWeb.CollaborationLiveTest do
     setup [:admin_conn, :create_project_and_section]
 
     test "returns the collab space config as disabled when no config and change status correctly",
-         %{conn: conn, author: author, project: project, page_revision: page_revision} do
+         %{
+           conn: conn,
+           admin: admin,
+           author: author,
+           project: project,
+           page_revision: page_revision
+         } do
       {:ok, view, _html} =
         live_isolated(
           conn,
@@ -533,6 +518,16 @@ defmodule OliWeb.CollaborationLiveTest do
       assert has_element?(view, "button[phx-click='archive']", "Archive")
 
       refute_receive {:updated_collab_space_config, _}
+
+      event =
+        assert_audited(:notes_settings_changed,
+          project_id: project.id,
+          resource_id: page_revision.resource_id,
+          actor: admin,
+          source: :ui
+        )
+
+      assert Enum.map(event.refs, & &1["role"]) == ["previous", "resulting"]
     end
 
     test "returns the collab space config as enabled when there is config and change status correctly",
@@ -602,6 +597,7 @@ defmodule OliWeb.CollaborationLiveTest do
 
     test "can enable Collab spaces for all pages in course", %{
       conn: conn,
+      admin: admin,
       author: author,
       project: project,
       page_revision_cs: page_revision_cs
@@ -642,6 +638,15 @@ defmodule OliWeb.CollaborationLiveTest do
 
       assert element(view, "div[role='collab_space_page_summary']")
              |> render() =~ "All 2 pages currently have Notes enabled"
+
+      event =
+        assert_audited(:notes_settings_changed,
+          project_id: project.id,
+          actor: admin,
+          source: :ui
+        )
+
+      assert {event.entity_type, event.details["page_count"]} == {:project, 2}
     end
 
     test "can disable Collab spaces for all pages in course", %{
@@ -1089,7 +1094,9 @@ defmodule OliWeb.CollaborationLiveTest do
 
       view
       |> element("form#edit_post_form_#{new_post_1.id}")
-      |> render_submit(%{"post" => %{content: %{message: "Another text"}}})
+      |> render_submit(%{
+        "post" => %{content: %{message: "Another text"}, anonymous: "true", status: "archived"}
+      })
 
       assert view
              |> element("div.alert.alert-info")
@@ -1109,6 +1116,12 @@ defmodule OliWeb.CollaborationLiveTest do
 
       assert has_element?(view, ".post-content", "#{updated_post.content.message}")
       refute has_element?(view, ".post-content", "#{new_post_1.content.message}")
+
+      # An owner edit changes only the content and the anonymity, and records nothing
+      edited = Collaboration.get_post_by(%{id: new_post_1.id})
+      assert edited.status == :approved
+      assert edited.anonymous
+      assert audit_events(:post_moderated, section_id: section.id) == []
     end
 
     test "deleting a post",
@@ -1187,6 +1200,14 @@ defmodule OliWeb.CollaborationLiveTest do
       assert length(posts) == 3
 
       refute has_element?(view, ".post-content", "#{post.content.message}")
+
+      assert_audited(:thread_deleted,
+        section_id: section.id,
+        entity_id: "#{post_id}",
+        affected_user_id: user.id,
+        actor: user,
+        source: :ui
+      )
     end
 
     test "creating a reply",
@@ -1890,6 +1911,20 @@ defmodule OliWeb.CollaborationLiveTest do
       instructor_id = instructor.id
       assert_receive {:post_deleted, ^parent_post_id, ^instructor_id}
 
+      event =
+        assert_audited(:thread_deleted,
+          section_id: section.id,
+          entity_id: "#{parent_post_id}",
+          actor: instructor,
+          source: :ui
+        )
+
+      assert event.details == %{
+               "post_kind" => "note",
+               "cascade_count" => 1,
+               "reply_ids" => [reply.id]
+             }
+
       posts =
         Collaboration.list_posts_for_instructor_in_page_section(
           section.id,
@@ -1949,6 +1984,17 @@ defmodule OliWeb.CollaborationLiveTest do
                "#post_#{second_post.id}_actions .badge-info",
                "Pending approval"
              )
+
+      event =
+        assert_audited(:post_moderated,
+          section_id: section.id,
+          entity_id: "#{second_post.id}",
+          affected_user_id: second_post.user_id,
+          actor: instructor,
+          source: :ui
+        )
+
+      assert event.changes["status"]["after"] == "approved"
     end
 
     test "reject submitted post",
@@ -2009,6 +2055,21 @@ defmodule OliWeb.CollaborationLiveTest do
         )
 
       assert length(posts) == 1
+
+      event =
+        assert_audited(:thread_deleted,
+          section_id: section.id,
+          entity_id: "#{second_post.id}",
+          actor: instructor,
+          source: :ui
+        )
+
+      assert event.details == %{
+               "post_kind" => "note",
+               "cascade_count" => 1,
+               "reply_ids" => [post.id],
+               "moderation" => "rejected"
+             }
 
       refute has_element?(view, "#post_#{second_post.id}")
       refute has_element?(view, "#post_reply#{post.id}")
@@ -2071,6 +2132,21 @@ defmodule OliWeb.CollaborationLiveTest do
                "Post successfully edited"
 
       assert has_element?(view, "#post_#{first_post.id}.bg-gray-100")
+
+      for post <- [reply, first_post] do
+        event =
+          assert_audited(:post_moderated,
+            entity_id: "#{post.id}",
+            actor: instructor,
+            source: :ui
+          )
+
+        assert event.changes["status"] == %{
+                 "operation" => "set",
+                 "before" => "approved",
+                 "after" => "archived"
+               }
+      end
     end
 
     test "unarchive post",
@@ -2134,6 +2210,48 @@ defmodule OliWeb.CollaborationLiveTest do
       assert has_element?(view, "#post_#{post.id}")
       refute has_element?(view, "#post_reply_#{reply.id}.bg-gray-200")
       assert has_element?(view, "#post_reply_#{reply.id}")
+
+      for post <- [post, reply] do
+        event = assert_audited(:post_moderated, entity_id: "#{post.id}", actor: instructor)
+        assert event.changes["status"]["after"] == "approved"
+      end
+    end
+
+    test "a post of another section sent by the client is neither deleted nor moderated",
+         %{
+           conn: conn,
+           instructor: instructor,
+           section: section,
+           page_revision_cs: page_revision_cs
+         } do
+      other_post = insert(:post, status: :submitted)
+
+      {:ok, view, _html} =
+        live_isolated(
+          conn,
+          CollabSpaceView,
+          session: %{
+            "current_user_id" => instructor.id,
+            "collab_space_config" => page_revision_cs.collab_space_config,
+            "section_slug" => section.slug,
+            "resource_slug" => page_revision_cs.slug,
+            "is_instructor" => true
+          }
+        )
+
+      render_click(view, "display_delete_modal", %{"id" => other_post.id, "index" => 1})
+      render_click(view, "delete_posts", %{})
+
+      assert view |> element("div.alert.alert-danger") |> render() =~ "Couldn&#39;t delete post/s"
+
+      render_click(view, "display_accept_modal", %{"id" => other_post.id, "index" => 1})
+      render_click(view, "accept_post", %{})
+
+      assert view |> element("div.alert.alert-danger") |> render() =~ "Couldn&#39;t edit post"
+
+      assert Collaboration.get_post_by(%{id: other_post.id}).status == :submitted
+      assert audit_events(:thread_deleted, entity_id: "#{other_post.id}") == []
+      assert audit_events(:post_moderated, entity_id: "#{other_post.id}") == []
     end
   end
 

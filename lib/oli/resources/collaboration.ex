@@ -1,11 +1,9 @@
 defmodule Oli.Resources.Collaboration do
   alias Oli.Authoring.Course.Project
-  alias Oli.Publishing
   alias Oli.Publishing.{AuthoringResolver, DeliveryResolver, Publication, PublishedResource}
   alias Oli.Publishing.Publications.Publication
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.{Section, SectionResource, SectionsProjectsPublications}
-  alias Oli.Resources
   alias Oli.Resources.{ResourceType, Revision}
   alias Oli.Resources.Collaboration.{CollabSpaceConfig, Post, UserReadPost, UserReactionPost}
   alias Oli.Repo
@@ -13,54 +11,9 @@ defmodule Oli.Resources.Collaboration do
 
   import Ecto.Query, warn: false
   import Oli.Utils
-  require Logger
 
   # ------------------------------------------------------------
   # Collaborative Spaces
-
-  @doc """
-  Attach a new collaborative space config to the page_slug revision in the project.
-
-  ## Examples
-
-      iex> upsert_collaborative_space(%{status: :active, ...}, %Project{}, "slug", 123)
-      {:ok,
-        %{
-          project: %Project{},
-          publication: %Publication{},
-          page_resource: %Resource{},
-          next_page_revision: %Revision{}
-        }
-      }
-
-      iex> upsert_collaborative_space(%{status: :active, ...}, %Project{}, "invalid_slug", 123)
-      {:error, {:error, {:not_found}}}
-  """
-  @spec upsert_collaborative_space(map(), %Project{}, String.t(), integer()) ::
-          {:ok, map()} | {:error, String.t()}
-  def upsert_collaborative_space(attrs, %Project{} = project, page_slug, author_id) do
-    Repo.transaction(fn ->
-      with %Publication{} = publication <- Publishing.project_working_publication(project.slug),
-           {:ok, page_resource} <- Resources.get_resource_from_slug(page_slug) |> trap_nil(),
-           {:ok, page_revision} <-
-             Publishing.get_published_revision(publication.id, page_resource.id) |> trap_nil(),
-           {:ok, next_page_revision} <-
-             Resources.create_revision_from_previous(page_revision, %{
-               collab_space_config: attrs,
-               author_id: author_id
-             }),
-           {:ok, _} <- Publishing.upsert_published_resource(publication, next_page_revision) do
-        %{
-          project: project,
-          publication: publication,
-          page_resource: page_resource,
-          next_page_revision: next_page_revision
-        }
-      else
-        error -> Repo.rollback(error)
-      end
-    end)
-  end
 
   @doc """
   Returns a list of all pages that has a collab space config related in a section.
@@ -339,72 +292,6 @@ defmodule Oli.Resources.Collaboration do
       }
     )
     |> Repo.one()
-  end
-
-  @doc """
-  Disables all page collaborative spaces for a given project,
-  for the current working publication.
-  """
-
-  def disable_all_page_collab_spaces_for_project(project_slug) do
-    page_id = Oli.Resources.ResourceType.id_for_page()
-
-    from(rev in Revision,
-      join: m in PublishedResource,
-      on: m.revision_id == rev.id,
-      where:
-        m.publication_id in subquery(project_working_publication(project_slug)) and
-          rev.resource_type_id == ^page_id and rev.deleted == false,
-      select: rev
-    )
-    |> Repo.update_all(set: [collab_space_config: %CollabSpaceConfig{}])
-  end
-
-  @doc """
-  Enables all page collaborative spaces for a given project,
-  for the current working publication, bulk applying the collab space config provided.
-  """
-
-  def enable_all_page_collab_spaces_for_project(project_slug, collab_space_config) do
-    page_id = Oli.Resources.ResourceType.id_for_page()
-
-    from(rev in Revision,
-      join: m in PublishedResource,
-      on: m.revision_id == rev.id,
-      where:
-        m.publication_id in subquery(project_working_publication(project_slug)) and
-          rev.resource_type_id == ^page_id and rev.deleted == false,
-      select: rev
-    )
-    |> Repo.update_all(set: [collab_space_config: collab_space_config])
-  end
-
-  @doc """
-  Disables all page collaborative spaces for a given section.
-  """
-
-  def disable_all_page_collab_spaces_for_section(section_slug) do
-    page_id = Oli.Resources.ResourceType.id_for_page()
-
-    from([sr: sr, rev: rev] in DeliveryResolver.section_resource_revisions(section_slug),
-      where: rev.resource_type_id == ^page_id and rev.deleted == false,
-      select: sr
-    )
-    |> Repo.update_all(set: [collab_space_config: %CollabSpaceConfig{}])
-  end
-
-  @doc """
-  Enables all page collaborative spaces for a given section, bulk applying the collab space config provided.
-  """
-
-  def enable_all_page_collab_spaces_for_section(section_slug, collab_space_config) do
-    page_id = Oli.Resources.ResourceType.id_for_page()
-
-    from([sr: sr, rev: rev] in DeliveryResolver.section_resource_revisions(section_slug),
-      where: rev.resource_type_id == ^page_id and rev.deleted == false,
-      select: sr
-    )
-    |> Repo.update_all(set: [collab_space_config: collab_space_config])
   end
 
   # ------------------------------------------------------------
@@ -1049,67 +936,25 @@ defmodule Oli.Resources.Collaboration do
     do: Repo.get_by(Post, clauses)
 
   @doc """
-  Updates a post.
+  Updates the content of `post` from `attrs`, as its owner edits it. Only the message content
+  and the `anonymous` flag are cast: status changes go through
+  `Oli.Resources.Collaboration.Audited`, and the author, section, resource, and thread fields
+  are fixed when the post is created.
 
   ## Examples
 
-      iex> update_post(post, %{field: new_value})
+      iex> update_post(post, %{"content" => %{"message" => "Edited"}})
       {:ok, %Post{}}
 
-      iex> update_post(post, %{field: bad_value})
+      iex> update_post(post, %{"content" => %{"message" => nil}})
       {:error, %Ecto.Changeset{}}
   """
+  @spec update_post(%Post{}, map()) :: {:ok, %Post{}} | {:error, Ecto.Changeset.t()}
   def update_post(%Post{} = post, attrs) do
     post
-    |> Post.changeset(attrs)
+    |> Ecto.Changeset.cast(attrs, [:anonymous])
+    |> Ecto.Changeset.cast_embed(:content)
     |> Repo.update()
-  end
-
-  @doc """
-  Soft deletes a single post with the given id, authorized for the actor.
-
-  Only the post owner or a section instructor/admin may delete.
-  """
-  def soft_delete_post(post_id, actor) do
-    actor = maybe_preload_actor(actor)
-
-    case get_post_by(%{id: post_id}) |> Repo.preload(:section) do
-      %Post{} = post ->
-        if authorized_to_delete?(post, actor) do
-          from(p in Post, where: p.id == ^post_id)
-          |> Repo.update_all(set: [status: :deleted])
-        else
-          section_slug = post.section && post.section.slug
-
-          Logger.warning(
-            "Unauthorized delete attempt for post #{post_id} by #{actor && actor.id} in section #{section_slug}"
-          )
-
-          {:error, :unauthorized}
-        end
-
-      nil ->
-        {:error, :not_found}
-    end
-  end
-
-  @doc deprecated: "Use soft_delete_post/2 with an actor for authorization"
-  def soft_delete_post(post_id), do: soft_delete_post(post_id, nil)
-
-  @doc """
-  Delete a post or a set of posts.
-
-  ## Examples
-
-      iex> delete_posts(post)
-      {number, nil | returned data}` where number is the number of deleted entries
-  """
-  def delete_posts(%Post{} = post) do
-    from(
-      p in Post,
-      where: ^post.id == p.id or ^post.id == p.parent_post_id or ^post.id == p.thread_root_id
-    )
-    |> Repo.update_all(set: [status: :deleted])
   end
 
   @doc """
@@ -1161,18 +1006,6 @@ defmodule Oli.Resources.Collaboration do
       )
     end)
   end
-
-  defp authorized_to_delete?(%Post{user_id: user_id}, %{id: actor_id}) when user_id == actor_id,
-    do: true
-
-  defp authorized_to_delete?(%Post{section: %{slug: slug}}, actor) do
-    Sections.is_instructor?(actor, slug) || Sections.is_admin?(actor, slug)
-  end
-
-  defp authorized_to_delete?(_, _), do: false
-
-  defp maybe_preload_actor(nil), do: nil
-  defp maybe_preload_actor(%User{} = actor), do: Repo.preload(actor, [:platform_roles])
 
   @doc """
   Returns the list of posts that a user can see for a particular point content block id.

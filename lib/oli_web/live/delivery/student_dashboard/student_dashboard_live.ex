@@ -226,6 +226,7 @@ defmodule OliWeb.Delivery.StudentDashboard.StudentDashboardLive do
         enrollment_info={@enrollment_info}
         is_admin={@is_admin}
         ctx={@ctx}
+        actor={audit_actor(assigns)}
       />
     </div>
     """
@@ -357,4 +358,9 @@ defmodule OliWeb.Delivery.StudentDashboard.StudentDashboardLive do
   def handle_info(_any, socket) do
     {:noreply, socket}
   end
+
+  # As `OliWeb.Sections.Mount.for/2` chooses: an admin author first, otherwise the instructor
+  defp audit_actor(%{is_admin: true, current_author: %Oli.Accounts.Author{} = author}), do: author
+  defp audit_actor(%{current_user: %Oli.Accounts.User{} = user}), do: user
+  defp audit_actor(%{current_author: author}), do: author
 end

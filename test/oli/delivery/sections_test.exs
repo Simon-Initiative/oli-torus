@@ -344,33 +344,33 @@ defmodule Oli.Delivery.SectionsTest do
 
     # schedule start and end date for unit 1 section_resource
     Sections.get_section_resource(section.id, unit_1_revision.resource_id)
-    |> Sections.update_section_resource(%{
+    |> put_section_resource_fields(%{
       start_date: ~U[2023-10-31 20:00:00Z],
       end_date: ~U[2023-12-31 20:00:00Z]
     })
 
     # schedule start and end date for module 1 section_resource
     Sections.get_section_resource(section.id, module_1_revision.resource_id)
-    |> Sections.update_section_resource(%{
+    |> put_section_resource_fields(%{
       start_date: ~U[2023-11-01 20:00:00Z],
       end_date: ~U[2023-11-15 20:00:00Z]
     })
 
     # schedule start and end date for page 1 to 3 section_resource
     Sections.get_section_resource(section.id, page_1_revision.resource_id)
-    |> Sections.update_section_resource(%{
+    |> put_section_resource_fields(%{
       start_date: ~U[2023-11-01 20:00:00Z],
       end_date: ~U[2023-11-02 20:00:00Z]
     })
 
     Sections.get_section_resource(section.id, page_2_revision.resource_id)
-    |> Sections.update_section_resource(%{
+    |> put_section_resource_fields(%{
       start_date: ~U[2023-11-02 20:00:00Z],
       end_date: ~U[2023-11-03 20:00:00Z]
     })
 
     Sections.get_section_resource(section.id, page_3_revision.resource_id)
-    |> Sections.update_section_resource(%{
+    |> put_section_resource_fields(%{
       start_date: ~U[2023-11-03 20:00:00Z],
       end_date: ~U[2023-11-04 20:00:00Z]
     })
@@ -1160,7 +1160,7 @@ defmodule Oli.Delivery.SectionsTest do
       unit2: unit2
     } do
       {:ok, section} =
-        Sections.update_section(section, %{unnumbered_unit_ids: [unit1.resource_id]})
+        put_section_fields(section, %{unnumbered_unit_ids: [unit1.resource_id]})
 
       map = Sections.decorated_numbering_map(section)
 
@@ -1177,7 +1177,7 @@ defmodule Oli.Delivery.SectionsTest do
       unit2_module3: unit2_module3
     } do
       {:ok, section} =
-        Sections.update_section(section, %{unnumbered_unit_ids: [unit1.resource_id]})
+        put_section_fields(section, %{unnumbered_unit_ids: [unit1.resource_id]})
 
       map = Sections.decorated_numbering_map(section)
 
@@ -1218,7 +1218,7 @@ defmodule Oli.Delivery.SectionsTest do
     test "sets numbering_index to nil for a suppressed unit and renumbers its sibling, leaving numbering_level untouched",
          %{section: section, unit1: unit1, unit2: unit2} do
       {:ok, section} =
-        Sections.update_section(section, %{unnumbered_unit_ids: [unit1.resource_id]})
+        put_section_fields(section, %{unnumbered_unit_ids: [unit1.resource_id]})
 
       {_count, containers} = Sections.get_units_and_modules_containers(section)
 
@@ -1260,7 +1260,7 @@ defmodule Oli.Delivery.SectionsTest do
     test "sets numbering_index to nil for a suppressed container and leaves numbering_level untouched",
          %{section: section, unit1: unit1, unit2: unit2} do
       {:ok, section} =
-        Sections.update_section(section, %{unnumbered_unit_ids: [unit1.resource_id]})
+        put_section_fields(section, %{unnumbered_unit_ids: [unit1.resource_id]})
 
       containers = SectionResourceDepot.containers(section.id, numbering_level: {:in, [1, 2]})
       overlaid = Sections.overlay_suppression_aware_numbering(containers, section)
@@ -1337,7 +1337,7 @@ defmodule Oli.Delivery.SectionsTest do
     test "keeps a suppressed middle unit in its document position instead of sorting it by its nil numbering_index",
          %{section: section, unit_a: unit_a, unit_b: unit_b, unit_c: unit_c} do
       {:ok, section} =
-        Sections.update_section(section, %{unnumbered_unit_ids: [unit_b.resource_id]})
+        put_section_fields(section, %{unnumbered_unit_ids: [unit_b.resource_id]})
 
       containers = SectionResourceDepot.containers(section.id, numbering_level: {:in, [1]})
       overlaid = Sections.overlay_and_order_containers_by_document_position(containers, section)
@@ -1426,7 +1426,7 @@ defmodule Oli.Delivery.SectionsTest do
       {:ok, section} = Sections.create_section_resources(section, publication)
 
       {:ok, section} =
-        Sections.update_section(section, %{unnumbered_unit_ids: [unit_b.resource_id]})
+        put_section_fields(section, %{unnumbered_unit_ids: [unit_b.resource_id]})
 
       containers = SectionResourceDepot.containers(section.id, numbering_level: {:in, [1, 2]})
       overlaid = Sections.overlay_and_order_containers_by_document_position(containers, section)
@@ -1473,7 +1473,7 @@ defmodule Oli.Delivery.SectionsTest do
       unit2: unit2
     } do
       {:ok, section} =
-        Sections.update_section(section, %{unnumbered_unit_ids: [unit1.resource_id]})
+        put_section_fields(section, %{unnumbered_unit_ids: [unit1.resource_id]})
 
       section = Oli.Repo.preload(section, :root_section_resource)
 
@@ -1566,7 +1566,8 @@ defmodule Oli.Delivery.SectionsTest do
           |> Enum.reduce(%{}, fn sr, acc -> Map.put(acc, sr.resource_id, sr) end)
 
         assert {:ok, 3} =
-                 Sections.Scheduling.update(
+                 Sections.Audited.update_schedule(
+                   audit_context(),
                    section,
                    [
                      %{
@@ -1939,7 +1940,8 @@ defmodule Oli.Delivery.SectionsTest do
 
       # update assignments to have same scheduled date and different start_date
       assert {:ok, 3} =
-               Sections.Scheduling.update(
+               Sections.Audited.update_schedule(
+                 audit_context(),
                  section,
                  [
                    %{
@@ -2060,7 +2062,8 @@ defmodule Oli.Delivery.SectionsTest do
 
       # update assignments to have differents scheduled date (end_date)
       assert {:ok, 4} =
-               Sections.Scheduling.update(
+               Sections.Audited.update_schedule(
+                 audit_context(),
                  section,
                  [
                    %{
@@ -2131,7 +2134,8 @@ defmodule Oli.Delivery.SectionsTest do
 
       # update assignments to have differents scheduled date, and set numbering_level and numbering_index
       assert {:ok, 4} =
-               Sections.Scheduling.update(
+               Sections.Audited.update_schedule(
+                 audit_context(),
                  section,
                  [
                    %{
@@ -2515,7 +2519,7 @@ defmodule Oli.Delivery.SectionsTest do
               {assignment, ~U[2027-01-04 20:00:00Z], :due_by, false}
             ] do
           Sections.get_section_resource(section.id, page.resource_id)
-          |> Sections.update_section_resource(%{
+          |> Oli.TestHelpers.put_section_resource_fields(%{
             start_date: nil,
             end_date: date,
             scheduling_type: scheduling_type,
@@ -2570,14 +2574,14 @@ defmodule Oli.Delivery.SectionsTest do
         user = insert(:user)
 
         Sections.get_section_resource(section.id, removed.resource_id)
-        |> Sections.update_section_resource(%{
+        |> Oli.TestHelpers.put_section_resource_fields(%{
           start_date: nil,
           end_date: ~U[2027-01-02 20:00:00Z],
           removed_from_schedule: true
         })
 
         Sections.get_section_resource(section.id, scheduled.resource_id)
-        |> Sections.update_section_resource(%{
+        |> Oli.TestHelpers.put_section_resource_fields(%{
           start_date: nil,
           end_date: ~U[2027-01-03 20:00:00Z]
         })
@@ -2607,14 +2611,17 @@ defmodule Oli.Delivery.SectionsTest do
       user = insert(:user)
 
       Sections.get_section_resource(section.id, removed.resource_id)
-      |> Sections.update_section_resource(%{
+      |> Oli.TestHelpers.put_section_resource_fields(%{
         start_date: ~U[2027-01-02 20:00:00Z],
         end_date: ~U[2027-01-05 20:00:00Z],
         removed_from_schedule: true
       })
 
       Sections.get_section_resource(section.id, scheduled.resource_id)
-      |> Sections.update_section_resource(%{start_date: nil, end_date: ~U[2027-01-03 20:00:00Z]})
+      |> Oli.TestHelpers.put_section_resource_fields(%{
+        start_date: nil,
+        end_date: ~U[2027-01-03 20:00:00Z]
+      })
 
       [first, second] = Sections.get_nearest_upcoming_lessons(section, user.id, 2)
       assert first.resource_id == removed.resource_id
@@ -2633,7 +2640,7 @@ defmodule Oli.Delivery.SectionsTest do
       stub_current_time(~U[2027-01-01 00:00:00Z])
 
       Sections.get_section_resource(section.id, first.resource_id)
-      |> Sections.update_section_resource(%{
+      |> Oli.TestHelpers.put_section_resource_fields(%{
         start_date: nil,
         end_date: ~U[2100-01-01 00:00:00Z],
         removed_from_schedule: true
@@ -2865,7 +2872,7 @@ defmodule Oli.Delivery.SectionsTest do
       {:ok, _} = Sections.rebuild_contained_pages(section)
 
       {:ok, section} =
-        Sections.update_section(section, %{unnumbered_unit_ids: [unit_1.resource_id]})
+        put_section_fields(section, %{unnumbered_unit_ids: [unit_1.resource_id]})
 
       page_ids = [page_1.resource_id, page_2.resource_id, page_3.resource_id]
       result = Sections.get_parent_containers_map(section.id, page_ids)
@@ -3419,45 +3426,6 @@ defmodule Oli.Delivery.SectionsTest do
 
       assert length(enrollments) == 1
       assert hd(enrollments).user_id == independent_user.id
-    end
-  end
-
-  describe "bulk_update_enrollment_status/3" do
-    test "updates the status of enrollments for the specified section and emails" do
-      user_1 = insert(:user)
-      user_2 = insert(:user)
-      user_3 = insert(:user)
-      section = insert(:section)
-
-      Sections.enroll(
-        [user_1.id, user_2.id],
-        section.id,
-        [ContextRoles.get_role(:context_learner)],
-        :enrolled
-      )
-
-      Sections.enroll(
-        [user_3.id],
-        section.id,
-        [ContextRoles.get_role(:context_learner)],
-        :pending_confirmation
-      )
-
-      Sections.bulk_update_enrollment_status(
-        section.slug,
-        [user_1.email, user_2.email, user_3.email],
-        :suspended
-      )
-
-      enrollments =
-        Sections.get_independent_enrollments_by_emails(section.slug, [
-          user_1.email,
-          user_2.email,
-          user_3.email
-        ])
-
-      assert length(enrollments) == 3
-      assert Enum.all?(enrollments, fn e -> e.status == :suspended end)
     end
   end
 
@@ -4633,7 +4601,7 @@ defmodule Oli.Delivery.SectionsTest do
       {:ok, _} = Publishing.update_publication(publication, %{published: nil})
 
       {:ok, new_publication} =
-        Publishing.publish_project(project, "deleted objective 2", author.id)
+        Oli.TestHelpers.publish_project_fixture(project, "deleted objective 2", author.id)
 
       # A section created from this publication gets a section resource for the deleted
       # objective, because create_nonstructural_section_resources/3 builds them from the

@@ -27,9 +27,9 @@ defmodule OliWeb.Components.Project.AdvancedActivityItemTest do
 
     test "renders activity information correctly", %{
       conn: conn,
+      author: author,
       project: project,
-      activity: activity,
-      author: author
+      activity: activity
     } do
       {:ok, lcd, html} =
         live_component_isolated(
@@ -76,9 +76,9 @@ defmodule OliWeb.Components.Project.AdvancedActivityItemTest do
 
     test "shows enable button for disabled activities", %{
       conn: conn,
+      author: author,
       project: project,
-      activity: activity,
-      author: author
+      activity: activity
     } do
       disabled_activity = %{activity | project_status: :disabled}
 
@@ -97,9 +97,9 @@ defmodule OliWeb.Components.Project.AdvancedActivityItemTest do
 
     test "shows disable button for enabled activities", %{
       conn: conn,
+      author: author,
       project: project,
-      activity: activity,
-      author: author
+      activity: activity
     } do
       enabled_activity = %{activity | project_status: :enabled}
 
@@ -118,9 +118,9 @@ defmodule OliWeb.Components.Project.AdvancedActivityItemTest do
 
     test "enables activity when enable button is clicked", %{
       conn: conn,
+      author: author,
       project: project,
-      activity: activity,
-      author: author
+      activity: activity
     } do
       # Add activity to project with disabled status
       insert(:activity_registration_project, %{
@@ -148,13 +148,22 @@ defmodule OliWeb.Components.Project.AdvancedActivityItemTest do
 
       # Should update the activity status in the component
       assert has_element?(lcd, "button", "Disable")
+
+      event =
+        assert_audited(:project_settings_changed,
+          project_id: project.id,
+          actor: author,
+          source: :ui
+        )
+
+      assert event.changes["enabled_activities"]["operation"] == "added"
     end
 
     test "disables activity when disable button is clicked", %{
       conn: conn,
+      author: author,
       project: project,
-      activity: activity,
-      author: author
+      activity: activity
     } do
       # Add activity to project with enabled status
       insert(:activity_registration_project, %{
@@ -182,6 +191,15 @@ defmodule OliWeb.Components.Project.AdvancedActivityItemTest do
 
       # Should update the activity status in the component
       assert has_element?(lcd, "button", "Enable")
+
+      event =
+        assert_audited(:project_settings_changed,
+          project_id: project.id,
+          actor: author,
+          source: :ui
+        )
+
+      assert event.changes["enabled_activities"]["operation"] == "removed"
     end
 
     test "toggles its own row when the event names another project", %{

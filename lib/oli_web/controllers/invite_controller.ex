@@ -1,11 +1,9 @@
 defmodule OliWeb.InviteController do
   use OliWeb, :controller
 
-  alias Lti_1p3.Roles.ContextRoles
-  alias Oli.Repo
   alias Oli.Accounts
   alias Oli.Accounts.AuthorToken
-  alias Oli.Accounts.UserToken
+  alias Oli.Auditing.Context
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.InvitePartitioner
   alias Oli.{Email, Mailer}
@@ -82,14 +80,16 @@ defmodule OliWeb.InviteController do
   end
 
   @doc """
-  Bulk invite users to a section, considering the different cases of users:
+  Invites a list of emails to a section with one role, through
+  `Oli.Delivery.Sections.Audited.invite_to_section/4`:
 
-  - Users that are not in the system (non_existing_users_emails): create them, enroll them, create invitation token and send email invitation
-  - Users that are in the system but not enrolled (not_enrolled_users_emails): enroll them, create invitation token, send email invitation
-  - Users that are in the system with status "pending_confirmation", "rejected" or "suspended" (not_active_enrolled_users_emails):
-    - update their status to "pending_confirmation"
-    - create user token (remove previous ones if any - this invalidates previous email invitations)
-    - send email invitation
+  - Users that are not in the system: create them, enroll them as pending, and send an invitation
+  - Users that are in the system but not enrolled: enroll them as pending and send an invitation
+  - Users whose enrollment is pending, rejected, or suspended: set it back to pending, replace
+    their invitation token (which invalidates earlier invitation emails), and send an invitation
+
+  The emails are partitioned again from the database inside the command, so stale form params
+  cannot misclassify anyone. Invitation emails are sent after the commit.
   """
   def create_bulk(conn, %{
         "non_existing_users_emails" => non_existing_users_emails,
@@ -99,93 +99,30 @@ defmodule OliWeb.InviteController do
         "section_slug" => section_slug,
         "inviter" => inviter
       }) do
-    submitted_emails =
+    emails =
       [non_existing_users_emails, not_enrolled_users_emails, not_active_enrolled_users_emails]
       |> Enum.flat_map(&Jason.decode!/1)
       |> InvitePartitioner.normalize_emails()
-
-    # Step-2 classification is computed in LiveView for user feedback, but this controller
-    # receives plain form params that can be stale by submit-time. We partition again from
-    # current DB state so downstream create/enroll/update operations are correct and disjoint.
-    grouped_emails = InvitePartitioner.partition(section_slug, submitted_emails)
-
-    non_existing_users_emails = grouped_emails.non_existing_users
-    not_enrolled_users_emails = grouped_emails.not_enrolled_users
-
-    not_active_enrolled_users_emails =
-      grouped_emails.suspended ++ grouped_emails.pending_confirmation ++ grouped_emails.rejected
 
     section = Sections.get_section_by_slug(section_slug)
 
     inviter_struct = inviter_identity(conn, inviter)
 
-    Ecto.Multi.new()
-    |> Ecto.Multi.run(:new_users, fn _repo, _changes ->
-      case Accounts.bulk_create_invited_users(non_existing_users_emails, inviter_struct) do
-        {:error, reason} ->
-          {:error, reason}
+    case Sections.Audited.invite_to_section(
+           Context.for_actor(inviter_struct, source: :ui),
+           section,
+           emails,
+           invitation_role(role)
+         ) do
+      {:ok, email_data} ->
+        send_email_invitations(
+          email_data,
+          inviter_struct.name,
+          inviter_struct.email,
+          role,
+          section.title
+        )
 
-        {count, new_users} ->
-          {:ok, {count, new_users}}
-      end
-    end)
-    |> Ecto.Multi.run(:not_enrolled_users, fn _repo, _changes ->
-      {:ok, Accounts.get_users_by_email(not_enrolled_users_emails)}
-    end)
-    |> Ecto.Multi.run(:not_active_enrolled_users, fn _repo, _changes ->
-      {:ok, Accounts.get_users_by_email(not_active_enrolled_users_emails)}
-    end)
-    |> Ecto.Multi.run(:enroll_users, fn _repo,
-                                        %{
-                                          new_users: {_, new_users},
-                                          not_enrolled_users: not_enrolled_users
-                                        } ->
-      do_section_enrollment(new_users ++ not_enrolled_users, section, role)
-    end)
-    |> Ecto.Multi.run(:update_enrollments, fn _repo, _ ->
-      {:ok,
-       Sections.bulk_update_enrollment_status(
-         section_slug,
-         not_active_enrolled_users_emails,
-         :pending_confirmation
-       )}
-    end)
-    |> Ecto.Multi.run(:remove_previous_invitations, fn _repo, _ ->
-      {:ok,
-       Accounts.delete_enrollment_invitation_tokens(
-         section_slug,
-         not_active_enrolled_users_emails
-       )}
-    end)
-    |> Ecto.Multi.run(:email_data, fn _repo,
-                                      %{
-                                        new_users: {_, new_users},
-                                        not_enrolled_users: not_enrolled_users,
-                                        not_active_enrolled_users: not_active_enrolled_users
-                                      } ->
-      bulk_create_invitation_tokens(
-        new_users ++ not_enrolled_users ++ not_active_enrolled_users,
-        section_slug
-      )
-    end)
-    |> Ecto.Multi.run(:send_invitations, fn _repo, %{email_data: email_data} ->
-      case send_email_invitations(
-             email_data,
-             inviter_struct.name,
-             inviter_struct.email,
-             role,
-             section.title
-           ) do
-        :ok ->
-          {:ok, :ok}
-
-        {:error, reason} ->
-          {:error, reason}
-      end
-    end)
-    |> Repo.transaction()
-    |> case do
-      {:ok, _} ->
         conn
         |> put_flash(:info, "Users were invited successfully")
         |> redirect(
@@ -200,47 +137,8 @@ defmodule OliWeb.InviteController do
     end
   end
 
-  defp do_section_enrollment(users, section, role) do
-    context_identifier = contextualize_role(role)
-    context_role = ContextRoles.get_role(context_identifier)
-    user_ids = Enum.map(users, & &1.id)
-
-    with :ok <- Sections.ensure_batch_enrollment_allowed(user_ids, section) do
-      Sections.enroll(user_ids, section.id, [context_role], :pending_confirmation)
-    end
-  end
-
-  defp bulk_create_invitation_tokens(users, section_slug) do
-    now = Oli.DateTime.utc_now() |> DateTime.truncate(:second)
-
-    %{email_data: email_data, user_tokens: user_tokens} =
-      users
-      |> Enum.reduce(%{email_data: [], user_tokens: []}, fn user, acc ->
-        {non_hashed_token, user_token} =
-          UserToken.build_email_token(user, "enrollment_invitation:#{section_slug}")
-
-        user_token =
-          %{
-            user_id: user_token.user_id,
-            token: user_token.token,
-            context: user_token.context,
-            sent_to: user_token.sent_to,
-            inserted_at: now
-          }
-
-        %{
-          acc
-          | email_data: [
-              %{sent_to: user_token.sent_to, token: non_hashed_token} | acc.email_data
-            ],
-            user_tokens: [user_token | acc.user_tokens]
-        }
-      end)
-
-    {_count, _user_tokens} = Repo.insert_all(UserToken, user_tokens)
-
-    {:ok, email_data}
-  end
+  defp invitation_role("instructor"), do: :instructor
+  defp invitation_role(_role), do: :student
 
   defp send_email_invitations(email_data, inviter_name, inviter_email, role, section_title) do
     Enum.each(email_data, fn data ->
@@ -272,15 +170,14 @@ defmodule OliWeb.InviteController do
     end
   end
 
-  defp contextualize_role("instructor"), do: :context_instructor
-  defp contextualize_role(_role), do: :context_learner
-
   defp render_invite_page(conn, page, keywords) do
     render(conn, page, Keyword.put_new(keywords, :active, :invite))
   end
 
   defp invite_author(conn, email) do
-    with {:ok, author} <- Accounts.create_invited_author(email),
+    context = Context.for_actor(conn.assigns.current_author, source: :ui)
+
+    with {:ok, author} <- Accounts.Audited.invite_author(context, email),
          {:ok, email_data} <- create_author_invitation_token(author),
          {:ok, _mail} <-
            deliver_author_invitation_email(email_data, conn.assigns.current_author.name) do

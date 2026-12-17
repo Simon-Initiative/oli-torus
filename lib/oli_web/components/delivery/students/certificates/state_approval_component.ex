@@ -1,8 +1,9 @@
 defmodule OliWeb.Components.Delivery.Students.Certificates.StateApprovalComponent do
   use OliWeb, :live_component
 
+  alias Oli.Auditing.Context
+  alias Oli.Delivery.Certificates.Audited, as: CertificatesAudited
   alias Oli.Delivery.GrantedCertificates
-  alias Oli.Delivery.Sections.Certificates.Workers.GeneratePdf
 
   alias OliWeb.Components.Delivery.Students.Certificates.{
     BulkCertificateStatusEmail,
@@ -139,21 +140,12 @@ defmodule OliWeb.Components.Delivery.Students.Certificates.StateApprovalComponen
       ) do
     required_state = String.to_existing_atom(required_state)
 
-    case GrantedCertificates.create_granted_certificate(
-           %{
-             user_id: socket.assigns.student.id,
-             certificate_id: socket.assigns.certificate_id,
-             state: required_state,
-             with_distinction: false,
-             guid: UUID.uuid4(),
-             issued_by: socket.assigns.issued_by_id,
-             issued_by_type: socket.assigns.issued_by_type,
-             issued_at: DateTime.utc_now(),
-             # the url will be provided later once the .pdf is generated
-             # (in case the certificate has an :earned state)
-             url: nil
-           },
-           send_email?: false
+    case CertificatesAudited.decide_certificate(
+           audit_context(socket),
+           socket.assigns.section,
+           socket.assigns.student.id,
+           :create,
+           required_state
          ) do
       {:ok, granted_certificate} ->
         # show the bulk email notification component
@@ -170,7 +162,7 @@ defmodule OliWeb.Components.Delivery.Students.Certificates.StateApprovalComponen
            granted_certificate_id: granted_certificate.id
          )}
 
-      {:error, _changeset} ->
+      {:error, _reason} ->
         send(self(), {:flash_message, {:error, "Could not update certificate status"}})
         {:noreply, assign(socket, is_editing: false)}
     end
@@ -195,25 +187,14 @@ defmodule OliWeb.Components.Delivery.Students.Certificates.StateApprovalComponen
       ) do
     required_state = String.to_existing_atom(required_state)
 
-    # we set the url to nil and change the guid to invalidate any previous .pdf (if any)
-    # and mark email as not sent
-    case GrantedCertificates.update_granted_certificate(
-           socket.assigns.granted_certificate_id,
-           %{
-             state: required_state,
-             url: nil,
-             student_email_sent: false,
-             guid: UUID.uuid4()
-           }
+    case CertificatesAudited.decide_certificate(
+           audit_context(socket),
+           socket.assigns.section,
+           socket.assigns.student.id,
+           :edit,
+           required_state
          ) do
-      {:ok, gc} ->
-        if required_state == :earned do
-          # we create the pdf certificate but do not send email
-          # when editing the status the email has to be triggered from the "bulk send email"
-          GeneratePdf.new(%{granted_certificate_id: gc.id, send_email?: false})
-          |> Oban.insert()
-        end
-
+      {:ok, _gc} ->
         # show the bulk email notification component
         send_update(BulkCertificateStatusEmail,
           id: "bulk_email_certificate_status_component",
@@ -237,18 +218,14 @@ defmodule OliWeb.Components.Delivery.Students.Certificates.StateApprovalComponen
     required_state =
       String.to_existing_atom(required_state)
 
-    case GrantedCertificates.update_granted_certificate(
-           socket.assigns.granted_certificate_id,
-           %{state: required_state}
+    case CertificatesAudited.decide_certificate(
+           audit_context(socket),
+           socket.assigns.section,
+           socket.assigns.student.id,
+           :pending,
+           required_state
          ) do
       {:ok, gc} ->
-        if required_state == :earned do
-          # we create the pdf certificate
-          # we still do not know if we need to trigger the email (since that will be decided in the modal)
-          GeneratePdf.new(%{granted_certificate_id: gc.id, send_email?: false})
-          |> Oban.insert()
-        end
-
         # decrease the number of pending approvals
         send_update(PendingApprovalComponent,
           id: "certificate_pending_approval_count_badge",
@@ -271,4 +248,6 @@ defmodule OliWeb.Components.Delivery.Students.Certificates.StateApprovalComponen
         {:noreply, assign(socket, is_editing: false)}
     end
   end
+
+  defp audit_context(socket), do: Context.for_actor(socket.assigns.actor, source: :ui)
 end

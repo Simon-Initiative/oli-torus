@@ -2,6 +2,8 @@ defmodule OliWeb.Delivery.Actions.TransferEnrollment do
   use Phoenix.LiveComponent
 
   alias Oli.Accounts
+  alias Oli.Auditing.Context
+  alias Oli.Delivery.Attempts.Audited
   alias Oli.Delivery.{Sections, Transfer}
   alias OliWeb.Common.{PagedTable, Params, SearchInput}
   alias OliWeb.Common.Table.SortableTableModel
@@ -36,6 +38,7 @@ defmodule OliWeb.Delivery.Actions.TransferEnrollment do
 
     {:ok,
      assign(socket,
+       actor: assigns.actor,
        current_section: assigns.section,
        current_student: assigns.user,
        ctx: assigns.ctx,
@@ -302,7 +305,8 @@ defmodule OliWeb.Delivery.Actions.TransferEnrollment do
       selected_student_to_transfer: target_student
     } = socket.assigns
 
-    case Transfer.transfer_enrollment(
+    case Audited.transfer_enrollment(
+           Context.for_actor(socket.assigns.actor, source: :ui),
            current_section,
            current_student.id,
            target_section,

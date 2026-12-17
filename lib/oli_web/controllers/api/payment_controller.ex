@@ -5,7 +5,8 @@ defmodule OliWeb.Api.PaymentController do
 
   alias OpenApiSpex.Schema
 
-  alias Oli.Delivery.Paywall
+  alias Oli.Auditing.Context
+  alias Oli.Delivery.Paywall.Audited
   alias Oli.Delivery.Paywall.Payment
   import OliWeb.Api.Helpers
 
@@ -81,23 +82,28 @@ defmodule OliWeb.Api.PaymentController do
             OliWeb.Api.PaymentController.PaymentCodeBatch}
        }
   def new(conn, %{"product_slug" => product_slug, "batch_size" => batch_size}) do
-    if is_valid_api_key?(conn, &Oli.Interop.validate_for_payments/1) do
-      case Paywall.create_payment_codes(product_slug, batch_size) do
-        {:ok, payments} ->
-          json(conn, %{"result" => "success", "codes" => serialize_payment(payments)})
+    case api_key(conn, &Oli.Interop.payments_key/1) do
+      nil -> error(conn, 401, "Unauthorized")
+      key -> create_codes(conn, key, product_slug, batch_size)
+    end
+  end
 
-        {:error, {:invalid_product}} ->
-          error(conn, 404, "product not found")
+  defp create_codes(conn, key, product_slug, batch_size) do
+    context = Context.for_system(:api_client, source: :api)
 
-        {:error, {:invalid_batch_size}} ->
-          error(conn, 400, "invalid batch size")
+    case Audited.generate_payment_codes(context, product_slug, batch_size, api_key: key) do
+      {:ok, payments} ->
+        json(conn, %{"result" => "success", "codes" => serialize_payment(payments)})
 
-        e ->
-          {_, msg} = Oli.Utils.log_error("Could not create payment code batch", e)
-          error(conn, 500, msg)
-      end
-    else
-      error(conn, 401, "Unauthorized")
+      {:error, {:invalid_product}} ->
+        error(conn, 404, "product not found")
+
+      {:error, {:invalid_batch_size}} ->
+        error(conn, 400, "invalid batch size")
+
+      e ->
+        {_, msg} = Oli.Utils.log_error("Could not create payment code batch", e)
+        error(conn, 500, msg)
     end
   end
 
