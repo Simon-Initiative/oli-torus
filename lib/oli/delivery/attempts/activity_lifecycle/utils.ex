@@ -23,25 +23,65 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.Utils do
         @average_strategy_id,
         %{"model" => elements}
       )
-      when is_binary(selection_id) do
-    case Enum.find_value(elements, &find_bank_selection(&1, selection_id)) do
-      %{"pointsPerActivity" => points} when is_number(points) and points >= 0 -> points
-      %{"pointsPerActivity" => _invalid} -> nil
-      %{} -> 1
-      nil -> nil
-    end
+      when is_binary(selection_id) and is_list(elements) do
+    elements
+    |> Enum.find_value(&find_bank_selection(&1, selection_id))
+    |> selection_points()
   end
 
   def bank_average_points(_, _, _), do: nil
 
-  defp find_bank_selection(%{"type" => "selection", "id" => id} = selection, id), do: selection
+  @doc "Returns the selection ID for a scoreable bank activity using Average."
+  def bank_average_selection_id(%ActivityAttempt{
+        selection_id: selection_id,
+        scoreable: true,
+        revision: %{scoring_strategy_id: @average_strategy_id}
+      })
+      when is_binary(selection_id),
+      do: selection_id
 
-  defp find_bank_selection(%{"children" => children} = element, id) when is_list(children) do
-    if PageContent.is_resource_group?(element),
-      do: Enum.find_value(children, &find_bank_selection(&1, id))
+  def bank_average_selection_id(_), do: nil
+
+  @doc "Indexes the pinned page's bank points when bulk grading has eligible activities."
+  def bank_average_points_by_selection(activity_attempts, %{content: %{"model" => elements}})
+      when is_list(elements) do
+    case Enum.any?(activity_attempts, &bank_average_selection_id/1) do
+      true -> Enum.reduce(elements, %{}, &index_bank_selection/2)
+      false -> %{}
+    end
   end
 
-  defp find_bank_selection(_, _), do: nil
+  def bank_average_points_by_selection(_, _), do: %{}
+
+  defp selection_points(%{"pointsPerActivity" => points}) when is_number(points) and points >= 0,
+    do: points
+
+  defp selection_points(%{"pointsPerActivity" => _invalid}), do: nil
+  defp selection_points(%{}), do: 1
+  defp selection_points(nil), do: nil
+
+  defp find_bank_selection(%{"type" => "selection", "id" => id} = selection, id), do: selection
+
+  defp find_bank_selection(element, id) do
+    Enum.find_value(bank_selection_children(element), &find_bank_selection(&1, id))
+  end
+
+  defp index_bank_selection(%{"type" => "selection", "id" => id} = selection, points_by_id)
+       when is_binary(id),
+       do: Map.put_new(points_by_id, id, selection_points(selection))
+
+  defp index_bank_selection(element, points_by_id),
+    do: Enum.reduce(bank_selection_children(element), points_by_id, &index_bank_selection/2)
+
+  defp bank_selection_children(%{"type" => _, "children" => children} = element)
+       when is_list(children) do
+    case PageContent.is_resource_group?(element) do
+      true -> children
+      false -> []
+    end
+  end
+
+  defp bank_selection_children(_), do: []
 
   @doc """
   Reports an existing score out of a new maximum while preserving the fraction earned.
@@ -72,18 +112,28 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.Utils do
     end)
   end
 
+  @doc """
+  Evaluates activity parts. Bulk finalization can supply already-resolved bank points.
+  """
   def do_evaluate_submissions(
         activity_attempt,
         part_inputs,
         part_attempts,
-        effective_settings \\ nil
+        effective_settings \\ nil,
+        bank_points \\ :lookup
       )
 
-  def do_evaluate_submissions(activity_attempt, part_inputs, part_attempts, nil) do
+  def do_evaluate_submissions(activity_attempt, part_inputs, part_attempts, nil, bank_points) do
     effective_settings =
       Oli.Delivery.Settings.get_combined_settings(activity_attempt.resource_attempt)
 
-    do_evaluate_submissions(activity_attempt, part_inputs, part_attempts, effective_settings)
+    do_evaluate_submissions(
+      activity_attempt,
+      part_inputs,
+      part_attempts,
+      effective_settings,
+      bank_points
+    )
   end
 
   def do_evaluate_submissions(
@@ -94,7 +144,8 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.Utils do
         } = activity_attempt,
         part_inputs,
         part_attempts,
-        effective_settings
+        effective_settings,
+        bank_points
       ) do
     activity_model = select_model(activity_attempt)
 
@@ -106,7 +157,7 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.Utils do
           # part id in the parsed model.
           part_map = Enum.reduce(parts, %{}, fn p, m -> Map.put(m, p.id, p) end)
 
-          bank_points = bank_points_for_evaluation(activity_attempt, parts)
+          bank_points = bank_points_for_evaluation(activity_attempt, parts, bank_points)
           part_maxima = Map.new(parts, fn part -> {part.id, part_maximum(part)} end)
 
           scale_factor =
@@ -159,14 +210,18 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.Utils do
            revision: %{scoring_strategy_id: @average_strategy_id},
            resource_attempt: resource_attempt
          },
-         [_, _ | _]
+         [_, _ | _],
+         :lookup
        )
        when is_binary(selection_id) do
     resource_attempt = Repo.preload(resource_attempt, :revision)
     bank_average_points(selection_id, @average_strategy_id, resource_attempt.revision.content)
   end
 
-  defp bank_points_for_evaluation(_, _), do: nil
+  defp bank_points_for_evaluation(_, [_, _ | _], bank_points) when is_number(bank_points),
+    do: bank_points
+
+  defp bank_points_for_evaluation(_, _, _), do: nil
 
   defp part_maximum(part) do
     Enum.reduce(part.responses, max(part.out_of || 0, 0), fn response, maximum ->

@@ -221,6 +221,29 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
       assert %{score: 1.0, out_of: 2.0} = access
     end
 
+    @tag isolation: "serializable", strategy: "average", points: 2, nested_selection: true
+    test "finalize restores bank points for a question graded before the fix",
+         %{section: section} = context do
+      {resource_attempt, activity_attempt, _, datashop_session_id} = start_attempt(context)
+      now = DateTime.utc_now(:second)
+
+      activity_attempt
+      |> Ecto.Changeset.change(
+        score: 0.25,
+        out_of: 1.0,
+        lifecycle_state: :evaluated,
+        date_evaluated: now,
+        date_submitted: now
+      )
+      |> Repo.update!()
+
+      {:ok, %FinalizationSummary{resource_access: access}} =
+        PageLifecycle.finalize(section.slug, resource_attempt.attempt_guid, datashop_session_id)
+
+      assert %{score: 0.5, out_of: 2.0} = access
+      assert %{score: 0.5, out_of: 2.0} = Repo.reload!(activity_attempt)
+    end
+
     for {label, points, expected_points} <- [{"configured", 2, 2.0}, {"default", nil, 1.0}] do
       @tag isolation: "serializable",
            strategy: "average",
