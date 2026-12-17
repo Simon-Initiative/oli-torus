@@ -42,7 +42,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.Activities.ActivitiesTableModel do
       },
       %ColumnSpec{
         name: :updated_at,
-        label: "Last Updated (#{FormatDateTime.timezone_abbreviation(ctx.local_tz)})",
+        label: "Last Updated (#{FormatDateTime.timezone_name(ctx.local_tz)})",
         render_fn: &OliWeb.Common.Table.Common.render_date/3
       }
     ]

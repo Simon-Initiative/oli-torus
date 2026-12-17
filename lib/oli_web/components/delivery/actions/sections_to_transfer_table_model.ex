@@ -13,7 +13,7 @@ defmodule OliWeb.Delivery.Actions.SectionsToTransferTableModel do
         ctx.browser_timezone
       )
 
-    timezone_abbreviation = FormatDateTime.timezone_abbreviation(timezone)
+    timezone_name = FormatDateTime.timezone_name(timezone)
 
     column_specs = [
       %ColumnSpec{
@@ -24,12 +24,12 @@ defmodule OliWeb.Delivery.Actions.SectionsToTransferTableModel do
       },
       %ColumnSpec{
         name: :start_date,
-        label: "START DATE (#{timezone_abbreviation})",
+        label: "START DATE (#{timezone_name})",
         render_fn: &__MODULE__.render_date/3
       },
       %ColumnSpec{
         name: :end_date,
-        label: "END DATE (#{timezone_abbreviation})",
+        label: "END DATE (#{timezone_name})",
         render_fn: &__MODULE__.render_date/3
       },
       %ColumnSpec{

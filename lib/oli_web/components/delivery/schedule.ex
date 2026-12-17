@@ -408,7 +408,7 @@ defmodule OliWeb.Components.Delivery.Schedule do
   defp schedule_date(nil, _ctx), do: ""
 
   defp schedule_date(datetime, ctx) do
-    "#{date(datetime, ctx: ctx, precision: :date)} (#{FormatDateTime.timezone_abbreviation(ctx.local_tz)})"
+    "#{date(datetime, ctx: ctx, precision: :date)} (#{FormatDateTime.timezone_abbreviation_for_datetime(datetime, ctx)})"
   end
 
   defp page_or_assessment_label(true), do: "Assessment"

@@ -35,6 +35,18 @@ defmodule OliWeb.Common.FormatDateTimeTest do
     assert FormatDateTime.timezone_label("America/Phoenix") == "Phoenix, AZ (UTC-7)"
   end
 
+  test "timezone_label includes the daylight-saving offset at the given instant" do
+    assert FormatDateTime.timezone_label("America/New_York", ~U[2026-07-01 12:00:00Z]) ==
+             "New York, NY (UTC-4)"
+  end
+
+  test "timezone abbreviation uses the displayed datetime's offset" do
+    assert FormatDateTime.timezone_abbreviation_for_datetime(
+             ~U[2026-07-01 12:00:00Z],
+             "America/New_York"
+           ) == "EDT"
+  end
+
   test "timezone helpers fall back to UTC without a timezone" do
     assert FormatDateTime.timezone_abbreviation(nil) == "UTC"
     assert FormatDateTime.timezone_label(nil) == "UTC (UTC)"

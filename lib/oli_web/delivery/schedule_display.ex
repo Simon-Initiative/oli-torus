@@ -30,7 +30,7 @@ defmodule OliWeb.Delivery.ScheduleDisplay do
 
     case Keyword.get(opts, :show_timezone, false) and date not in [nil, "", "Not yet scheduled"] do
       true ->
-        "#{formatted_date} (#{FormatDateTime.timezone_abbreviation(ctx.local_tz)})"
+        "#{formatted_date} (#{FormatDateTime.timezone_abbreviation_for_datetime(date, ctx)})"
 
       false ->
         formatted_date

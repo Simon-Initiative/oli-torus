@@ -33,7 +33,7 @@ defmodule OliWeb.PublisherLive.TableModel do
         },
         %ColumnSpec{
           name: :inserted_at,
-          label: "Created (#{FormatDateTime.timezone_abbreviation(ctx.local_tz)})",
+          label: "Created (#{FormatDateTime.timezone_name(ctx.local_tz)})",
           render_fn: &Common.render_date/3,
           sort_fn: &Common.sort_date/2
         },

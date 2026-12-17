@@ -48,6 +48,17 @@ defmodule OliWeb.Delivery.ScheduleDisplayTest do
                show_timezone: true
              ) == "Mon Mar 30, 2026 (UTC)"
     end
+
+    test "uses the scheduled datetime's daylight-saving abbreviation" do
+      context = %SessionContext{ctx() | local_tz: "America/New_York"}
+
+      assert ScheduleDisplay.due_date(
+               ~U[2026-07-01 14:45:00Z],
+               context,
+               "{WDshort} {Mshort} {D}, {YYYY}",
+               show_timezone: true
+             ) == "Wed Jul 1, 2026 (EDT)"
+    end
   end
 
   defp ctx do

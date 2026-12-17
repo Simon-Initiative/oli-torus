@@ -50,13 +50,13 @@ defmodule OliWeb.Components.Delivery.StudentProgressTabelModel do
         },
         %ColumnSpec{
           name: :inserted_at,
-          label: "First Visited (#{FormatDateTime.timezone_abbreviation(ctx.local_tz)})",
+          label: "First Visited (#{FormatDateTime.timezone_name(ctx.local_tz)})",
           render_fn: &OliWeb.Common.Table.Common.render_date/3,
           sortable: false
         },
         %ColumnSpec{
           name: :updated_at,
-          label: "Last Visited (#{FormatDateTime.timezone_abbreviation(ctx.local_tz)})",
+          label: "Last Visited (#{FormatDateTime.timezone_name(ctx.local_tz)})",
           render_fn: &OliWeb.Common.Table.Common.render_date/3,
           sortable: false
         }

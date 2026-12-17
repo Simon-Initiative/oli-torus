@@ -276,18 +276,52 @@ defmodule OliWeb.Common.FormatDateTime do
   end
 
   @doc """
+  Returns the abbreviated offset for a timezone at the given instant.
+  """
+  def timezone_abbreviation_for_datetime(datetime, %SessionContext{local_tz: timezone}),
+    do: timezone_abbreviation_for_datetime(datetime, timezone)
+
+  def timezone_abbreviation_for_datetime(%DateTime{} = datetime, timezone) do
+    datetime
+    |> localized_datetime(timezone)
+    |> Timex.format!("{Zabbr}")
+  end
+
+  def timezone_abbreviation_for_datetime(datetime, timezone) when is_binary(datetime) do
+    case DateTime.from_iso8601(datetime) do
+      {:ok, datetime, _offset} -> timezone_abbreviation_for_datetime(datetime, timezone)
+      _ -> timezone_abbreviation(timezone)
+    end
+  end
+
+  @doc """
   Returns a human-readable timezone location and its current UTC offset for a global timezone label.
   """
   def timezone_label(nil), do: timezone_label(@utc_timezone)
 
-  def timezone_label(timezone) when is_binary(timezone) do
-    datetime = localized_now(timezone)
+  def timezone_label(timezone) when is_binary(timezone),
+    do: timezone_label(timezone, DateTime.utc_now())
+
+  def timezone_label(nil, datetime), do: timezone_label(@utc_timezone, datetime)
+
+  def timezone_label(timezone, datetime) when is_binary(timezone) do
+    datetime = localized_datetime(datetime, timezone)
     "#{timezone_location(timezone)} (#{utc_offset(datetime)})"
   end
 
+  @doc """
+  Returns a stable human-readable location for a timezone.
+  """
+  def timezone_name(nil), do: timezone_name(@utc_timezone)
+  def timezone_name(timezone) when is_binary(timezone), do: timezone_location(timezone)
+
   defp localized_now(timezone) do
+    localized_datetime(DateTime.utc_now(), timezone)
+  end
+
+  defp localized_datetime(datetime, timezone) do
     timezone = if Timex.Timezone.exists?(timezone), do: timezone, else: @utc_timezone
-    Timex.Timezone.convert(DateTime.utc_now(), Timex.Timezone.get(timezone, Timex.now()))
+    Timex.Timezone.convert(datetime, Timex.Timezone.get(timezone, datetime))
   end
 
   defp timezone_location(timezone) do
@@ -296,7 +330,9 @@ defmodule OliWeb.Common.FormatDateTime do
     end)
   end
 
-  defp utc_offset(%DateTime{utc_offset: offset}) do
+  defp utc_offset(%DateTime{utc_offset: utc_offset, std_offset: std_offset}) do
+    offset = utc_offset + std_offset
+
     if offset == 0 do
       "UTC"
     else

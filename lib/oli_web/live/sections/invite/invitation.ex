@@ -63,6 +63,6 @@ defmodule OliWeb.Sections.Invites.Invitation do
   end
 
   defp render_expiration(invitation, ctx) do
-    "#{Utils.render_precise_date(invitation, :date_expires, ctx)} (#{FormatDateTime.timezone_abbreviation(ctx.local_tz)})"
+    "#{Utils.render_precise_date(invitation, :date_expires, ctx)} (#{FormatDateTime.timezone_abbreviation_for_datetime(invitation.date_expires, ctx)})"
   end
 end

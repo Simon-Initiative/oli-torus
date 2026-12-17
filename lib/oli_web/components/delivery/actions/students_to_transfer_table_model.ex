@@ -13,7 +13,7 @@ defmodule OliWeb.Delivery.Actions.StudentsToTransferTableModel do
         ctx.browser_timezone
       )
 
-    timezone_abbreviation = FormatDateTime.timezone_abbreviation(timezone)
+    timezone_name = FormatDateTime.timezone_name(timezone)
 
     column_specs = [
       %ColumnSpec{
@@ -24,7 +24,7 @@ defmodule OliWeb.Delivery.Actions.StudentsToTransferTableModel do
       },
       %ColumnSpec{
         name: :enrollment_date,
-        label: "ENROLLMENT DATE (#{timezone_abbreviation})",
+        label: "ENROLLMENT DATE (#{timezone_name})",
         render_fn: &__MODULE__.render_date/3
       }
     ]

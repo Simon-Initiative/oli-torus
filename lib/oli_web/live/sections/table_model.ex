@@ -362,7 +362,7 @@ defmodule OliWeb.Sections.SectionsTableModel do
 
     datetime = FormatDateTime.convert_datetime(date, tz)
 
-    "#{Calendar.strftime(datetime, "%B %d, %Y %I:%M %p")} (#{FormatDateTime.timezone_abbreviation(tz)})"
+    "#{Calendar.strftime(datetime, "%B %d, %Y %I:%M %p")} (#{FormatDateTime.timezone_abbreviation_for_datetime(date, tz)})"
   end
 
   defp highlight_search_term(text, search_term),

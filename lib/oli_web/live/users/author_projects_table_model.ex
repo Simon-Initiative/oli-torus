@@ -22,13 +22,13 @@ defmodule OliWeb.Users.AuthorProjectsTableModel do
       },
       %ColumnSpec{
         name: :created_at,
-        label: "Date Created (#{FormatDateTime.timezone_abbreviation(ctx.local_tz)})",
+        label: "Date Created (#{FormatDateTime.timezone_name(ctx.local_tz)})",
         render_fn: &__MODULE__.render_date_created_column/3,
         th_class: "whitespace-nowrap"
       },
       %ColumnSpec{
         name: :most_recent_edit,
-        label: "Most Recent Edit (#{FormatDateTime.timezone_abbreviation(ctx.local_tz)})",
+        label: "Most Recent Edit (#{FormatDateTime.timezone_name(ctx.local_tz)})",
         render_fn: &__MODULE__.render_most_recent_edit_column/3,
         th_class: "whitespace-nowrap"
       }

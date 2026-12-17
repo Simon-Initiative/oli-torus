@@ -59,7 +59,7 @@ defmodule OliWeb.Admin.RegistrationsViewTest do
       {:ok, _view, _html} = live(conn, @route)
 
       {:ok, view, _} = live(conn, @route <> "?sort_by=issuer&sort_order=asc")
-      assert has_element?(view, "th", "Created (EST)")
+      assert has_element?(view, "th", "Created (New York, NY)")
       assert render(view) =~ "Issuer A"
 
       {:ok, view, _} = live(conn, @route <> "?sort_by=issuer&sort_order=desc")
