@@ -287,55 +287,60 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
     bank_points_by_selection =
       bank_average_points_by_selection(activity_attempts, resource_attempt.revision)
 
-    Enum.reduce_while(
-      activity_attempts,
-      {0, [], [], []},
-      fn activity_attempt,
-         {
-           i,
-           activity_attempt_values,
-           activity_attempt_params,
-           part_attempt_guids
-         } = acc ->
-        bank_points =
-          Map.get(bank_points_by_selection, bank_average_selection_id(activity_attempt))
+    activity_attempts
+    |> Enum.reduce_while({0, [], [], []}, fn activity_attempt,
+                                             {i, values, param_groups, part_guid_groups} = acc ->
+      bank_points =
+        Map.get(bank_points_by_selection, bank_average_selection_id(activity_attempt))
 
-        activity_attempt = %{activity_attempt | resource_attempt: resource_attempt}
+      activity_attempt = %{activity_attempt | resource_attempt: resource_attempt}
 
-        case rollup_activity(
-               activity_attempt,
-               datashop_session_id,
-               effective_settings,
-               bank_points
-             ) do
-          {:ok, attrs, evaluated_part_guids} ->
-            {:cont,
-             {
-               i + 6,
-               activity_attempt_values ++
-                 [
-                   "($#{i + 1}, $#{i + 2}::double precision, $#{i + 3}::double precision, $#{i + 4}, $#{i + 5}::timestamp, $#{i + 6}::timestamp)"
-                 ],
-               activity_attempt_params ++
-                 [
-                   activity_attempt.attempt_guid,
-                   attrs.score,
-                   attrs.out_of,
-                   Atom.to_string(attrs.lifecycle_state),
-                   attrs.date_evaluated,
-                   attrs.date_submitted
-                 ],
-               part_attempt_guids ++ evaluated_part_guids
-             }}
+      case rollup_activity(
+             activity_attempt,
+             datashop_session_id,
+             effective_settings,
+             bank_points
+           ) do
+        {:ok, attrs, evaluated_part_guids} ->
+          value =
+            "($#{i + 1}, $#{i + 2}::double precision, $#{i + 3}::double precision, $#{i + 4}, $#{i + 5}::timestamp, $#{i + 6}::timestamp)"
 
-          :skip ->
-            {:cont, acc}
+          params = [
+            activity_attempt.attempt_guid,
+            attrs.score,
+            attrs.out_of,
+            Atom.to_string(attrs.lifecycle_state),
+            attrs.date_evaluated,
+            attrs.date_submitted
+          ]
 
-          error ->
-            {:halt, error}
-        end
+          {:cont,
+           {
+             i + 6,
+             [value | values],
+             [params | param_groups],
+             [evaluated_part_guids | part_guid_groups]
+           }}
+
+        :skip ->
+          {:cont, acc}
+
+        error ->
+          {:halt, error}
       end
-    )
+    end)
+    |> case do
+      {count, values, param_groups, part_guid_groups} ->
+        {
+          count,
+          Enum.reverse(values),
+          param_groups |> Enum.reverse() |> Enum.concat(),
+          part_guid_groups |> Enum.reverse() |> Enum.concat()
+        }
+
+      error ->
+        error
+    end
   end
 
   defp rollup_activity(%{scoreable: false}, _, _, _), do: :skip
