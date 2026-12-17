@@ -34,7 +34,7 @@ defmodule OliWeb.Products.PaymentsView do
   alias Oli.Delivery.Sections.Section
   alias Oli.Repo.{Paging, Sorting}
   alias OliWeb.AuthorAuth
-  alias OliWeb.Components.DesignTokens.Primitives.Button
+  alias OliWeb.Components.DesignTokens.Primitives.{Button, Toolbar}
   alias OliWeb.Components.PaymentCodes
   alias OliWeb.Components.PaymentCodes.{BatchTableModel, CodeTableModel}
   alias OliWeb.Icons
@@ -751,38 +751,42 @@ defmodule OliWeb.Products.PaymentsView do
       New batches cannot be created because this template does not require payment. To create codes, enable "Requires Payment" in the template settings.
     </p>
 
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <PaymentCodes.search_form
-        id="payment-batches-search"
-        value={@list_params.text_search}
-        label="Search code or batch"
-        change="search"
-        clear="clear_search"
-      />
-      <Button.button
-        id="create-batch-button"
-        variant={:primary}
-        size={:sm}
-        class="!pl-4 !pr-6"
-        disabled={!@product.requires_payment}
-        phx-click={JS.push_focus() |> JS.push("open_create_batch")}
-      >
-        <:icon_left>
-          <Icons.plus class="h-4 w-4" path_class="stroke-current" />
-        </:icon_left>
-        Create New Batch
-      </Button.button>
-    </div>
+    <div class="flex flex-col gap-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <Toolbar.toolbar id="payment-batches-toolbar" class="w-full sm:w-auto">
+          <PaymentCodes.search_form
+            id="payment-batches-search"
+            value={@list_params.text_search}
+            label="Search code or batch"
+            change="search"
+            clear="clear_search"
+          />
+        </Toolbar.toolbar>
+        <Button.button
+          id="create-batch-button"
+          variant={:primary}
+          size={:sm}
+          class="!pl-4 !pr-6"
+          disabled={!@product.requires_payment}
+          phx-click={JS.push_focus() |> JS.push("open_create_batch")}
+        >
+          <:icon_left>
+            <Icons.plus class="h-4 w-4" path_class="stroke-current" />
+          </:icon_left>
+          Create New Batch
+        </Button.button>
+      </div>
 
-    <PaymentCodes.batch_table
-      batches={@batches}
-      offset={@list_params.offset}
-      limit={@limit}
-      retry="retry_load"
-      search={@list_params.text_search}
-      clear="clear_search"
-      announcement={@announcement}
-    />
+      <PaymentCodes.batch_table
+        batches={@batches}
+        offset={@list_params.offset}
+        limit={@limit}
+        retry="retry_load"
+        search={@list_params.text_search}
+        clear="clear_search"
+        announcement={@announcement}
+      />
+    </div>
 
     <section
       id="existing-payments"
@@ -865,57 +869,45 @@ defmodule OliWeb.Products.PaymentsView do
       >
         {if @batch, do: "Batch: #{@batch.name}", else: "Payment Code Batch"}
       </h1>
-      <dl :if={@batch} class="flex flex-wrap gap-x-6 gap-y-1 text-Text-text-high">
-        <div class="flex min-w-0 gap-1">
-          <dt class="font-semibold">Template:</dt>
-          <dd class="min-w-0 [overflow-wrap:anywhere]">
-            {PaymentCodeBatches.template_label(@batch)}
-          </dd>
-        </div>
-        <div class="flex gap-1">
-          <dt class="font-semibold">Cost:</dt>
-          <dd>{PaymentCodes.template_cost(@batch)}</dd>
-        </div>
-        <div class="flex gap-1">
-          <dt class="font-semibold">Total codes:</dt>
-          <dd>{PaymentCodes.format_count(@batch.total_codes)}</dd>
-        </div>
-      </dl>
     </header>
 
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <PaymentCodes.search_form
-        id="payment-codes-search"
-        value={@code_params.text_search}
-        label="Search code"
-        change="search"
+    <div class="flex flex-col gap-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <Toolbar.toolbar id="payment-codes-toolbar" class="w-full sm:w-auto">
+          <PaymentCodes.search_form
+            id="payment-codes-search"
+            value={@code_params.text_search}
+            label="Search code"
+            change="search"
+            clear="clear_search"
+          />
+        </Toolbar.toolbar>
+        <PaymentCodes.download_button
+          :if={@batch}
+          id="download-batch"
+          label="Download Payment Codes"
+          href={
+            download_path(
+              @product,
+              @batch.id,
+              batch_path(@product, @batch.id, @code_params, @list_params),
+              @code_params.text_search
+            )
+          }
+          batch_name={@batch.name}
+        />
+      </div>
+
+      <PaymentCodes.code_table
+        codes={@detail}
+        offset={@code_params.offset}
+        limit={@limit}
+        retry="retry_load"
+        search={@code_params.text_search}
         clear="clear_search"
-      />
-      <PaymentCodes.download_button
-        :if={@batch}
-        id="download-batch"
-        label="Download Payment Codes"
-        href={
-          download_path(
-            @product,
-            @batch.id,
-            batch_path(@product, @batch.id, @code_params, @list_params),
-            @code_params.text_search
-          )
-        }
-        batch_name={@batch.name}
+        announcement={@announcement}
       />
     </div>
-
-    <PaymentCodes.code_table
-      codes={@detail}
-      offset={@code_params.offset}
-      limit={@limit}
-      retry="retry_load"
-      search={@code_params.text_search}
-      clear="clear_search"
-      announcement={@announcement}
-    />
     """
   end
 

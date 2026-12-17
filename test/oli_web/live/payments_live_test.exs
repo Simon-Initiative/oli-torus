@@ -722,7 +722,20 @@ defmodule OliWeb.PaymentsLiveTest do
       render_async(view, @async_timeout)
 
       assert has_element?(view, "h1#batch-heading[phx-mounted]", "Batch: Summer Pilot")
-      assert has_element?(view, "dd", "Intro to Gardening")
+
+      detail = render(view)
+      for label <- ["Template:", "Cost:", "Total codes:"], do: refute(detail =~ label)
+
+      header =
+        conn
+        |> get(batch_path(product, batch.id))
+        |> html_response(200)
+        |> Floki.parse_document!()
+        |> Floki.find(".workspace-header h3")
+        |> Floki.text()
+        |> String.trim()
+
+      assert header == "Intro to Gardening Payment Codes"
 
       table = view |> element("#payment-codes-table") |> render()
 
@@ -919,6 +932,8 @@ defmodule OliWeb.PaymentsLiveTest do
     } do
       view = open_list(conn, product, %{offset: 20, sort_by: "name", sort_order: "asc"})
 
+      assert has_element?(view, "#payment-batches-toolbar #payment-batches-search")
+
       search(view, "payment-batches-search", " quokka ")
 
       assert_patch(
@@ -980,6 +995,8 @@ defmodule OliWeb.PaymentsLiveTest do
          %{conn: conn, product: product, zephyr: zephyr, match_a: match_a, match_b: match_b} do
       {:ok, view, _html} = live(conn, batch_path(product, zephyr.id, %{offset: 20}))
       render_async(view, @async_timeout)
+
+      assert has_element?(view, "#payment-codes-toolbar #payment-codes-search")
 
       html = search(view, "payment-codes-search", "qp92qtaa")
 
