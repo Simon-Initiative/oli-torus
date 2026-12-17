@@ -88,6 +88,7 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
         %{
           title: "graded bank selection page",
           graded: true,
+          batch_scoring: Map.get(tags, :batch_scoring, true),
           content: %{"model" => elements}
         },
         :container,
@@ -221,19 +222,13 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
     end
 
     for {label, points, expected_points} <- [{"configured", 2, 2.0}, {"default", nil, 1.0}] do
-      @tag isolation: "serializable", strategy: "average", nested_selection: true
+      @tag isolation: "serializable",
+           strategy: "average",
+           nested_selection: true,
+           batch_scoring: false
       @tag points: points, expected_points: expected_points
       test "score-as-you-go retry retains the #{label} nested bank value when an older Best attempt wins",
-           %{section: section, graded_page: %{revision: page}, expected_points: expected_points} =
-             context do
-        {:ok, _} =
-          section.id
-          |> Sections.get_section_resource(page.resource_id)
-          |> Sections.update_section_resource(%{
-            batch_scoring: false,
-            scoring_strategy_id: ScoringStrategy.get_id_by_type("best")
-          })
-
+           %{section: section, expected_points: expected_points} = context do
         {resource_attempt, activity_attempt, _, datashop_session_id} = start_attempt(context)
 
         # Simulate an attempt evaluated before strategy-aware bank scaling.
