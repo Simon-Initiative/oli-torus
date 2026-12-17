@@ -315,7 +315,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLiveTest do
       render_click(author_view, "reset_preview", %{"target" => to_string(section.id)})
       assert render_async(admin_view) =~ @updating_text
       assert render_async(author_view) =~ @updating_text
-      assert has_element?(admin_view, "#reset-preview[aria-busy='true'][aria-disabled='true']")
+      assert has_element?(admin_view, "#reset-preview[aria-busy='true'][disabled]")
 
       assert [%{args: %{"section_id" => id}}] =
                all_enqueued(worker: Worker, args: %{"mode" => "reset"})
@@ -379,7 +379,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLiveTest do
       Repo.query!("ALTER TABLE oban_jobs RENAME TO oban_jobs_unavailable")
       view |> element("#reset-preview") |> render_click()
       assert render_async(view) =~ "Try Reset Preview again."
-      assert has_element?(view, "#reset-preview[aria-disabled='false']")
+      assert has_element?(view, "#reset-preview:not([disabled])")
 
       Repo.query!("ALTER TABLE oban_jobs_unavailable RENAME TO oban_jobs")
       view |> element("#reset-preview") |> render_click()

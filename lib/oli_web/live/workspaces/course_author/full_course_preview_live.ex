@@ -278,7 +278,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLive do
             phx-value-target={elem(@reset_target, 0)}
             aria-describedby={if @state == :update_failed, do: "preview-reset-warning"}
             aria-busy={to_string(@resetting? or @state == :updating)}
-            aria-disabled={to_string(@resetting? or @state in [:checking, :updating])}
+            disabled={@resetting? or @state in [:checking, :updating]}
           >
             Reset Preview
           </.button>

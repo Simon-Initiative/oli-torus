@@ -98,7 +98,11 @@ defmodule Oli.Analytics.XAPI do
         on: a.section_id == spp.section_id,
         join: sr in Oli.Delivery.Sections.SectionResource,
         on: a.resource_id == sr.resource_id and a.section_id == sr.section_id,
+        join: s in Oli.Delivery.Sections.Section,
+        on: s.id == a.section_id,
+        # Events from a player left open during Reset Preview must not reach the retired section.
         where: p.attempt_guid == ^page_attempt_guid,
+        where: s.type != :preview or s.status == :active,
         order_by: [desc: p.attempt_number],
         limit: 1,
         select:
