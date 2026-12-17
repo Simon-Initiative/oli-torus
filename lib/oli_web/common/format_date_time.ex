@@ -6,6 +6,18 @@ defmodule OliWeb.Common.FormatDateTime do
 
   @utc_timezone "Etc/UTC"
 
+  @timezone_locations %{
+    "America/Anchorage" => "Anchorage, AK",
+    "America/Chicago" => "Chicago, IL",
+    "America/Denver" => "Denver, CO",
+    "America/Los_Angeles" => "Los Angeles, CA",
+    "America/New_York" => "New York, NY",
+    "America/Phoenix" => "Phoenix, AZ",
+    "Pacific/Honolulu" => "Honolulu, HI",
+    "UTC" => "UTC",
+    "Etc/UTC" => "UTC"
+  }
+
   @doc """
   Returns a human readable formatted duration
   """
@@ -251,6 +263,55 @@ defmodule OliWeb.Common.FormatDateTime do
   """
   def default_timezone, do: @utc_timezone
 
+  @doc """
+  Returns the current abbreviated offset for a timezone.
+  """
+  def timezone_abbreviation(nil), do: timezone_abbreviation(@utc_timezone)
+
+  def timezone_abbreviation(timezone) when is_binary(timezone) do
+    datetime = localized_now(timezone)
+
+    datetime
+    |> Timex.format!("{Zabbr}")
+  end
+
+  @doc """
+  Returns a human-readable timezone location and its current UTC offset for a global timezone label.
+  """
+  def timezone_label(nil), do: timezone_label(@utc_timezone)
+
+  def timezone_label(timezone) when is_binary(timezone) do
+    datetime = localized_now(timezone)
+    "#{timezone_location(timezone)} (#{utc_offset(datetime)})"
+  end
+
+  defp localized_now(timezone) do
+    timezone = if Timex.Timezone.exists?(timezone), do: timezone, else: @utc_timezone
+    Timex.Timezone.convert(DateTime.utc_now(), Timex.Timezone.get(timezone, Timex.now()))
+  end
+
+  defp timezone_location(timezone) do
+    Map.get_lazy(@timezone_locations, timezone, fn ->
+      timezone |> String.split("/") |> List.last() |> String.replace("_", " ")
+    end)
+  end
+
+  defp utc_offset(%DateTime{utc_offset: offset}) do
+    if offset == 0 do
+      "UTC"
+    else
+      sign = if offset < 0, do: "-", else: "+"
+      absolute_offset = abs(offset)
+      hours = div(absolute_offset, 3600)
+      minutes = rem(absolute_offset, 3600) |> div(60)
+
+      case minutes do
+        0 -> "UTC#{sign}#{hours}"
+        _ -> "UTC#{sign}#{hours}:#{String.pad_leading(Integer.to_string(minutes), 2, "0")}"
+      end
+    end
+  end
+
   defp author_format_preference(nil), do: nil
 
   defp author_format_preference(author) do
@@ -265,7 +326,7 @@ defmodule OliWeb.Common.FormatDateTime do
   @doc """
   Returns an author or users preferred timezone or the browser_timezone if none is set.
   Author takes precedence over user. If browser_timezone is nil, then UTC is returned.
-  Fallback order: Author/User timezone -> Section timezone -> Browser timezone -> UTC
+  Fallback order: Author/User timezone -> Browser timezone -> Section timezone -> UTC
   """
   def tz_preference_or_default(author, user, section \\ nil, browser_timezone) do
     cond do

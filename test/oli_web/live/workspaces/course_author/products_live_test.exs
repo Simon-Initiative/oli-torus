@@ -134,6 +134,7 @@ defmodule OliWeb.Workspace.CourseAuthor.ProductsLiveTest do
 
       # Check archived products checkbox is not checked
       refute view |> element("input[type=\"checkbox\"]") |> render() =~ "checked=\"\""
+      assert render(view) =~ ~r/Created \([A-Z]{2,4}\)/
 
       # Check archived products are not displayed
       rows =

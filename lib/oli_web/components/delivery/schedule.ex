@@ -3,6 +3,7 @@ defmodule OliWeb.Components.Delivery.Schedule do
 
   alias Oli.Delivery.Attempts.HistoricalGradedAttemptSummary
   alias Oli.Delivery.Sections.{ScheduledContainerGroup, ScheduledSectionResource}
+  alias OliWeb.Common.FormatDateTime
   alias OliWeb.Common.SessionContext
   alias OliWeb.Components.Delivery.Student
   alias OliWeb.Icons
@@ -113,7 +114,7 @@ defmodule OliWeb.Components.Delivery.Schedule do
                             <span>
                               Available:
                               <%= if effective_settings.start_date do %>
-                                {date(effective_settings.start_date, ctx: @ctx, precision: :date)}
+                                {schedule_date(effective_settings.start_date, @ctx)}
                               <% else %>
                                 Now
                               <% end %>
@@ -122,19 +123,17 @@ defmodule OliWeb.Components.Delivery.Schedule do
                               {resource_scheduling_label(resource.scheduling_type)}
                               {if is_nil(effective_settings),
                                 do:
-                                  date(
+                                  schedule_date(
                                     Utils.coalesce(resource.end_date, resource.start_date),
-                                    ctx: @ctx,
-                                    precision: :date
+                                    @ctx
                                   ),
                                 else:
-                                  date(
+                                  schedule_date(
                                     Utils.coalesce(
                                       effective_settings.end_date,
                                       effective_settings.start_date
                                     ),
-                                    ctx: @ctx,
-                                    precision: :date
+                                    @ctx
                                   )}
                             </span>
                           </div>
@@ -405,6 +404,12 @@ defmodule OliWeb.Components.Delivery.Schedule do
   defp resource_scheduling_label(:read_by), do: "Read By:"
   defp resource_scheduling_label(:inclass_activity), do: "In-Class Activity:"
   defp resource_scheduling_label(_), do: ""
+
+  defp schedule_date(nil, _ctx), do: ""
+
+  defp schedule_date(datetime, ctx) do
+    "#{date(datetime, ctx: ctx, precision: :date)} (#{FormatDateTime.timezone_abbreviation(ctx.local_tz)})"
+  end
 
   defp page_or_assessment_label(true), do: "Assessment"
   defp page_or_assessment_label(_), do: "Pre-Read"

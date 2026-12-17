@@ -23,7 +23,8 @@ defmodule OliWeb.Delivery.Actions.TransferEnrollment do
 
     {total_count, rows} = apply_filters(list_sections, params, :step_1)
 
-    {:ok, sections_table_model} = SectionsToTransferTableModel.new(rows, socket.assigns.myself)
+    {:ok, sections_table_model} =
+      SectionsToTransferTableModel.new(rows, socket.assigns.myself, assigns.ctx)
 
     sections_table_model =
       sections_table_model
@@ -37,6 +38,7 @@ defmodule OliWeb.Delivery.Actions.TransferEnrollment do
      assign(socket,
        current_section: assigns.section,
        current_student: assigns.user,
+       ctx: assigns.ctx,
        list_sections: list_sections,
        list_students: nil,
        params: params,
@@ -91,7 +93,8 @@ defmodule OliWeb.Delivery.Actions.TransferEnrollment do
         :step_2
       )
 
-    {:ok, students_table_model} = StudentsToTransferTableModel.new(rows, socket.assigns.myself)
+    {:ok, students_table_model} =
+      StudentsToTransferTableModel.new(rows, socket.assigns.myself, socket.assigns.ctx)
 
     students_table_model =
       students_table_model

@@ -250,7 +250,7 @@ defmodule OliWeb.Delivery.InstructorDashboard.StudentsTabTest do
       for column <- [
             "Student Name",
             "Email",
-            "Last Interacted",
+            "Last Interacted (EST)",
             "Student Progress",
             "Student Proficiency"
           ] do

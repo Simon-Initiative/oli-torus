@@ -688,6 +688,8 @@ defmodule OliWeb.Delivery.Student.ScheduleLiveTest do
       timezone_element = element(view, "#timezone_info span")
       timezone_text = render(timezone_element)
       assert timezone_text =~ "Etc/UTC"
+
+      assert render(view) =~ "(UTC)"
     end
 
     test "can see attempts summary and review historical attempts (if setting enabled by instructor)",

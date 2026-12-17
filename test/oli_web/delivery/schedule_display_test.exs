@@ -20,6 +20,15 @@ defmodule OliWeb.Delivery.ScheduleDisplayTest do
                "{WDshort}, {Mshort} {D}, {YYYY} ({h12}:{m}{am})"
              ) == "Mon, Mar 30, 2026 (2:45pm)"
     end
+
+    test "can append the timezone abbreviation" do
+      assert ScheduleDisplay.available_date(
+               datetime(),
+               ctx(),
+               "{WDshort} {Mshort} {D}, {YYYY}",
+               show_timezone: true
+             ) == "Mon Mar 30, 2026 (UTC)"
+    end
   end
 
   describe "due_date/3" do
@@ -29,6 +38,15 @@ defmodule OliWeb.Delivery.ScheduleDisplayTest do
 
     test "formats dates with the default format" do
       assert ScheduleDisplay.due_date(datetime(), ctx()) == "Mon Mar 30, 2026"
+    end
+
+    test "can append the timezone abbreviation" do
+      assert ScheduleDisplay.due_date(
+               datetime(),
+               ctx(),
+               "{WDshort} {Mshort} {D}, {YYYY}",
+               show_timezone: true
+             ) == "Mon Mar 30, 2026 (UTC)"
     end
   end
 

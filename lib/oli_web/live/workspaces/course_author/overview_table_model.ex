@@ -2,6 +2,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.OverviewTableModel do
   use Phoenix.Component
   use OliWeb, :verified_routes
 
+  alias OliWeb.Common.FormatDateTime
   alias OliWeb.Common.SessionContext
   alias OliWeb.Common.Table.{ColumnSpec, Common, SortableTableModel}
 
@@ -14,7 +15,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.OverviewTableModel do
       },
       %ColumnSpec{
         name: :inserted_at,
-        label: "Created",
+        label: "Created (#{FormatDateTime.timezone_abbreviation(ctx.local_tz)})",
         render_fn: &Common.render_date/3
       },
       %ColumnSpec{

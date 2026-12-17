@@ -54,7 +54,7 @@ defmodule OliWeb.Delivery.Sections.EnrollmentsTableModel do
         },
         %ColumnSpec{
           name: :last_interaction,
-          label: "Last Interacted",
+          label: "Last Interacted (#{FormatDateTime.timezone_abbreviation(ctx.local_tz)})",
           render_fn: &render_last_interaction_column/3
         },
         %ColumnSpec{

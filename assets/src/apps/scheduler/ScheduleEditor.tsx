@@ -31,6 +31,7 @@ export interface SchedulerProps {
   wizard_mode: boolean;
   edit_section_details_url: string;
   is_blueprint: boolean;
+  timezone_abbreviation: string;
   agenda: boolean;
 }
 
@@ -49,6 +50,7 @@ export const ScheduleEditor: React.FC<SchedulerProps> = ({
   edit_section_details_url,
   is_blueprint,
   preferred_scheduling_time,
+  timezone_abbreviation,
   agenda,
 }) => {
   const dispatch = useDispatch();
@@ -385,7 +387,9 @@ export const ScheduleEditor: React.FC<SchedulerProps> = ({
   return (
     <ContextMenuProvider>
       <ErrorDisplay />
-      {wizard_mode || <ScheduleSaveBar onSave={onModification} />}
+      {wizard_mode || (
+        <ScheduleSaveBar onSave={onModification} timezoneAbbreviation={timezone_abbreviation} />
+      )}
       <div className="w-full flex justify-center flex-col">
         <ScheduleGrid
           startDate={start_date}

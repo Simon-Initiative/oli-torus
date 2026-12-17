@@ -30,6 +30,8 @@ defmodule OliWeb.Projects.ProjectsLiveTest do
 
       {:ok, view, _html} = live(conn, Routes.live_path(Endpoint, ProjectsLive))
 
+      assert has_element?(view, "th", "Created (EST)")
+
       project_row =
         view
         |> element("##{project.id}")

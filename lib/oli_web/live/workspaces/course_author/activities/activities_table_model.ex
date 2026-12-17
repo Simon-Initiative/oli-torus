@@ -1,6 +1,7 @@
 defmodule OliWeb.Workspaces.CourseAuthor.Activities.ActivitiesTableModel do
   use OliWeb, :verified_routes
 
+  alias OliWeb.Common.FormatDateTime
   alias OliWeb.Common.Table.{ColumnSpec, SortableTableModel}
   alias Oli.Resources.Revision
 
@@ -41,7 +42,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.Activities.ActivitiesTableModel do
       },
       %ColumnSpec{
         name: :updated_at,
-        label: "Last Updated",
+        label: "Last Updated (#{FormatDateTime.timezone_abbreviation(ctx.local_tz)})",
         render_fn: &OliWeb.Common.Table.Common.render_date/3
       }
     ]

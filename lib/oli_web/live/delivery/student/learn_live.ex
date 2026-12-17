@@ -1406,7 +1406,12 @@ defmodule OliWeb.Delivery.Student.LearnLive do
           <span class="text-Text-text-high text-sm font-semibold leading-6">Back</span>
         </button>
         <ComponentsUtils.timezone_info timezone={
-          FormatDateTime.tz_preference_or_default(@ctx.author, @ctx.user, @ctx.browser_timezone)
+          FormatDateTime.tz_preference_or_default(
+            @ctx.author,
+            @ctx.user,
+            @ctx.section,
+            @ctx.browser_timezone
+          )
         } />
         <DeliveryUtils.toggle_visibility_button
           target_selector="div[data-completed='true']"
@@ -1531,7 +1536,12 @@ defmodule OliWeb.Delivery.Student.LearnLive do
       <.video_player />
       <div class="px-4 md:px-[25px]">
         <ComponentsUtils.timezone_info timezone={
-          FormatDateTime.tz_preference_or_default(@ctx.author, @ctx.user, @ctx.browser_timezone)
+          FormatDateTime.tz_preference_or_default(
+            @ctx.author,
+            @ctx.user,
+            @ctx.section,
+            @ctx.browser_timezone
+          )
         } />
       </div>
       <div class={[
@@ -1616,7 +1626,12 @@ defmodule OliWeb.Delivery.Student.LearnLive do
       <.video_player />
       <div class="px-4 md:px-[25px]">
         <ComponentsUtils.timezone_info timezone={
-          FormatDateTime.tz_preference_or_default(@ctx.author, @ctx.user, @ctx.browser_timezone)
+          FormatDateTime.tz_preference_or_default(
+            @ctx.author,
+            @ctx.user,
+            @ctx.section,
+            @ctx.browser_timezone
+          )
         } />
       </div>
       <div class={[
@@ -4332,7 +4347,7 @@ defmodule OliWeb.Delivery.Student.LearnLive do
   end
 
   defp format_date(due_date, context, format) do
-    ScheduleDisplay.due_date(due_date, context, format)
+    ScheduleDisplay.due_date(due_date, context, format, show_timezone: true)
   end
 
   @doc false
@@ -4610,5 +4625,5 @@ defmodule OliWeb.Delivery.Student.LearnLive do
   end
 
   defp get_available_date(start_date, ctx, format),
-    do: ScheduleDisplay.available_date(start_date, ctx, format)
+    do: ScheduleDisplay.available_date(start_date, ctx, format, show_timezone: true)
 end

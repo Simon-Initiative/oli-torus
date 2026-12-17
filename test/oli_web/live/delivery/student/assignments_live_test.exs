@@ -668,7 +668,7 @@ defmodule OliWeb.Delivery.Student.AssignmentsLiveTest do
              |> Floki.text()
              |> String.replace(~r/\s+/, " ")
              |> String.trim() =~
-               "Available: Thu Nov 2, 2023 Due by: Fri Nov 3, 2023"
+               "Available: Thu Nov 2, 2023 (UTC) Due by: Fri Nov 3, 2023 (UTC)"
 
       assert view
              |> element(
@@ -679,7 +679,7 @@ defmodule OliWeb.Delivery.Student.AssignmentsLiveTest do
              |> Floki.text()
              |> String.replace(~r/\s+/, " ")
              |> String.trim() =~
-               "Available: Sat Nov 4, 2023 Due by: Sun Nov 5, 2023"
+               "Available: Sat Nov 4, 2023 (UTC) Due by: Sun Nov 5, 2023 (UTC)"
 
       assert view
              |> element(
@@ -690,7 +690,7 @@ defmodule OliWeb.Delivery.Student.AssignmentsLiveTest do
              |> Floki.text()
              |> String.replace(~r/\s+/, " ")
              |> String.trim() =~
-               "Available: Mon Nov 6, 2023 Due by: Tue Nov 7, 2023"
+               "Available: Mon Nov 6, 2023 (UTC) Due by: Tue Nov 7, 2023 (UTC)"
 
       assert view
              |> element(

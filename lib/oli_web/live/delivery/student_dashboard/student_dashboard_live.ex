@@ -225,6 +225,7 @@ defmodule OliWeb.Delivery.StudentDashboard.StudentDashboardLive do
         section={@section}
         enrollment_info={@enrollment_info}
         is_admin={@is_admin}
+        ctx={@ctx}
       />
     </div>
     """

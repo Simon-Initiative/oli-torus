@@ -8,6 +8,7 @@ defmodule OliWeb.Components.Delivery.Actions do
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.Enrollment
   alias OliWeb.Common.Confirm
+  alias OliWeb.Common.SessionContext
   alias OliWeb.Components.DesignTokens.Primitives.Button
   alias OliWeb.Components.Modal
   alias Phoenix.LiveView.JS
@@ -23,9 +24,11 @@ defmodule OliWeb.Components.Delivery.Actions do
           section: section,
           enrollment_info: enrollment_info,
           is_admin: is_admin
-        } = _assigns,
+        } = assigns,
         socket
       ) do
+    ctx = Map.get(assigns, :ctx, SessionContext.init())
+
     %{
       enrollment: enrollment,
       user_role_id: user_role_id,
@@ -41,6 +44,7 @@ defmodule OliWeb.Components.Delivery.Actions do
        enrollment: enrollment,
        section: section,
        user: user,
+       ctx: ctx,
        user_role_id: user_role_id,
        user_role_data: @user_role_data,
        bypassed_by_user_id: bypassed_by_user_id,
@@ -195,6 +199,7 @@ defmodule OliWeb.Components.Delivery.Actions do
                 module={OliWeb.Delivery.Actions.TransferEnrollment}
                 section={@section}
                 user={@user}
+                ctx={@ctx}
               />
             <% end %>
 

@@ -36,7 +36,7 @@ defmodule OliWeb.Products.ProductsTableModel do
     remaining_columns = [
       %ColumnSpec{
         name: :inserted_at,
-        label: "Created",
+        label: "Created (#{FormatDateTime.timezone_abbreviation(ctx.local_tz)})",
         render_fn: &render_created_column/3,
         td_class: default_td_class,
         th_class: default_th_class

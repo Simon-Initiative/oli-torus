@@ -1941,7 +1941,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       assert has_element?(view, ~s{h1[data-role="page title"]}, "Page 2")
       assert has_element?(view, ~s{div[data-role="page read time"]}, "15")
       assert has_element?(view, ~s{div[data-role="page schedule"]}, "Read by:")
-      assert has_element?(view, ~s{div[data-role="page schedule"]}, "Tue Nov 14, 2023")
+      assert has_element?(view, ~s{div[data-role="page schedule"]}, "Tue Nov 14, 2023 (UTC)")
       assert has_element?(view, ~s{div[data-role="page start schedule"]}, "Available by:")
       assert has_element?(view, ~s{div[data-role="page start schedule"]}, "Fri Nov 10, 2023")
     end

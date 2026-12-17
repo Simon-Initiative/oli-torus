@@ -30,7 +30,7 @@ defmodule OliWeb.Admin.RegistrationsViewTest do
   end
 
   describe "renders and interactions" do
-    setup [:account_admin_conn]
+    setup [:account_admin_conn, :set_timezone]
 
     test "renders header, search control and create link when no registrations exist", %{
       conn: conn
@@ -59,6 +59,7 @@ defmodule OliWeb.Admin.RegistrationsViewTest do
       {:ok, _view, _html} = live(conn, @route)
 
       {:ok, view, _} = live(conn, @route <> "?sort_by=issuer&sort_order=asc")
+      assert has_element?(view, "th", "Created (EST)")
       assert render(view) =~ "Issuer A"
 
       {:ok, view, _} = live(conn, @route <> "?sort_by=issuer&sort_order=desc")

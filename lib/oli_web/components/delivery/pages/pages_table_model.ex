@@ -27,7 +27,7 @@ defmodule OliWeb.Components.Delivery.Pages.PagesTableModel do
           do: [
             %ColumnSpec{
               name: :due_date,
-              label: "Due Date",
+              label: "Due Date (#{FormatDateTime.timezone_abbreviation(ctx.local_tz)})",
               render_fn: &render_due_date_column/3
             }
           ],

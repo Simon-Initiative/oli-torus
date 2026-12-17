@@ -16,6 +16,7 @@ export interface SchedulerAppProps {
   edit_section_details_url: string;
   is_blueprint: boolean;
   preferred_scheduling_time: string;
+  timezone_abbreviation: string;
   agenda: boolean;
 }
 
@@ -31,6 +32,7 @@ const ScheduleEditorApp: React.FC<SchedulerAppProps> = React.memo(
     edit_section_details_url,
     is_blueprint,
     preferred_scheduling_time,
+    timezone_abbreviation,
     agenda,
   }) => (
     <Provider store={store}>
@@ -44,6 +46,7 @@ const ScheduleEditorApp: React.FC<SchedulerAppProps> = React.memo(
         edit_section_details_url={edit_section_details_url}
         is_blueprint={is_blueprint}
         preferred_scheduling_time={preferred_scheduling_time}
+        timezone_abbreviation={timezone_abbreviation}
         agenda={agenda}
       />
     </Provider>

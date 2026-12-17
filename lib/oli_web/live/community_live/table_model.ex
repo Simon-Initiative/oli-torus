@@ -1,5 +1,6 @@
 defmodule OliWeb.CommunityLive.TableModel do
   alias Oli.Groups.Community
+  alias OliWeb.Common.FormatDateTime
   alias OliWeb.Common.Table.{ColumnSpec, Common, SortableTableModel}
   alias OliWeb.Router.Helpers, as: Routes
 
@@ -21,7 +22,7 @@ defmodule OliWeb.CommunityLive.TableModel do
         },
         %ColumnSpec{
           name: :inserted_at,
-          label: "Created",
+          label: "Created (#{FormatDateTime.timezone_abbreviation(ctx.local_tz)})",
           render_fn: &Common.render_date/3,
           sort_fn: &Common.sort_date/2
         },

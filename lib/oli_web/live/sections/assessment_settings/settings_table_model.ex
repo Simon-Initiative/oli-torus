@@ -47,7 +47,7 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTableModel do
       },
       %ColumnSpec{
         name: :due_date,
-        label: "DUE DATE",
+        label: "DUE DATE (#{FormatDateTime.timezone_abbreviation(ctx.local_tz)})",
         render_fn: &render_due_date_column/3,
         th_class: "whitespace-nowrap",
         tooltip: Tooltips.for(:due_date)

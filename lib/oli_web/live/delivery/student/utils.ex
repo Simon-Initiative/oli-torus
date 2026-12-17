@@ -137,7 +137,7 @@ defmodule OliWeb.Delivery.Student.Utils do
                 @schedule_settings.start_date,
                 @ctx,
                 "{WDshort} {Mshort} {D}, {YYYY}"
-              )}
+              )} ({FormatDateTime.timezone_abbreviation(@ctx.local_tz)})
             </div>
           </div>
           <div
@@ -153,7 +153,7 @@ defmodule OliWeb.Delivery.Student.Utils do
                 @schedule_settings.end_date,
                 @ctx,
                 "{WDshort} {Mshort} {D}, {YYYY}"
-              )}
+              )} ({FormatDateTime.timezone_abbreviation(@ctx.local_tz)})
             </div>
           </div>
         </div>

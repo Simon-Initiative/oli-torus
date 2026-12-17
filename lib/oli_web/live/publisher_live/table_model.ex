@@ -2,6 +2,7 @@ defmodule OliWeb.PublisherLive.TableModel do
   use Phoenix.Component
 
   alias Oli.Inventories.Publisher
+  alias OliWeb.Common.FormatDateTime
   alias OliWeb.Common.Table.{ColumnSpec, Common, SortableTableModel}
   alias OliWeb.Router.Helpers, as: Routes
 
@@ -32,7 +33,7 @@ defmodule OliWeb.PublisherLive.TableModel do
         },
         %ColumnSpec{
           name: :inserted_at,
-          label: "Created",
+          label: "Created (#{FormatDateTime.timezone_abbreviation(ctx.local_tz)})",
           render_fn: &Common.render_date/3,
           sort_fn: &Common.sort_date/2
         },
