@@ -19,12 +19,30 @@
 ### Definitions
 
 - **Open attempt:** a graded `resource_attempts` row with `lifecycle_state = :active`.
-- **Cutoff:** when an open attempt stops being able to work. It is the effective deadline
-  (`Settings.determine_effective_deadline/2`) when late submit is disallowed, and unbounded otherwise
-  (no deadline, or late submit allowed).
+- **Deadline** is when the student's work is due. `Settings.determine_effective_deadline/2`
+  applies the student's time limit and any binding due date, then adds the grace period.
+  With neither limit, the deadline is `nil`.
+- **Cutoff** is when the student must stop working. It equals the deadline when late
+  submissions are disallowed. If late submissions are allowed or there is no deadline,
+  the cutoff is `nil` (unbounded).
+- **`was_late`** records whether Torus marked the attempt as late at submission.
+  `Settings.was_late?/3` returns `true` only when the policy allows late submissions
+  and the student submits strictly after the effective deadline. When late submissions
+  are disallowed, it always returns `false`, even if the auto-submit job runs after the cutoff.
 - **Impact of a change:** for each open attempt, the cutoff before vs. after the change. An attempt is
   *extended* (later cutoff), *shortened* (earlier cutoff, including unbounded to bounded) or
   *unchanged*.
+
+For example, Bruno's exam is due at 11:00 with five minutes of grace and no earlier
+individual limit. His deadline stays at 11:05 under either policy.
+
+| Late submissions | Deadline | Cutoff | Submission | `was_late` |
+|---|---|---|---|---|
+| Allowed | 11:05 | `nil` | Bruno submits at 11:05 | `false` |
+| Allowed | 11:05 | `nil` | Bruno submits at 11:10 | `true` |
+| Disallowed | 11:05 | 11:05 | The server auto-submits at 11:06 | `false` |
+
+The extra minute gives the browser time to submit. It does not extend Bruno's cutoff.
 
 ### Design for revertibility of the blocking
 
@@ -43,40 +61,59 @@
 
 Goal: section-level setting changes correctly move the auto-submit of every open attempt.
 
-- [ ] Add a domain module in `lib/oli/delivery/settings/` (for example
+- [x] Add a domain module in `lib/oli/delivery/settings/` (for example
   `InProgressDeadlines`) that, given a section, a resource and the before/after settings, loads the
   open attempts and their student exceptions in a bounded number of queries and computes the impact
   per attempt with `Settings.combine/3` and `Settings.determine_effective_deadline/2`. Include
   attempts that have no job (late submit allowed, or no deadline before the change).
-- [ ] Add reconciliation in the same module. Per impacted attempt, it cancels stale jobs, inserts jobs
+- [x] Add reconciliation in the same module. Per impacted attempt, it cancels stale jobs, inserts jobs
   at the new cutoff plus the existing one-minute slack, and links the new job IDs. It handles attempts
   whose stored job ID is stale or whose job is not scheduled. Job writes are batched; replace the
   quadratic list building in `AutoSubmitCustodian.update_job_ids/2`.
-- [ ] Return a summary (`extended`, `shortened`, `unchanged` counts and the attempt GUIDs with their
+- [x] Return a summary (`extended`, `shortened`, `unchanged` counts and the attempt GUIDs with their
   new cutoffs) to support the confirmation, the guard and the broadcasts.
-- [ ] Use it from `Oli.Delivery.Settings.Audited.AssessmentSettings.update/5` for `time_limit`,
+- [x] Use it from `Oli.Delivery.Settings.Audited.AssessmentSettings.update/5` for `time_limit`,
   `grace_period`, `end_date`, `late_submit` and `scheduling_type` changes. Replace
   `maybe_cancel_auto_submit/3` and `maybe_adjust_auto_submit/3`. This fixes
   `AutoSubmitCustodian.adjust/5`, which today reschedules every job to exactly the new end date plus
   one minute. That ignores the grace period (the server cuts students off before the deadline their
   page shows), ignores per-attempt time limits, and does not check whether that time is already past
   (a past due date submits open attempts right after the instructor saves).
-- [ ] Switching late submit from allow to disallow creates jobs for open attempts that now have a
+- [x] Switching late submit from allow to disallow creates jobs for open attempts that now have a
   cutoff. Today no job is created, so the attempt stays active, and a later submit is recorded as not
   late.
-- [ ] Concurrency: make attempt start (`PageLifecycle.start/6` and the start paths that pass
-  pre-read settings: prologue, retake/rollover) read settings consistently with a concurrent settings
-  write, so a new attempt either sees the new settings or is reconciled by the write. Decide between
-  locking the section resource row at start (`FOR SHARE`) and re-reading settings under the
-  transaction. Document the chosen lock order (section, then section resources by ID, then attempts).
-- [ ] After commit, broadcast an attempt-scoped "deadline changed" message for Phases 6 and 7. The
+- [x] Graded starts (including prologue and retakes) and revision rollover read the section
+  resource with `FOR SHARE` and combine student exceptions inside the transaction. Rereading
+  alone leaves a gap before insertion. The writer's `FOR NO KEY UPDATE` waits for starts
+  without serializing starts against each other. Lock order when needed is section, section
+  resources by ID, then attempts by ID. Rollover locks before closing the previous attempt.
+  A serializable start retries the entire transaction up to twice on serialization failure.
+- [x] Include extended, shortened and unchanged cutoff counts in
+  `assessment_settings_changed.details.in_progress_attempts` for single-assessment timing
+  changes, including changes to `scheduling_type` alone. Record zero counts when there are
+  no open attempts. Omit the summary for unrelated edits and exclude individual attempt data.
+- [x] After commit, broadcast an attempt-scoped "deadline changed" message for Phases 6 and 7. The
   payload carries what the browser needs, not only the cutoff: the effective deadline (from
   `determine_effective_deadline/2`, possibly nil), whether the page should auto-submit
   (`late_submit == :disallow`), and a monotonically increasing version. Broadcast whenever either
   value changes for an open attempt. With late submit allowed, the cutoff stays unbounded, but the
   displayed deadline can still move, and allow↔disallow flips the auto-submit flag.
 
-Verification:
+### Why we replace auto-submit jobs
+
+Keep correctly scheduled jobs. When a cutoff moves, cancel the old job through Oban and
+link a replacement in the same transaction. If the cutoff disappears, clear the link.
+Updating `scheduled_at` in place would save
+writes, but it cannot delay a worker that has already picked up the job. Cancellation
+can also race with execution. A fresh job ID lets the Phase 2 worker detect that its job
+has been superseded by comparing its ID with the attempt's `auto_submit_job_id`. It must
+also check the current cutoff under the attempt lock before submitting.
+
+Replacement costs an insert and an update to the attempt link. We batch these writes
+and use the same insertion path when the original job is missing or already cancelled.
+
+### Phase 1 verification criteria
+
 - ExUnit for impact and reconciliation: time-limit-only, due-date-only and both-cap cases, grace
   period, student exceptions overriding each field, late submit allow↔disallow, attempts without
   jobs, stale job IDs, cutoff already past.
@@ -87,6 +124,23 @@ Verification:
 - Regression: existing auto-submit, assessment settings and student exception tests pass.
 - Measure the save path with many open attempts (for example 500 and 5,000) and record the timings in
   the PR.
+
+Phase 1 verification:
+
+- The four permanent regression tests failed on the original implementation (16 tests, 4 failures)
+  and passed after reconciliation. The targeted delivery, settings, LiveView and scenario run
+  reported 492 tests, 0 failures (41 excluded). The deadline version sequence was migrated, rolled back and migrated again.
+- A permanent stale-settings regression covers start and revision rollover. Two temporary
+  multi-connection PostgreSQL checks verified both lock orders. A blocked start used the new
+  limit after the writer committed. A blocked writer replaced the newly committed start's job.
+- Local PostgreSQL, ExUnit SQL sandbox, five consecutive audited single-assessment saves per size.
+  Each save raised the binding time limit by one minute for distinct students, replacing every
+  existing job. Timings include audit, cache refresh and PubSub without connected browsers.
+  Fixture creation, warm-up and verification of job count and schedule were outside the timer.
+  At 500 open attempts the median was 41.4 ms (32.0–47.1 ms). At 5,000 it was 513.7 ms
+  (454.6–576.7 ms). These are local measurements without concurrent starts or production commit I/O.
+- An elapsed cutoff retains its actual timestamp plus one minute. Once that instant has passed,
+  the job is immediately eligible. The worker's independent deadline check belongs to Phase 2.
 
 ## Phase 2: Server-side deadline checks before automatic submission
 
@@ -186,13 +240,19 @@ Goal: an open basic page picks up a new cutoff without a reload and tells the st
 - [ ] Make the time-limit countdown (`countdown_timer.ts`) count to the effective cutoff. Today it
   counts to start + time limit and compares against the real deadline only once, on load, so an
   earlier due date is never shown while the countdown runs.
+- [ ] Calculate the extension in the browser from the last effective deadline applied for this
+  attempt and the new absolute deadline from the server. Compare instants before replacing
+  local state. A server delta would describe only the last edit if the browser missed updates.
+  Show a numeric extension only when both deadlines exist and the new one is later. Handle
+  an added or removed deadline separately. Initial load establishes the baseline.
 - [ ] Show the notice "Your time has been extended by X minutes" for about 10 seconds in an
   `aria-live="polite"` region. It must be visible even when the countdown itself is hidden (end-date
   timer above 5 minutes). Choosing between the inline notice and a toast is a UI decision to make on a
   live preview.
 
 Verification:
-- Jest tests for both hooks: restart, notice lifetime, cleanup.
+- Jest tests for both hooks: restart, notice lifetime, cleanup. If the browser goes from
+  11:00 to 11:30 after missing 11:15, show 30 minutes once. Replaying 11:30 shows no notice.
 - LiveView test: the broadcast results in a `push_event` with the new cutoff.
 - Manual check with two tabs and a reconnect.
 
@@ -206,12 +266,16 @@ Goal: adaptive delivery never auto-submits on a stale deadline and shows the ext
 - [ ] Before showing `LessonDeadlineDialog` and auto-finalizing, ask the server for the current
   cutoff (Phase 2 response or a light endpoint). If it was extended, update the deadline, show the
   notice and continue.
+- [ ] Use the Phase 6 browser calculation for both pre-expiry checks and polling. Compare the
+  last applied deadline for this attempt with the server's absolute deadline so multiple edits
+  between checks produce one notice for the full extension.
 - [ ] Optional: poll the light endpoint every 1–2 minutes while the attempt is open, so the notice
   shows soon after the extension.
 - [ ] Cover the "with chrome" (iframe) and chromeless variants.
 
 Verification:
-- Jest tests for the deadline state, the check-before-expiry flow and the notice.
+- Jest tests for the deadline state, the check-before-expiry flow and the notice. Cover multiple
+  extensions between checks and a repeated response with the same deadline.
 - Controller or API tests for the cutoff endpoint, including authorization (the student's own attempt
   only).
 
@@ -292,7 +356,6 @@ Record concise verification results, material deviations and remaining blockers 
 
 - Reporter confirmation of the blocking (Phase 9). If declined, revert or drop the Phase 9 commit. Showing a
   "time reduced" notice to students would then be a follow-up.
-- Lock strategy for attempt start versus settings writes (Phase 1).
 - Inline notice versus toast for students (Phase 6), decided on a live preview.
 - Whether adaptive polling (Phase 7, optional task) ships.
 - Whether Phase 8 (bulk "Extend time") stays in this ticket or becomes a follow-up.

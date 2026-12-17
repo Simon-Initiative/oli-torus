@@ -221,6 +221,55 @@ defmodule Oli.Delivery.AttemptsTest do
     end
 
     @tag isolation: "serializable"
+    test "graded start and revision rollover refresh stale settings and student exceptions", %{
+      p1: %{revision: revision, resource: resource},
+      section: section,
+      user1: user,
+      project: project
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+      Attempts.track_access(resource.id, section.id, user.id)
+      provider = &Oli.Delivery.ActivityProvider.provide/6
+      session = UUID.uuid4()
+      sr = Sections.get_section_resource(section.id, resource.id)
+
+      {:ok, sr} =
+        put_section_resource_fields(sr, %{
+          batch_scoring: false,
+          time_limit: 30,
+          late_submit: :disallow
+        })
+
+      stale = Oli.Delivery.Settings.get_combined_settings(revision, section.id, user.id)
+      {:ok, sr} = put_section_resource_fields(sr, %{time_limit: 60})
+
+      Repo.insert!(%Oli.Delivery.Settings.StudentException{
+        user_id: user.id,
+        section_id: section.id,
+        resource_id: resource.id,
+        grace_period: 5
+      })
+
+      assert {:ok, %AttemptState{resource_attempt: first}} =
+               PageLifecycle.start(revision.slug, section.slug, session, user, stale, provider)
+
+      job = Repo.get!(Oban.Job, first.auto_submit_job_id)
+      assert DateTime.diff(job.scheduled_at, first.inserted_at) == 66 * 60
+
+      {:ok, next} =
+        Oli.Publishing.ChangeTracker.track_revision(project.slug, revision, %{duration: 1})
+
+      {:ok, _} = put_section_resource_fields(sr, %{time_limit: 75})
+
+      assert {:ok, {:in_progress, %AttemptState{resource_attempt: second}}} =
+               PageLifecycle.visit(next, section.slug, session, user, stale, provider)
+
+      refute second.id == first.id
+      job = Repo.get!(Oban.Job, second.auto_submit_job_id)
+      assert DateTime.diff(job.scheduled_at, second.inserted_at) == 81 * 60
+    end
+
+    @tag isolation: "serializable"
     test "starting a graded resource attempt with one user", %{
       p1: %{revision: revision, resource: resource},
       section: section,

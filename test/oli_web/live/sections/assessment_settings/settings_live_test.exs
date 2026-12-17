@@ -2635,6 +2635,66 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsLiveTest do
       assert assessment_2.due_date =~ "No due date"
     end
 
+    test "saving a prefilled suggested date as a due date audits only the type change and its impact",
+         %{
+           conn: conn,
+           section: section,
+           page_1: page,
+           student_1: student,
+           instructor: instructor
+         } do
+      # The Scheduler can set a suggested date without imposing a cutoff.
+      date = ~U[2030-10-10 16:00:00Z]
+      resource = Sections.get_section_resource(section.id, page.resource_id)
+
+      {:ok, _} =
+        put_section_resource_fields(resource, %{
+          scheduling_type: :read_by,
+          end_date: date,
+          late_submit: :disallow,
+          time_limit: 0
+        })
+
+      access = insert(:resource_access, section: section, resource: page.resource, user: student)
+      insert(:resource_attempt, resource_access: access, revision: page)
+
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+      [row | _] = table_as_list_of_maps(view, :settings)
+      assert row.due_date == "No due date"
+
+      view
+      |> with_target("#settings_table")
+      |> render_click("edit_date", %{assessment_id: to_string(page.resource_id)})
+
+      view |> with_target("#assessment_due_date_modal") |> render_click("open", %{})
+      assert has_element?(view, "#end_date_input[value^='2030-10-10']")
+      view |> form("#assessment-due-date-form") |> render_submit()
+
+      updated = Repo.reload!(resource)
+      assert updated.end_date == date
+      assert updated.scheduling_type == :due_by
+
+      event =
+        assert_audited(:assessment_settings_changed,
+          section_id: section.id,
+          resource_id: page.resource_id,
+          actor: instructor,
+          source: :ui
+        )
+
+      assert event.changes == %{
+               "scheduling_type" => %{
+                 "operation" => "set",
+                 "before" => "read_by",
+                 "after" => "due_by"
+               }
+             }
+
+      assert event.details == %{
+               "in_progress_attempts" => %{"extended" => 0, "shortened" => 1, "unchanged" => 0}
+             }
+    end
+
     test "changing an assessment setting persists that action in the database", %{
       conn: conn,
       user: user,

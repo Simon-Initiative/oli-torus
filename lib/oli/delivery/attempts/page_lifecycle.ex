@@ -11,6 +11,7 @@ defmodule Oli.Delivery.Attempts.PageLifecycle do
   import Oli.Delivery.Attempts.Core
   alias Oli.Accounts.User
   alias Oli.Delivery.Sections
+  alias Oli.Delivery.Settings
   alias Oli.Delivery.Sections.Section
   alias Oli.Delivery.Experiments.RewardHandoff
   alias Oli.Delivery.Snapshots
@@ -37,13 +38,14 @@ defmodule Oli.Delivery.Attempts.PageLifecycle do
   @doc """
 
   Create a new resource attempt in an active state for the given page revision slug
-  in the specified section and for a specific user.
+  in the specified section and for a specific user. Graded starts reload settings under
+  a shared resource lock, including when the caller already read them for the prologue.
 
   On success returns:
   `{:ok, %AttemptState{}}`
 
   Possible failure returns are:
-  `{:error, {:not_found}}` if the revision slug cannot be resolved
+  `{:error, {:not_found}}` if the revision or graded section resource cannot be resolved
   `{:error, {:active_attempt_present}}` if an active resource attempt is present
   `{:error, {:no_more_attempts}}` if no more attempts are present
 
@@ -57,7 +59,7 @@ defmodule Oli.Delivery.Attempts.PageLifecycle do
         effective_settings,
         activity_provider
       ) do
-    Repo.transaction(fn ->
+    start_transaction(fn ->
       Repo.query!("set transaction isolation level SERIALIZABLE;")
 
       case DeliveryResolver.from_revision_slug(section_slug, revision_slug) do
@@ -65,6 +67,12 @@ defmodule Oli.Delivery.Attempts.PageLifecycle do
           Repo.rollback({:not_found})
 
         page_revision ->
+          effective_settings =
+            case page_revision.graded do
+              true -> Settings.lock_for_attempt_start(page_revision, section_slug, user.id)
+              false -> effective_settings
+            end
+
           latest_resource_attempt =
             get_latest_resource_attempt(page_revision.resource_id, section_slug, user.id)
 
@@ -95,6 +103,18 @@ defmodule Oli.Delivery.Attempts.PageLifecycle do
           end
       end
     end)
+  end
+
+  # A settings write can commit after the SERIALIZABLE snapshot but before FOR SHARE.
+  # Retry the whole transaction with a fresh snapshot, never a statement in an aborted one.
+  defp start_transaction(fun, retries \\ 2) do
+    Repo.transaction(fun)
+  rescue
+    error in Postgrex.Error ->
+      case error.postgres do
+        %{code: :serialization_failure} when retries > 0 -> start_transaction(fun, retries - 1)
+        _ -> reraise error, __STACKTRACE__
+      end
   end
 
   @doc """

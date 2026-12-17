@@ -1237,8 +1237,8 @@ Example:
 | Affected person | none |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `allow_hints`, `assessment_mode`, `batch_scoring`, `end_date`, `explanation_strategy`, `feedback_mode`, `feedback_scheduled_date`, `grace_period`, `late_policy`, `late_start`, `late_submit`, `max_attempts`, `password` (secret), `replacement_strategy`, `retake_mode`, `review_submission`, `scoring_strategy_id`, `secure_delivery`, `start_date`, `time_limit` |
-| Detail keys | none |
+| Change fields | `allow_hints`, `assessment_mode`, `batch_scoring`, `end_date`, `explanation_strategy`, `feedback_mode`, `feedback_scheduled_date`, `grace_period`, `late_policy`, `late_start`, `late_submit`, `max_attempts`, `password` (secret), `replacement_strategy`, `retake_mode`, `review_submission`, `scheduling_type`, `scoring_strategy_id`, `secure_delivery`, `start_date`, `time_limit` |
+| Detail keys | `in_progress_attempts` |
 | Reference roles | none |
 | Status | active |
 
@@ -1260,6 +1260,7 @@ Example:
   "section_id": 301,
   "resource_id": 4512,
   "changes": {"max_attempts":{"after":3,"before":1,"operation":"set"},"time_limit":{"after":45,"before":0,"operation":"set","unit":"minutes"}},
+  "details": {"in_progress_attempts":{"extended":0,"shortened":12,"unchanged":3}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "assessment:4512:settings_changed",

@@ -8,7 +8,7 @@ defmodule Oli.Delivery.Settings.AuditedTest do
   alias Oli.Delivery.Sections.Audited, as: SectionsAudited
   alias Oli.Delivery.Sections.SectionResource
   alias Oli.Delivery.Settings.Audited
-  alias Oli.Delivery.Settings.{AssessmentSettings, StudentException}
+  alias Oli.Delivery.Settings.{AssessmentSettings, InProgressDeadlines, StudentException}
   alias Oli.Utils.Seeder
 
   setup do
@@ -50,6 +50,247 @@ defmodule Oli.Delivery.Settings.AuditedTest do
       instructor: instructor,
       context: Context.for_actor(instructor, source: :ui)
     }
+  end
+
+  describe "open assessment deadlines" do
+    setup %{section: section, resource_id: id, context: context} do
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+      save = fn attrs ->
+        assert {:ok, result} = Audited.update_assessment_settings(context, section, id, attrs)
+        result
+      end
+
+      save.(%{
+        end_date: DateTime.add(now, 1, :day),
+        grace_period: 10,
+        time_limit: 0,
+        late_submit: :disallow
+      })
+
+      revision = Oli.Publishing.DeliveryResolver.from_resource_id(section.slug, id)
+
+      access =
+        insert(:resource_access,
+          section: section,
+          resource: Repo.get!(Oli.Resources.Resource, id)
+        )
+
+      attempt =
+        insert(:resource_attempt, resource_access: access, revision: revision, inserted_at: now)
+
+      %{save: save, now: now, attempt: attempt}
+    end
+
+    test "audits only the aggregate cutoff impact of each timing change", %{
+      save: save,
+      resource_id: id,
+      attempt: attempt,
+      section: section
+    } do
+      access =
+        insert(:resource_access, section: section, resource: attempt.resource_access.resource)
+
+      insert(:resource_attempt, resource_access: access, revision: attempt.revision)
+
+      Repo.insert!(%StudentException{
+        section_id: section.id,
+        resource_id: id,
+        user_id: access.user_id,
+        late_submit: :allow
+      })
+
+      save.(%{time_limit: 30})
+      save.(%{time_limit: 60})
+      save.(%{max_attempts: 7})
+
+      [initial, shortened, extended, unrelated] =
+        audit_events(:assessment_settings_changed, resource_id: id)
+
+      assert initial.details == impact_details(0, 0, 0)
+      assert shortened.details == impact_details(0, 1, 1)
+      assert extended.details == impact_details(1, 0, 1)
+      assert extended.changes["time_limit"]["after"] == 60
+      assert unrelated.details == %{}
+    end
+
+    test "moving the due date retains grace", %{save: save, now: now} = ctx do
+      schedule(ctx)
+      save.(%{end_date: DateTime.add(now, 60, :minute)})
+      assert_job(ctx, DateTime.add(now, 71, :minute))
+    end
+
+    test "moving the due date respects a binding time limit", %{save: save, now: now} = ctx do
+      save.(%{time_limit: 30})
+      schedule(ctx)
+      save.(%{end_date: DateTime.add(now, 60, :minute)})
+      assert_job(ctx, DateTime.add(now, 41, :minute))
+    end
+
+    test "a past due date still allows remaining grace", %{save: save, now: now} = ctx do
+      schedule(ctx)
+      save.(%{end_date: DateTime.add(now, -5, :minute)})
+      assert_job(ctx, DateTime.add(now, 6, :minute))
+    end
+
+    test "disallowing late submission schedules an unlinked attempt",
+         %{save: save, now: now} = ctx do
+      save.(%{late_submit: :allow})
+      save.(%{late_submit: :disallow})
+      assert_job(ctx, DateTime.add(now, 1451, :minute))
+    end
+
+    test "a time limit alone can create, move and remove the cutoff",
+         %{save: save, now: now, attempt: attempt} = ctx do
+      save.(%{end_date: nil})
+      assert %{deadline_impact: %{shortened: 1}} = save.(%{time_limit: 20})
+      assert_job(ctx, DateTime.add(now, 31, :minute))
+      assert %{deadline_impact: %{extended: 1}} = save.(%{grace_period: 12})
+      assert_job(ctx, DateTime.add(now, 33, :minute))
+      previous_id = Repo.reload!(attempt).auto_submit_job_id
+      save.(%{time_limit: 0})
+      assert is_nil(Repo.reload!(attempt).auto_submit_job_id)
+      assert Repo.get!(Oban.Job, previous_id).state == "cancelled"
+    end
+
+    test "changes while late submission is allowed still publish display deadlines",
+         %{save: save, attempt: attempt, now: now} = ctx do
+      schedule(ctx)
+      guid = attempt.attempt_guid
+      InProgressDeadlines.subscribe(guid)
+      save.(%{late_submit: :allow})
+      assert is_nil(Repo.reload!(attempt).auto_submit_job_id)
+
+      assert_receive {:deadline_changed,
+                      %{attempt_guid: ^guid, auto_submit: false, version: first}}
+
+      assert %{deadline_impact: %{unchanged: 1, attempts: [%{cutoff: nil}]}} =
+               save.(%{time_limit: 15})
+
+      expected = DateTime.add(now, 25, :minute)
+
+      assert_receive {:deadline_changed,
+                      %{deadline: ^expected, auto_submit: false, version: second}}
+
+      assert second > first
+      save.(%{late_submit: :disallow})
+      assert_receive {:deadline_changed, %{deadline: ^expected, auto_submit: true}}
+      assert_job(ctx, DateTime.add(now, 26, :minute))
+    end
+
+    test "an elapsed cutoff keeps the actual deadline plus slack",
+         %{now: now, save: save} = ctx do
+      save.(%{end_date: DateTime.add(now, -30, :minute)})
+      assert_job(ctx, DateTime.add(now, -19, :minute))
+    end
+
+    test "repairs missing and cancelled jobs even when the binding cap stays put",
+         %{now: now, save: save, attempt: attempt} = ctx do
+      Repo.update!(Ecto.Changeset.change(attempt, auto_submit_job_id: -1))
+      save.(%{time_limit: 15})
+      assert_job(ctx, DateTime.add(now, 26, :minute))
+      id = Repo.reload!(attempt).auto_submit_job_id
+      Oban.cancel_job(id)
+      assert %{deadline_impact: %{unchanged: 1}} = save.(%{end_date: DateTime.add(now, 2, :day)})
+      refute Repo.reload!(attempt).auto_submit_job_id == id
+      assert_job(ctx, DateTime.add(now, 26, :minute))
+    end
+
+    test "a student override takes precedence for each deadline field",
+         %{now: now, save: save, attempt: attempt, section: section, resource_id: id} = ctx do
+      exception =
+        Repo.insert!(%StudentException{
+          section_id: section.id,
+          resource_id: id,
+          user_id: attempt.resource_access.user_id,
+          end_date: DateTime.add(now, 40, :minute),
+          time_limit: 50,
+          grace_period: 3,
+          late_submit: :disallow
+        })
+
+      InProgressDeadlines.subscribe(attempt.attempt_guid)
+
+      assert %{deadline_impact: %{unchanged: 1}} =
+               save.(%{
+                 end_date: DateTime.add(now, 20, :minute),
+                 time_limit: 5,
+                 grace_period: 1,
+                 late_submit: :allow
+               })
+
+      assert_job(ctx, DateTime.add(now, 44, :minute))
+      refute_received {:deadline_changed, _}
+      Repo.update!(Ecto.Changeset.change(exception, time_limit: 10))
+      save.(%{time_limit: 6})
+      assert_job(ctx, DateTime.add(now, 14, :minute))
+    end
+
+    test "changing only the schedule type removes and restores the due-date cap",
+         %{save: save, now: now, attempt: attempt} = ctx do
+      schedule(ctx)
+      InProgressDeadlines.subscribe(attempt.attempt_guid)
+      assert %{deadline_impact: %{extended: 1}} = save.(%{scheduling_type: :read_by})
+      assert_receive {:deadline_changed, %{deadline: nil, auto_submit: true}}
+      assert is_nil(Repo.reload!(attempt).auto_submit_job_id)
+      assert %{deadline_impact: %{shortened: 1}} = save.(%{scheduling_type: :due_by})
+      assert_job(ctx, DateTime.add(now, 1451, :minute))
+    end
+
+    test "an unrelated job linked by mistake is never cancelled",
+         %{save: save, now: now, attempt: attempt, section: section} = ctx do
+      other =
+        Oli.Delivery.Attempts.AutoSubmit.Worker.new(
+          %{attempt_guid: UUID.uuid4(), section_slug: section.slug, datashop_session_id: "other"},
+          scheduled_at: DateTime.add(now, 1, :day)
+        )
+        |> Oban.insert!()
+
+      Repo.update!(Ecto.Changeset.change(attempt, auto_submit_job_id: other.id))
+      save.(%{time_limit: 15})
+      assert_job(ctx, DateTime.add(now, 26, :minute))
+      assert Repo.reload!(other).state == "scheduled"
+    end
+
+    test "closed attempts are excluded", %{save: save, attempt: attempt} do
+      Repo.update!(Ecto.Changeset.change(attempt, lifecycle_state: :submitted))
+      assert %{deadline_impact: %{attempts: []}} = save.(%{time_limit: 10})
+      assert is_nil(Repo.reload!(attempt).auto_submit_job_id)
+    end
+  end
+
+  defp impact_details(extended, shortened, unchanged) do
+    %{
+      "in_progress_attempts" => %{
+        "extended" => extended,
+        "shortened" => shortened,
+        "unchanged" => unchanged
+      }
+    }
+  end
+
+  defp schedule(%{attempt: attempt, section: section}) do
+    current = Repo.reload!(attempt)
+
+    unless current.auto_submit_job_id do
+      settings = Oli.Delivery.Settings.get_combined_settings(current)
+
+      {:ok, id} =
+        Oli.Delivery.Attempts.AutoSubmit.Worker.maybe_schedule_auto_submit(
+          settings,
+          section.slug,
+          current,
+          "session"
+        )
+
+      Repo.update!(Ecto.Changeset.change(current, auto_submit_job_id: id))
+    end
+  end
+
+  defp assert_job(%{attempt: attempt}, expected) do
+    assert id = Repo.reload!(attempt).auto_submit_job_id
+    job = Repo.get!(Oban.Job, id)
+    assert DateTime.compare(job.scheduled_at, expected) == :eq
   end
 
   describe "assessment settings" do

@@ -86,10 +86,12 @@ defmodule Oli.Auditing.EventCatalog.Fields do
   """
   @spec assessment_settings() :: policy()
   def assessment_settings do
-    values(~w(start_date end_date max_attempts retake_mode assessment_mode late_submit
+    values(
+      ~w(start_date end_date scheduling_type max_attempts retake_mode assessment_mode late_submit
       late_start late_policy time_limit grace_period scoring_strategy_id review_submission
       feedback_mode feedback_scheduled_date batch_scoring replacement_strategy allow_hints
-      secure_delivery explanation_strategy)a)
+      secure_delivery explanation_strategy)a
+    )
     |> Map.merge(secrets([:password]))
   end
 

@@ -21,24 +21,27 @@ defmodule Oli.Delivery.Settings.Audited.AssessmentSettings do
   alias Oli.Delivery.Sections.{Section, SectionResource, SectionResourceDepot}
   alias Oli.Delivery.Settings
   alias Oli.Delivery.Settings.AssessmentSettings
-  alias Oli.Delivery.Settings.AutoSubmitCustodian
+  alias Oli.Delivery.Settings.InProgressDeadlines
   alias Oli.Delivery.Settings.Audited.Support
   alias Oli.Delivery.DepotCoordinator
   alias Oli.Publishing.DeliveryResolver
 
   # One setting
 
+  @doc "Updates one assessment, reconciling open attempts before publishing committed changes."
   def update(%Context{} = context, %Section{} = section, resource_id, attrs, opts) do
     with {:ok, actor} <- Support.actor(context),
          {:ok, assessment, changes} <-
            AssessmentSettings.prepare_update(section, actor, resource_id, attrs, opts),
-         {:ok, section_resource} <- write(context, section, assessment, changes) do
+         {:ok, {section_resource, summary}} <- write(context, section, assessment, changes) do
       SectionResourceDepot.update_section_resource(section_resource)
+      InProgressDeadlines.broadcast(summary)
 
       {:ok,
        %{
          assessment:
            AssessmentSettings.refresh_assessment(section, resource_id, assessment, changes),
+         deadline_impact: summary,
          applied_changes: changes
        }}
     end
@@ -47,47 +50,36 @@ defmodule Oli.Delivery.Settings.Audited.AssessmentSettings do
   defp write(context, section, assessment, changes) do
     resource_id = assessment.resource_id
 
-    Command.run(:section_resource, fn multi ->
+    Command.run(:result, fn multi ->
       multi
       |> Multi.run(:before, fn _repo, _changes -> lock(section.id, [resource_id]) end)
       |> Multi.run(:section_resource, fn repo, %{before: [before]} ->
-        with {:ok, _count} <- maybe_cancel_auto_submit(section.id, resource_id, changes) do
-          before |> SectionResource.changeset(changes) |> repo.update()
-        end
+        before |> SectionResource.changeset(changes) |> repo.update()
       end)
-      |> Multi.run(:auto_submit, fn _repo, _changes ->
-        maybe_adjust_auto_submit(section.id, assessment, changes)
+      |> Multi.run(:result, fn _repo, %{before: [before], section_resource: updated} ->
+        summary = InProgressDeadlines.reconcile(section, before, updated)
+        {:ok, {updated, summary}}
       end)
-      |> Multi.run(:event, fn _repo, %{before: [before], section_resource: updated} ->
-        record(context, section, [{before, updated}])
+      |> Multi.run(:event, fn _repo, %{before: [before], result: {updated, summary}} ->
+        details =
+          case InProgressDeadlines.timing_changed?(before, updated) do
+            true ->
+              %{
+                "in_progress_attempts" => %{
+                  "extended" => summary.extended,
+                  "shortened" => summary.shortened,
+                  "unchanged" => summary.unchanged
+                }
+              }
+
+            false ->
+              %{}
+          end
+
+        record(context, section, [{before, updated}], details)
       end)
     end)
   end
-
-  # Allowing late submissions cancels the scheduled auto-submits of the assessment.
-  defp maybe_cancel_auto_submit(section_id, resource_id, %{late_submit: :allow}),
-    do: AutoSubmitCustodian.cancel(section_id, resource_id, nil)
-
-  defp maybe_cancel_auto_submit(_section_id, _resource_id, _changes), do: {:ok, 0}
-
-  # A new end date moves the scheduled auto-submits when late submissions are disallowed.
-  defp maybe_adjust_auto_submit(section_id, assessment, %{end_date: new_end_date}) do
-    case assessment.late_submit == :disallow and not is_nil(assessment.end_date) do
-      true ->
-        AutoSubmitCustodian.adjust(
-          section_id,
-          assessment.resource_id,
-          assessment.end_date,
-          new_end_date,
-          nil
-        )
-
-      false ->
-        {:ok, 0}
-    end
-  end
-
-  defp maybe_adjust_auto_submit(_section_id, _assessment, _changes), do: {:ok, 0}
 
   # Bulk apply
 
@@ -240,7 +232,7 @@ defmodule Oli.Delivery.Settings.Audited.AssessmentSettings do
     |> Oli.Repo.all()
   end
 
-  defp record(context, section, pairs) do
+  defp record(context, section, pairs, details \\ %{}) do
     proposals =
       Enum.map(pairs, fn {before, updated} ->
         %{
@@ -248,6 +240,7 @@ defmodule Oli.Delivery.Settings.Audited.AssessmentSettings do
           entity: {:resource, updated.resource_id, updated},
           scope: %{section_id: section.id, resource_id: updated.resource_id},
           event_key: "assessment:#{updated.resource_id}:settings_changed",
+          details: details,
           changes: diff(before, updated)
         }
       end)

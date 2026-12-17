@@ -350,6 +350,9 @@ defmodule Oli.Auditing.EventExamples do
       entity: {:resource, @resource},
       scope: [section_id: 301, resource_id: 4512],
       key: "assessment:4512:settings_changed",
+      details: %{
+        "in_progress_attempts" => %{"extended" => 0, "shortened" => 12, "unchanged" => 3}
+      },
       changes: %{
         "max_attempts" => %{"operation" => "set", "before" => 1, "after" => 3},
         "time_limit" => %{"operation" => "set", "before" => 0, "after" => 45, "unit" => "minutes"}

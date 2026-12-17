@@ -48,12 +48,13 @@ defmodule Oli.Delivery.Settings.Audited do
   The scheduled auto-submits are adjusted in the same transaction, and the cached section
   resource is refreshed after commit.
 
-  Returns the assessment as the settings page shows it and the fields written
-  (`%{assessment: map(), applied_changes: map()}`). A missing section resource returns
+  Returns the assessment as the settings page shows it and the fields written, plus the impact on open attempts
+  (`%{assessment: map(), applied_changes: map(), deadline_impact: map()}`). A missing section resource returns
   `:not_found`.
   """
   @spec update_assessment_settings(Context.t(), Section.t(), pos_integer(), map(), map()) ::
-          {:ok, %{assessment: map(), applied_changes: map()}} | {:error, command_error()}
+          {:ok, %{assessment: map(), applied_changes: map(), deadline_impact: map()}}
+          | {:error, command_error()}
   def update_assessment_settings(context, section, resource_id, attrs, opts \\ %{})
 
   def update_assessment_settings(

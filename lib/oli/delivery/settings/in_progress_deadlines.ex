@@ -1,0 +1,183 @@
+defmodule Oli.Delivery.Settings.InProgressDeadlines do
+  @moduledoc """
+  Computes deadline changes and repairs auto-submit jobs inside the settings transaction.
+
+  The deadline is when work is due, including grace. The cutoff is when the student
+  must stop working. For example, a due date of 11:00 with five minutes of grace and
+  no earlier time limit gives a deadline of 11:05. If late submissions are disallowed,
+  the cutoff is 11:05 too. Allowing late submissions keeps the 11:05 deadline but
+  makes the cutoff `nil` (unbounded). Without a deadline, both values are `nil`.
+
+  At submission, `Settings.was_late?/3` marks the attempt as late only if late submissions
+  are allowed and the submission is strictly after the deadline. In this example, submitting
+  at 11:05 sets `was_late` to `false` and submitting at 11:10 sets it to `true` when allowed.
+  When late submissions are disallowed, `was_late` stays `false` even if the server
+  auto-submits at 11:06.
+  """
+
+  import Ecto.Query
+
+  alias Oli.Delivery.Attempts.AutoSubmit.Worker
+  alias Oli.Delivery.Attempts.Core.ResourceAttempt
+  alias Oli.Delivery.Settings
+  alias Oli.Delivery.Settings.{AutoSubmitCustodian, StudentException}
+  alias Oli.Repo
+  alias Phoenix.PubSub
+
+  @fields [:time_limit, :grace_period, :end_date, :late_submit, :scheduling_type]
+
+  @doc "Returns whether the persisted settings require a deadline impact calculation."
+  def timing_changed?(before, updated),
+    do: Map.take(before, @fields) != Map.take(updated, @fields)
+
+  @doc "Reconciles a locked section resource and returns counts and per-attempt deadlines."
+  def reconcile(section, before, updated) do
+    impacts =
+      case timing_changed?(before, updated) do
+        true -> impact(before, updated)
+        false -> []
+      end
+
+    impacts
+    |> Enum.reject(&correct_job?/1)
+    |> Enum.chunk_every(500)
+    |> Enum.each(&repair_jobs(&1, section.slug))
+
+    summarize(impacts)
+  end
+
+  @doc "Locks active graded attempts in ID order and computes both deadlines in one query."
+  def impact(before, updated) do
+    worker = Oban.Worker.to_string(Worker)
+
+    from(a in ResourceAttempt,
+      join: access in assoc(a, :resource_access),
+      join: rev in assoc(a, :revision),
+      left_join: ex in StudentException,
+      on:
+        ex.section_id == access.section_id and ex.resource_id == access.resource_id and
+          ex.user_id == access.user_id,
+      left_join: job in Oban.Job,
+      on:
+        job.id == a.auto_submit_job_id and job.worker == ^worker and
+          fragment("?->>'attempt_guid'", job.args) == a.attempt_guid,
+      where:
+        access.section_id == ^before.section_id and access.resource_id == ^before.resource_id and
+          a.lifecycle_state == :active and rev.graded,
+      order_by: a.id,
+      lock: fragment("FOR NO KEY UPDATE OF ?", a),
+      select:
+        {struct(a, [:id, :attempt_guid, :inserted_at, :auto_submit_job_id]),
+         struct(rev, [:resource_id, :max_attempts, :explanation_strategy, :collab_space_config]),
+         ex, struct(job, [:id, :state, :scheduled_at, :args])}
+    )
+    |> Repo.all()
+    |> Enum.map(fn {attempt, revision, exception, job} ->
+      old = deadline(attempt, Settings.combine(revision, before, exception))
+      new = deadline(attempt, Settings.combine(revision, updated, exception))
+
+      %{
+        attempt: attempt,
+        job: job,
+        previous: old,
+        current: new,
+        change: compare(old.cutoff, new.cutoff)
+      }
+    end)
+  end
+
+  defp deadline(attempt, settings) do
+    effective = Settings.determine_effective_deadline(attempt, settings)
+    auto_submit = settings.late_submit == :disallow
+    %{deadline: effective, auto_submit: auto_submit, cutoff: if(auto_submit, do: effective)}
+  end
+
+  defp compare(nil, nil), do: :unchanged
+  defp compare(nil, _), do: :shortened
+  defp compare(_, nil), do: :extended
+
+  defp compare(old, new) do
+    case DateTime.compare(old, new) do
+      :lt -> :extended
+      :gt -> :shortened
+      :eq -> :unchanged
+    end
+  end
+
+  defp correct_job?(%{current: %{cutoff: nil}, attempt: attempt}),
+    do: is_nil(attempt.auto_submit_job_id)
+
+  defp correct_job?(%{job: %{state: "scheduled", scheduled_at: scheduled}, current: current}) do
+    DateTime.compare(scheduled, Worker.add_slack(current.cutoff)) == :eq
+  end
+
+  defp correct_job?(_), do: false
+
+  defp repair_jobs(impacts, slug) do
+    ids = for %{job: %{id: id}} <- impacts, do: id
+    {:ok, _} = Oban.cancel_all_jobs(from j in Oban.Job, where: j.id in ^ids)
+
+    jobs =
+      for %{attempt: attempt, current: %{cutoff: cutoff}, job: job} <- impacts, cutoff != nil do
+        args = %{
+          "attempt_guid" => attempt.attempt_guid,
+          "section_slug" => slug,
+          "datashop_session_id" => job && job.args["datashop_session_id"]
+        }
+
+        Worker.new(args, scheduled_at: Worker.add_slack(cutoff))
+      end
+
+    by_guid = Map.new(Oban.insert_all(jobs), &{&1.args["attempt_guid"], &1.id})
+
+    impacts
+    |> Enum.map(fn %{attempt: attempt, current: current} ->
+      {attempt.id, current.cutoff && Map.fetch!(by_guid, attempt.attempt_guid)}
+    end)
+    |> AutoSubmitCustodian.link_jobs()
+  end
+
+  defp summarize(impacts) do
+    counts = Enum.frequencies_by(impacts, & &1.change)
+
+    attempts =
+      Enum.map(impacts, fn impact ->
+        Map.merge(impact.current, %{
+          attempt_guid: impact.attempt.attempt_guid,
+          change: impact.change,
+          notify: impact.previous != impact.current
+        })
+      end)
+
+    # Allocate after locking attempts so versions follow write order across BEAM nodes.
+    version =
+      if Enum.any?(attempts, & &1.notify) do
+        %{rows: [[version]]} = Repo.query!("SELECT nextval('attempt_deadline_version')")
+        version
+      end
+
+    Map.merge(
+      %{extended: 0, shortened: 0, unchanged: 0, attempts: attempts, version: version},
+      counts
+    )
+  end
+
+  @doc "Subscribes to committed deadline changes for one attempt."
+  def subscribe(guid), do: PubSub.subscribe(Oli.PubSub, "attempt_deadline:#{guid}")
+
+  @doc "Publishes display deadline and auto-submit policy after the settings commit."
+  def broadcast(summary) do
+    for %{notify: true, attempt_guid: guid} = attempt <- summary.attempts do
+      payload = %{
+        attempt_guid: guid,
+        deadline: attempt.deadline,
+        auto_submit: attempt.auto_submit,
+        version: summary.version
+      }
+
+      PubSub.broadcast(Oli.PubSub, "attempt_deadline:#{guid}", {:deadline_changed, payload})
+    end
+
+    :ok
+  end
+end

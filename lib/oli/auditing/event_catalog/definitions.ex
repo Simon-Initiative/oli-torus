@@ -172,10 +172,11 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
        ],
        [
          {:assessment_settings_changed, "Assessment settings changed",
-          "Section-level settings of one assessment were changed.", []},
+          "Section-level settings of one assessment were changed.",
+          detail_keys: ~w(in_progress_attempts)},
          {:assessment_setting_changed, "Assessment setting changed (history)",
           "Migrated history of one assessment setting change; never written by the application.",
-          v1_only: true}
+          v1_only: true, change_fields: Map.delete(Fields.assessment_settings(), :scheduling_type)}
        ]},
       {:student_exceptions, "Student exceptions",
        [
