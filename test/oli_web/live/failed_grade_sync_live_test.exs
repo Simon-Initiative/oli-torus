@@ -87,7 +87,14 @@ defmodule OliWeb.FailedGradeSyncLiveTest do
       enroll_user_to_section(instructor, section, :context_instructor)
       {:ok, view, _} = live(conn, live_view_failed_grade_sync_view_route(section.slug))
       enrollment = Oli.Delivery.Sections.get_enrollment(section.slug, instructor.id)
-      {:ok, _} = Oli.Delivery.Sections.update_enrollment(enrollment, %{status: :unenrolled})
+
+      {1, _} =
+        Oli.TestHelpers.put_enrollment_status_fixture(
+          enrollment.section_id,
+          [enrollment.user_id],
+          :unenrolled
+        )
+
       send(view.pid, {:roster_access_changed, MapSet.new()})
       assert has_element?(view, "#failed-sync-grades-table")
 

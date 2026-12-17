@@ -565,7 +565,13 @@ defmodule OliWeb.Router do
     get("/products/:product_id/usage/export", ProductsController, :export_usage_csv)
     live("/products/:product_id", Products.DetailsView)
     live("/products/:product_id/usage", Products.UsageView, metadata: %{route_name: :authoring})
-    live("/products/:product_id/payments", Products.PaymentsView)
+    live("/products/:product_id/payments", Products.PaymentsView, :index, as: :product_payments)
+
+    live("/products/:product_id/payments/batches/:batch_id", Products.PaymentsView, :batch,
+      as: :product_payments
+    )
+
+    live("/products/:product_id/payments/existing", Products.Payments.ExistingPaymentsView)
     live("/products/:section_slug/source_materials", Delivery.ManageSourceMaterials)
 
     live("/products/:product_id/certificate_settings", Certificates.CertificatesSettingsLive,
@@ -637,13 +643,23 @@ defmodule OliWeb.Router do
       :download_granted_certificates
     )
 
-    get(
-      "/products/:product_id/payments/download_codes",
-      PaymentController,
-      :download_payment_codes
-    )
+    scope "/" do
+      pipe_through([:require_authenticated_admin])
 
-    get("/products/:product_id/payments/:count", PaymentController, :download_codes)
+      get(
+        "/products/:product_id/payments/download_codes",
+        PaymentController,
+        :download_payment_codes
+      )
+
+      get(
+        "/products/:product_id/payments/batches/:batch_id/download",
+        PaymentController,
+        :download_code_batch
+      )
+
+      get("/products/:product_id/payments/:count", PaymentController, :download_codes)
+    end
 
     scope "/communities" do
       pipe_through([:community_admin, :require_authenticated_account_admin])
@@ -681,6 +697,12 @@ defmodule OliWeb.Router do
 
     # Activity Bank
     get("/:project_id/bank", ActivityBankController, :index)
+
+    get(
+      "/:project_id/bank/preview/:activity_id",
+      ActivityBankController,
+      :question_preview
+    )
 
     # Bibliography
     get("/:project_id/bibliography", BibliographyController, :index)
@@ -807,6 +829,8 @@ defmodule OliWeb.Router do
 
     post("/", Api.MediaController, :create)
     post("/delete", Api.MediaController, :delete)
+    get("/curriculum", Api.MediaController, :curriculum)
+    get("/curriculum/:container_id", Api.MediaController, :curriculum_items)
     get("/", Api.MediaController, :index)
   end
 
@@ -1995,17 +2019,9 @@ defmodule OliWeb.Router do
       # General
       get("/confidence.html", ConfidenceController, :index)
       live("/", Admin.AdminView)
-      live("/vr_user_agents", Admin.VrUserAgentsView)
       live("/products", Products.ProductsView)
       live("/datasets", Workspaces.CourseAuthor.DatasetsLive)
-      live("/agent_monitor", Admin.AgentMonitorView)
       live("/intelligent_dashboard", Admin.IntelligentDashboardLive)
-
-      # Gen AI
-      live("/gen_ai/providers", GenAI.ProvidersView)
-      live("/gen_ai/registered_models", GenAI.RegisteredModelsView)
-      live("/gen_ai/service_configs", GenAI.ServiceConfigsView)
-      live("/gen_ai/feature_configs", GenAI.FeatureConfigsView)
 
       live("/products/:product_id/discounts", Products.Payments.Discounts.ProductsIndexView)
 
@@ -2102,9 +2118,6 @@ defmodule OliWeb.Router do
         live("/external_tools/new", Admin.ExternalTools.NewExternalToolView)
         live("/external_tools/:platform_instance_id/details", Admin.ExternalTools.DetailsView)
         live("/external_tools/:platform_instance_id/usage", Admin.ExternalTools.UsageView)
-
-        # MCP Bearer Tokens
-        live("/mcp_tokens", Admin.MCPTokens.MCPTokensView)
       end
     end
 
@@ -2113,6 +2126,16 @@ defmodule OliWeb.Router do
       pipe_through([:require_authenticated_system_admin])
 
       live_session :system_admin, on_mount: [{OliWeb.AuthorAuth, :ensure_system_admin}] do
+        live("/vr_user_agents", Admin.VrUserAgentsView)
+        live("/agent_monitor", Admin.AgentMonitorView)
+        live("/mcp_tokens", Admin.MCPTokens.MCPTokensView)
+
+        # Gen AI
+        live("/gen_ai/providers", GenAI.ProvidersView)
+        live("/gen_ai/registered_models", GenAI.RegisteredModelsView)
+        live("/gen_ai/service_configs", GenAI.ServiceConfigsView)
+        live("/gen_ai/feature_configs", GenAI.FeatureConfigsView)
+
         live("/audit_log", Admin.AuditLogLive)
         live("/ai_recommendation_feedback", Admin.RecommendationFeedbackLive)
         get("/activity_review", ActivityReviewController, :index)

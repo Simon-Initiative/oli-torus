@@ -3,6 +3,7 @@ defmodule OliWeb.CognitoControllerTest do
 
   import Oli.Factory
   import Mox
+  import Ecto.Query, only: [from: 2]
 
   alias Oli.{Accounts, Groups}
   alias Oli.Authoring.{Clone, Course}
@@ -29,6 +30,85 @@ defmodule OliWeb.CognitoControllerTest do
   import Phoenix.LiveViewTest
 
   describe "index" do
+    test "a session that cannot be issued sends the user to the error url", %{
+      conn: conn,
+      community: community,
+      email: email
+    } do
+      Oli.Repo.query!("""
+      CREATE FUNCTION pg_temp.reject_login_event() RETURNS trigger AS $$
+      BEGIN
+        IF NEW.event_type = 'user_logged_in' THEN
+          RAISE EXCEPTION 'login event rejected by test';
+        END IF;
+        RETURN NEW;
+      END;
+      $$ LANGUAGE plpgsql
+      """)
+
+      Oli.Repo.query!("""
+      CREATE TRIGGER reject_login_event BEFORE INSERT ON audit_log_events
+        FOR EACH ROW EXECUTE FUNCTION pg_temp.reject_login_event()
+      """)
+
+      {id_token, jwk, issuer} = generate_token(email)
+      jwks_url = issuer <> "/.well-known/jwks.json"
+      expect(Oli.Test.MockHTTP, :get, 2, mock_jwks_endpoint(jwks_url, jwk, :ok))
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        conn =
+          get(conn, Routes.cognito_path(conn, :index, valid_index_params(community.id, id_token)))
+
+        assert redirected_to(conn) =~ "https://www.example.com/lesson/34"
+        refute get_session(conn, :user_token)
+        refute get_session(conn, :author_token)
+      end)
+
+      assert Oli.Auditing.list_events(event_type: :author_logged_in) == []
+    end
+
+    test "an author session that cannot be issued leaves no user session or login event behind",
+         %{conn: conn, community: community, email: email} do
+      Oli.Repo.query!("""
+      CREATE FUNCTION pg_temp.reject_author_login_event() RETURNS trigger AS $$
+      BEGIN
+        IF NEW.event_type = 'author_logged_in' THEN
+          RAISE EXCEPTION 'author login event rejected by test';
+        END IF;
+        RETURN NEW;
+      END;
+      $$ LANGUAGE plpgsql
+      """)
+
+      Oli.Repo.query!("""
+      CREATE TRIGGER reject_author_login_event BEFORE INSERT ON audit_log_events
+        FOR EACH ROW EXECUTE FUNCTION pg_temp.reject_author_login_event()
+      """)
+
+      {id_token, jwk, issuer} = generate_token(email)
+      jwks_url = issuer <> "/.well-known/jwks.json"
+      expect(Oli.Test.MockHTTP, :get, 2, mock_jwks_endpoint(jwks_url, jwk, :ok))
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        conn =
+          get(conn, Routes.cognito_path(conn, :index, valid_index_params(community.id, id_token)))
+
+        assert redirected_to(conn) =~ "https://www.example.com/lesson/34"
+        refute get_session(conn, :user_token)
+        refute get_session(conn, :author_token)
+      end)
+
+      user = Oli.Repo.get_by!(Accounts.User, email: email)
+
+      assert Oli.Auditing.list_events(event_type: :user_logged_in) == []
+
+      refute Oli.Repo.exists?(
+               from(t in Accounts.UserToken,
+                 where: t.user_id == ^user.id and t.context == "session"
+               )
+             )
+    end
+
     test "redirects user to my courses", %{
       conn: conn,
       community: community,
@@ -525,7 +605,8 @@ defmodule OliWeb.CognitoControllerTest do
       assert author
       assert author.id == Accounts.get_user_by(%{email: email}).author_id
 
-      assert length(Clone.existing_clones(project.slug, author)) == 1
+      assert [copy] = Clone.existing_clones(project.slug, author)
+      assert_audited(:project_duplicated, project_id: copy.id, actor: author, source: :ui)
     end
 
     test "properly redirects to an intermediate page to prompt if they really want to clone again",
@@ -540,7 +621,7 @@ defmodule OliWeb.CognitoControllerTest do
 
       expect(Oli.Test.MockHTTP, :get, 2, mock_jwks_endpoint(jwks_url, jwk, :ok))
 
-      Clone.clone_project(project.slug, author)
+      Oli.TestHelpers.duplicate_project_fixture(project.slug, author)
 
       params =
         community.id
@@ -571,7 +652,7 @@ defmodule OliWeb.CognitoControllerTest do
         |> valid_params(id_token)
         |> Map.put("project_slug", project.slug)
 
-      Course.update_project(project, %{allow_duplication: false})
+      Oli.TestHelpers.update_project_fixture(project, %{allow_duplication: false})
 
       assert conn
              |> get(Routes.project_clone_path(conn, :launch_clone, project.slug, params))
@@ -675,7 +756,7 @@ defmodule OliWeb.CognitoControllerTest do
            conn: conn,
            project: project
          } do
-      Course.update_project(project, %{allow_duplication: false})
+      Oli.TestHelpers.update_project_fixture(project, %{allow_duplication: false})
 
       assert conn
              |> get(Routes.cognito_path(conn, :clone, project.slug))
@@ -710,10 +791,8 @@ defmodule OliWeb.CognitoControllerTest do
           activity_registration: build(:activity_registration, globally_available: false)
         )
 
-      Oli.Repo.insert!(%LtiExternalToolProjectGrant{
-        deployment_id: tool.deployment_id,
-        project_id: project.id
-      })
+      {:ok, :granted} =
+        Oli.Lti.Audited.grant_project(audit_context(), tool.deployment_id, project.id)
 
       conn =
         conn
@@ -746,7 +825,7 @@ defmodule OliWeb.CognitoControllerTest do
            project: project,
            admin: admin
          } do
-      {:ok, duplicated} = Clone.clone_project(project.slug, admin)
+      {:ok, duplicated} = Oli.TestHelpers.duplicate_project_fixture(project.slug, admin)
 
       html =
         conn

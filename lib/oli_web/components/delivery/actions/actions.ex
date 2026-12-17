@@ -376,7 +376,8 @@ defmodule OliWeb.Components.Delivery.Actions do
 
         {:noreply, socket}
 
-      {:error, _} ->
+      {:error, _reason} ->
+        send(self(), {:put_flash, :error, "Could not change enrollment status."})
         {:noreply, socket}
     end
   end

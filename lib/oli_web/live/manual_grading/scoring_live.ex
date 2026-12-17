@@ -6,6 +6,8 @@ defmodule OliWeb.ManualGrading.ScoringLive do
   """
   use OliWeb, :live_view
 
+  alias Oli.Auditing.Context
+  alias Oli.Delivery.Attempts
   alias Oli.Delivery.Attempts.ManualGrading
   alias OliWeb.Breadcrumb.BreadcrumbLive
   alias OliWeb.Common.Breadcrumb
@@ -30,13 +32,14 @@ defmodule OliWeb.ManualGrading.ScoringLive do
       {:error, e} ->
         Mount.handle_error(socket, {:error, e})
 
-      {type, _, section} ->
+      {type, actor, section} ->
         activities = Oli.Activities.list_activity_registrations()
         part_components = Oli.PartComponents.get_part_component_scripts(:delivery_script)
 
         {:ok,
          assign(socket,
            section: section,
+           actor: actor,
            title: "Manual Scoring",
            # the layout's breadcrumb trail reads its crumbs only when it mounts; this page renders
            # its own so the student's name follows Previous/Next
@@ -755,7 +758,8 @@ defmodule OliWeb.ManualGrading.ScoringLive do
 
     with %{} <- ManualGrading.fetch_submitted_attempt(section, attempt.id),
          true <- Enum.all?(manual_parts(part_attempts), &(&1.lifecycle_state == :evaluated)),
-         {:ok, :ok} <- ManualGrading.resolve_stale_attempt(section, attempt) do
+         {:ok, _access} <-
+           Attempts.Audited.resolve_stale_attempt(audit_context(socket), section, attempt) do
       {:noreply,
        socket
        |> put_flash(:info, "Stale attempt resolved.")
@@ -796,7 +800,12 @@ defmodule OliWeb.ManualGrading.ScoringLive do
              }}
           end)
 
-        case ManualGrading.apply_manual_scoring(section, attempt, score_feedbacks) do
+        case Attempts.Audited.apply_manual_scoring(
+               audit_context(socket),
+               section,
+               attempt,
+               score_feedbacks
+             ) do
           {:ok, _} ->
             saved_parts = AttemptState.part_attempts(attempt)
             saved = saved_values(saved_parts)
@@ -896,4 +905,6 @@ defmodule OliWeb.ManualGrading.ScoringLive do
     |> Enum.reject(&(&1 in [nil, ""]))
     |> Enum.join("\n")
   end
+
+  defp audit_context(socket), do: Context.for_actor(socket.assigns.actor, source: :ui)
 end

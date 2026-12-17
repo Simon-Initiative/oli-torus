@@ -36,6 +36,35 @@ defmodule OliWeb.ActivityBankController do
     end
   end
 
+  @doc """
+  Renders a standalone, student-styled preview of a single banked activity.
+
+  Resolution and rendering are delegated to `ActivityBank.preview_activity/3`;
+  nothing is persisted. Unknown, forged or non-banked activities render the
+  existing safe not-found page.
+  """
+  def question_preview(conn, %{"project_id" => project_slug, "activity_id" => activity_id}) do
+    author = conn.assigns[:current_author]
+
+    case ActivityBank.preview_activity(project_slug, author, activity_id) do
+      {:ok, %{revision: revision, content_html: content_html, bib_revisions: bib_revisions}} ->
+        conn
+        |> put_root_layout({OliWeb.LayoutView, :delivery})
+        |> render("question_preview.html",
+          title: "Preview | #{revision.title}",
+          activity_id: revision.resource_id,
+          activity_title: revision.title,
+          content_html: content_html,
+          bib_app_params: %{bibReferences: bib_revisions},
+          scripts: Oli.Activities.get_activity_scripts(),
+          bank_path: ~p"/workspaces/course_author/#{project_slug}/activity_bank"
+        )
+
+      {:error, _} ->
+        OliWeb.ResourceController.render_not_found(conn, project_slug)
+    end
+  end
+
   def preview(conn, %{
         "section_slug" => section_slug,
         "revision_slug" => revision_slug,

@@ -74,8 +74,7 @@ defmodule Oli.Delivery.RosterSync do
                 })
 
               enqueue!(run)
-              Oli.Auditing.capture!(actor, :roster_sync_requested, section, %{run_id: run.id})
-              {:ok, run}
+              record_sync(actor, :roster_sync_requested, section, run)
 
             run ->
               {:ok, run}
@@ -221,6 +220,15 @@ defmodule Oli.Delivery.RosterSync do
     end
   end
 
+  defp record_sync(actor, event, section, run) do
+    context = Oli.Auditing.Context.for_actor(actor, source: :ui)
+
+    with :ok <-
+           Oli.Delivery.Sections.Audited.record_roster_sync(context, event, section, run.id) do
+      {:ok, run}
+    end
+  end
+
   defp verify_plan(section, run, plan) do
     if preview_ref(section, run, plan, run.expires_at) == run.preview_ref,
       do: :ok,
@@ -250,8 +258,7 @@ defmodule Oli.Delivery.RosterSync do
               with :ok <- current_preview(section, run), :ok <- reviewer(actor, section, run) do
                 run = update!(run, approver: actor_key(actor), step: :apply, status: :queued)
                 enqueue!(run)
-                Oli.Auditing.capture!(actor, :roster_sync_approved, section, %{run_id: run.id})
-                {:ok, run}
+                record_sync(actor, :roster_sync_approved, section, run)
               end
           end
         end

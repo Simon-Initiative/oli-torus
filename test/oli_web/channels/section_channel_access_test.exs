@@ -4,7 +4,7 @@ defmodule OliWeb.SectionChannelAccessTest do
   import Phoenix.ChannelTest
 
   alias Lti_1p3.Roles.ContextRoles
-  alias Oli.Delivery.{Gating, Sections}
+  alias Oli.Delivery.Sections
   alias Oli.Delivery.InstructorCustomizations.ActivityExclusion
   alias Oli.Resources.ResourceType
   alias OliWeb.DirectedDiscussionChannel
@@ -59,7 +59,7 @@ defmodule OliWeb.SectionChannelAccessTest do
     [gated, other] = pages
 
     assert {:ok, _} =
-             Gating.create_gating_condition(%{
+             Oli.TestHelpers.create_gating_condition_fixture(%{
                section_id: section.id,
                resource_id: gated.resource_id,
                type: :schedule,
@@ -67,7 +67,7 @@ defmodule OliWeb.SectionChannelAccessTest do
              })
 
     assert {:ok, _} =
-             Gating.create_gating_condition(%{
+             Oli.TestHelpers.create_gating_condition_fixture(%{
                section_id: section.id,
                resource_id: other.resource_id,
                type: :always_open
@@ -143,7 +143,13 @@ defmodule OliWeb.SectionChannelAccessTest do
     state_ref = Process.monitor(state.channel_pid)
 
     enrollment = Sections.get_enrollment(section.slug, user.id)
-    assert {:ok, _} = Sections.update_enrollment(enrollment, %{status: :unenrolled})
+
+    {1, _} =
+      Oli.TestHelpers.put_enrollment_status_fixture(
+        enrollment.section_id,
+        [enrollment.user_id],
+        :unenrolled
+      )
 
     PubSub.broadcast(
       Oli.PubSub,

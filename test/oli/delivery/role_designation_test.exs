@@ -4,7 +4,6 @@ defmodule Oli.Delivery.RoleDesignationTest do
   import Oli.Factory
 
   alias Lti_1p3.Roles.{ContextRoles, PlatformRoles}
-  alias Oli.Accounts
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.RoleDesignation
 
@@ -86,7 +85,7 @@ defmodule Oli.Delivery.RoleDesignationTest do
       home = insert(:section, type: :enrollable)
       other = insert(:section, type: :enrollable)
       admin = insert(:user, independent_learner: false, lti_institution_id: home.institution_id)
-      {:ok, admin} = Accounts.update_user_platform_roles(admin, [@platform_role])
+      {:ok, admin} = Oli.TestHelpers.put_platform_roles_fixture(admin, [@platform_role])
 
       # Simulate existing sections whose institution differs from their deployment's owner.
       home |> change(institution_id: other.institution_id) |> Repo.update!()
@@ -130,7 +129,7 @@ defmodule Oli.Delivery.RoleDesignationTest do
     admin = insert(:user, independent_learner: false, lti_institution_id: section.institution_id)
 
     {:ok, admin} =
-      Accounts.update_user_platform_roles(admin, [
+      Oli.TestHelpers.put_platform_roles_fixture(admin, [
         PlatformRoles.get_role(:institution_administrator)
       ])
 

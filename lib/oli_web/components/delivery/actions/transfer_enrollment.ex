@@ -349,7 +349,16 @@ defmodule OliWeb.Delivery.Actions.TransferEnrollment do
         )
       )
     else
-      _ -> {:noreply, socket}
+      _ ->
+        send(self(), {:put_flash, :error, "Couldn't transfer enrollment data. Please try again"})
+
+        {:noreply,
+         assign(socket,
+           selected_section_to_transfer: nil,
+           selected_student_to_transfer: nil,
+           list_students: [],
+           transfer_data_step: :step_1
+         )}
     end
   end
 

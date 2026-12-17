@@ -50,8 +50,6 @@ defmodule Oli.Delivery.RosterSync.ConcurrencyTest do
                 fragment("?->>'section_id' = ?", j.args, ^to_string(section.id))
         )
 
-        Repo.delete_all(from event in Oli.Auditing.LogEvent, where: event.author_id == ^admin.id)
-
         Enum.each(
           [section, deployment, deployment.registration, deployment.institution, admin],
           &Repo.delete!/1

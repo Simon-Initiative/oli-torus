@@ -1,6 +1,7 @@
 defmodule OliWeb.Users.UsersDetailViewTest do
   use OliWeb.ConnCase
 
+  import ExUnit.CaptureLog
   import Phoenix.ConnTest
   import Phoenix.LiveViewTest
   import Oli.Factory
@@ -49,11 +50,18 @@ defmodule OliWeb.Users.UsersDetailViewTest do
       assert html =~ "#{independent_student.family_name}, #{independent_student.given_name}"
     end
 
-    test "admins can accept a pending section invitation", %{
+    test "admins can accept a pending section invitation and audit the enrollment and account", %{
       conn: conn,
-      admin: admin,
-      independent_student: user
+      admin: admin
     } do
+      user =
+        insert(:user,
+          independent_learner: false,
+          email_verified: false,
+          email_confirmed_at: nil,
+          invitation_accepted_at: nil
+        )
+
       project = insert(:project, title: "Pending Course")
       section = insert(:section, base_project: project, title: "Pending Section")
 
@@ -87,8 +95,152 @@ defmodule OliWeb.Users.UsersDetailViewTest do
       |> render_click()
 
       assert Oli.Repo.get!(Oli.Delivery.Sections.Enrollment, enrollment.id).status == :enrolled
+
+      filters = [actor: admin, source: :ui, affected_user_id: user.id, section_id: section.id]
+      event = assert_audited(:invitation_accepted, filters)
+
+      assert event.entity_id == to_string(enrollment.id)
+
+      assert event.changes == %{
+               "status" => %{
+                 "operation" => "set",
+                 "before" => "pending_confirmation",
+                 "after" => "enrolled"
+               }
+             }
+
+      account = assert_audited(:account_updated, filters)
+      permissions = assert_audited(:account_permissions_changed, filters)
+      assert account.operation_id == event.operation_id
+      assert permissions.operation_id == event.operation_id
+
       render_async(view)
       refute has_element?(view, "#user_pending_invitations")
+    end
+
+    test "admins can decline a pending section invitation and audit the enrollment", %{
+      conn: conn,
+      admin: admin,
+      independent_student: user
+    } do
+      section = insert(:section)
+
+      enrollment =
+        insert(:enrollment, user: user, section: section, status: :pending_confirmation)
+
+      insert(:user_token, user: user, context: "enrollment_invitation:#{section.slug}")
+
+      conn =
+        Plug.Test.init_test_session(conn, %{})
+        |> log_in_author(admin)
+        |> get(~p"/admin/users/#{user.id}")
+
+      {:ok, view, _html} = live(conn)
+      render_async(view)
+
+      view
+      |> element("#user_pending_invitations button", "Decline")
+      |> render_click()
+
+      view
+      |> element("#decline_invitation_modal button", "Decline")
+      |> render_click()
+
+      assert Oli.Repo.get!(Oli.Delivery.Sections.Enrollment, enrollment.id).status == :rejected
+
+      filters = [actor: admin, source: :ui, affected_user_id: user.id, section_id: section.id]
+      event = assert_audited(:enrollment_changed, filters)
+
+      assert event.entity_id == to_string(enrollment.id)
+
+      assert event.changes == %{
+               "status" => %{
+                 "operation" => "set",
+                 "before" => "pending_confirmation",
+                 "after" => "rejected"
+               }
+             }
+
+      assert audit_events(:account_updated, filters) == []
+      assert audit_events(:account_permissions_changed, filters) == []
+
+      render_async(view)
+      refute has_element?(view, "#user_pending_invitations")
+    end
+
+    test "reports a failed acceptance and keeps the invitation pending when the audit fails", %{
+      conn: conn,
+      admin: admin,
+      independent_student: user
+    } do
+      section = insert(:section, title: "Pending Section")
+
+      enrollment =
+        insert(:enrollment, user: user, section: section, status: :pending_confirmation)
+
+      insert(:user_token, user: user, context: "enrollment_invitation:#{section.slug}")
+
+      conn =
+        Plug.Test.init_test_session(conn, %{})
+        |> log_in_author(admin)
+        |> get(~p"/admin/users/#{user.id}")
+
+      {:ok, view, _html} = live(conn)
+      render_async(view)
+      reject_audit_inserts()
+
+      {html, _log} =
+        with_log(fn ->
+          view |> element("#user_pending_invitations button", "Accept") |> render_click()
+        end)
+
+      assert html =~ "Invitation could not be accepted."
+      refute html =~ "Invitation accepted."
+
+      assert Oli.Repo.get!(Oli.Delivery.Sections.Enrollment, enrollment.id).status ==
+               :pending_confirmation
+
+      assert has_element?(view, "#user_pending_invitations", "Pending Section")
+    end
+
+    test "reports a failed decline and keeps the invitation pending when the audit fails", %{
+      conn: conn,
+      admin: admin,
+      independent_student: user
+    } do
+      section = insert(:section, title: "Pending Section")
+
+      enrollment =
+        insert(:enrollment, user: user, section: section, status: :pending_confirmation)
+
+      insert(:user_token, user: user, context: "enrollment_invitation:#{section.slug}")
+
+      conn =
+        Plug.Test.init_test_session(conn, %{})
+        |> log_in_author(admin)
+        |> get(~p"/admin/users/#{user.id}")
+
+      {:ok, view, _html} = live(conn)
+      render_async(view)
+
+      view
+      |> element("#user_pending_invitations button", "Decline")
+      |> render_click()
+
+      reject_audit_inserts()
+
+      {html, _log} =
+        with_log(fn ->
+          view |> element("#decline_invitation_modal button", "Decline") |> render_click()
+        end)
+
+      assert html =~ "Invitation could not be declined."
+      refute html =~ "Invitation declined."
+
+      assert Oli.Repo.get!(Oli.Delivery.Sections.Enrollment, enrollment.id).status ==
+               :pending_confirmation
+
+      assert has_element?(view, "#user_pending_invitations", "Pending Section")
     end
 
     test "system admin toggles internal flag and records audit event", %{
@@ -212,8 +364,7 @@ defmodule OliWeb.Users.UsersDetailViewTest do
           "can_create_sections" => "false",
           "email" => "@test.com",
           "family_name" => "",
-          "given_name" => "",
-          "independent_learner" => "false"
+          "given_name" => ""
         }
       }
 
@@ -231,7 +382,7 @@ defmodule OliWeb.Users.UsersDetailViewTest do
       assert has_element?(view, "[type='submit'][disabled]")
 
       {:ok, instructor_2} =
-        Accounts.update_user_platform_roles(
+        Oli.TestHelpers.put_platform_roles_fixture(
           user_fixture(%{can_create_sections: true, independent_learner: true}),
           [@role_institution_instructor]
         )
@@ -242,8 +393,7 @@ defmodule OliWeb.Users.UsersDetailViewTest do
           "can_create_sections" => "false",
           "email" => "#{instructor_2.email}",
           "family_name" => "John",
-          "given_name" => "Doe",
-          "independent_learner" => "true"
+          "given_name" => "Doe"
         }
       }
 
@@ -548,7 +698,7 @@ defmodule OliWeb.Users.UsersDetailViewTest do
       community = insert(:community, name: "Test Community")
 
       {:ok, _} =
-        Oli.Groups.create_community_account(%{
+        Oli.Groups.create_community_account(Oli.TestHelpers.audit_context(), %{
           user_id: independent_student.id,
           community_id: community.id
         })
@@ -575,7 +725,7 @@ defmodule OliWeb.Users.UsersDetailViewTest do
 
       # Link community to institution
       {:ok, _} =
-        Oli.Groups.create_community_institution(%{
+        Oli.Groups.create_community_institution(Oli.TestHelpers.audit_context(), %{
           institution_id: institution.id,
           community_id: community.id
         })
@@ -936,7 +1086,9 @@ defmodule OliWeb.Users.UsersDetailViewTest do
     Sections.enroll(student.id, section_2.id, [ContextRoles.get_role(:context_learner)])
     Sections.enroll(student.id, section_3.id, [ContextRoles.get_role(:context_learner)])
     Sections.enroll(student.id, suspended_section.id, [ContextRoles.get_role(:context_learner)])
-    {:ok, _} = Sections.unenroll_learner(student.id, suspended_section.id)
+
+    {:ok, _} =
+      unenroll_fixture(student.id, suspended_section.id, [ContextRoles.get_role(:context_learner)])
 
     %{
       student: student,
@@ -951,7 +1103,7 @@ defmodule OliWeb.Users.UsersDetailViewTest do
     map = Seeder.base_project_with_resource4()
 
     {:ok, instructor} =
-      Accounts.update_user_platform_roles(
+      Oli.TestHelpers.put_platform_roles_fixture(
         user_fixture(%{can_create_sections: true, independent_learner: true}),
         [
           Lti_1p3.Roles.PlatformRoles.get_role(:institution_instructor)
@@ -959,7 +1111,7 @@ defmodule OliWeb.Users.UsersDetailViewTest do
       )
 
     {:ok, independent_student} =
-      Accounts.update_user_platform_roles(
+      Oli.TestHelpers.put_platform_roles_fixture(
         user_fixture(%{independent_learner: true}),
         [
           Lti_1p3.Roles.PlatformRoles.get_role(:institution_student)
@@ -967,7 +1119,7 @@ defmodule OliWeb.Users.UsersDetailViewTest do
       )
 
     {:ok, lms_student} =
-      Accounts.update_user_platform_roles(
+      Oli.TestHelpers.put_platform_roles_fixture(
         user_fixture(%{independent_learner: false}),
         [
           Lti_1p3.Roles.PlatformRoles.get_role(:institution_student)

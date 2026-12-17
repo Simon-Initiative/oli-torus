@@ -62,7 +62,7 @@ defmodule OliWeb.DeliveryControllerTest do
         |> hd()
         |> Map.get(:id, 1)
 
-      {:ok, _user} = Accounts.update_user(instructor, %{author_id: author_id})
+      {:ok, _user} = Oli.TestHelpers.update_account_fixture(instructor, %{author_id: author_id})
 
       conn =
         conn
@@ -96,9 +96,9 @@ defmodule OliWeb.DeliveryControllerTest do
       author: author,
       institution: institution
     } do
-      Publishing.publish_project(project, "some changes", author.id)
+      Oli.TestHelpers.publish_project_fixture(project, "some changes", author.id)
 
-      Oli.Authoring.Course.update_project(project, %{status: :deleted})
+      Oli.TestHelpers.update_project_fixture(project, %{status: :deleted})
 
       available_publications = Publishing.available_publications(author, institution)
       assert available_publications == []
@@ -123,7 +123,7 @@ defmodule OliWeb.DeliveryControllerTest do
         |> log_in_user(other_user)
 
       {:ok, section} =
-        Sections.update_section(section, %{
+        put_section_fields(section, %{
           end_date: Timex.now() |> Timex.subtract(Timex.Duration.from_days(1))
         })
 
@@ -146,7 +146,7 @@ defmodule OliWeb.DeliveryControllerTest do
         Plug.Test.init_test_session(conn, lti_session: nil)
         |> log_in_user(other_user)
 
-      {:ok, section} = Sections.update_section(section, %{registration_open: false})
+      {:ok, section} = put_section_fields(section, %{registration_open: false})
 
       conn = get(conn, Routes.delivery_path(conn, :show_enroll, section.slug))
 
@@ -175,7 +175,7 @@ defmodule OliWeb.DeliveryControllerTest do
     end
 
     test "redirect to requested path after login", %{conn: conn, section: section} do
-      {:ok, section} = Sections.update_section(section, %{requires_enrollment: true})
+      {:ok, section} = put_section_fields(section, %{requires_enrollment: true})
 
       conn =
         conn
@@ -212,7 +212,11 @@ defmodule OliWeb.DeliveryControllerTest do
 
   describe "show_research_consent" do
     setup %{conn: conn} do
-      Oli.Delivery.update_system_research_consent_form_setting(:oli_form)
+      Oli.Institutions.Audited.update_system_research_consent(
+        Oli.TestHelpers.audit_context(),
+        :oli_form
+      )
+
       user = insert(:user, independent_learner: true, research_opt_out: nil)
       {:ok, conn: log_in_user(conn, user), user: user}
     end
@@ -596,7 +600,7 @@ defmodule OliWeb.DeliveryControllerTest do
       %{instructor: instructor, section: section, student1: student_1, student2: student_2} =
         prepare_student_progress_data()
 
-      {:ok, section} = Sections.update_section(section, %{certificate_enabled: true})
+      {:ok, section} = put_section_fields(section, %{certificate_enabled: true})
       certificate = insert(:certificate, section: section)
 
       insert(:granted_certificate, %{
@@ -835,7 +839,10 @@ defmodule OliWeb.DeliveryControllerTest do
       )
 
       {:ok, _publication} = Publishing.update_publication(publication, %{published: nil})
-      {:ok, publication} = Publishing.publish_project(project, "some changes", author.id)
+
+      {:ok, publication} =
+        Oli.TestHelpers.publish_project_fixture(project, "some changes", author.id)
+
       Sections.update_section_project_publication(section, project.id, publication.id)
       Sections.rebuild_section_resources(section: section, publication: publication)
       {:ok, _} = Sections.rebuild_contained_objectives(section)
@@ -1182,7 +1189,7 @@ defmodule OliWeb.DeliveryControllerTest do
         |> log_in_user(other_user)
 
       {:ok, section} =
-        Sections.update_section(section, %{
+        put_section_fields(section, %{
           start_date: Timex.now() |> Timex.add(Timex.Duration.from_days(1))
         })
 
@@ -1225,6 +1232,27 @@ defmodule OliWeb.DeliveryControllerTest do
       assert html_response(conn, 200) =~ section.title
       assert html_response(conn, 200) =~ "Enroll in Course Section"
     end
+
+    test "redirects enrollment link to account creation when section requires enrollment",
+         %{conn: conn} do
+      section = direct_delivery_section(%{requires_enrollment: true})
+      section_invite = insert(:section_invite, %{section: section})
+
+      conn = get(conn, Routes.delivery_path(conn, :enroll_independent, section_invite.slug))
+
+      assert redirected_to(conn) ==
+               ~p"/users/register?#{[section: section.slug, from_invitation_link?: true]}"
+    end
+
+    test "redirects an LMS enrollment link to login when section requires enrollment",
+         %{conn: conn} do
+      section = insert(:section, open_and_free: false, requires_enrollment: true)
+      section_invite = insert(:section_invite, %{section: section})
+
+      conn = get(conn, Routes.delivery_path(conn, :enroll_independent, section_invite.slug))
+
+      assert_redirect_to_login(conn, section.slug)
+    end
   end
 
   @moduletag :capture_log
@@ -1246,7 +1274,7 @@ defmodule OliWeb.DeliveryControllerTest do
       section = direct_delivery_section()
       later = DateTime.add(DateTime.utc_now(), 100_000)
 
-      {:ok, section} = Oli.Delivery.Sections.update_section(section, %{start_date: later})
+      {:ok, section} = put_section_fields(section, %{start_date: later})
       assert {:unavailable, :before_start_date} == Oli.Delivery.Sections.available?(section)
 
       section_invite = insert(:section_invite, %{section: section})
@@ -1262,7 +1290,7 @@ defmodule OliWeb.DeliveryControllerTest do
       section = direct_delivery_section()
       in_the_past = DateTime.add(DateTime.utc_now(), -100_000)
 
-      {:ok, section} = Oli.Delivery.Sections.update_section(section, %{end_date: in_the_past})
+      {:ok, section} = put_section_fields(section, %{end_date: in_the_past})
       assert {:unavailable, :after_end_date} == Oli.Delivery.Sections.available?(section)
 
       section_invite = insert(:section_invite, %{section: section})
@@ -1314,7 +1342,7 @@ defmodule OliWeb.DeliveryControllerTest do
       section = direct_delivery_section()
       later = DateTime.add(DateTime.utc_now(), 100_000)
 
-      {:ok, section} = Oli.Delivery.Sections.update_section(section, %{start_date: later})
+      {:ok, section} = put_section_fields(section, %{start_date: later})
       assert {:unavailable, :before_start_date} == Oli.Delivery.Sections.available?(section)
 
       section_invite = insert(:section_invite, %{section: section})
@@ -1330,7 +1358,7 @@ defmodule OliWeb.DeliveryControllerTest do
       section = direct_delivery_section()
       in_the_past = DateTime.add(DateTime.utc_now(), -100_000)
 
-      {:ok, section} = Oli.Delivery.Sections.update_section(section, %{end_date: in_the_past})
+      {:ok, section} = put_section_fields(section, %{end_date: in_the_past})
       assert {:unavailable, :after_end_date} == Oli.Delivery.Sections.available?(section)
 
       section_invite = insert(:section_invite, %{section: section})
@@ -1342,7 +1370,7 @@ defmodule OliWeb.DeliveryControllerTest do
                "You are attempting to access a section after its scheduled end date."
     end
 
-    test "redirects to login form with section slug and from_invitation_link? as true as query params",
+    test "redirects to account creation with section slug and from_invitation_link? as true as query params",
          %{conn: conn} do
       section = direct_delivery_section(%{requires_enrollment: true})
       section_invite = insert(:section_invite, %{section: section})
@@ -1355,7 +1383,8 @@ defmodule OliWeb.DeliveryControllerTest do
           )
         )
 
-      assert_redirect_to_login(conn, section.slug)
+      assert redirected_to(conn) ==
+               ~p"/users/register?#{[section: section.slug, from_invitation_link?: true]}"
     end
 
     test "shows enroll view and Sign In link", %{conn: conn} do
@@ -1397,6 +1426,25 @@ defmodule OliWeb.DeliveryControllerTest do
 
   describe "enroll in the section while logged in" do
     setup [:user_conn]
+
+    test "a signed-in learner who enrolls is the actor", %{conn: conn, user: user} do
+      section = direct_delivery_section(%{requires_enrollment: true})
+      expect(Oli.Test.RecaptchaMock, :verify, fn _ -> {:success, true} end)
+
+      conn =
+        post(conn, Routes.delivery_path(conn, :process_enroll, section.slug), %{
+          "g-recaptcha-response" => "some-valid-capcha-data"
+        })
+
+      assert redirected_to(conn) == "/sections/#{section.slug}"
+
+      assert_audited(:enrollment_changed,
+        section_id: section.id,
+        affected_user_id: user.id,
+        actor: user,
+        source: :ui
+      )
+    end
 
     test "redirects to overview section screen if section requires enrollment", %{conn: conn} do
       section = direct_delivery_section(%{requires_enrollment: true})
@@ -1445,6 +1493,18 @@ defmodule OliWeb.DeliveryControllerTest do
                "<html><body>You are being <a href=\"/users/log_in?request_path=/sections/#{section.slug}/enroll\">redirected</a>.</body></html>"
     end
 
+    test "does not treat the invitation-link query flag as an enrollment link", %{conn: conn} do
+      section = direct_delivery_section(%{requires_enrollment: true})
+
+      conn =
+        get(
+          conn,
+          Routes.delivery_path(conn, :show_enroll, section.slug, from_invitation_link?: true)
+        )
+
+      assert_redirect_to_login(conn, section.slug)
+    end
+
     test "redirects to overview section screen if section does not requires enrollment", %{
       conn: conn
     } do
@@ -1458,6 +1518,17 @@ defmodule OliWeb.DeliveryControllerTest do
 
       assert response(conn, 302) =~
                "<html><body>You are being <a href=\"/sections/#{section.slug}\">redirected</a>.</body></html>"
+
+      # the guest created for the visit enrolls themselves
+      [enrollment] = Sections.list_enrollments(section.slug)
+      guest = Oli.Accounts.get_user!(enrollment.user_id)
+
+      assert_audited(:enrollment_changed,
+        section_id: section.id,
+        affected_user_id: guest.id,
+        actor: guest,
+        source: :ui
+      )
     end
   end
 

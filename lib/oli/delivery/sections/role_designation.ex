@@ -60,7 +60,12 @@ defmodule Oli.Delivery.Sections.RoleDesignation do
       with %Section{status: :active} = section <- lock_section(section_id),
            true <- can_manage?(actor, section),
            %Enrollment{status: :enrolled} = enrollment <- locked_enrollment(user_id, section_id) do
-        with {:ok, updated} <- designate(enrollment, section, choice) do
+        context = Oli.Auditing.Context.for_actor(actor, source: :ui)
+
+        with {:ok, updated} <-
+               Sections.Audited.record_designation(context, section, user_id, fn ->
+                 designate(enrollment, section, choice)
+               end) do
           Enrollments.record(enrollment, updated, "designation", actor)
           {:ok, updated}
         end

@@ -123,7 +123,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
       %{student: student, student_enrollment: enrollment} = enrolled_student_and_instructor(ctx)
 
       {:ok, section} =
-        Sections.update_section(ctx.section, %{
+        Oli.TestHelpers.put_section_fields(ctx.section, %{
           requires_payment: true,
           amount: Money.new(1000, "USD")
         })
@@ -200,6 +200,16 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
              |> limit(1)
              |> Oli.Repo.one()
              |> Map.get(:status) == :suspended
+
+      event =
+        assert_audited(:enrollment_changed,
+          section_id: section.id,
+          affected_user_id: student.id,
+          actor: instructor,
+          source: :ui
+        )
+
+      assert event.changes["status"]["after"] == "suspended"
     end
 
     test "can re-enroll students that were suspended", %{
@@ -210,7 +220,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
       student = insert(:user)
       Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
       Sections.enroll(student.id, section.id, [ContextRoles.get_role(:context_learner)])
-      Sections.unenroll_learner(student.id, section.id)
+      unenroll_fixture(student.id, section.id, [ContextRoles.get_role(:context_learner)])
 
       {:ok, view, _html} =
         live(conn, live_view_students_actions_route(section.slug, student.id, :actions))
@@ -239,6 +249,19 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
              |> limit(1)
              |> Oli.Repo.one()
              |> Map.get(:status) == :enrolled
+
+      event =
+        assert_audited(:enrollment_changed,
+          affected_user_id: student.id,
+          actor: instructor,
+          source: :ui
+        )
+
+      assert event.changes["status"] == %{
+               "operation" => "set",
+               "before" => "suspended",
+               "after" => "enrolled"
+             }
     end
 
     test "displays an error message when enrollment was not found", %{
@@ -275,6 +298,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
     setup [:instructor_conn, :section_without_pages, :enrolled_student_and_instructor]
 
     test "direct delivery replaces all assigned roles without an override", %{
+      instructor: instructor,
       section: section,
       conn: conn,
       student: student
@@ -293,6 +317,14 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
       select_role(view, :context_instructor)
       view |> element("#change_role_modal-confirm") |> render_click()
       assert_roles(section, student, [:context_instructor], false)
+
+      assert_audited(:instructor_access_changed,
+        section_id: section.id,
+        affected_user_id: student.id,
+        actor: instructor,
+        source: :ui
+      )
+
       assert has_element?(view, "#enrollment-role option[selected]", "Instructor")
       refute has_element?(view, "#clear_role_override_modal")
       refute has_element?(view, "button", "Override current role")
@@ -443,6 +475,29 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
   describe "Bypass payment as an admin user" do
     setup [:admin_conn, :create_section_with_requires_payment]
 
+    test "an admin unenrolling a student is the actor", %{
+      conn: conn,
+      section: section,
+      admin: admin
+    } do
+      student = insert(:user)
+      Sections.enroll(student.id, section.id, [ContextRoles.get_role(:context_learner)])
+
+      {:ok, view, _html} =
+        live(conn, live_view_students_actions_route(section.slug, student.id, :actions))
+
+      view
+      |> with_target("#student_actions")
+      |> render_click("unenroll", %{})
+
+      # The admin author, not the hidden instructor the admin signs in as
+      assert_audited(:enrollment_changed,
+        affected_user_id: student.id,
+        actor: admin,
+        source: :ui
+      )
+    end
+
     test "gets rendered correctly", %{
       conn: conn,
       section: section
@@ -503,12 +558,13 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
       assert Paywall.has_paid?(enrollment)
     end
 
-    test "allow bypass payment for a user", %{conn: conn, section: section} do
+    test "allow bypass payment for a user", %{conn: conn, section: section, admin: admin} do
       student = insert(:user)
 
-      Sections.enroll(student.id, section.id, [
-        ContextRoles.get_role(:context_learner)
-      ])
+      {:ok, enrollment} =
+        Sections.enroll(student.id, section.id, [
+          ContextRoles.get_role(:context_learner)
+        ])
 
       {:ok, view, _html} =
         live(
@@ -544,6 +600,50 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
       # and the update payment status action is now visible (since there is an active payment that could be invalidated)
       assert has_element?(view, "span", "Update payment status")
       assert has_element?(view, "#student-payment-details dd", "Bypassed")
+
+      event =
+        assert_audited(:payment_status_changed,
+          entity_id: "#{enrollment.id}",
+          affected_user_id: student.id,
+          actor: admin,
+          source: :ui
+        )
+
+      assert event.changes["type"]["after"] == "bypass"
+    end
+
+    test "a bypass ignores the enrollment and admin sent by the client", %{
+      conn: conn,
+      section: section,
+      admin: admin
+    } do
+      student = insert(:user)
+      other_section = insert(:section, requires_payment: true, amount: Money.new(1000, "USD"))
+
+      {:ok, enrollment} =
+        Sections.enroll(student.id, section.id, [ContextRoles.get_role(:context_learner)])
+
+      {:ok, foreign} =
+        Sections.enroll(insert(:user).id, other_section.id, [
+          ContextRoles.get_role(:context_learner)
+        ])
+
+      {:ok, view, _html} =
+        live(conn, live_view_students_actions_route(section.slug, student.id, :actions))
+
+      view
+      |> with_target("#student_actions")
+      |> render_click("bypass_payment", %{
+        "bypassed_by_user_id" => 999_999,
+        "enrollment_id" => foreign.id
+      })
+
+      refute Oli.Repo.get_by(Payment, enrollment_id: foreign.id)
+
+      payment = Oli.Repo.get_by!(Payment, enrollment_id: enrollment.id)
+      assert {payment.type, payment.bypassed_by_user_id} == {:bypass, admin.id}
+
+      assert_audited(:payment_status_changed, entity_id: "#{enrollment.id}", actor: admin)
     end
   end
 
@@ -556,7 +656,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
       section: section
     } do
       {:ok, updated_section} =
-        Sections.update_section(section, %{
+        put_section_fields(section, %{
           requires_payment: true,
           amount: Money.new(1000, "USD")
         })
@@ -634,6 +734,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
 
     test "allow transfer enrollment to another section", %{
       conn: conn,
+      admin: admin,
       section_1: section_1,
       section_2: section_2,
       user_1: user_1,
@@ -709,6 +810,60 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
 
       # shows success message
       assert has_element?(view, "div.alert.alert-info", "Enrollment successfully transferred")
+
+      target_enrollment = Sections.get_enrollment(section_2.slug, user_2.id)
+
+      assert %{affected_user_id: affected_user_id, section_id: section_id} =
+               assert_audited(:enrollment_transferred,
+                 actor: admin,
+                 entity_id: "#{target_enrollment.id}"
+               )
+
+      assert {affected_user_id, section_id} == {user_2.id, section_2.id}
+    end
+
+    test "a section the student may not be transferred to changes nothing", %{
+      conn: conn,
+      section_1: section_1,
+      user_1: user_1
+    } do
+      Sections.enroll(user_1.id, section_1.id, [ContextRoles.get_role(:context_learner)])
+      other = insert(:section)
+      other_student = insert(:user)
+      Sections.enroll(other_student.id, other.id, [ContextRoles.get_role(:context_learner)])
+      other_access = insert(:resource_access, user: other_student, section: other)
+
+      {:ok, view, _html} =
+        live(conn, live_view_students_actions_route(section_1.slug, user_1.id, :actions))
+
+      # Values a modified client can send; the view never lists this section
+      transfer_from_client(view, other.id, other_student.id)
+
+      assert has_element?(
+               view,
+               "div.alert.alert-danger",
+               "Couldn't transfer enrollment data. Please try again"
+             )
+
+      assert Oli.Repo.get(Oli.Delivery.Attempts.Core.ResourceAccess, other_access.id)
+      assert audit_events(:enrollment_transferred) == []
+    end
+
+    test "a student is never transferred onto their own enrollment", %{
+      conn: conn,
+      section_1: section_1,
+      user_1: user_1
+    } do
+      Sections.enroll(user_1.id, section_1.id, [ContextRoles.get_role(:context_learner)])
+      own_access = insert(:resource_access, user: user_1, section: section_1)
+
+      {:ok, view, _html} =
+        live(conn, live_view_students_actions_route(section_1.slug, user_1.id, :actions))
+
+      transfer_from_client(view, section_1.id, user_1.id)
+
+      assert Oli.Repo.get(Oli.Delivery.Attempts.Core.ResourceAccess, own_access.id)
+      assert audit_events(:enrollment_transferred) == []
     end
 
     test "shows text if there are no sections to transfer data", %{conn: conn, user_1: user_1} do
@@ -888,6 +1043,18 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
 
       assert updated_payment.type == :invalidated
       assert updated_payment.invalidated_by_user_id == admin.id
+
+      event =
+        assert_audited(:payment_status_changed,
+          entity_id: "#{enrollment_id}",
+          affected_user_id: student.id,
+          actor: admin,
+          source: :ui
+        )
+
+      assert event.changes == %{
+               "type" => %{"operation" => "set", "before" => "direct", "after" => "invalidated"}
+             }
     end
   end
 
@@ -918,6 +1085,20 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
     end
   end
 
+  defp transfer_from_client(view, section_id, student_id) do
+    view
+    |> with_target("#transfer_enrollment")
+    |> render_click("paged_table_selection_section_change", %{"id" => "#{section_id}"})
+
+    view
+    |> with_target("#transfer_enrollment")
+    |> render_click("paged_table_selection_student_change", %{"id" => "#{student_id}"})
+
+    view
+    |> with_target("#transfer_enrollment")
+    |> render_click("finish_transfer_enrollment")
+  end
+
   describe "Payment details as an admin" do
     setup [:admin_conn, :create_section_with_requires_payment]
 
@@ -928,6 +1109,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
     end
 
     test "skips payment queries on component updates for the same enrollment", %{
+      admin: admin,
       section: section,
       student: student
     } do
@@ -949,7 +1131,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
         section: section,
         user: student,
         is_admin: true,
-        actor: nil
+        actor: admin
       }
 
       {:ok, socket} = Actions.update(assigns, %Phoenix.LiveView.Socket{})
@@ -983,6 +1165,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
         type: :deferred,
         code: code,
         section: template,
+        payment_code_batch: insert(:payment_code_batch, section: template),
         enrollment: enrollment,
         application_date: DateTime.utc_now()
       )
@@ -1104,7 +1287,11 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ActionsTabTest do
       )
 
       assert {:ok, %Enrollment{status: :suspended}} =
-               Sections.unenroll_learner(student.id, section.id)
+               Oli.Delivery.Sections.Audited.suspend_enrollment(
+                 audit_context(),
+                 section,
+                 student.id
+               )
 
       {:ok, view, _html} = open_actions(conn, section, student)
 

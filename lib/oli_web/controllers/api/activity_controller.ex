@@ -606,7 +606,16 @@ defmodule OliWeb.Api.ActivityController do
 
     update = conn.body_params
 
-    case ActivityEditor.edit(project_slug, lock_id, activity_id, author.email, update) do
+    context = Oli.Auditing.Context.for_actor(author, source: :api)
+
+    case Oli.Authoring.Audited.edit_activity(
+           context,
+           project_slug,
+           lock_id,
+           activity_id,
+           author.email,
+           update
+         ) do
       {:ok, _} ->
         json(conn, %{"result" => "success"})
 
@@ -668,7 +677,15 @@ defmodule OliWeb.Api.ActivityController do
 
     updates = conn.body_params["updates"]
 
-    case ActivityEditor.bulk_edit(project_slug, lock_id, author.email, updates) do
+    context = Oli.Auditing.Context.for_actor(author, source: :api)
+
+    case Oli.Authoring.Audited.edit_activities(
+           context,
+           project_slug,
+           lock_id,
+           author.email,
+           updates
+         ) do
       {:ok, _} ->
         json(conn, %{"result" => "success"})
 
@@ -759,7 +776,15 @@ defmodule OliWeb.Api.ActivityController do
   def delete(conn, %{"project" => project_slug, "resource" => resource_id, "lock" => lock_id}) do
     author = conn.assigns[:current_author]
 
-    case ActivityEditor.delete(project_slug, lock_id, resource_id, author) do
+    context = Oli.Auditing.Context.for_actor(author, source: :api)
+
+    case Oli.Authoring.Audited.delete_activity(
+           context,
+           project_slug,
+           lock_id,
+           resource_id,
+           author
+         ) do
       {:ok, _} ->
         json(conn, %{"result" => "success"})
 
@@ -784,7 +809,9 @@ defmodule OliWeb.Api.ActivityController do
   def delete_bulk(conn, %{"project" => project_slug, "resourceIds" => resource_ids}) do
     author = conn.assigns[:current_author]
 
-    case ActivityEditor.delete_bulk(project_slug, resource_ids, author) do
+    context = Oli.Auditing.Context.for_actor(author, source: :api)
+
+    case Oli.Authoring.Audited.delete_activities(context, project_slug, resource_ids, author) do
       {:ok, _} ->
         json(conn, %{"result" => "success"})
 

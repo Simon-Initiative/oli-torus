@@ -16,6 +16,11 @@ export class Waiter {
     await page.waitForLoadState(state);
   }
 
+  /** Waits for the main LiveView to accept client events. */
+  static async waitForLiveView(page: Page) {
+    await page.locator('[data-phx-main].phx-connected').waitFor({ state: 'attached' });
+  }
+
   static async waitFor(
     locator: Locator,
     state: 'attached' | 'detached' | 'visible' | 'hidden',

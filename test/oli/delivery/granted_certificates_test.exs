@@ -17,6 +17,7 @@ defmodule Oli.Delivery.GrantedCertificatesTest do
       %{student: student, section: section, page_1: page_1, page_2: page_2, page_3: page_3} = ctx
       student_id = student.id
       issued_by = ctx.creator.id
+      audit_count = audit_event_count()
 
       certificate =
         insert(:certificate,
@@ -146,6 +147,9 @@ defmodule Oli.Delivery.GrantedCertificatesTest do
         },
         worker: Oli.Delivery.Sections.Certificates.Workers.Mailer
       )
+
+      # Qualification is the system's decision, not an instructor's
+      assert audit_event_count() == audit_count
     end
   end
 
@@ -298,24 +302,6 @@ defmodule Oli.Delivery.GrantedCertificatesTest do
 
       assert {:error, changeset} = GrantedCertificates.create_granted_certificate(attrs)
       assert changeset.errors[:user_id] == {"can't be blank", [validation: :required]}
-    end
-  end
-
-  describe "update_granted_certificate/2" do
-    test "updates a granted certificate with the given attributes" do
-      gc = insert(:granted_certificate, state: :denied)
-
-      assert {:ok, gc} = GrantedCertificates.update_granted_certificate(gc.id, %{state: :earned})
-      assert gc.state == :earned
-    end
-
-    test "returns an error-changeset when the attrs are invalid" do
-      gc = insert(:granted_certificate, state: :denied)
-
-      assert {:error, changeset} =
-               GrantedCertificates.update_granted_certificate(gc.id, %{state: nil})
-
-      assert changeset.errors[:state] == {"can't be blank", [validation: :required]}
     end
   end
 

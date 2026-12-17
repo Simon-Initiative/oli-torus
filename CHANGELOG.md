@@ -7,6 +7,24 @@ For a complete list of changes and release notes, please refer to the [GitHub re
 If a PR is opened that adds a new environment config or requires infrastructure changes, please
 update this file accordingly.
 
+## 0.36.0
+
+### Environment Configs
+
+None
+
+### Infrastructure Changes
+
+- [ ] Stop every running Torus application instance of the older release before applying the
+  migration `20261201193540_add_payment_code_batches`, then start the new release. Steps, queries,
+  timeouts and rollback: the "Payment code batches" section of `docs/OPERATIONS.md`.
+- [ ] After the migration, have the people responsible for payment data review the owners it
+  inferred for payment codes whose payment section is not a template (for example, a course
+  section after an enrollment transfer): the `payment_code_owner_inferred` events on the admin
+  Audit Log page, or the "Inferred owners" query in the same section of `docs/OPERATIONS.md`.
+
+---
+
 ## 0.35.0
 
 ### Environment Configs

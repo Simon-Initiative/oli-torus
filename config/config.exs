@@ -256,7 +256,8 @@ config :oli, Oban,
       Oban.Plugins.Cron,
       crontab: [
         {"*/5 * * * *", Oli.Delivery.RosterSync.Maintenance},
-        {"*/2 * * * *", OliWeb.DatasetStatusPoller, queue: :default}
+        {"*/2 * * * *", OliWeb.DatasetStatusPoller, queue: :default},
+        {"0 8 1 * *", Oli.Auditing.PartitionMaintenanceWorker, queue: :default}
       ]
     }
   ],

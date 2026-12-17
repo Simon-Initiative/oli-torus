@@ -10,10 +10,7 @@ defmodule OliWeb.RemixSectionLiveTest do
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.SectionResource
-  alias Oli.Accounts
-  alias Oli.Authoring.Course
   alias OliWeb.Delivery.Instructor.PreviewRoutes
-  alias Oli.Publishing
 
   describe "remix section as admin" do
     setup [:setup_admin_session]
@@ -417,6 +414,7 @@ defmodule OliWeb.RemixSectionLiveTest do
 
     test "remix section remove and save (including last course material)", %{
       conn: conn,
+      admin: admin,
       section: section
     } do
       {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}/remix")
@@ -433,6 +431,14 @@ defmodule OliWeb.RemixSectionLiveTest do
       assert render(view) =~ "<p>There&#39;s nothing here.</p>"
 
       assert view |> element("#save") |> render_click() =~ "Your work has been saved."
+
+      # Every removed entry is recorded as the admin
+      assert [_ | _] = events = audit_events(:section_remix_saved, section_id: section.id)
+
+      for event <- events do
+        assert {event.actor_type, event.author_id, event.source} == {:author, admin.id, :ui}
+        refute Map.has_key?(event.changes["position"], "after")
+      end
     end
   end
 
@@ -582,6 +588,7 @@ defmodule OliWeb.RemixSectionLiveTest do
 
     test "saving redirects instructor correctly", %{
       conn: conn,
+      instructor: instructor,
       map: %{
         section_1: section
       }
@@ -594,6 +601,14 @@ defmodule OliWeb.RemixSectionLiveTest do
       render_hook(view, "reorder", %{"sourceIndex" => "0", "dropIndex" => "2"})
 
       assert view |> element("#save") |> render_click() =~ "Your work has been saved."
+
+      # The reordered entries are recorded as the instructor, who is a user
+      assert [_ | _] = events = audit_events(:section_remix_saved, section_id: section.id)
+
+      for event <- events do
+        assert {event.actor_type, event.user_id, event.source} == {:user, instructor.id, :ui}
+        assert Map.has_key?(event.changes, "position")
+      end
     end
 
     test "cancel button works correctly", %{
@@ -646,6 +661,9 @@ defmodule OliWeb.RemixSectionLiveTest do
 
       ## Elixir Page should be gone (hierarchy reset to previous state)
       refute view |> render() =~ "Elixir Page"
+
+      # Nothing was saved
+      assert audit_events(:section_remix_saved, section_id: map.section_1.id) == []
     end
 
     test "breadcrumbs render correctly", %{
@@ -2082,7 +2100,7 @@ defmodule OliWeb.RemixSectionLiveTest do
     map = Seeder.base_project_with_resource4()
 
     {:ok, instructor} =
-      Accounts.update_user_platform_roles(
+      Oli.TestHelpers.put_platform_roles_fixture(
         user_fixture(%{can_create_sections: true, independent_learner: true}),
         [
           Lti_1p3.Roles.PlatformRoles.get_role(:institution_instructor)
@@ -2229,6 +2247,7 @@ defmodule OliWeb.RemixSectionLiveTest do
     {:ok,
      conn: conn,
      map: map,
+     instructor: instructor,
      author: map.author,
      institution: map.institution,
      project: map.project,
@@ -2285,10 +2304,10 @@ defmodule OliWeb.RemixSectionLiveTest do
     restricted_project = Seeder.another_project(unrelated_author, institution, title)
 
     {:ok, _project} =
-      Course.update_project(restricted_project.project, %{visibility: :selected})
+      Oli.TestHelpers.update_project_fixture(restricted_project.project, %{visibility: :selected})
 
     {:ok, _publication} =
-      Publishing.publish_project(
+      Oli.TestHelpers.publish_project_fixture(
         restricted_project.project,
         "publish restricted remix source",
         unrelated_author.id

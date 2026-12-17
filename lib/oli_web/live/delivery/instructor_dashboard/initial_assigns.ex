@@ -50,7 +50,8 @@ defmodule OliWeb.Delivery.InstructorDashboard.InitialAssigns do
            description: section.description,
            section_slug: section_slug,
            preview_mode: socket.assigns[:live_action] == :preview,
-           section: section
+           section: section,
+           audit_actor: actor
          )}
     end
   end

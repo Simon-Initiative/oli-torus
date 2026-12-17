@@ -9,8 +9,6 @@ defmodule Oli.EditingTest do
   alias Oli.Accounts.SystemRole
   alias Oli.Utils.Time
   alias Oli.Authoring.Locks
-  alias Oli.Authoring.Course
-  alias Oli.Authoring.Editing.ContainerEditor
   alias Oli.Publishing.AuthoringResolver
 
   describe "editing" do
@@ -69,21 +67,39 @@ defmodule Oli.EditingTest do
       PageEditor.acquire_lock(project.slug, page.slug, author.email)
 
       assert {:ok, saved} =
-               PageEditor.edit(project.slug, page.slug, author.email, %{"content" => content})
+               Oli.Authoring.Audited.edit_page(
+                 audit_context(),
+                 project.slug,
+                 page.slug,
+                 author.email,
+                 %{"content" => content}
+               )
 
       assert saved.content == content
       assert {:ok, context} = PageEditor.create_context(project.slug, saved.slug, author)
       assert context.content == content
 
       assert {:ok, removed} =
-               PageEditor.edit(project.slug, saved.slug, author.email, %{
-                 "content" => %{"model" => []}
-               })
+               Oli.Authoring.Audited.edit_page(
+                 audit_context(),
+                 project.slug,
+                 saved.slug,
+                 author.email,
+                 %{
+                   "content" => %{"model" => []}
+                 }
+               )
 
       assert AuthoringResolver.from_resource_id(project.slug, activity.resource_id).deleted
 
       assert {:ok, restored} =
-               PageEditor.edit(project.slug, removed.slug, author.email, %{"content" => content})
+               Oli.Authoring.Audited.edit_page(
+                 audit_context(),
+                 project.slug,
+                 removed.slug,
+                 author.email,
+                 %{"content" => content}
+               )
 
       assert restored.content == content
       refute AuthoringResolver.from_resource_id(project.slug, activity.resource_id).deleted
@@ -120,15 +136,29 @@ defmodule Oli.EditingTest do
         }
 
         assert {:error, :not_found} =
-                 PageEditor.edit(project.slug, page.slug, author.email, %{"content" => content})
+                 Oli.Authoring.Audited.edit_page(
+                   audit_context(),
+                   project.slug,
+                   page.slug,
+                   author.email,
+                   %{"content" => content}
+                 )
       end
 
       assert {:error, :not_found} =
-               PageEditor.edit(project.slug, page.slug, author.email, %{
-                 "content" => %{
-                   "model" => [%{"type" => "activity-reference", "activitySlug" => "old-client"}]
+               Oli.Authoring.Audited.edit_page(
+                 audit_context(),
+                 project.slug,
+                 page.slug,
+                 author.email,
+                 %{
+                   "content" => %{
+                     "model" => [
+                       %{"type" => "activity-reference", "activitySlug" => "old-client"}
+                     ]
+                   }
                  }
-               })
+               )
     end
 
     test "edit/4 creates a new revision when no lock in place", %{
@@ -152,7 +182,13 @@ defmodule Oli.EditingTest do
       PageEditor.acquire_lock(project.slug, revision1.slug, author.email)
 
       {:ok, updated_revision} =
-        PageEditor.edit(project.slug, revision1.slug, author.email, %{"content" => content})
+        Oli.Authoring.Audited.edit_page(
+          author_audit_context(),
+          project.slug,
+          revision1.slug,
+          author.email,
+          %{"content" => content}
+        )
 
       assert revision1.id != updated_revision.id
     end
@@ -163,7 +199,7 @@ defmodule Oli.EditingTest do
       project: project
     } do
       {:ok, project} =
-        Course.update_project(project, %{
+        Oli.TestHelpers.update_project_fixture(project, %{
           alternatives_enabled: true,
           experiments_enabled: false
         })
@@ -185,7 +221,9 @@ defmodule Oli.EditingTest do
              revision1: revision1,
              project: project
            } do
-        {:ok, project} = Course.update_project(project, unquote(Macro.escape(project_settings)))
+        {:ok, project} =
+          Oli.TestHelpers.update_project_fixture(project, unquote(Macro.escape(project_settings)))
+
         group = create_alternatives_group(project, author, unquote(strategy))
 
         content = %{
@@ -204,9 +242,15 @@ defmodule Oli.EditingTest do
                  PageEditor.acquire_lock(project.slug, revision1.slug, author.email)
 
         assert {:error, {:feature_disabled, unquote(feature)}} =
-                 PageEditor.edit(project.slug, revision1.slug, author.email, %{
-                   "content" => content
-                 })
+                 Oli.Authoring.Audited.edit_page(
+                   author_audit_context(),
+                   project.slug,
+                   revision1.slug,
+                   author.email,
+                   %{
+                     "content" => content
+                   }
+                 )
       end
     end
 
@@ -216,7 +260,7 @@ defmodule Oli.EditingTest do
       project: project
     } do
       {:ok, project} =
-        Course.update_project(project, %{
+        Oli.TestHelpers.update_project_fixture(project, %{
           alternatives_enabled: false,
           experiments_enabled: true
         })
@@ -239,9 +283,15 @@ defmodule Oli.EditingTest do
                PageEditor.acquire_lock(project.slug, revision1.slug, author.email)
 
       assert {:ok, updated_revision} =
-               PageEditor.edit(project.slug, revision1.slug, author.email, %{
-                 "content" => content
-               })
+               Oli.Authoring.Audited.edit_page(
+                 author_audit_context(),
+                 project.slug,
+                 revision1.slug,
+                 author.email,
+                 %{
+                   "content" => content
+                 }
+               )
 
       refute get_in(updated_revision.content, ["model", Access.at(0), "strategy"])
     end
@@ -252,7 +302,7 @@ defmodule Oli.EditingTest do
       project: project
     } do
       {:ok, project} =
-        Course.update_project(project, %{
+        Oli.TestHelpers.update_project_fixture(project, %{
           alternatives_enabled: false,
           experiments_enabled: true
         })
@@ -281,9 +331,15 @@ defmodule Oli.EditingTest do
                PageEditor.acquire_lock(project.slug, revision1.slug, author.email)
 
       assert {:error, {:feature_disabled, :alternatives}} =
-               PageEditor.edit(project.slug, revision1.slug, author.email, %{
-                 "content" => content
-               })
+               Oli.Authoring.Audited.edit_page(
+                 author_audit_context(),
+                 project.slug,
+                 revision1.slug,
+                 author.email,
+                 %{
+                   "content" => content
+                 }
+               )
     end
 
     test "edit/4 allows unchanged gated content after its project feature is disabled", %{
@@ -292,7 +348,7 @@ defmodule Oli.EditingTest do
       project: project
     } do
       {:ok, project} =
-        Course.update_project(project, %{
+        Oli.TestHelpers.update_project_fixture(project, %{
           alternatives_enabled: true,
           experiments_enabled: false
         })
@@ -315,16 +371,29 @@ defmodule Oli.EditingTest do
                PageEditor.acquire_lock(project.slug, revision1.slug, author.email)
 
       assert {:ok, revision} =
-               PageEditor.edit(project.slug, revision1.slug, author.email, %{
-                 "content" => content
-               })
+               Oli.Authoring.Audited.edit_page(
+                 author_audit_context(),
+                 project.slug,
+                 revision1.slug,
+                 author.email,
+                 %{
+                   "content" => content
+                 }
+               )
 
-      {:ok, _project} = Course.update_project(project, %{alternatives_enabled: false})
+      {:ok, _project} =
+        Oli.TestHelpers.update_project_fixture(project, %{alternatives_enabled: false})
 
       assert {:ok, _revision} =
-               PageEditor.edit(project.slug, revision.slug, author.email, %{
-                 "content" => content
-               })
+               Oli.Authoring.Audited.edit_page(
+                 author_audit_context(),
+                 project.slug,
+                 revision.slug,
+                 author.email,
+                 %{
+                   "content" => content
+                 }
+               )
     end
 
     test "editing page settings works when a second author edits a page that a first author is editing",
@@ -352,7 +421,13 @@ defmodule Oli.EditingTest do
         }
       }
 
-      PageEditor.edit(project.slug, revision1.slug, author1.email, some_new_content)
+      Oli.Authoring.Audited.edit_page(
+        author_audit_context(),
+        project.slug,
+        revision1.slug,
+        author1.email,
+        some_new_content
+      )
 
       author1_edit_revision = AuthoringResolver.from_resource_id(project.slug, page1.id)
       # Verify that editing created a new revision
@@ -360,10 +435,15 @@ defmodule Oli.EditingTest do
       assert author1_edit_revision.content == some_new_content["content"]
 
       # With author 1 still in an active editing session, author 2 makes container_editor driven edit:
-      ContainerEditor.edit_page(project, author1_edit_revision.slug, %{
-        graded: true,
-        author_id: author2.id
-      })
+      Oli.Authoring.Audited.update_page_options(
+        Oli.TestHelpers.author_audit_context(),
+        project,
+        author1_edit_revision.slug,
+        %{
+          graded: true,
+          author_id: author2.id
+        }
+      )
 
       author2_edit_revision = AuthoringResolver.from_resource_id(project.slug, page1.id)
       # Verify this edit created a new revision.
@@ -384,7 +464,14 @@ defmodule Oli.EditingTest do
         }
       }
 
-      PageEditor.edit(project.slug, revision1.slug, author1.email, another_content)
+      Oli.Authoring.Audited.edit_page(
+        author_audit_context(),
+        project.slug,
+        revision1.slug,
+        author1.email,
+        another_content
+      )
+
       # Verify we get the same revision and all changes are present.
       author1_edit_revision = AuthoringResolver.from_resource_id(project.slug, page1.id)
       assert author1_edit_revision.id == author2_edit_revision.id
@@ -421,10 +508,23 @@ defmodule Oli.EditingTest do
         ]
       }
 
-      PageEditor.edit(project.slug, revision1.slug, author.email, %{"content" => page_content})
+      Oli.Authoring.Audited.edit_page(
+        author_audit_context(),
+        project.slug,
+        revision1.slug,
+        author.email,
+        %{"content" => page_content}
+      )
 
       deletion = %{deleted: true, author_id: author.id}
-      PageEditor.edit(project.slug, revision1.slug, author.email, deletion)
+
+      Oli.Authoring.Audited.edit_page(
+        author_audit_context(),
+        project.slug,
+        revision1.slug,
+        author.email,
+        deletion
+      )
 
       publication = Publishing.get_unpublished_publication_id!(project.id)
       latest_revision = ActivityEditor.get_latest_revision(publication, revision.resource_id)
@@ -450,10 +550,16 @@ defmodule Oli.EditingTest do
       PageEditor.acquire_lock(project.slug, revision1.slug, author.email)
 
       {:ok, updated_revision} =
-        PageEditor.edit(project.slug, revision1.slug, author.email, %{
-          "title" => title,
-          "content" => content
-        })
+        Oli.Authoring.Audited.edit_page(
+          author_audit_context(),
+          project.slug,
+          revision1.slug,
+          author.email,
+          %{
+            "title" => title,
+            "content" => content
+          }
+        )
 
       # read it back from the db and verify both edits were made
       from_db = Resources.get_revision!(updated_revision.id)
@@ -517,24 +623,36 @@ defmodule Oli.EditingTest do
       PageEditor.acquire_lock(project.slug, revision1.slug, author.email)
 
       {:ok, updated_revision} =
-        PageEditor.edit(project.slug, revision1.slug, author.email, %{
-          "content" => content
-        })
+        Oli.Authoring.Audited.edit_page(
+          author_audit_context(),
+          project.slug,
+          revision1.slug,
+          author.email,
+          %{
+            "content" => content
+          }
+        )
 
       PageEditor.release_lock(project.slug, revision1.slug, author.email)
 
       # Now create a duplicate project, and make an edit in that page that removes the activity
-      {:ok, cloned_project} = Oli.Authoring.Clone.clone_project(project.slug, author)
+      {:ok, cloned_project} = Oli.TestHelpers.duplicate_project_fixture(project.slug, author)
 
       PageEditor.acquire_lock(cloned_project.slug, revision1.slug, author.email)
 
       {:ok, updated_revision2} =
-        PageEditor.edit(cloned_project.slug, revision1.slug, author.email, %{
-          "content" => %{
-            "version" => "0.1.0",
-            "model" => []
+        Oli.Authoring.Audited.edit_page(
+          author_audit_context(),
+          cloned_project.slug,
+          revision1.slug,
+          author.email,
+          %{
+            "content" => %{
+              "version" => "0.1.0",
+              "model" => []
+            }
           }
-        })
+        )
 
       refute updated_revision.id == updated_revision2.id
 
@@ -551,7 +669,13 @@ defmodule Oli.EditingTest do
       PageEditor.acquire_lock(project.slug, revision1.slug, author.email)
 
       {:ok, updated_revision} =
-        PageEditor.edit(project.slug, revision1.slug, author.email, %{"title" => title})
+        Oli.Authoring.Audited.edit_page(
+          author_audit_context(),
+          project.slug,
+          revision1.slug,
+          author.email,
+          %{"title" => title}
+        )
 
       # read it back from the db and verify both edits were made
       from_db = Resources.get_revision!(updated_revision.id)
@@ -584,7 +708,13 @@ defmodule Oli.EditingTest do
       }
 
       {:ok, updated_revision} =
-        PageEditor.edit(project.slug, revision1.slug, author.email, %{"content" => content})
+        Oli.Authoring.Audited.edit_page(
+          author_audit_context(),
+          project.slug,
+          revision1.slug,
+          author.email,
+          %{"content" => content}
+        )
 
       assert revision1.id == updated_revision.id
     end
@@ -614,7 +744,13 @@ defmodule Oli.EditingTest do
       }
 
       {:ok, updated_revision} =
-        PageEditor.edit(project.slug, revision1.slug, author.email, %{"content" => content})
+        Oli.Authoring.Audited.edit_page(
+          author_audit_context(),
+          project.slug,
+          revision1.slug,
+          author.email,
+          %{"content" => content}
+        )
 
       assert revision1.id != updated_revision.id
     end
@@ -644,7 +780,13 @@ defmodule Oli.EditingTest do
       PageEditor.acquire_lock(project.slug, revision1.slug, author.email)
 
       result =
-        PageEditor.edit(project.slug, revision1.slug, author.email, %{"content" => content})
+        Oli.Authoring.Audited.edit_page(
+          author_audit_context(),
+          project.slug,
+          revision1.slug,
+          author.email,
+          %{"content" => content}
+        )
 
       email = author2.email
       assert {:error, {:lock_not_acquired, {^email, _}}} = result
@@ -669,17 +811,29 @@ defmodule Oli.EditingTest do
       PageEditor.acquire_lock(project.slug, revision1.slug, author.email)
 
       result =
-        PageEditor.edit(project.slug, revision1.slug, author.email, %{
-          "content" => content,
-          "releaseLock" => true
-        })
+        Oli.Authoring.Audited.edit_page(
+          author_audit_context(),
+          project.slug,
+          revision1.slug,
+          author.email,
+          %{
+            "content" => content,
+            "releaseLock" => true
+          }
+        )
 
       assert {:ok, _} = result
 
       PageEditor.acquire_lock(project.slug, revision1.slug, author2.email)
 
       result =
-        PageEditor.edit(project.slug, revision1.slug, author2.email, %{"content" => content})
+        Oli.Authoring.Audited.edit_page(
+          author_audit_context(),
+          project.slug,
+          revision1.slug,
+          author2.email,
+          %{"content" => content}
+        )
 
       assert {:ok, _} = result
     end
@@ -694,7 +848,13 @@ defmodule Oli.EditingTest do
       ]
 
       result =
-        PageEditor.edit(project.slug, "some_missing_slug", author.email, %{"content" => content})
+        Oli.Authoring.Audited.edit_page(
+          author_audit_context(),
+          project.slug,
+          "some_missing_slug",
+          author.email,
+          %{"content" => content}
+        )
 
       assert {:error, {:not_found}} = result
     end
@@ -711,7 +871,13 @@ defmodule Oli.EditingTest do
       }
 
       result =
-        PageEditor.edit("some_missing_slug", revision1.slug, author.email, %{"content" => content})
+        Oli.Authoring.Audited.edit_page(
+          author_audit_context(),
+          "some_missing_slug",
+          revision1.slug,
+          author.email,
+          %{"content" => content}
+        )
 
       assert {:error, {:not_found}} = result
     end
@@ -741,7 +907,13 @@ defmodule Oli.EditingTest do
         |> Repo.insert()
 
       result =
-        PageEditor.edit(project.slug, revision1.slug, author2.email, %{"content" => content})
+        Oli.Authoring.Audited.edit_page(
+          author_audit_context(),
+          project.slug,
+          revision1.slug,
+          author2.email,
+          %{"content" => content}
+        )
 
       assert {:error, {:not_authorized}} = result
     end

@@ -11,36 +11,10 @@ defmodule Oli.Interop do
   end
 
   @doc """
-  Create a new api key, with the given code and hint.
-  """
-  def create_key(code, hint) do
-    %ApiKey{}
-    |> ApiKey.changeset(%{
-      hash: :crypto.hash(:md5, code) |> Base.encode16(),
-      hint: hint
-    })
-    |> Repo.insert()
-  end
-
-  @doc """
   Retrieve a key by its id.
   """
   def get_key(id) do
     Repo.get!(ApiKey, id)
-  end
-
-  @doc """
-  Updates an api key.
-  ## Examples
-      iex> update_key(key, %{field: new_value})
-      {:ok, %ApiKey{}}
-      iex> update_key(key, %{field: bad_value})
-      {:error, %Ecto.Changeset{}}
-  """
-  def update_key(%ApiKey{} = key, attrs) do
-    key
-    |> ApiKey.changeset(attrs)
-    |> Repo.update()
   end
 
   @doc """
@@ -81,15 +55,27 @@ defmodule Oli.Interop do
     validate(code, :automation_setup_enabled)
   end
 
-  defp validate(code, field) do
+  @doc """
+  Returns the enabled key for the payments scope that `code` matches, or `nil`. The payments
+  API records the key as a reference of the codes it generates.
+  """
+  @spec payments_key(String.t()) :: %ApiKey{} | nil
+  def payments_key(code), do: enabled_key(code, :payments_enabled)
+
+  defp validate(code, field), do: not is_nil(enabled_key(code, field))
+
+  defp enabled_key(code, field) do
     hash = :crypto.hash(:md5, code) |> Base.encode16()
 
     case Repo.get_by(ApiKey, hash: hash) do
       nil ->
-        false
+        nil
 
       key ->
-        Map.get(key, field) == true and key.status == :enabled
+        case Map.get(key, field) == true and key.status == :enabled do
+          true -> key
+          false -> nil
+        end
     end
   end
 

@@ -266,7 +266,7 @@ defmodule Oli.Delivery.RosterSyncTest do
     assert {:error, :independent_admin_required} =
              RosterSync.confirm(admin, s.id, %{run_id: run.id, preview_ref: run.preview_ref})
 
-    {:ok, _} = Oli.Accounts.unlink_user_author_account(linked)
+    {:ok, _} = linked |> Ecto.Changeset.change(author_id: nil) |> Repo.update()
 
     assert {:error, :independent_admin_required} =
              RosterSync.confirm(admin, s.id, %{run_id: run.id, preview_ref: run.preview_ref})
@@ -277,7 +277,12 @@ defmodule Oli.Delivery.RosterSyncTest do
     run = preview(admin, s)
     reviewer = insert(:author, system_role_id: SystemRole.role_id().system_admin)
     {:ok, _} = RosterSync.confirm(reviewer, s.id, %{run_id: run.id, preview_ref: run.preview_ref})
-    {:ok, _} = Oli.Accounts.lock_author(reviewer)
+
+    {:ok, _} =
+      reviewer
+      |> Ecto.Changeset.change(locked_at: DateTime.utc_now() |> DateTime.truncate(:second))
+      |> Repo.update()
+
     assert {:error, :unauthorized} = RosterSync.get_run(reviewer, s.id, run.id)
     assert :ok = job(run, "apply", run.preview_ref)
 
@@ -479,7 +484,7 @@ defmodule Oli.Delivery.RosterSyncTest do
     Process.put(:lms_pages, %{@url => page(s, [member("original")])})
     run = preview(admin, s)
     apply_preview(admin, s, run)
-    {:ok, _} = Sections.update_section(s, %{nrps_enabled: false})
+    {:ok, _} = Sections.sync_lti_services(s, %{nrps_enabled: false})
 
     assert {:ok, %{capability: {:error, :unavailable}, latest_success: %{id: id}}} =
              RosterSync.summary(admin, s.id)
@@ -487,7 +492,10 @@ defmodule Oli.Delivery.RosterSyncTest do
     assert id == run.id
 
     {:ok, _} =
-      Sections.update_section(Repo.reload!(s), %{nrps_enabled: true, context_id: "rebound"})
+      Oli.TestHelpers.put_section_fields(Repo.reload!(s), %{
+        nrps_enabled: true,
+        context_id: "rebound"
+      })
 
     policies = Application.fetch_env!(:oli, :roster_sync_scopes)
 
@@ -574,7 +582,7 @@ defmodule Oli.Delivery.RosterSyncTest do
     other = insert(:user, lti_institution_id: insert(:institution).id, independent_learner: false)
 
     {:ok, other} =
-      Oli.Accounts.update_user_platform_roles(other, [
+      Oli.TestHelpers.put_platform_roles_fixture(other, [
         Lti_1p3.Roles.PlatformRoles.get_role(:institution_administrator)
       ])
 

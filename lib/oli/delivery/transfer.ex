@@ -5,11 +5,9 @@ defmodule Oli.Delivery.Transfer do
 
   import Ecto.Query, warn: false
 
-  alias Oli.Delivery.Attempts.Core
   alias Oli.Delivery.AuthorizationPolicy
-  alias Oli.Delivery.Paywall
   alias Oli.Delivery.Sections
-  alias Oli.Delivery.Sections.{Enrollment, Section, SectionsProjectsPublications}
+  alias Oli.Delivery.Sections.{Section, SectionsProjectsPublications}
   alias Oli.Repo
 
   @doc """
@@ -17,13 +15,13 @@ defmodule Oli.Delivery.Transfer do
   """
 
   def get_sections_to_transfer_data(source_section) do
-    compatible_sections(source_section, true)
+    compatible_sections(source_section)
     |> Enum.map(fn section ->
       Map.put(section, :instructors, Sections.get_instructors_for_section(section.id))
     end)
   end
 
-  defp compatible_sections(source_section, scope) do
+  defp compatible_sections(source_section) do
     data =
       Repo.all(
         from(
@@ -34,7 +32,6 @@ defmodule Oli.Delivery.Transfer do
           where:
             section.base_project_id == ^source_section.base_project_id and
               section.status == :active,
-          where: ^scope,
           select: {spp, spp.section_id, section},
           order_by: [asc: section.title]
         )
@@ -88,66 +85,50 @@ defmodule Oli.Delivery.Transfer do
     end) == 0
   end
 
-  ## Updates payments for current enrollment with target enrollment data if current enrollment has payments and target enrollment does not
-  defp maybe_transfer_payment(current_enrollment, target_enrollment, target_section_id) do
-    if Paywall.has_paid?(current_enrollment) and not Paywall.has_paid?(target_enrollment) do
-      case Paywall.update_payments_for_enrollment(
-             current_enrollment,
-             target_enrollment,
-             target_section_id
-           ) do
-        {changes_count, nil} when is_integer(changes_count) ->
-          {:ok, "Payments successfully transfered"}
+  @doc """
+  Whether a student's data in `source_section` may be transferred to `target_section`: a
+  different section that `get_sections_to_transfer_data/1` would list for `source_section`.
+  """
+  @spec transfer_target?(%Section{}, %Section{}) :: boolean()
+  def transfer_target?(%Section{id: id}, %Section{id: id}), do: false
 
-        error ->
-          {:error, error}
-      end
-    else
-      {:ok, nil}
+  def transfer_target?(%Section{} = source_section, %Section{} = target_section) do
+    with true <- source_section.base_project_id == target_section.base_project_id,
+         source = publications(source_section.id),
+         target = publications(target_section.id),
+         true <- target != %{},
+         true <- project_match?(source, target) do
+      valid_publication_ids?(source, target)
     end
   end
 
-  @doc "Transfers active learners only after rechecking the administrator and both sections."
-  def transfer_enrollment(
-        actor,
-        current_section,
-        current_student_id,
-        target_section,
-        target_student_id
-      ) do
-    Repo.transact(fn ->
-      ids = [current_section.id, target_section.id]
-      scope = dynamic([s], s.id in ^ids)
-
-      with :ok <-
-             AuthorizationPolicy.authorize_current(actor, :transfer_enrollment, current_section),
-           [target] <- compatible_sections(current_section, scope),
-           true <- target.id == target_section.id,
-           %Enrollment{} = current_enrollment <-
-             Sections.learner_enrollment(current_section.id, current_student_id, :enrolled),
-           %Enrollment{} = target_enrollment <-
-             Sections.learner_enrollment(target.id, target_student_id, :enrolled),
-           {:ok, %Enrollment{}} <-
-             Sections.update_enrollment(target_enrollment, %{state: current_enrollment.state}),
-           {:ok, _} <-
-             maybe_transfer_payment(current_enrollment, target_enrollment, target_section.id),
-           {changes_count, nil} when is_integer(changes_count) <-
-             Core.delete_resource_accesses_by_section_and_user(
-               target_section.id,
-               target_student_id
-             ),
-           {changes_count, nil} when is_integer(changes_count) <-
-             Core.update_resource_accesses_by_section_and_user(
-               current_section.id,
-               current_student_id,
-               target_section.id,
-               target_student_id
-             ) do
-        {:ok, "User successfully transfered"}
-      else
-        {:error, _} = error -> error
-        _ -> {:error, :forbidden}
+  @doc "Checks current transfer privileges and both active learners before the audited transfer."
+  def transfer_enrollment(actor, source, student_id, target, recipient_id) do
+    with :ok <- AuthorizationPolicy.authorize_current(actor, :transfer_enrollment, source),
+         %{} <- Sections.learner_enrollment(source.id, student_id, :enrolled),
+         %{} <- Sections.learner_enrollment(target.id, recipient_id, :enrolled) do
+      Oli.Delivery.Attempts.Audited.transfer_enrollment(
+        Oli.Auditing.Context.for_actor(actor, source: :ui),
+        source,
+        student_id,
+        target,
+        recipient_id
+      )
+      |> case do
+        {:error, :not_found} -> {:error, :forbidden}
+        result -> result
       end
-    end)
+    else
+      _ -> {:error, :forbidden}
+    end
+  end
+
+  defp publications(section_id) do
+    from(spp in SectionsProjectsPublications,
+      where: spp.section_id == ^section_id,
+      select: {spp.project_id, spp.publication_id}
+    )
+    |> Repo.all()
+    |> Map.new()
   end
 end

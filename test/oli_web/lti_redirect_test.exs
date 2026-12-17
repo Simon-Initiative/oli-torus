@@ -4,7 +4,6 @@ defmodule OliWeb.LtiRedirectTest do
   import Oli.Factory
 
   alias Lti_1p3.Roles.{ContextRoles, PlatformRoles}
-  alias Oli.Accounts
   alias Oli.Delivery.Sections
   alias OliWeb.LtiRedirect
 
@@ -84,7 +83,7 @@ defmodule OliWeb.LtiRedirectTest do
         home = insert(:section, type: :enrollable)
         other = insert(:section, type: :enrollable)
         admin = insert(:user, independent_learner: false, lti_institution_id: home.institution_id)
-        {:ok, admin} = Accounts.update_user_platform_roles(admin, [@admin_role])
+        {:ok, admin} = Oli.TestHelpers.put_platform_roles_fixture(admin, [@admin_role])
         learner = ContextRoles.get_role(:context_learner)
         {:ok, _} = Sections.enroll(admin.id, home.id, [learner])
         {:ok, _} = Sections.enroll(admin.id, other.id, [learner])

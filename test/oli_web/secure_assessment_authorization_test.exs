@@ -350,13 +350,13 @@ defmodule OliWeb.SecureAssessmentAuthorizationTest do
     assert {:error, :secure_resource_mismatch} =
              Boundary.check(c.secure, OliWeb.PageDeliveryController, :index, %{})
 
-    Accounts.delete_user_session_token(c.secure_token)
+    Oli.TestHelpers.delete_user_session_token_fixture(c.secure_token)
     assert {:ok, %{scope: nil}} = Accounts.get_user_session(c.normal_token)
     assert {:error, :unauthenticated} = Accounts.get_user_session_by_id(c.secure.token_id)
   end
 
   test "author login mounts with a deleted learner token", c do
-    Accounts.delete_user_session_token(c.normal_token)
+    Oli.TestHelpers.delete_user_session_token_fixture(c.normal_token)
 
     conn = init_test_session(c.conn, %{user_token: c.normal_token, current_user_id: c.user.id})
     assert {:ok, _view, html} = live(conn, ~p"/authors/log_in")
@@ -375,7 +375,7 @@ defmodule OliWeb.SecureAssessmentAuthorizationTest do
   end
 
   test "a revoked assessment session cannot reopen its protected lesson", c do
-    Accounts.delete_user_session_token(c.secure_token)
+    Oli.TestHelpers.delete_user_session_token_fixture(c.secure_token)
 
     conn =
       c.conn
@@ -716,14 +716,14 @@ defmodule OliWeb.SecureAssessmentAuthorizationTest do
 
     assert html_response(author_conn, 200)
     assert html_response(dual_role_conn, 200)
-    Accounts.delete_user_session_token(c.normal_token)
+    Oli.TestHelpers.delete_user_session_token_fixture(c.normal_token)
 
     assert {:error, {:redirect, %{to: "/authors/log_in"}}} = live(author_conn)
     assert {:error, {:redirect, %{to: "/users/log_in"}}} = live(dual_role_conn)
   end
 
   test "a stale secure session reference cannot fall back to another credential", c do
-    Accounts.delete_user_session_token(c.secure_token)
+    Oli.TestHelpers.delete_user_session_token_fixture(c.secure_token)
 
     assert {:halt, %{redirected: {:redirect, %{to: "/secure-assessment/restricted"}}}} =
              LiveBoundary.on_mount(
@@ -743,7 +743,7 @@ defmodule OliWeb.SecureAssessmentAuthorizationTest do
     }
 
     assert :ok = OliWeb.LiveSessionPlugs.SecureAssessment.authorize(socket, params)
-    Accounts.delete_user_session_token(c.secure_token)
+    Oli.TestHelpers.delete_user_session_token_fixture(c.secure_token)
 
     assert {:error, :unauthenticated} =
              OliWeb.LiveSessionPlugs.SecureAssessment.authorize(socket, params)
@@ -778,7 +778,7 @@ defmodule OliWeb.SecureAssessmentAuthorizationTest do
 
     Oli.Repo.update!(Ecto.Changeset.change(c.sr, secure_delivery: false))
     assert :ok = LiveBoundary.authorize(socket, params)
-    Accounts.delete_user_session_token(c.normal_token)
+    Oli.TestHelpers.delete_user_session_token_fixture(c.normal_token)
 
     assert {:error, :learner_login_required} =
              OliWeb.LiveSessionPlugs.SecureAssessment.authorize(socket, params)
@@ -806,7 +806,7 @@ defmodule OliWeb.SecureAssessmentAuthorizationTest do
                socket
              )
 
-    Accounts.delete_user_session_token(c.secure_token)
+    Oli.TestHelpers.delete_user_session_token_fixture(c.secure_token)
 
     assert {:noreply, %{redirected: {:redirect, %{to: "/secure-assessment/restricted"}}}} =
              component.handle_event("select_question", %{"question_number" => 1}, socket)

@@ -717,7 +717,7 @@ defmodule OliWeb.Delivery.InstructorDashboard.StudentsTabTest do
       params = %{filter_by: :not_paid}
 
       {:ok, section_with_payment} =
-        Sections.update_section(section, %{
+        put_section_fields(section, %{
           requires_payment: true,
           amount: Money.new(1000, "USD"),
           has_grace_period: false
@@ -767,7 +767,7 @@ defmodule OliWeb.Delivery.InstructorDashboard.StudentsTabTest do
       params = %{filter_by: :grace_period}
 
       {:ok, section_with_grace_period} =
-        Sections.update_section(section_with_payment, %{
+        put_section_fields(section_with_payment, %{
           start_date: yesterday(),
           end_date: tomorrow(),
           requires_payment: true,
@@ -809,7 +809,7 @@ defmodule OliWeb.Delivery.InstructorDashboard.StudentsTabTest do
       %{section: section} = Oli.Seeder.base_project_with_larger_hierarchy()
 
       {:ok, section} =
-        Sections.update_section(section, %{
+        put_section_fields(section, %{
           requires_payment: true,
           amount: Money.new(100, "USD"),
           grace_period_days: 1
@@ -1121,7 +1121,7 @@ defmodule OliWeb.Delivery.InstructorDashboard.StudentsTabTest do
       } = Seeder.base_project_with_larger_hierarchy()
 
       {:ok, section} =
-        Sections.update_section(section, %{unnumbered_unit_ids: [unit1_resource.id]})
+        put_section_fields(section, %{unnumbered_unit_ids: [unit1_resource.id]})
 
       Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
       {:ok, _} = Sections.rebuild_contained_pages(section)
@@ -2102,7 +2102,7 @@ defmodule OliWeb.Delivery.InstructorDashboard.StudentsTabTest do
 
   defp update_granted_certificate(granted_certificate, attrs) do
     {:ok, granted_certificate} =
-      GrantedCertificates.update_granted_certificate(granted_certificate.id, attrs)
+      GrantedCertificates.update(granted_certificate, attrs)
 
     granted_certificate
   end

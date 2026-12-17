@@ -167,13 +167,19 @@ defmodule Oli.Authoring.Locks do
   .`{:error}` if an internal error was encountered
   .`{:lock_not_held}` if the lock was not held by this user
 
+  With `broadcast: false`, the release is not broadcast; a caller that releases inside a
+  transaction broadcasts it with `Broadcaster.broadcast_lock_released/3` once it commits.
   """
 
-  @spec release(String.t(), number, number, number) :: {:error} | {:lock_not_held} | {:ok}
-  def release(project_slug, publication_id, resource_id, user_id) do
+  @spec release(String.t(), number, number, number, keyword()) ::
+          {:error} | {:lock_not_held} | {:ok}
+  def release(project_slug, publication_id, resource_id, user_id, opts \\ []) do
     case Publishing.get_published_resource!(publication_id, resource_id) do
-      %{locked_by_id: ^user_id} = mapping -> release_lock(project_slug, mapping)
-      _ -> {:lock_not_held}
+      %{locked_by_id: ^user_id} = mapping ->
+        release_lock(project_slug, mapping, Keyword.get(opts, :broadcast, true))
+
+      _ ->
+        {:lock_not_held}
     end
   end
 
@@ -273,17 +279,19 @@ defmodule Oli.Authoring.Locks do
     lock_updated_at == nil or expired?(published_resource)
   end
 
-  defp release_lock(project_slug, published_resource) do
+  defp release_lock(project_slug, published_resource, broadcast?) do
     case Publishing.update_published_resource(published_resource, %{
            locked_by_id: nil,
            lock_updated_at: nil
          }) do
       {:ok, _} ->
-        Broadcaster.broadcast_lock_released(
-          project_slug,
-          published_resource.publication_id,
-          published_resource.resource_id
-        )
+        if broadcast? do
+          Broadcaster.broadcast_lock_released(
+            project_slug,
+            published_resource.publication_id,
+            published_resource.resource_id
+          )
+        end
 
         {:ok}
 

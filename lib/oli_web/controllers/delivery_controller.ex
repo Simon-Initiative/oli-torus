@@ -4,6 +4,7 @@ defmodule OliWeb.DeliveryController do
 
   alias Lti_1p3.Roles.{PlatformRoles, ContextRoles}
   alias Oli.Accounts
+  alias Oli.Auditing.Context
   alias Oli.Accounts.User
   alias Oli.Authoring.Course
   alias Oli.Analytics.DataTables.DataTable
@@ -106,7 +107,8 @@ defmodule OliWeb.DeliveryController do
 
   def show_enroll(conn, params) do
     section = conn.assigns.section
-    from_invitation_link? = params["from_invitation_link?"] || false
+    from_invitation_link? = params["from_invitation_link?"] in [true, "true"]
+    from_invitation_route? = params[:from_invitation_route?] == true
     create_guest = false
 
     with {:available, section} <- Sections.available?(section),
@@ -148,15 +150,21 @@ defmodule OliWeb.DeliveryController do
 
       # guest user cannot access courses that require enrollment
       {:redirect, nil} ->
-        params = [
-          section: section.slug,
-          from_invitation_link?: true,
-          request_path: ~p"/sections/#{section.slug}/enroll"
-        ]
+        case {section.open_and_free, from_invitation_route?} do
+          {true, true} ->
+            redirect(conn,
+              to: ~p"/users/register?#{[section: section.slug, from_invitation_link?: true]}"
+            )
 
-        redirect(conn,
-          to: ~p"/users/log_in?#{params}"
-        )
+          _ ->
+            params = [
+              section: section.slug,
+              from_invitation_link?: true,
+              request_path: ~p"/sections/#{section.slug}/enroll"
+            ]
+
+            redirect(conn, to: ~p"/users/log_in?#{params}")
+        end
     end
   end
 
@@ -175,19 +183,26 @@ defmodule OliWeb.DeliveryController do
             to: ~p"/sections/#{section.slug}"
           )
         else
-          Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+          case Sections.Audited.self_enroll(Context.for_actor(user, source: :ui), section, user) do
+            {:ok, _enrollment} ->
+              Accounts.Audited.sync_platform_roles(
+                Context.for_actor(user, source: :ui),
+                user.id,
+                Lti_1p3.DataProviders.EctoProvider.Marshaler.from(user.platform_roles)
+                |> MapSet.new()
+                |> MapSet.put(PlatformRoles.get_role(:institution_learner))
+                |> MapSet.to_list()
+              )
 
-          Accounts.update_user_platform_roles(
-            user,
-            Lti_1p3.DataProviders.EctoProvider.Marshaler.from(user.platform_roles)
-            |> MapSet.new()
-            |> MapSet.put(PlatformRoles.get_role(:institution_learner))
-            |> MapSet.to_list()
-          )
+              conn
+              |> UserAuth.create_session(user)
+              |> redirect(to: ~p"/sections/#{section.slug}")
 
-          conn
-          |> UserAuth.create_session(user)
-          |> redirect(to: ~p"/sections/#{section.slug}")
+            {:error, _reason} ->
+              conn
+              |> put_flash(:error, "We couldn't enroll you in this course. Please try again.")
+              |> redirect(to: ~p"/sections/#{section.slug}/enroll")
+          end
         end
       else
         {:error, :non_independent_user} ->
@@ -219,7 +234,14 @@ defmodule OliWeb.DeliveryController do
   end
 
   def enroll_independent(conn, %{"section_invite_slug" => _invite_slug} = params),
-    do: show_enroll(conn, Map.put(params, "from_invitation_link?", true))
+    do:
+      show_enroll(
+        conn,
+        Map.merge(params, %{
+          "from_invitation_link?" => true,
+          :from_invitation_route? => true
+        })
+      )
 
   defp recaptcha_verified?(g_recaptcha_response) do
     Oli.Recaptcha.verify(g_recaptcha_response) == {:success, true}

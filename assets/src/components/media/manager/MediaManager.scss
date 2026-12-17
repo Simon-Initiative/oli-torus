@@ -100,10 +100,13 @@
 
       li {
         width: 100%;
-        padding: 10px;
         text-align: center;
         color: var(--color-body-color);
         cursor: pointer;
+
+        button {
+          padding: 10px;
+        }
 
         &.video {
           cursor: default;

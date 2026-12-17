@@ -1000,13 +1000,13 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
     ~H"""
     <div class="container mx-auto">
       <.live_component
-        actor={Map.take(assigns, [:current_author, :current_user])}
         id="discussion_activity_table"
         module={OliWeb.Components.Delivery.DiscussionActivity}
         read_only={@read_only}
         ctx={@ctx}
         params={@params}
         section={@section}
+        actor={@audit_actor}
       />
     </div>
     """
@@ -1186,6 +1186,10 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
 
         {:noreply, assign(socket, containers: {total, containers_with_metrics})}
     end
+  end
+
+  def handle_info({:put_flash, type, message}, socket) do
+    {:noreply, put_flash(socket, type, message)}
   end
 
   def handle_info({:redirect_with_warning, message}, socket) do
