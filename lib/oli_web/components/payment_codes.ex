@@ -252,6 +252,204 @@ defmodule OliWeb.Components.PaymentCodes do
   end
 
   @doc """
+  The batch list's filters: a **Filter** button, the Clear All Filters button, and the dialog the
+  Filter button controls, with the creation date range and the creator. The page owns whether the
+  dialog is `open`: the Filter button sends `toggle`; Cancel and Escape send `cancel` with
+  `focus: "true"`, for the Filter button to take focus back, and a click outside sends it without,
+  leaving focus where the admin clicked. The form sends `apply` with `created_after`,
+  `created_before` and `created_by`. Each date field's `data-focus` holds the command that
+  focuses it.
+
+  `values` are the values the form shows; `errors` maps `:created_after` / `:created_before` to
+  the message shown under that field. A new `form_key` renders a new form, so a rejected draft
+  is not restored. `active_count` is the number of filters applied: the Filter button shows a dot
+  and says the count inside its accessible name.
+  """
+  attr :id, :string, required: true
+  attr :open, :boolean, required: true
+  attr :form_key, :integer, required: true
+  attr :values, :map, required: true
+  attr :errors, :map, default: %{}
+  attr :creator_options, :list, required: true
+  attr :active_count, :integer, required: true
+  attr :toggle, :string, required: true
+  attr :cancel, :string, required: true
+  attr :apply, :string, required: true
+  attr :clear, :string, required: true
+
+  def filter_panel(assigns) do
+    ~H"""
+    <div
+      id={@id}
+      class="relative flex items-center gap-2"
+      phx-click-away={@open && JS.push(@cancel)}
+    >
+      <button
+        id={"#{@id}-button"}
+        type="button"
+        aria-expanded={to_string(@open)}
+        aria-controls={"#{@id}-panel"}
+        phx-click={@toggle}
+        data-focus={JS.focus()}
+        class="flex h-[34px] min-w-[88px] items-center gap-1.5 whitespace-nowrap rounded-[3px] px-1.5 text-base font-medium leading-6 text-Text-text-high hover:text-Text-text-button"
+      >
+        <span aria-hidden="true"><Icons.filter class="stroke-current" /></span>
+        Filter
+        <span
+          :if={@active_count > 0}
+          data-filters-applied
+          aria-hidden="true"
+          class="h-2 w-2 shrink-0 rounded-full bg-Text-text-button"
+        >
+        </span>
+        <span :if={@active_count > 0} class="sr-only">{filters_applied(@active_count)}</span>
+      </button>
+      <.clear_filters_button id={"#{@id}-clear"} active={@active_count > 0} clear={@clear} />
+      <div
+        id={"#{@id}-panel"}
+        role={@open && "dialog"}
+        aria-label={@open && "Filters"}
+        phx-window-keydown={@open && JS.push(@cancel, value: %{focus: "true"})}
+        phx-key="Escape"
+        class={[
+          "absolute left-0 top-full z-50 mt-2 w-[660px] max-w-[calc(100vw-2rem)] rounded-md bg-Background-bg-secondary pb-9 pl-[23px] pr-[27px] pt-5 shadow-[0px_2px_6.1px_0px_rgba(0,0,0,0.25)]",
+          !@open && "hidden"
+        ]}
+      >
+        <.form
+          id={"#{@id}-form-#{@form_key}"}
+          for={%{}}
+          phx-submit={@apply}
+          class="flex flex-col gap-[21px]"
+        >
+          <fieldset class="flex flex-col gap-2.5">
+            <legend class="mb-2.5 text-base font-medium leading-[11px] text-Text-text-high">
+              Creation Date
+            </legend>
+            <div class="flex flex-col gap-1">
+              <p id={"#{@id}-hint"} class="text-sm leading-4 text-Text-text-high">
+                If both dates are specified, they will be interpreted as a range.
+              </p>
+              <div class="flex flex-wrap items-start gap-x-1.5 gap-y-2">
+                <.date_bound
+                  id={@id}
+                  field="created_after"
+                  error_key={:created_after}
+                  label="After"
+                  gap="gap-[7px]"
+                  values={@values}
+                  errors={@errors}
+                />
+                <.date_bound
+                  id={@id}
+                  field="created_before"
+                  error_key={:created_before}
+                  label="and/or before"
+                  gap="gap-2"
+                  values={@values}
+                  errors={@errors}
+                />
+              </div>
+            </div>
+          </fieldset>
+          <div class="flex flex-col gap-2">
+            <label
+              for={"#{@id}-created_by"}
+              class="text-base font-medium leading-[11px] text-Text-text-high"
+            >
+              Created by
+            </label>
+            <div class="relative">
+              <select
+                id={"#{@id}-created_by"}
+                name="created_by"
+                class={[
+                  "h-[34px] w-full cursor-pointer appearance-none rounded-md border border-Specially-Tokens-Border-border-input bg-Specially-Tokens-Fill-fill-input bg-none py-[3px] pl-[6px] pr-12 text-base font-medium",
+                  if(@values["created_by"] in [nil, ""],
+                    do: "text-Text-text-low",
+                    else: "text-Text-text-high"
+                  )
+                ]}
+              >
+                <option value="" selected={@values["created_by"] in [nil, ""]}>Select option</option>
+                <option
+                  :for={{label, value} <- @creator_options}
+                  value={value}
+                  selected={@values["created_by"] == value}
+                  phx-no-format
+                >{label}</option>
+              </select>
+              <Icons.chevron_down
+                variant="stroke"
+                view_box="0 0 24 24"
+                path="M6 9L12 15L18 9"
+                width="24"
+                height="24"
+                stroke_width="2"
+                class="pointer-events-none absolute right-[18px] top-1/2 -translate-y-1/2 text-Icon-icon-default"
+              />
+            </div>
+          </div>
+          <div class="flex justify-end gap-[21px]">
+            <Button.button
+              type="button"
+              variant={:secondary}
+              size={:sm}
+              phx-click={JS.push(@cancel, value: %{focus: "true"})}
+            >
+              Cancel
+            </Button.button>
+            <Button.button type="submit" variant={:primary} size={:sm}>Apply</Button.button>
+          </div>
+        </.form>
+      </div>
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :field, :string, required: true
+  attr :error_key, :atom, required: true
+  attr :label, :string, required: true
+  attr :gap, :string, required: true
+  attr :values, :map, required: true
+  attr :errors, :map, required: true
+
+  defp date_bound(assigns) do
+    assigns =
+      assign(assigns,
+        input_id: "#{assigns.id}-#{assigns.field}",
+        error: Map.get(assigns.errors, assigns.error_key)
+      )
+
+    ~H"""
+    <div class="flex flex-col gap-1">
+      <div class={["flex items-center", @gap]}>
+        <label for={@input_id} class="text-sm text-Text-text-high">{@label}</label>
+        <input
+          id={@input_id}
+          type="datetime-local"
+          name={@field}
+          value={@values[@field]}
+          aria-invalid={@error && "true"}
+          data-focus={JS.focus()}
+          aria-describedby={
+            Enum.join(["#{@id}-hint" | List.wrap(@error && "#{@input_id}-error")], " ")
+          }
+          class="h-8 w-[188px] rounded-lg border border-Specially-Tokens-Border-border-input bg-Specially-Tokens-Fill-fill-input py-[7px] pl-[7px] pr-[5px] text-sm leading-4 text-Text-text-high"
+        />
+      </div>
+      <p :if={@error} id={"#{@input_id}-error"} role="alert" class="text-sm text-Text-text-danger">
+        {@error}
+      </p>
+    </div>
+    """
+  end
+
+  defp filters_applied(1), do: "1 filter applied"
+  defp filters_applied(count), do: "#{count} filters applied"
+
+  @doc """
   The Clear All Filters button. It sends `clear`, and is disabled while no filter is `active`
   (a search alone is not a filter).
   """
@@ -281,7 +479,9 @@ defmodule OliWeb.Components.PaymentCodes do
 
   `batches` is an `AsyncResult` whose result is `%{model: table_model, total_count: count}`.
   While a page loads, the previous page stays visible. With a `search`, an empty result names it
-  and offers `clear`. `announcement` is the text of the table's polite live region.
+  and offers `clear`; while `filtered`, it says that the search or filters match no batch
+  instead, and also offers `clear_filters`. `announcement` is the text of the table's polite live
+  region.
   """
   attr :id, :string, default: "payment-code-batches"
   attr :batches, AsyncResult, required: true
@@ -291,6 +491,8 @@ defmodule OliWeb.Components.PaymentCodes do
   attr :empty_message, :string, default: "No batches have been created for this template yet."
   attr :search, :string, default: nil, doc: "the active search text, if any"
   attr :clear, :string, default: nil, doc: "the event that clears the search"
+  attr :filtered, :boolean, default: false, doc: "whether a filter is active"
+  attr :clear_filters, :string, default: nil, doc: "the event that clears the filters"
   attr :announcement, :string, default: nil
 
   def batch_table(assigns) do
@@ -307,7 +509,10 @@ defmodule OliWeb.Components.PaymentCodes do
       empty_message={@empty_message}
       search={@search}
       no_match_message={"No batches match “#{@search}”."}
+      filtered_no_match_message="No batches match the current search or filters."
       clear={@clear}
+      filtered={@filtered}
+      clear_filters={@clear_filters}
       announcement={@announcement}
     />
     """

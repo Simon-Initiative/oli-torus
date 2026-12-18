@@ -1720,6 +1720,604 @@ defmodule OliWeb.PaymentsLiveTest do
     end
   end
 
+  describe "filtering the batch list" do
+    setup [:admin_conn, :create_product]
+
+    setup %{admin: admin, product: product} do
+      hal = insert(:author, name: "Hal Turner", given_name: "Hal", family_name: "Turner")
+      mia = insert(:author, name: "Mia Bowen", given_name: "Mia", family_name: "Bowen")
+
+      batch = fn name, author, created_at, source ->
+        batch = named_batch(product, admin, 1, name)
+
+        Repo.update_all(from(b in PaymentCodeBatch, where: b.id == ^batch.id),
+          set: [
+            created_by_author_id: author && author.id,
+            created_at: created_at,
+            source: source
+          ]
+        )
+
+        batch
+      end
+
+      batches = %{
+        hal_early: batch.("Hal winter", hal, ~U[2026-02-15 10:00:00Z], :admin),
+        hal_spring: batch.("Hal spring", hal, ~U[2026-03-10 10:00:00Z], :admin),
+        hal_march: batch.("Hal march", hal, ~U[2026-03-20 10:00:00Z], :admin),
+        hal_late: batch.("Hal summer", hal, ~U[2026-04-20 10:00:00Z], :admin),
+        mia_spring: batch.("Mia spring", mia, ~U[2026-03-12 10:00:00Z], :admin),
+        api_spring: batch.("Api spring", nil, ~U[2026-03-15 10:00:00Z], :api)
+      }
+
+      other_template =
+        insert(:section, type: :blueprint, requires_payment: true, amount: Money.new(10, "USD"))
+
+      foreign = insert(:author, name: "Ada Foreign", given_name: "Ada", family_name: "Foreign")
+
+      {:ok, %{batch: foreign_batch}} =
+        Paywall.create_named_payment_code_batch(
+          {:template, other_template.id},
+          %{"quantity" => 1, "name" => "Foreign"},
+          foreign,
+          Ecto.UUID.generate()
+        )
+
+      %{hal: hal, mia: mia, foreign: foreign, foreign_batch: foreign_batch}
+      |> Map.merge(batches)
+      |> Map.put(:all_ids, batches |> Map.values() |> Enum.map(& &1.id) |> Enum.sort())
+    end
+
+    defp listed_batch_ids(view) do
+      view
+      |> render()
+      |> Floki.parse_document!()
+      |> Floki.attribute("#payment-code-batches-table tbody tr", "id")
+      |> Enum.map(fn "batch-" <> id -> String.to_integer(id) end)
+      |> Enum.sort()
+    end
+
+    defp ids(batches), do: batches |> Enum.map(& &1.id) |> Enum.sort()
+
+    defp apply_filters(view, params),
+      do: view |> form("#payment-batches-filters-panel form", params) |> render_submit()
+
+    defp filter_form_id(view) do
+      [id] =
+        view
+        |> render()
+        |> Floki.parse_document!()
+        |> Floki.attribute("#payment-batches-filters-panel form", "id")
+
+      id
+    end
+
+    defp panel_open?(view),
+      do: has_element?(view, ~s(#payment-batches-filters-button[aria-expanded="true"]))
+
+    defp focus_command(view, selector) do
+      [command] =
+        view
+        |> render()
+        |> Floki.parse_document!()
+        |> Floki.attribute(selector, "data-focus")
+
+      Jason.decode!(command)
+    end
+
+    defp return_query(view) do
+      [href] =
+        view
+        |> render()
+        |> Floki.parse_document!()
+        |> Floki.attribute("#return-to-batches", "href")
+
+      href |> URI.parse() |> Map.get(:query) |> URI.decode_query()
+    end
+
+    defp refute_patch(view),
+      do:
+        assert_raise(ArgumentError, ~r/to patch, but got none/, fn -> assert_patch(view, 100) end)
+
+    @dropped "Some filters in this link were not valid and were not applied."
+
+    test "applied filters list the batches meeting them all, from the first page; each clear keeps the rest",
+         %{conn: conn, product: product, hal: hal} = c do
+      view =
+        open_list(conn, product, %{
+          offset: 20,
+          sort_by: "name",
+          sort_order: "asc",
+          text_search: "spring"
+        })
+
+      assert has_element?(view, "#payment-batches-toolbar #payment-batches-filters-button")
+      refute has_element?(view, "#payment-batches-filters-button [data-filters-applied]")
+      assert has_element?(view, "#payment-batches-filters-clear[disabled]")
+
+      view |> element("#payment-batches-filters-button") |> render_click()
+      assert panel_open?(view)
+
+      assert_push_event(view, "js-exec", %{
+        to: "#payment-batches-filters-created_after",
+        attr: "data-focus"
+      })
+
+      assert focus_command(view, "#payment-batches-filters-created_after") == [["focus", %{}]]
+
+      apply_filters(view, %{
+        created_after: "2026-03-01T00:00",
+        created_before: "2026-03-31T23:59",
+        created_by: "author-#{hal.id}"
+      })
+
+      assert_patch(
+        view,
+        payments_path(product, %{
+          "created_after" => "2026-03-01T00:00",
+          "created_before" => "2026-03-31T23:59",
+          "created_by" => "author-#{hal.id}",
+          "offset" => 0,
+          "sort_by" => "name",
+          "sort_order" => "asc",
+          "text_search" => "spring"
+        })
+      )
+
+      assert_push_event(view, "js-exec", %{
+        to: "#payment-batches-filters-button",
+        attr: "data-focus"
+      })
+
+      render_async(view, @async_timeout)
+
+      refute panel_open?(view)
+      assert listed_batch_ids(view) == ids([c.hal_spring])
+
+      assert has_element?(
+               view,
+               "#payment-code-batches-announcement",
+               "1 batch matches the current search or filters."
+             )
+
+      assert has_element?(view, "#payment-batches-filters-button .sr-only", "3 filters applied")
+      refute has_element?(view, "#payment-batches-filters-clear[disabled]")
+
+      view |> element("#payment-batches-search-input-clear") |> render_click()
+      render_async(view, @async_timeout)
+
+      assert listed_batch_ids(view) == ids([c.hal_spring, c.hal_march])
+
+      view |> element("#payment-batches-filters-clear") |> render_click()
+
+      assert_patch(
+        view,
+        payments_path(product, %{"offset" => 0, "sort_by" => "name", "sort_order" => "asc"})
+      )
+
+      assert_push_event(view, "js-exec", %{
+        to: "#payment-batches-filters-button",
+        attr: "data-focus"
+      })
+
+      render_async(view, @async_timeout)
+
+      assert listed_batch_ids(view) == c.all_ids
+      assert has_element?(view, "#payment-code-batches-announcement", "Showing all 6 batches.")
+      assert has_element?(view, "#payment-batches-filters-clear[disabled]")
+
+      view = open_list(conn, product, %{created_by: "author-#{hal.id}", text_search: "spring"})
+      assert listed_batch_ids(view) == ids([c.hal_spring])
+      view |> element("#payment-batches-filters-clear") |> render_click()
+
+      assert_patch(
+        view,
+        payments_path(product, %{
+          "offset" => 0,
+          "sort_by" => "created_at",
+          "sort_order" => "desc",
+          "text_search" => "spring"
+        })
+      )
+
+      render_async(view, @async_timeout)
+      assert listed_batch_ids(view) == ids([c.hal_spring, c.mia_spring, c.api_spring])
+    end
+
+    test "a rejected range keeps the panel open with every typed value and changes nothing; Cancel shows the applied values in a new form",
+         %{conn: conn, product: product, hal: hal, mia: mia} = c do
+      view = open_list(conn, product, %{created_by: "author-#{hal.id}"})
+      hal_ids = ids([c.hal_early, c.hal_spring, c.hal_march, c.hal_late])
+      assert listed_batch_ids(view) == hal_ids
+
+      view |> element("#payment-batches-filters-button") |> render_click()
+      form_before = filter_form_id(view)
+
+      apply_filters(view, %{
+        created_after: "2026-03-15T09:00",
+        created_before: "2026-03-05T09:00",
+        created_by: "author-#{mia.id}"
+      })
+
+      refute_patch(view)
+      assert panel_open?(view)
+
+      assert has_element?(
+               view,
+               ~s(#payment-batches-filters-created_before[aria-invalid="true"])
+             )
+
+      assert has_element?(
+               view,
+               ~s(#payment-batches-filters-panel [role="alert"]),
+               "The before date must be later than the after date."
+             )
+
+      assert has_element?(
+               view,
+               ~s(#payment-batches-filters-created_after[value="2026-03-15T09:00"])
+             )
+
+      assert has_element?(
+               view,
+               ~s(#payment-batches-filters-created_before[value="2026-03-05T09:00"])
+             )
+
+      assert has_element?(
+               view,
+               ~s(#payment-batches-filters-created_by option[selected][value="author-#{mia.id}"])
+             )
+
+      assert listed_batch_ids(view) == hal_ids
+      assert has_element?(view, "#payment-batches-filters-button .sr-only", "1 filter applied")
+
+      view |> element("#payment-batches-filters-panel button", "Cancel") |> render_click()
+
+      assert_push_event(view, "js-exec", %{
+        to: "#payment-batches-filters-button",
+        attr: "data-focus"
+      })
+
+      refute panel_open?(view)
+      refute has_element?(view, ~s(#payment-batches-filters-panel [role="alert"]))
+      refute filter_form_id(view) == form_before
+
+      assert has_element?(
+               view,
+               ~s(#payment-batches-filters-created_by option[selected][value="author-#{hal.id}"])
+             )
+
+      assert has_element?(view, ~s(#payment-batches-filters-created_after[value=""]))
+    end
+
+    test "dates are read in the admin's time zone, from the panel and from a link",
+         %{conn: conn, product: product} = c do
+      conn = Plug.Test.init_test_session(conn, %{browser_timezone: "America/New_York"})
+
+      # The API batch was created at 10:00 UTC on March 15, 2026: 6:00 AM in New York (EDT).
+      view = open_list(conn, product)
+      view |> element("#payment-batches-filters-button") |> render_click()
+
+      apply_filters(view, %{
+        created_after: "2026-03-15T05:00",
+        created_before: "2026-03-15T06:30",
+        created_by: ""
+      })
+
+      render_async(view, @async_timeout)
+      assert listed_batch_ids(view) == ids([c.api_spring])
+
+      view =
+        open_list(conn, product, %{
+          created_after: "2026-03-15T09:30",
+          created_before: "2026-03-15T10:30"
+        })
+
+      assert has_element?(view, "#payment-code-batches-no-match")
+      assert listed_batch_ids(view) == []
+    end
+
+    test "every way of closing the panel cancels it; only a click outside leaves focus where it is",
+         %{conn: conn, product: product} do
+      view = open_list(conn, product)
+      button = element(view, "#payment-batches-filters-button")
+
+      for close <- [
+            fn -> render_click(button) end,
+            fn ->
+              view
+              |> element("#payment-batches-filters-panel")
+              |> render_keydown(%{"key" => "Escape"})
+            end
+          ] do
+        render_click(button)
+        assert panel_open?(view)
+        form_before = filter_form_id(view)
+        close.()
+
+        refute panel_open?(view)
+        refute filter_form_id(view) == form_before
+
+        assert_push_event(view, "js-exec", %{
+          to: "#payment-batches-filters-button",
+          attr: "data-focus"
+        })
+      end
+
+      render_click(button)
+      assert_push_event(view, "js-exec", %{to: "#payment-batches-filters-created_after"})
+      render_click(view, "cancel_filters", %{})
+
+      refute panel_open?(view)
+      refute_push_event(view, "js-exec", %{to: "#payment-batches-filters-button"})
+    end
+
+    test "a link's invalid filters are dropped and named, and the rest applies until a clean URL",
+         %{conn: conn, product: product, hal: hal, foreign: foreign} = c do
+      hal_ids = ids([c.hal_early, c.hal_spring, c.hal_march, c.hal_late])
+
+      for dates <- [
+            %{created_after: "2026-03-15T09:00", created_before: "2026-03-05T09:00"},
+            %{created_after: "garbage", created_before: "2026-03-31T23:59"},
+            %{created_after: ["2026-03-01T00:00"], created_before: "2026-03-31T23:59"},
+            %{created_after: "2026-03-01T00:00", created_before: %{"at" => "2026-03-31T23:59"}}
+          ] do
+        view = open_list(conn, product, Map.put(dates, :created_by, "author-#{hal.id}"))
+
+        assert has_element?(view, ~s(#payment-batches-dropped[role="status"]), @dropped)
+        assert listed_batch_ids(view) == hal_ids
+        assert has_element?(view, "#payment-batches-filters-button .sr-only", "1 filter applied")
+      end
+
+      for created_by <- ["author-#{foreign.id}", ["author-#{hal.id}"]] do
+        view = open_list(conn, product, %{created_by: created_by})
+        assert has_element?(view, "#payment-batches-dropped", @dropped)
+        assert listed_batch_ids(view) == c.all_ids
+        refute has_element?(view, "#payment-batches-filters-button [data-filters-applied]")
+      end
+
+      view = open_list(conn, product, %{created_by: "author-#{foreign.id}"})
+
+      # The values applied are those the link already applies: the URL still changes, to drop
+      # what it asked for.
+      view |> element("#payment-batches-filters-button") |> render_click()
+      apply_filters(view, %{created_after: "", created_before: "", created_by: ""})
+
+      assert_patch(
+        view,
+        payments_path(product, %{offset: 0, sort_by: "created_at", sort_order: "desc"})
+      )
+
+      render_async(view, @async_timeout)
+
+      refute has_element?(view, "#payment-batches-dropped", @dropped)
+      assert listed_batch_ids(view) == c.all_ids
+
+      view |> element("#payment-batches-filters-button") |> render_click()
+      assert panel_open?(view)
+      apply_filters(view, %{created_after: "", created_before: "", created_by: ""})
+      refute_patch(view)
+      refute panel_open?(view)
+
+      {:ok, detail, _html} =
+        live(conn, batch_path(product, c.hal_spring.id, %{status: "inconsistent"}))
+
+      render_async(detail, @async_timeout)
+      assert has_element?(detail, "#payment-codes-dropped", @dropped)
+    end
+
+    test "a batch opened from a filtered list keeps the list's filters for Return, not for its codes",
+         %{conn: conn, product: product, hal: hal} = c do
+      filters = %{
+        created_after: "2026-03-01T00:00",
+        created_by: "author-#{hal.id}",
+        sort_by: "name",
+        sort_order: "asc"
+      }
+
+      view = open_list(conn, product, filters)
+      assert listed_batch_ids(view) == ids([c.hal_spring, c.hal_march, c.hal_late])
+
+      query = link_query(view, c.hal_spring)
+      assert query["batches_created_by"] == "author-#{hal.id}"
+      assert query["batches_created_after"] == "2026-03-01T00:00"
+      refute Map.has_key?(query, "created_by")
+      refute Map.has_key?(query, "created_after")
+
+      view |> element("#batch-link-#{c.hal_spring.id}") |> render_click()
+      render_async(view, @async_timeout)
+      choose_status(view, "unused")
+      render_async(view, @async_timeout)
+
+      view |> element("#return-to-batches") |> render_click()
+      render_async(view, @async_timeout)
+
+      assert listed_batch_ids(view) == ids([c.hal_spring, c.hal_march, c.hal_late])
+      assert has_element?(view, "#payment-batches-filters-button .sr-only", "2 filters applied")
+
+      view
+      |> element(~s(#payment-code-batches-table button[phx-value-sort_by="created_at"]))
+      |> render_click()
+
+      kept = %{"created_after" => "2026-03-01T00:00", "created_by" => "author-#{hal.id}"}
+
+      assert_patch(
+        view,
+        payments_path(
+          product,
+          Map.merge(kept, %{"offset" => 0, "sort_by" => "created_at", "sort_order" => "asc"})
+        )
+      )
+
+      render_click(view, "paged_table_page_change", %{"offset" => "20"})
+
+      assert_patch(
+        view,
+        payments_path(
+          product,
+          Map.merge(kept, %{"offset" => 20, "sort_by" => "created_at", "sort_order" => "asc"})
+        )
+      )
+    end
+
+    test "a batch page drops the malformed list filters it carries and keeps the rest for Return",
+         %{conn: conn, product: product, hal: hal} = c do
+      {:ok, detail, _html} =
+        live(
+          conn,
+          batch_path(product, c.hal_spring.id, %{
+            batches_created_after: "garbage",
+            batches_created_before: "2026-03-31T23:59",
+            batches_created_by: "author-#{hal.id}",
+            batches_sort_by: "name",
+            batches_sort_order: "asc"
+          })
+        )
+
+      render_async(detail, @async_timeout)
+
+      query = return_query(detail)
+      assert query["created_by"] == "author-#{hal.id}"
+      assert query["sort_by"] == "name"
+      refute Map.has_key?(query, "created_after")
+      refute Map.has_key?(query, "created_before")
+      assert has_element?(detail, "#payment-codes-dropped", @dropped)
+
+      {:ok, detail, _html} =
+        live(conn, batch_path(product, c.hal_spring.id, %{batches_created_by: "someone"}))
+
+      render_async(detail, @async_timeout)
+
+      assert return_query(detail)["sort_by"] == "created_at"
+      refute Map.has_key?(return_query(detail), "created_by")
+      assert has_element?(detail, "#payment-codes-dropped", @dropped)
+    end
+
+    test "Clear All Filters and any navigation close an open panel and discard what it held",
+         %{conn: conn, product: product, hal: hal} = c do
+      view = open_list(conn, product, %{created_by: "author-#{hal.id}"})
+      view |> element("#payment-batches-filters-button") |> render_click()
+      form_before = filter_form_id(view)
+
+      apply_filters(view, %{
+        created_after: "2026-03-15T09:00",
+        created_before: "2026-03-05T09:00",
+        created_by: "author-#{hal.id}"
+      })
+
+      assert panel_open?(view)
+      assert has_element?(view, ~s(#payment-batches-filters-panel [role="alert"]))
+
+      view |> element("#payment-batches-filters-clear") |> render_click()
+
+      assert_patch(
+        view,
+        payments_path(product, %{offset: 0, sort_by: "created_at", sort_order: "desc"})
+      )
+
+      render_async(view, @async_timeout)
+
+      refute panel_open?(view)
+      refute filter_form_id(view) == form_before
+      refute has_element?(view, ~s(#payment-batches-filters-panel [role="alert"]))
+      assert has_element?(view, ~s(#payment-batches-filters-created_after[value=""]))
+
+      view |> element("#payment-batches-filters-button") |> render_click()
+      assert panel_open?(view)
+      view |> element("#batch-link-#{c.hal_spring.id}") |> render_click()
+      render_async(view, @async_timeout)
+      view |> element("#return-to-batches") |> render_click()
+      render_async(view, @async_timeout)
+
+      refute panel_open?(view)
+    end
+
+    test "filters that match nothing say so and offer each clear", %{
+      conn: conn,
+      product: product,
+      mia: mia
+    } do
+      view =
+        open_list(conn, product, %{
+          created_by: "author-#{mia.id}",
+          created_after: "2026-04-01T00:00"
+        })
+
+      assert has_element?(
+               view,
+               "#payment-code-batches-no-match",
+               "No batches match the current search or filters."
+             )
+
+      assert has_element?(view, "#payment-code-batches-no-match button", "Clear All Filters")
+      refute has_element?(view, "#payment-code-batches-no-match button", "Clear Search")
+
+      view = open_list(conn, product, %{created_by: "author-#{mia.id}", text_search: "zzzz"})
+      assert has_element?(view, "#payment-code-batches-no-match button", "Clear All Filters")
+      assert has_element?(view, "#payment-code-batches-no-match button", "Clear Search")
+    end
+
+    test "every filter control after losing the admin role sends the admin away", %{
+      conn: conn,
+      admin: admin,
+      product: product,
+      hal: hal
+    } do
+      apply_view = open_list(conn, product)
+      clear_view = open_list(conn, product, %{created_by: "author-#{hal.id}"})
+      toggle_view = open_list(conn, product)
+      cancel_view = open_list(conn, product)
+      apply_view |> element("#payment-batches-filters-button") |> render_click()
+      cancel_view |> element("#payment-batches-filters-button") |> render_click()
+      remove_admin_role(admin)
+
+      assert {:error, {:redirect, %{to: "/workspaces/course_author"}}} =
+               toggle_view |> element("#payment-batches-filters-button") |> render_click()
+
+      assert {:error, {:redirect, %{to: "/workspaces/course_author"}}} =
+               cancel_view
+               |> element("#payment-batches-filters-panel")
+               |> render_keydown(%{"key" => "Escape"})
+
+      assert {:error, {:redirect, %{to: "/workspaces/course_author"}}} =
+               apply_filters(apply_view, %{created_by: "author-#{hal.id}"})
+
+      assert {:error, {:redirect, %{to: "/workspaces/course_author"}}} =
+               clear_view |> element("#payment-batches-filters-clear") |> render_click()
+    end
+
+    test "creating a batch while filtered shows the default list and offers its creator", %{
+      conn: conn,
+      admin: admin,
+      product: product,
+      hal: hal
+    } do
+      view = open_list(conn, product, %{created_by: "author-#{hal.id}"})
+
+      refute has_element?(
+               view,
+               ~s(#payment-batches-filters-created_by option[value="author-#{admin.id}"])
+             )
+
+      open_modal(view)
+      submit_batch(view, %{quantity: "1", name: "Brand New"})
+      render_async(view, @async_timeout)
+
+      assert_patch(
+        view,
+        payments_path(product, %{offset: 0, sort_by: "created_at", sort_order: "desc"})
+      )
+
+      render_async(view, @async_timeout)
+      assert has_element?(view, "#payment-code-batches-table", "Brand New")
+
+      assert has_element?(
+               view,
+               ~s(#payment-batches-filters-created_by option[value="author-#{admin.id}"])
+             )
+    end
+  end
+
   describe "the existing payments view" do
     setup [:admin_conn, :create_product]
 

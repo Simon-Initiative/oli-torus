@@ -42,7 +42,16 @@ defmodule OliWeb.Products.PaymentsView do
   alias Phoenix.LiveView.AsyncResult
 
   @limit 20
-  @list_defaults %{offset: 0, sort_by: :created_at, sort_order: :desc, text_search: ""}
+  @list_defaults %{
+    offset: 0,
+    sort_by: :created_at,
+    sort_order: :desc,
+    text_search: "",
+    created_after: "",
+    created_before: "",
+    created_by: ""
+  }
+  @list_filters [:created_after, :created_before, :created_by]
   @code_defaults %{offset: 0, sort_by: :code, sort_order: :asc, text_search: "", status: ""}
   @return_prefix "batches_"
   @maximum_bigint 9_223_372_036_854_775_807
@@ -69,7 +78,13 @@ defmodule OliWeb.Products.PaymentsView do
            create: nil,
            notice: nil,
            announce: nil,
-           announcement: nil
+           announcement: nil,
+           creator_options: nil,
+           filter_panel_open: false,
+           filter_draft: nil,
+           filter_errors: %{},
+           filter_form_key: 0,
+           dropped_filters: false
          )}
 
       _ ->
@@ -91,10 +106,18 @@ defmodule OliWeb.Products.PaymentsView do
         _ -> AsyncResult.loading()
       end
 
+    socket = assign_new_creator_options(socket)
+
+    {list_params, dropped?} =
+      params
+      |> table_params("", PaymentCodeBatches.batch_sort_fields(), @list_defaults)
+      |> applied_filters(socket, &creator_option?(socket, &1))
+
     socket
+    |> close_open_filters()
     |> assign(
-      list_params:
-        table_params(params, "", PaymentCodeBatches.batch_sort_fields(), @list_defaults),
+      list_params: list_params,
+      dropped_filters: dropped?,
       focus_batch_id: parse_id(params["focus_batch"]),
       batch_id: nil,
       batches: batches,
@@ -116,19 +139,22 @@ defmodule OliWeb.Products.PaymentsView do
             _ -> AsyncResult.loading()
           end
 
+        code_params =
+          table_params(params, "", PaymentCodeBatches.code_sort_fields(), @code_defaults)
+
+        {list_params, list_dropped?} =
+          params
+          |> table_params(@return_prefix, PaymentCodeBatches.batch_sort_fields(), @list_defaults)
+          |> applied_filters(socket, &creator_shape?/1)
+
         socket
         |> assign(
           batch_id: batch_id,
           detail: detail,
-          code_params:
-            table_params(params, "", PaymentCodeBatches.code_sort_fields(), @code_defaults),
-          list_params:
-            table_params(
-              params,
-              @return_prefix,
-              PaymentCodeBatches.batch_sort_fields(),
-              @list_defaults
-            ),
+          dropped_filters:
+            list_dropped? or (params["status"] not in [nil, ""] and code_params.status == ""),
+          code_params: code_params,
+          list_params: list_params,
           create: nil,
           notice: nil,
           announce: pending_announcement(socket, :detail)
@@ -174,10 +200,70 @@ defmodule OliWeb.Products.PaymentsView do
     }
 
     case defaults do
-      %{status: _} -> Map.put(table_params, :status, status_value(params[prefix <> "status"]))
-      _ -> table_params
+      %{status: _} ->
+        Map.put(table_params, :status, status_value(params[prefix <> "status"]))
+
+      %{created_by: _} ->
+        Map.merge(
+          table_params,
+          Map.new(@list_filters, &{&1, link_filter(params[prefix <> Atom.to_string(&1)])})
+        )
+
+      _ ->
+        table_params
     end
   end
+
+  defp filter_text(value) when is_binary(value), do: String.trim(value)
+  defp filter_text(_value), do: ""
+
+  # A list or a map from a link is kept, so that validating it drops it and the page says so.
+  defp link_filter(value) when is_binary(value) or is_nil(value), do: filter_text(value)
+  defp link_filter(value), do: value
+
+  # Both date bounds drop on any date error: `batch_criteria/2` reports a reversed range and an
+  # unreadable before bound on the same field.
+  defp applied_filters(list_params, socket, creator_valid?) do
+    dates = Map.take(list_params, [:created_after, :created_before])
+
+    {dates, dates_dropped?} =
+      case PaymentCodeBatches.batch_criteria(string_keys(dates), time_zone(socket)) do
+        {:ok, _criteria} -> {dates, false}
+        {:error, _errors} -> {%{created_after: "", created_before: ""}, true}
+      end
+
+    {created_by, creator_dropped?} =
+      case list_params.created_by do
+        "" -> {"", false}
+        value -> if creator_valid?.(value), do: {value, false}, else: {"", true}
+      end
+
+    {list_params |> Map.merge(dates) |> Map.put(:created_by, created_by),
+     dates_dropped? or creator_dropped?}
+  end
+
+  defp creator_option?(socket, value),
+    do: Enum.any?(socket.assigns.creator_options, fn {_label, option} -> option == value end)
+
+  # A batch page does not load the creator options: the list checks its creator against them on
+  # Return, so a refresh here keeps a creator filter.
+  defp creator_shape?(value) do
+    {:ok, criteria} = PaymentCodeBatches.batch_criteria(%{"created_by" => value}, "Etc/UTC")
+    Map.has_key?(criteria, :created_by)
+  end
+
+  defp assign_new_creator_options(%{assigns: %{creator_options: nil}} = socket),
+    do: assign(socket, creator_options: PaymentCodeBatches.creator_options(socket.assigns.scope))
+
+  defp assign_new_creator_options(socket), do: socket
+
+  defp string_keys(map), do: Map.new(map, fn {key, value} -> {Atom.to_string(key), value} end)
+
+  defp filter_values(list_params), do: list_params |> Map.take(@list_filters) |> string_keys()
+
+  defp time_zone(socket), do: socket.assigns.ctx.local_tz || "Etc/UTC"
+
+  defp active_filters(params), do: Enum.count(@list_filters, &(Map.get(params, &1, "") != ""))
 
   defp search_text(value),
     do: value |> PaymentCodeBatches.search_criteria() |> Map.get(:text_search, "")
@@ -204,7 +290,11 @@ defmodule OliWeb.Products.PaymentsView do
   defp load_batches(socket) do
     %{scope: scope, list_params: list_params} = socket.assigns
 
-    criteria = PaymentCodeBatches.search_criteria(list_params.text_search)
+    {:ok, criteria} =
+      list_params
+      |> Map.take([:text_search | @list_filters])
+      |> string_keys()
+      |> PaymentCodeBatches.batch_criteria(time_zone(socket))
 
     socket
     |> assign(announcement: nil)
@@ -260,7 +350,7 @@ defmodule OliWeb.Products.PaymentsView do
      |> assign(
        batches: AsyncResult.ok(socket.assigns.batches, %{model: model, total_count: total_count})
      )
-     |> announce(:batches, batches_announcement(total_count, list_params.text_search))}
+     |> announce(:batches, batches_announcement(total_count, list_params))}
   end
 
   def handle_async(:batches, {:exit, reason}, socket) do
@@ -486,10 +576,30 @@ defmodule OliWeb.Products.PaymentsView do
     end)
   end
 
-  # The clear control is disabled once nothing is filtered, so focus moves to the status filter.
+  # The clear control is disabled once nothing is filtered, so focus moves to the status filter
+  # or the Filter button.
   def handle_event("clear_filters", _params, socket) do
     with_admin(socket, fn socket ->
       case socket.assigns do
+        %{live_action: :index, list_params: list_params} ->
+          case active_filters(list_params) do
+            0 ->
+              {:noreply, socket}
+
+            _filters ->
+              {:noreply, socket} =
+                socket
+                |> assign(announce: :batches)
+                |> patch_with(%{
+                  "created_after" => "",
+                  "created_before" => "",
+                  "created_by" => "",
+                  "offset" => "0"
+                })
+
+              {:noreply, focus_filter_button(socket)}
+          end
+
         %{live_action: :batch, code_params: %{status: status}} when status != "" ->
           {:noreply, socket} =
             socket
@@ -505,7 +615,98 @@ defmodule OliWeb.Products.PaymentsView do
     end)
   end
 
+  def handle_event("toggle_filters", _params, socket) do
+    with_admin(socket, fn socket ->
+      case socket.assigns.filter_panel_open do
+        true ->
+          {:noreply, close_filters(socket, true)}
+
+        false ->
+          {:noreply,
+           socket
+           |> assign(filter_panel_open: true)
+           |> push_event("js-exec", %{
+             to: "#payment-batches-filters-created_after",
+             attr: "data-focus"
+           })}
+      end
+    end)
+  end
+
+  def handle_event("cancel_filters", params, socket) do
+    with_admin(socket, fn socket ->
+      case socket.assigns.filter_panel_open do
+        true -> {:noreply, close_filters(socket, params["focus"] == "true")}
+        false -> {:noreply, socket}
+      end
+    end)
+  end
+
+  # Values equal to the applied ones still patch while the link's dropped filters are named, so
+  # the URL stops asking for them.
+  def handle_event("apply_filters", params, socket) do
+    with_admin(socket, fn socket ->
+      %{list_params: list_params} = socket.assigns
+
+      draft =
+        Map.new(@list_filters, &{Atom.to_string(&1), filter_text(params[Atom.to_string(&1)])})
+
+      case PaymentCodeBatches.batch_criteria(
+             Map.put(draft, "text_search", list_params.text_search),
+             time_zone(socket)
+           ) do
+        {:error, errors} ->
+          {:noreply, assign(socket, filter_draft: draft, filter_errors: errors)}
+
+        {:ok, _criteria} ->
+          draft =
+            case creator_option?(socket, draft["created_by"]) do
+              true -> draft
+              false -> Map.put(draft, "created_by", "")
+            end
+
+          applied = filter_values(list_params)
+          socket = close_filters(socket, true)
+
+          case {draft == applied, socket.assigns.dropped_filters} do
+            {true, false} ->
+              {:noreply, socket}
+
+            _changed ->
+              socket
+              |> assign(announce: :batches)
+              |> patch_with(Map.put(draft, "offset", "0"))
+          end
+      end
+    end)
+  end
+
   def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  defp close_open_filters(%{assigns: %{filter_panel_open: true}} = socket),
+    do: close_filters(socket, false)
+
+  defp close_open_filters(socket), do: assign(socket, filter_draft: nil, filter_errors: %{})
+
+  # A new form key renders a new form holding the applied values, not the rejected draft.
+  defp close_filters(socket, focus?) do
+    socket =
+      assign(socket,
+        filter_panel_open: false,
+        filter_draft: nil,
+        filter_errors: %{},
+        filter_form_key: socket.assigns.filter_form_key + 1
+      )
+
+    case focus? do
+      true -> focus_filter_button(socket)
+      false -> socket
+    end
+  end
+
+  defp focus_filter_button(socket),
+    do:
+      push_event(socket, "js-exec", %{to: "#payment-batches-filters-button", attr: "data-focus"})
 
   defp search(socket, text) do
     text = search_text(text)
@@ -536,6 +737,22 @@ defmodule OliWeb.Products.PaymentsView do
     do: assign(socket, announce: nil, announcement: message)
 
   defp announce(socket, _table, _message), do: socket
+
+  defp batches_announcement(count, %{text_search: text} = list_params) do
+    case {active_filters(list_params), count} do
+      {0, _count} ->
+        batches_announcement(count, text)
+
+      {_filters, 0} ->
+        "No batches match the current search or filters."
+
+      {_filters, 1} ->
+        "1 batch matches the current search or filters."
+
+      {_filters, count} ->
+        "#{PaymentCodes.format_count(count)} batches match the current search or filters."
+    end
+  end
 
   defp batches_announcement(1, ""), do: "Showing 1 batch."
 
@@ -696,7 +913,12 @@ defmodule OliWeb.Products.PaymentsView do
     notice =
       {:info, "Created batch “#{batch.name}” with #{PaymentCodes.codes_label(code_count)}."}
 
-    socket = assign(socket, create: create, notice: notice)
+    socket =
+      assign(socket,
+        create: create,
+        notice: notice,
+        creator_options: PaymentCodeBatches.creator_options(socket.assigns.scope)
+      )
 
     case socket.assigns.live_action do
       :index ->
@@ -759,10 +981,12 @@ defmodule OliWeb.Products.PaymentsView do
         text -> Map.put(query, prefix <> "text_search", text)
       end
 
-    case Map.get(params, :status, "") do
-      "" -> query
-      status -> Map.put(query, prefix <> "status", status)
-    end
+    Enum.reduce([:status | @list_filters], query, fn key, query ->
+      case Map.get(params, key, "") do
+        "" -> query
+        value -> Map.put(query, prefix <> Atom.to_string(key), value)
+      end
+    end)
   end
 
   # ------------------------------------------------------------------
@@ -823,13 +1047,29 @@ defmodule OliWeb.Products.PaymentsView do
 
     <div class="flex flex-col gap-4">
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <Toolbar.toolbar id="payment-batches-toolbar" class="w-full sm:w-auto">
+        <Toolbar.toolbar
+          id="payment-batches-toolbar"
+          class="w-full flex-wrap items-center gap-4 sm:w-auto"
+        >
           <PaymentCodes.search_form
             id="payment-batches-search"
             value={@list_params.text_search}
             label="Search code or batch"
             change="search"
             clear="clear_search"
+          />
+          <PaymentCodes.filter_panel
+            id="payment-batches-filters"
+            open={@filter_panel_open}
+            form_key={@filter_form_key}
+            values={@filter_draft || filter_values(@list_params)}
+            errors={@filter_errors}
+            creator_options={@creator_options || []}
+            active_count={active_filters(@list_params)}
+            toggle="toggle_filters"
+            cancel="cancel_filters"
+            apply="apply_filters"
+            clear="clear_filters"
           />
         </Toolbar.toolbar>
         <Button.button
@@ -847,6 +1087,8 @@ defmodule OliWeb.Products.PaymentsView do
         </Button.button>
       </div>
 
+      <.dropped_filters :if={@dropped_filters} id="payment-batches-dropped" />
+
       <PaymentCodes.batch_table
         batches={@batches}
         offset={@list_params.offset}
@@ -854,6 +1096,8 @@ defmodule OliWeb.Products.PaymentsView do
         retry="retry_load"
         search={@list_params.text_search}
         clear="clear_search"
+        filtered={active_filters(@list_params) > 0}
+        clear_filters="clear_filters"
         announcement={@announcement}
       />
     </div>
@@ -983,6 +1227,8 @@ defmodule OliWeb.Products.PaymentsView do
         />
       </div>
 
+      <.dropped_filters :if={@dropped_filters} id="payment-codes-dropped" />
+
       <PaymentCodes.code_table
         codes={@detail}
         offset={@code_params.offset}
@@ -995,6 +1241,16 @@ defmodule OliWeb.Products.PaymentsView do
         announcement={@announcement}
       />
     </div>
+    """
+  end
+
+  attr :id, :string, required: true
+
+  defp dropped_filters(assigns) do
+    ~H"""
+    <p id={@id} role="status" class="text-Text-text-medium">
+      Some filters in this link were not valid and were not applied.
+    </p>
     """
   end
 
