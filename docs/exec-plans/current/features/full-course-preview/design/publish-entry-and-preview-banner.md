@@ -9,11 +9,21 @@
   - The MER-6236 launch view, `lib/oli_web/live/workspaces/course_author/full_course_preview_live.ex` (primary Exit with `window.close()`).
 - Jira references: [MER-6238](https://eliterate.atlassian.net/browse/MER-6238), parent [MER-6217](https://eliterate.atlassian.net/browse/MER-6217).
 - Figma node ids / links:
-  - Publish header block: `546:55564` (scope reference only)
+  - Publish header block: `546:55564` (title, description, Connect with LTI 1.3, badge, button and status sentence; in scope since 2026-12-18)
   - Latest Publication badge: `546:56049`
   - Preview published course button: `546:56056`
   - Preview Mode banner: `563:30491`
   - Exit preview button: `563:31766`
+
+## Publish header alignment (2026-12-18)
+
+After the manual pass, the user asked to match the whole Publish header block (`546:55564`) to Figma:
+
+- The legacy "Publication Details" heading is removed; Figma has none.
+- Title "Publish": Heading/S.600, `text-2xl font-semibold leading-8 text-Text-text-high`, 24px below the 56px workspace header as in the Figma page frames (content at y=80). The shared workspace container sits partly under the header, so the Publish title adds `mt-5` locally rather than changing the container used by every workspace page.
+- Description and status sentence: Body 16/24 regular (`text-base font-normal leading-6`), not headings. The no-changes copy follows the published-state frame: "Last published <date>. There are no changes since last publish." (Figma ends it with a colon although no list follows; a period is used.)
+- Connect with LTI 1.3: outlined, no fill, `border-Text-text-link text-Text-text-link` (`#1B67B2`, dark `#99CCFF`), 16px regular, `fa-link` icon (closest match to the Figma chain icon; `OliWeb.Icons` has no link icon), right-aligned on the description row from `sm` up and stacked below it on narrow screens.
+- Preview published course: no fill (`!bg-transparent`), as in Figma. Hover uses `Fill-Buttons-fill-tertiary-hover` (also used by the LTI button), with the primitive's hover border and text.
 
 ## Implementation Surface
 

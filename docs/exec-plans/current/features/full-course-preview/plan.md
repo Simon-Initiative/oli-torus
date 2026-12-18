@@ -368,6 +368,8 @@ Phase 10 results (2026-12-18):
 - Tests: `test/oli_web/live/delivery/student/full_course_preview_shell_test.exs` (5 tests over a real preview section created by `ProjectPreview`), plus one test each in `layouts_test.exs` and `preview_view_switch_test.exs`. Without the bypasses and the switch rule, 4 of the 5 shell tests fail.
 - Regression run (`requirements.yml` command for AC-028 to AC-030): 1350 tests, 0 failures (42 excluded), seed 136346, with clean ExUnit output. An earlier run had one failure in `discussions_live_test.exs:749`, which passed three times in isolation and in the rerun; it is unrelated to this change. `mix format --check-formatted` and `MIX_ENV=test mix compile --warnings-as-errors` are clean.
 
+Publish header alignment (2026-12-18, after the manual pass): the whole header block now follows Figma node `546:55564` (see the brief). "Publication Details" was removed, the title, description, status sentence, Connect with LTI 1.3 and the button's background match the design, and the Publish tests were updated (`publish_live_test.exs` in both locations and `course_author_test.exs`: 81 tests, 0 failures).
+
 MER-6238 final review (2026-12-18), with separate security, performance, Elixir and UI reviewers following `.review/`:
 
 - Security and performance: no findings. The new checks only read the already-loaded `section.type`, and the bypasses grant no access.

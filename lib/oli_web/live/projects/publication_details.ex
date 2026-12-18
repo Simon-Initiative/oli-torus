@@ -60,71 +60,76 @@ defmodule OliWeb.Projects.PublicationDetails do
   def render(assigns) do
     ~H"""
     <div>
-      <h5 class="mb-0">Publication Details</h5>
-      <div class="flex flex-row items-center">
-        <div class="flex-1">
-          Publish your project to give instructors access to the latest changes.
-        </div>
-        <div>
+      <div class="flex flex-col gap-1 text-base font-normal leading-6 text-Text-text-high">
+        <div class="flex flex-col items-start gap-2 sm:relative sm:min-h-6 sm:pr-[220px]">
+          <p class="m-0">Publish your project to give instructors access to the latest changes.</p>
           <button
-            class="btn btn-outline-primary whitespace-nowrap"
+            type="button"
+            class="inline-flex items-center gap-2 whitespace-nowrap rounded-md border border-Text-text-link bg-transparent px-3 py-2 text-base font-normal leading-6 text-Text-text-link transition hover:bg-Fill-Buttons-fill-tertiary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-Fill-Buttons-fill-primary sm:absolute sm:right-0 sm:top-1/2 sm:-translate-y-1/2"
             phx-click="display_lti_connect_modal"
           >
-            <i class="fa-solid fa-plug-circle-bolt"></i> Connect with LTI 1.3
+            <i class="fa-solid fa-link text-sm" aria-hidden="true"></i> Connect with LTI 1.3
           </button>
         </div>
-      </div>
-      <%= case @latest_published_publication do %>
-        <% %{edition: current_edition, major: current_major, minor: current_minor} -> %>
-          <div class="flex flex-wrap items-center gap-3">
-            <span
-              id="latest-publication-version"
-              class="inline-flex items-center rounded bg-Fill-Accent-fill-accent-muted px-2 py-1 text-base font-normal leading-6 text-Text-text-high"
-            >
-              Latest Publication: {Utils.render_version(
-                current_edition,
-                current_major,
-                current_minor
-              )}
-            </span>
-            <%!-- The tab is opened from script inside the click so that Exit Preview can close it later. --%>
-            <Button.button
-              id="preview-published-course"
-              variant={:secondary}
-              size={:sm}
-              phx-click={
-                JS.dispatch("phx:template-preview-open",
-                  detail: %{url: ~p"/workspaces/course_author/#{@project.slug}/full_course_preview"}
-                )
-              }
-            >
-              Preview published course<span class="sr-only"> (opens in a new tab)</span>
-              <:icon_right>
-                <span aria-hidden="true" class="inline-flex">
-                  <Icons.chevron_right class="-rotate-90 h-4 w-4 stroke-current" />
+        <div class="mb-3 flex flex-col gap-3">
+          <%= case @latest_published_publication do %>
+            <% %{edition: current_edition, major: current_major, minor: current_minor} -> %>
+              <div class="flex flex-wrap items-center gap-3">
+                <span
+                  id="latest-publication-version"
+                  class="inline-flex items-center rounded bg-Fill-Accent-fill-accent-muted px-2 py-1 text-base font-normal leading-6 text-Text-text-high"
+                >
+                  Latest Publication: {Utils.render_version(
+                    current_edition,
+                    current_major,
+                    current_minor
+                  )}
                 </span>
-              </:icon_right>
-            </Button.button>
-          </div>
-        <% _ -> %>
-      <% end %>
+                <%!-- The tab is opened from script inside the click so that Exit Preview can close it later. --%>
+                <Button.button
+                  id="preview-published-course"
+                  variant={:secondary}
+                  size={:sm}
+                  class="!bg-transparent hover:!bg-Fill-Buttons-fill-tertiary-hover"
+                  phx-click={
+                    JS.dispatch("phx:template-preview-open",
+                      detail: %{
+                        url: ~p"/workspaces/course_author/#{@project.slug}/full_course_preview"
+                      }
+                    )
+                  }
+                >
+                  Preview published course<span class="sr-only"> (opens in a new tab)</span>
+                  <:icon_right>
+                    <span aria-hidden="true" class="inline-flex">
+                      <Icons.chevron_right class="-rotate-90 h-4 w-4 stroke-current" />
+                    </span>
+                  </:icon_right>
+                </Button.button>
+              </div>
+            <% _ -> %>
+          <% end %>
 
-      <%= case {@has_changes, @active_publication_changes} do %>
-        <% {true, nil} -> %>
-          <h6 class="my-3"><strong>This project has not been published yet</strong></h6>
-        <% {false, _} -> %>
-          <h6 class="my-3">
-            Published <strong> <%= Utils.render_date(@latest_published_publication, :published, @ctx) %></strong>.
-            There are <strong>no changes</strong> since the latest publication.
-          </h6>
-        <% {true, changes} -> %>
-          <div class="my-3">
-            Last published <strong> <%= Utils.render_date(@latest_published_publication, :published, @ctx) %></strong>.
-            There {if change_count(changes) == 1, do: "is", else: "are"}
-            <strong>{change_count(changes)}</strong>
-            pending {if change_count(changes) == 1, do: "change", else: "changes"} since last publish:
-          </div>
-      <% end %>
+          <%= case {@has_changes, @active_publication_changes} do %>
+            <% {true, nil} -> %>
+              <p id="publication-status" class="m-0 font-bold">
+                This project has not been published yet
+              </p>
+            <% {false, _} -> %>
+              <p id="publication-status" class="m-0">
+                Last published <strong><%= Utils.render_date(@latest_published_publication, :published, @ctx) %></strong>.
+                There are <strong>no changes</strong> since last publish.
+              </p>
+            <% {true, changes} -> %>
+              <p id="publication-status" class="m-0">
+                Last published <strong><%= Utils.render_date(@latest_published_publication, :published, @ctx) %></strong>.
+                There {if change_count(changes) == 1, do: "is", else: "are"}
+                <strong>{change_count(changes)}</strong>
+                pending {if change_count(changes) == 1, do: "change", else: "changes"} since last publish:
+              </p>
+          <% end %>
+        </div>
+      </div>
       <div id="publish-changes-table">
         <PagedTable.render
           additional_table_class="publish_changes_table"

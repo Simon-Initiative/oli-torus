@@ -449,7 +449,7 @@ defmodule OliWeb.Workspaces.CourseAuthorTest do
       project: project
     } do
       {:ok, view, _html} = live(conn, ~p"/workspaces/course_author/#{project.slug}/publish")
-      assert has_element?(view, "h5", "Publication Details")
+      assert has_element?(view, "p", "Publish your project to give instructors access")
 
       assert has_element?(
                view,
