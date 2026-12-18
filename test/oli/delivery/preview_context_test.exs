@@ -5,8 +5,9 @@ defmodule Oli.Delivery.PreviewContextTest do
   import Oli.Factory
 
   alias Lti_1p3.Roles.ContextRoles
-  alias Oli.Accounts
-  alias Oli.Accounts.{PreviewUsers, SystemRole, User}
+  alias Oli.Accounts.Audited, as: AccountsAudited
+  alias Oli.Accounts.{SystemRole, User}
+  alias Oli.Auditing.Context, as: AuditContext
   alias Oli.Delivery.Attempts.Core.ResourceAccess
   alias Oli.Delivery.PreviewContext
   alias Oli.Delivery.Sections.{Enrollment, EnrollmentContextRole}
@@ -126,7 +127,8 @@ defmodule Oli.Delivery.PreviewContextTest do
       {:ok, %{preview_user: old_user}} = PreviewContext.establish(author, section)
       old_access = insert(:resource_access, user: old_user, section: section)
 
-      {:ok, new_user} = PreviewUsers.reset_preview_user(author)
+      {:ok, new_user} =
+        AccountsAudited.reset_preview_user(AuditContext.for_actor(author, source: :ui), author)
 
       assert {:ok, %{preview_user: %User{id: new_id}}} = PreviewContext.establish(author, section)
       assert new_id == new_user.id
@@ -147,10 +149,10 @@ defmodule Oli.Delivery.PreviewContextTest do
       assert {:error, :unauthorized} = PreviewContext.establish(author, other_section)
 
       {:ok, promoted} =
-        Accounts.admin_update_author(
-          author,
-          %{system_role_id: SystemRole.role_id().content_admin},
-          admin(:system_admin)
+        AccountsAudited.admin_update_author(
+          AuditContext.for_actor(admin(:system_admin), source: :ui),
+          author.id,
+          %{system_role_id: SystemRole.role_id().content_admin}
         )
 
       assert {:ok, %{preview_user: promoted_user}} =
@@ -215,7 +217,8 @@ defmodule Oli.Delivery.PreviewContextTest do
       section: section,
       user: user
     } do
-      {:ok, _new_user} = PreviewUsers.reset_preview_user(author)
+      {:ok, _new_user} =
+        AccountsAudited.reset_preview_user(AuditContext.for_actor(author, source: :ui), author)
 
       assert {:error, :stale_preview_user} = PreviewContext.validate(author, user.id, section)
       assert {:error, :stale_preview_user} = PreviewContext.validate(author, user.id, nil)
@@ -244,10 +247,10 @@ defmodule Oli.Delivery.PreviewContextTest do
       user: user
     } do
       {:ok, demoted} =
-        Accounts.admin_update_author(
-          author,
-          %{system_role_id: SystemRole.role_id().author},
-          admin(:system_admin)
+        AccountsAudited.admin_update_author(
+          AuditContext.for_actor(admin(:system_admin), source: :ui),
+          author.id,
+          %{system_role_id: SystemRole.role_id().author}
         )
 
       assert {:error, :unauthorized} = PreviewContext.validate(demoted, user.id, section)

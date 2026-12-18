@@ -16,6 +16,7 @@ defmodule Oli.Delivery.PreviewContext do
 
   alias Oli.Accounts
   alias Oli.Accounts.{Author, PreviewUsers, User}
+  alias Oli.Auditing.Context
   alias Oli.Delivery.Attempts.Core.{ActivityAttempt, ResourceAccess, ResourceAttempt}
   alias Oli.Delivery.Sections.{Blueprint, Enrollment, Section}
   alias Oli.Repo
@@ -33,7 +34,7 @@ defmodule Oli.Delivery.PreviewContext do
 
   @doc """
   Authorizes the author for the section, then resolves the author's current preview user
-  and enrolls it in the section (see `Oli.Accounts.PreviewUsers.enroll_preview_user/2`).
+  and enrolls it in the section (see `Oli.Accounts.PreviewUsers.enroll_preview_user/3`).
 
   Returns `{:ok, %PreviewContext{}}`, or `{:error, :unauthorized | :provisioning_failed}`.
   """
@@ -160,7 +161,7 @@ defmodule Oli.Delivery.PreviewContext do
     end
   end
 
-  # A reset between the ownership check and the enrollment makes `enroll_preview_user/2`
+  # A reset between the ownership check and the enrollment makes `enroll_preview_user/3`
   # enroll the replacement user; the context must not switch to it.
   defp enroll_same_user(author, %User{id: preview_user_id}, section) do
     case enroll(author, section) do
@@ -170,8 +171,9 @@ defmodule Oli.Delivery.PreviewContext do
     end
   end
 
+  # Previews are entered from the delivery UI; the enrollment is audited as the author.
   defp enroll(author, section) do
-    case PreviewUsers.enroll_preview_user(author, section) do
+    case PreviewUsers.enroll_preview_user(Context.for_actor(author, source: :ui), author, section) do
       {:ok, user} -> {:ok, user}
       {:error, _reason} -> {:error, :provisioning_failed}
     end

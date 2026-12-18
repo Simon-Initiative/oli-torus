@@ -225,8 +225,8 @@ defmodule OliWeb.Api.SchedulingController do
     end
   end
 
-  # The account the access check authorized: an admin author first (admin requests also sign
-  # in as the section's hidden instructor), otherwise the user, as `OliWeb.Sections.Mount` does.
+  # The account the access check authorized: an admin author first (admin requests may also
+  # carry the admin's preview user), otherwise the user, as `OliWeb.Sections.Mount` does.
   defp audit_context(conn) do
     actor =
       case Accounts.at_least_content_admin?(conn.assigns[:current_author]) do

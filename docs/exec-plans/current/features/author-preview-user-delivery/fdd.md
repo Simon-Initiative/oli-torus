@@ -74,7 +74,7 @@ The shared hidden-instructor helpers and every branch that depends on them are t
 - **`Oli.Delivery.PreviewContext` (new, domain).** Builds and validates contexts with no web dependencies.
   - `establish(author, section)`:
     1. authorizes the author for the section (rule below),
-    2. calls `PreviewUsers.resolve_preview_user/1` and `enroll_preview_user/2`,
+    2. calls `PreviewUsers.resolve_preview_user/1` and `enroll_preview_user/3`,
     3. returns `{:ok, %PreviewContext{author, preview_user, section}}`.
   - `validate(author, preview_user_id, section)`:
     - checks that the id is the author's *current* preview user (not superseded),
@@ -177,7 +177,7 @@ The shared hidden-instructor helpers and every branch that depends on them are t
 
 ## 7. Consistency & Transactions
 - `establish` relies on `PreviewUsers` transactions: a per-author row lock plus the partial unique index, which give idempotent resolve and enroll under concurrent entry (AC-008).
-- `validate` is read-only, except for the idempotent `enroll_preview_user/2` when a section is reached by navigation without an enrollment.
+- `validate` is read-only, except for the idempotent `enroll_preview_user/3` when a section is reached by navigation without an enrollment.
 - A reset racing with an in-flight request: the request either validates against the old current user (allowed until the commit) or gets `:stale_preview_user`. Writes never land on the superseded user once the reset commits, because every request revalidates.
 
 ## 8. Caching Strategy

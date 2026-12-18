@@ -4,7 +4,9 @@ defmodule OliWeb.PreviewContextTest do
   import Oli.Factory
 
   alias Lti_1p3.Roles.ContextRoles
-  alias Oli.Accounts.{PreviewUsers, SystemRole}
+  alias Oli.Accounts.Audited, as: AccountsAudited
+  alias Oli.Accounts.SystemRole
+  alias Oli.Auditing.Context, as: AuditContext
   alias Oli.Delivery.PreviewContext, as: Context
   alias Oli.Delivery.Sections
   alias OliWeb.PreviewContext
@@ -116,7 +118,8 @@ defmodule OliWeb.PreviewContextTest do
     end
 
     test "rejects a stale token after a reset", %{author: author, section: section, token: token} do
-      {:ok, _new_user} = PreviewUsers.reset_preview_user(author)
+      {:ok, _new_user} =
+        AccountsAudited.reset_preview_user(AuditContext.for_actor(author, source: :ui), author)
 
       assert {:error, :stale_preview_user} = PreviewContext.resolve(token, author, nil, section)
     end
@@ -126,7 +129,8 @@ defmodule OliWeb.PreviewContextTest do
       section: section,
       token: token
     } do
-      {:ok, new_user} = PreviewUsers.reset_preview_user(author)
+      {:ok, new_user} =
+        AccountsAudited.reset_preview_user(AuditContext.for_actor(author, source: :ui), author)
 
       assert {:ok, %Context{preview_user: preview_user}, new_token, :new} =
                PreviewContext.resolve(token, author, nil, section, remint: true)

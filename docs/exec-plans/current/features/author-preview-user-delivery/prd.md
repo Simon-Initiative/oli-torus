@@ -57,7 +57,7 @@ Requirements are found in requirements.yml
 - Accessibility: unchanged, since there is no new UI.
 
 ## 9. Data, Interfaces & Dependencies
-- Consumes `Oli.Accounts.PreviewUsers` from MER-6276: `resolve_preview_user/1`, `reset_preview_user/1`, `preview_enrollment_role/1`, `enroll_preview_user/2`, and the `users.is_preview`, `preview_owner_author_id` and `preview_superseded_at` fields. No schema changes are expected.
+- Consumes `Oli.Accounts.PreviewUsers` from MER-6276: `resolve_preview_user/1`, `preview_enrollment_role/1`, `enroll_preview_user/3` (with an audit context since MER-6066; reset is `Oli.Accounts.Audited.reset_preview_user/2`), and the `users.is_preview`, `preview_owner_author_id` and `preview_superseded_at` fields. No schema changes are expected.
 - Entry points to replace:
   - `OliWeb.UserAuth.auto_enroll_admin/2` (the `:delivery_protected` pipeline)
   - `Oli.Delivery.TemplatePreview.prepare_launch/3` and `resolve_launch_identity/2`

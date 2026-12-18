@@ -5,7 +5,9 @@ defmodule OliWeb.LiveSessionPlugs.SetPreviewContextTest do
   import Phoenix.LiveViewTest
 
   alias Lti_1p3.Roles.ContextRoles
+  alias Oli.Accounts.Audited, as: AccountsAudited
   alias Oli.Accounts.PreviewUsers
+  alias Oli.Auditing.Context, as: AuditContext
   alias Oli.Delivery.PreviewContext, as: Context
   alias Oli.Delivery.Sections
   alias OliWeb.PreviewContext
@@ -119,7 +121,9 @@ defmodule OliWeb.LiveSessionPlugs.SetPreviewContextTest do
     section: section
   } do
     {_old_user, token} = token_for(admin, section)
-    {:ok, new_user} = PreviewUsers.reset_preview_user(admin)
+
+    {:ok, new_user} =
+      AccountsAudited.reset_preview_user(AuditContext.for_actor(admin, source: :ui), admin)
 
     {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}/learn?preview_ctx=#{token}")
 

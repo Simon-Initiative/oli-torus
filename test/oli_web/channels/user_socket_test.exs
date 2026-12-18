@@ -5,7 +5,9 @@ defmodule OliWeb.UserSocketTest do
   import Phoenix.ChannelTest
 
   alias Oli.Accounts
-  alias Oli.Accounts.{PreviewUsers, SystemRole}
+  alias Oli.Accounts.Audited, as: AccountsAudited
+  alias Oli.Accounts.SystemRole
+  alias Oli.Auditing.Context, as: AuditContext
   alias Oli.Delivery.PreviewContext, as: Context
   alias OliWeb.PreviewContext
   alias OliWeb.UserSocket
@@ -45,7 +47,8 @@ defmodule OliWeb.UserSocketTest do
   end
 
   test "a preview token is rejected after a reset", %{admin: admin, token: token} do
-    {:ok, _new_user} = PreviewUsers.reset_preview_user(admin)
+    {:ok, _new_user} =
+      AccountsAudited.reset_preview_user(AuditContext.for_actor(admin, source: :ui), admin)
 
     assert :error = connect(UserSocket, %{"token" => token}, connect_info: session_of(admin))
   end
