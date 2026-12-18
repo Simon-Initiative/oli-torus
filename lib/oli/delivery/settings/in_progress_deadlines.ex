@@ -186,7 +186,16 @@ defmodule Oli.Delivery.Settings.InProgressDeadlines do
   defp deadline(attempt, settings) do
     effective = Settings.determine_effective_deadline(attempt, settings)
     auto_submit = settings.late_submit == :disallow
-    %{deadline: effective, auto_submit: auto_submit, cutoff: if(auto_submit, do: effective)}
+
+    # The time limit and grace choose how the page timer displays the same deadline,
+    # so a change to either notifies the browser even when the cutoff stays put.
+    %{
+      deadline: effective,
+      auto_submit: auto_submit,
+      cutoff: if(auto_submit, do: effective),
+      time_limit: settings.time_limit || 0,
+      grace_period: settings.grace_period || 0
+    }
   end
 
   defp compare(nil, nil), do: :unchanged
@@ -276,6 +285,8 @@ defmodule Oli.Delivery.Settings.InProgressDeadlines do
         attempt_guid: guid,
         deadline: attempt.deadline,
         auto_submit: attempt.auto_submit,
+        time_limit: attempt.time_limit,
+        grace_period: attempt.grace_period,
         version: summary.version
       }
 

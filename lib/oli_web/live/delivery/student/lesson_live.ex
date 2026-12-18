@@ -134,10 +134,15 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     if connected?(socket) do
       send(self(), :gc)
       resource_attempt = hd(page_context.resource_attempts)
+      # Subscribe before rendering the content, so a deadline change saved while the
+      # page loads is only missed if it lands before this line, not during the render.
+      maybe_subscribe_deadline(page_context, resource_attempt)
 
-      effective_end_time =
+      deadline =
         Settings.determine_effective_deadline(resource_attempt, page_context.effective_settings)
-        |> to_epoch()
+
+      # Milliseconds, like the pushed updates, so the hook compares equal instants
+      effective_end_time = deadline && DateTime.to_unix(deadline, :millisecond)
 
       auto_submit = page_context.effective_settings.late_submit == :disallow
       batch_scoring = page_context.effective_settings.batch_scoring
@@ -195,6 +200,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
         )
         |> slim_assigns()
         |> assign(attempt_expired_auto_submit: attempt_expired_auto_submit)
+        |> watch_deadline(resource_attempt, deadline)
 
       script_sources =
         Enum.map(socket.assigns.scripts, fn script -> "/js/#{script}" end)
@@ -884,6 +890,15 @@ defmodule OliWeb.Delivery.Student.LessonLive do
 
   def handle_info({:disable_question_inputs, question_id}, socket) do
     {:noreply, push_event(socket, "disable_question_inputs", %{"question_id" => question_id})}
+  end
+
+  # Instructors can move the deadline while the page is open. Versions only grow,
+  # so a late delivery of an older change cannot undo a newer one.
+  def handle_info({:deadline_changed, %{version: version} = change}, socket) do
+    case version > socket.assigns.deadline_version do
+      true -> {:noreply, apply_deadline(socket, change, version)}
+      false -> {:noreply, socket}
+    end
   end
 
   # handle assigns directly from async tasks
@@ -1619,8 +1634,9 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       <div
         id="countdown_timer_display"
         phx-update="ignore"
-        class="relative w-full px-4 py-2 text-center text-lg font-['Open Sans'] tracking-tight text-zinc-700 dark:text-[#EEEBF5] sm:absolute sm:top-2 sm:right-6 sm:mt-4 sm:w-auto sm:p-0"
+        class="relative w-full px-4 py-2 text-center text-lg font-['Open Sans'] tracking-tight text-zinc-700 dark:text-[#EEEBF5] sm:absolute sm:top-2 sm:right-6 sm:mt-4 sm:w-auto sm:p-0 sm:text-right"
         phx-hook="CountdownTimer"
+        data-attempt-guid={@attempt_guid}
         data-timer-id="countdown_timer_display"
         data-submit-button-id="submit_answers"
         data-effective-time-in-ms={@effective_end_time}
@@ -1630,12 +1646,15 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       </div>
     <% else %>
       <%= if !@review_mode and !is_nil(@effective_end_time) do %>
+        <%!-- A distinct id makes LiveView replace the element when the mode changes,
+              so the new hook mounts instead of keeping the other mode's timer. --%>
         <div
-          id="countdown_timer_display"
+          id="end_date_timer_display"
           phx-update="ignore"
-          class="relative w-full px-4 py-2 text-center text-lg font-['Open Sans'] tracking-tight text-zinc-700 dark:text-[#EEEBF5] sm:absolute sm:top-2 sm:right-6 sm:mt-4 sm:w-auto sm:p-0"
+          class="relative w-full px-4 py-2 text-center text-lg font-['Open Sans'] tracking-tight text-zinc-700 dark:text-[#EEEBF5] sm:absolute sm:top-2 sm:right-6 sm:mt-4 sm:w-auto sm:p-0 sm:text-right"
           phx-hook="EndDateTimer"
-          data-timer-id="countdown_timer_display"
+          data-attempt-guid={@attempt_guid}
+          data-timer-id="end_date_timer_display"
           data-submit-button-id="submit_answers"
           data-effective-time-in-ms={@effective_end_time}
           data-auto-submit={if @auto_submit, do: "true", else: "false"}
@@ -1848,6 +1867,46 @@ defmodule OliWeb.Delivery.Student.LessonLive do
 
         {:noreply, put_flash(socket, :error, "Unable to finalize page")}
     end
+  end
+
+  defp maybe_subscribe_deadline(%{review_mode: true}, _attempt), do: :ok
+
+  defp maybe_subscribe_deadline(_page_context, attempt),
+    do: Settings.InProgressDeadlines.subscribe(attempt.attempt_guid)
+
+  # A reconnect mounts again, so the push also corrects the timer's clock and tells
+  # the hook about any change it missed. The hook ignores later unchanged deadlines.
+  defp watch_deadline(%{assigns: %{review_mode: true}} = socket, _attempt, _deadline),
+    do: assign(socket, deadline_version: 0)
+
+  defp watch_deadline(socket, _attempt, deadline) do
+    socket
+    |> assign(deadline_version: 0)
+    |> push_deadline(deadline, socket.assigns.auto_submit)
+  end
+
+  defp apply_deadline(socket, change, version) do
+    socket
+    |> assign(
+      effective_end_time: change.deadline && DateTime.to_unix(change.deadline, :millisecond),
+      auto_submit: change.auto_submit,
+      time_limit: change.time_limit,
+      grace_period: change.grace_period,
+      deadline_version: version
+    )
+    |> push_deadline(change.deadline, change.auto_submit)
+  end
+
+  defp push_deadline(socket, deadline, auto_submit) do
+    reply =
+      %{deadline: deadline, auto_submit: auto_submit}
+      |> Utils.deadline_reply(DateTime.utc_now())
+      |> Map.merge(%{
+        gracePeriodInMins: socket.assigns.grace_period,
+        attemptGuid: socket.assigns.attempt_guid
+      })
+
+    push_event(socket, "deadline_changed", reply)
   end
 
   defp refresh_mount_deadline(%{assigns: %{app_params: params}} = socket, reply) do
@@ -2296,14 +2355,6 @@ defmodule OliWeb.Delivery.Student.LessonLive do
 
       Map.merge(act_acum, %{activity_id => part_scores})
     end)
-  end
-
-  defp to_epoch(nil), do: nil
-
-  defp to_epoch(date_time) do
-    date_time
-    |> DateTime.to_unix(:second)
-    |> Kernel.*(1000)
   end
 
   defp check_attempt_expired_auto_submit(%{

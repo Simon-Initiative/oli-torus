@@ -2514,6 +2514,93 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       assert Oli.Repo.reload!(attempt).lifecycle_state == :evaluated
     end
 
+    test "an extension reaches the open timer without a reload", %{
+      conn: conn,
+      user: user,
+      section: section,
+      page_3: page
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+      Sections.mark_section_visited_for_student(section, user)
+      sr = Sections.get_section_resource(section.id, page.resource_id)
+      deadline = DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.add(1, :hour)
+
+      put_section_resource_fields(sr, %{
+        end_date: deadline,
+        scheduling_type: :due_by,
+        late_submit: :disallow
+      })
+
+      create_attempt(user, section, page, %{lifecycle_state: :active})
+      {:ok, view, _} = live(conn, Utils.lesson_live_path(section.slug, page.slug))
+      ensure_content_is_visible(view)
+
+      extended = DateTime.add(deadline, 30, :minute)
+
+      assert {:ok, _} =
+               Oli.Delivery.Settings.Audited.update_assessment_settings(
+                 Oli.Auditing.Context.for_actor(insert(:author), source: :ui),
+                 section,
+                 page.resource_id,
+                 %{end_date: extended}
+               )
+
+      expected = DateTime.to_unix(extended, :millisecond)
+      assert_push_event(view, "deadline_changed", %{deadline: ^expected, autoSubmit: true})
+
+      assert has_element?(
+               view,
+               "#end_date_timer_display[data-effective-time-in-ms='#{expected}']"
+             )
+    end
+
+    test "the timer ignores a deadline change older than the last one applied", %{
+      conn: conn,
+      user: user,
+      section: section,
+      page_3: page
+    } do
+      %{view: view, attempt: attempt, deadline: deadline} =
+        open_timed_page(conn, user, section, page)
+
+      later = DateTime.add(deadline, 30, :minute)
+      earlier = DateTime.add(deadline, 15, :minute)
+
+      send(view.pid, deadline_changed(attempt, later, 5))
+      send(view.pid, deadline_changed(attempt, earlier, 4))
+
+      expected = DateTime.to_unix(later, :millisecond)
+      stale = DateTime.to_unix(earlier, :millisecond)
+      assert_push_event(view, "deadline_changed", %{deadline: ^expected})
+      refute_push_event(view, "deadline_changed", %{deadline: ^stale})
+
+      assert has_element?(
+               view,
+               "#end_date_timer_display[data-effective-time-in-ms='#{expected}']"
+             )
+    end
+
+    test "the timer appears, switches mode, and disappears with the deadline", %{
+      conn: conn,
+      user: user,
+      section: section,
+      page_3: page
+    } do
+      %{view: view, attempt: attempt, deadline: deadline} =
+        open_timed_page(conn, user, section, page)
+
+      send(view.pid, deadline_changed(attempt, nil, 1))
+      refute has_element?(view, "#end_date_timer_display")
+
+      send(view.pid, deadline_changed(attempt, deadline, 2, time_limit: 30, grace_period: 5))
+      assert has_element?(view, "#countdown_timer_display[data-grace-period-in-mins='5']")
+      refute has_element?(view, "#end_date_timer_display")
+
+      send(view.pid, deadline_changed(attempt, deadline, 3))
+      assert has_element?(view, "#end_date_timer_display")
+      refute has_element?(view, "#countdown_timer_display")
+    end
+
     test "no auto-submit when late disallowed, no time limit, and scheduling type is read_by", %{
       conn: conn,
       user: user,
@@ -4790,5 +4877,35 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
                "This is a page configured to show one question at a time"
              )
     end
+  end
+
+  defp open_timed_page(conn, user, section, page) do
+    Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+    Sections.mark_section_visited_for_student(section, user)
+    sr = Sections.get_section_resource(section.id, page.resource_id)
+    deadline = DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.add(1, :hour)
+
+    put_section_resource_fields(sr, %{
+      end_date: deadline,
+      scheduling_type: :due_by,
+      late_submit: :disallow
+    })
+
+    attempt = create_attempt(user, section, page, %{lifecycle_state: :active})
+    {:ok, view, _} = live(conn, Utils.lesson_live_path(section.slug, page.slug))
+    ensure_content_is_visible(view)
+    %{view: view, attempt: attempt, deadline: deadline}
+  end
+
+  defp deadline_changed(attempt, deadline, version, opts \\ []) do
+    {:deadline_changed,
+     %{
+       attempt_guid: attempt.attempt_guid,
+       deadline: deadline,
+       auto_submit: true,
+       time_limit: Keyword.get(opts, :time_limit, 0),
+       grace_period: Keyword.get(opts, :grace_period, 0),
+       version: version
+     }}
   end
 end

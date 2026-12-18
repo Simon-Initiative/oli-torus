@@ -8,7 +8,7 @@
     settings (single and bulk apply), the scheduler, and student exception create/delete.
   - The server checks the real deadline before any automatic submission.
   - Open browsers are updated: live on basic pages, check-before-expiry (plus optional polling) on
-    adaptive pages. Students see a short "Your time has been extended by X minutes" notice.
+    adaptive pages. Students see a short "Your time has been extended by 30m" notice.
   - Bulk "Extend time" action for students currently taking an exam.
   - **Blocking time reductions** for in-progress attempts (pending reporter confirmation). It must
     stay revertible on its own; see the guard design below.
@@ -403,20 +403,20 @@ final run. It creates audit table partitions and does not exercise this change.
 
 Goal: an open basic page picks up a new cutoff without a reload and tells the student.
 
-- [ ] `lesson_live` subscribes to the attempt-scoped topic and forwards the deadline and the
+- [x] `lesson_live` subscribes to the attempt-scoped topic and forwards the deadline and the
   auto-submit flag with `push_event`. Ignore versions older than the last one applied.
-- [ ] Handle a deadline that disappears (nil: stop the timer and hide it) and one that appears where
+- [x] Handle a deadline that disappears (nil: stop the timer and hide it) and one that appears where
   there was none. Today the timer element is only rendered when `@effective_end_time` is set
   (`lesson_live.ex`), so render a hook container that can start a timer later.
-- [ ] Refactor `assets/src/hooks/countdown_timer.ts` and `end_date_timer.ts`: keep the interval on
+- [x] Refactor `assets/src/hooks/countdown_timer.ts` and `end_date_timer.ts`: keep the interval on
   the hook, restart it on `handleEvent`, clear it in `destroyed()`, and refresh from current data on
   reconnect.
-- [ ] Calculate the extension in the browser from the last effective deadline applied for this
+- [x] Calculate the extension in the browser from the last effective deadline applied for this
   attempt and the new absolute deadline from the server. Compare instants before replacing
   local state. A server delta would describe only the last edit if the browser missed updates.
   Show a numeric extension only when both deadlines exist and the new one is later. Handle
   an added or removed deadline separately. Initial load establishes the baseline.
-- [ ] Show the notice "Your time has been extended by X minutes" for about 10 seconds in an
+- [x] Show the notice "Your time has been extended by 30m" for about 10 seconds in an
   `aria-live="polite"` region. It must be visible even when the countdown itself is hidden (end-date
   timer above 5 minutes). Choosing between the inline notice and a toast is a UI decision to make on a
   live preview.
@@ -426,6 +426,70 @@ Verification:
   11:00 to 11:30 after missing 11:15, show 30 minutes once. Replaying 11:30 shows no notice.
 - LiveView test: the broadcast results in a `push_event` with the new cutoff.
 - Manual check with two tabs and a reconnect.
+
+### Phase 6 implementation notes
+
+- The timer stays conditionally rendered instead of always rendering an empty container.
+  The broadcast updates the LiveView assigns. When a deadline appears, LiveView inserts the
+  element and the hook mounts with fresh data. When it disappears, LiveView removes the
+  element and `destroyed()` clears the interval. Each mode has its own element id
+  (`countdown_timer_display` for a time limit, `end_date_timer_display` for a due date only),
+  so a change of mode replaces the element and mounts the right hook.
+- While the element exists, `phx-update="ignore"` keeps the hook in place. A
+  `deadline_changed` push carries the absolute deadline, `serverTime`, `autoSubmit`, and
+  `gracePeriodInMins`.
+- The broadcast payload now includes `time_limit` and `grace_period`, which choose the
+  display mode and the timed countdown. Both come from the settings already combined for
+  the impact, so there is no extra query. A change to either one now notifies the attempt
+  even when the cutoff does not move. Audit counts still compare cutoffs only.
+- LessonLive ignores a version lower than or equal to the last one it applied. It also
+  pushes the current deadline on every connected mount. After a reconnect, a hook that
+  survived the disconnect catches up on a missed change. On first load, the hook ignores
+  the unchanged deadline.
+- Initial deadlines now use milliseconds, like pushed updates. Second precision could
+  make a time-limit deadline look about a second later and show a false extension.
+- The hook measures the extension from the last server deadline it applied. It shows
+  "Your time has been extended by 30m" in the countdown's units: minutes and seconds,
+  never hours, leaving out a zero part ("30m", "10m 37s", "30s", "90m"). An extension
+  under one second is ignored. The notice sits in a
+  `role="status"` `aria-live="polite"` span next to the countdown, so the notice stays
+  visible while the end-date countdown is hidden. The notice clears after 10 seconds.
+  The recovery reply from `finalize_attempt` uses the same path.
+
+### Phase 6 verification
+
+- LiveView tests (failing before the change):
+  - a real single-assessment extension pushes the new deadline and updates the element;
+  - a lower version after a higher one is ignored;
+  - a timer appears from no deadline, switches to the time-limit mode with the pushed
+    grace, switches back, and disappears.
+- Jest tests for the hook (all failing before the rewrite):
+  - restarting with a pushed deadline;
+  - device clock skew;
+  - a new grace period;
+  - the notice lasting 10 seconds;
+  - a missed 11:15 update showing 30 minutes once, and a replay showing nothing;
+  - no notice for an unchanged or earlier deadline;
+  - the notice while the end-date countdown is hidden;
+  - the singular form;
+  - removal;
+  - cleanup on destroy.
+- Results:
+  - `yarn jest test/hooks`: 128 tests passed.
+  - Prettier, ESLint, and `tsc` are clean for the changed files.
+  - Backend suites for settings, attempts, lesson LiveView, page delivery, the assessment
+    settings LiveView, and section updates passed (543 tests, 0 failures).
+- Manual check on a local dev server with two student tabs. Deadline changes used the
+  audited settings write that the instructor page performs.
+  - Both tabs showed a 30-minute extension at once, and the notice cleared after 10 seconds.
+  - A tab disconnected during a second extension showed it after reconnecting. This found
+    that LiveView replaces the timer element on rejoin, so the hook now keeps the last
+    applied deadline per attempt in `sessionStorage`. A Jest test covers this case.
+  - Switching to a time limit changed the timer mode without a notice for the shorter
+    cutoff, and removing every deadline removed the timer.
+- UI decision: the notice stays inline under the countdown, right-aligned with it on wider
+  screens (`sm:text-right`), and visible for 10 seconds.
+
 
 ## Phase 7: Adaptive pages
 
