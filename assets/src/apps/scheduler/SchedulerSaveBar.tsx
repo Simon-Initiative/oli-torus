@@ -26,10 +26,12 @@ import {
 
 interface SaveIndicatorProps {
   onSave: () => void;
+  timezoneAbbreviation: string;
 }
 
 interface PageDetailEditorProps {
   selectedItem: HierarchyItem | null;
+  timezoneAbbreviation: string;
   dateInputValue: string;
   availableDateInputValue: string;
   onChangeTypeHandler: ChangeEventHandler<HTMLSelectElement>;
@@ -57,6 +59,7 @@ const DateRangeView: React.FC<{ selectedItem: HierarchyItem | undefined | null }
 
 const PageDetailEditor: React.FC<PageDetailEditorProps> = ({
   selectedItem,
+  timezoneAbbreviation,
   dateInputValue,
   availableDateInputValue,
   onChangeTypeHandler,
@@ -72,7 +75,7 @@ const PageDetailEditor: React.FC<PageDetailEditorProps> = ({
       <InputColumn>
         {selectedItem.graded && (
           <InputRow>
-            <InputLabel>Available From:</InputLabel>
+            <InputLabel>Available From ({timezoneAbbreviation}):</InputLabel>
             <InputField>
               <input
                 className="form-control text-sm"
@@ -90,9 +93,11 @@ const PageDetailEditor: React.FC<PageDetailEditorProps> = ({
               value={selectedItem.scheduling_type}
               onChange={onChangeTypeHandler}
             >
-              <option value="read_by">Suggested by:</option>
-              <option value="inclass_activity">In-Class Activity On:</option>
-              <option value="due_by">Due By:</option>
+              <option value="read_by">Suggested by ({timezoneAbbreviation}):</option>
+              <option value="inclass_activity">
+                In-Class Activity On ({timezoneAbbreviation}):
+              </option>
+              <option value="due_by">Due By ({timezoneAbbreviation}):</option>
             </select>
           </InputLabel>
           <InputField>
@@ -135,7 +140,7 @@ const InputField: React.FC<{ children: ReactNode }> = ({ children }) => (
   <div className="pt-0.5">{children}</div>
 );
 
-export const ScheduleSaveBar: React.FC<SaveIndicatorProps> = ({ onSave }) => {
+export const ScheduleSaveBar: React.FC<SaveIndicatorProps> = ({ onSave, timezoneAbbreviation }) => {
   const unsavedChanges = useSelector(hasUnsavedChanges);
   const selectedItem = useSelector(getSelectedItem);
   const saving = useSelector(isSaving);
@@ -246,6 +251,7 @@ export const ScheduleSaveBar: React.FC<SaveIndicatorProps> = ({ onSave }) => {
           onChangeTypeHandler={onChangeTypeHandler}
           onChangeAvailableFromHandler={onChangeAvailableFromHandler}
           selectedItem={selectedItem}
+          timezoneAbbreviation={timezoneAbbreviation}
           dateInputValue={dateInputValue}
           availableDateInputValue={availableDateInputValue}
         />

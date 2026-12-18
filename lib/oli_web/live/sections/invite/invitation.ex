@@ -1,6 +1,7 @@
 defmodule OliWeb.Sections.Invites.Invitation do
   use OliWeb, :html
   alias OliWeb.Router.Helpers, as: Routes
+  alias OliWeb.Common.FormatDateTime
   alias OliWeb.Common.Utils
 
   attr(:invitation, :map, required: true)
@@ -47,17 +48,21 @@ defmodule OliWeb.Sections.Invites.Invitation do
       </div>
       <%= if @active do %>
         <p class="mb-1">
-          Expires: {Utils.render_precise_date(@invitation, :date_expires, @ctx)}
+          Expires: {render_expiration(@invitation, @ctx)}
         </p>
         <small class="text-muted">
           Time remaining: {duration(@invitation.date_expires, DateTime.utc_now())}.
         </small>
       <% else %>
         <p class="mb-1">
-          Expired: {Utils.render_precise_date(@invitation, :date_expires, @ctx)}
+          Expired: {render_expiration(@invitation, @ctx)}
         </p>
       <% end %>
     </li>
     """
+  end
+
+  defp render_expiration(invitation, ctx) do
+    "#{Utils.render_precise_date(invitation, :date_expires, ctx)} (#{FormatDateTime.timezone_abbreviation_for_datetime(invitation.date_expires, ctx)})"
   end
 end

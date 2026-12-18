@@ -78,11 +78,12 @@ defmodule OliWeb.PublisherLiveTest do
   end
 
   describe "index" do
-    setup [:admin_conn]
+    setup [:admin_conn, :set_timezone]
 
     test "loads correctly when there is only the default publisher", %{conn: conn} do
       {:ok, view, _html} = live(conn, @live_view_index_route)
 
+      assert has_element?(view, "th", "Created (New York, NY)")
       assert has_element?(view, "a[href=\"#{@live_view_new_route}\"]")
 
       assert view

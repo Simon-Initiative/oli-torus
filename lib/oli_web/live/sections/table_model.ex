@@ -358,16 +358,11 @@ defmodule OliWeb.Sections.SectionsTableModel do
   defp format_date(_assigns, _section, nil), do: ""
 
   defp format_date(assigns, section, date) do
-    tz =
-      FormatDateTime.tz_preference_or_default(
-        assigns.ctx.author,
-        assigns.ctx.user,
-        section,
-        assigns.ctx.browser_timezone
-      )
+    tz = section.timezone || assigns.ctx.browser_timezone || FormatDateTime.default_timezone()
 
     datetime = FormatDateTime.convert_datetime(date, tz)
-    Calendar.strftime(datetime, "%B %d, %Y %I:%M %p")
+
+    "#{Calendar.strftime(datetime, "%B %d, %Y %I:%M %p")} (#{FormatDateTime.timezone_abbreviation_for_datetime(date, tz)})"
   end
 
   defp highlight_search_term(text, search_term),

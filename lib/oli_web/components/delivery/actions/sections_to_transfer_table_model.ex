@@ -2,9 +2,19 @@ defmodule OliWeb.Delivery.Actions.SectionsToTransferTableModel do
   use Phoenix.Component
 
   alias OliWeb.Common.Table.{ColumnSpec, SortableTableModel}
-  alias OliWeb.Common.FormatDateTime
+  alias OliWeb.Common.{FormatDateTime, SessionContext}
 
-  def new(sections, target) do
+  def new(sections, target, ctx \\ SessionContext.init()) do
+    timezone =
+      FormatDateTime.tz_preference_or_default(
+        ctx.author,
+        ctx.user,
+        ctx.section,
+        ctx.browser_timezone
+      )
+
+    timezone_name = FormatDateTime.timezone_name(timezone)
+
     column_specs = [
       %ColumnSpec{
         name: :title,
@@ -14,12 +24,12 @@ defmodule OliWeb.Delivery.Actions.SectionsToTransferTableModel do
       },
       %ColumnSpec{
         name: :start_date,
-        label: "START DATE",
+        label: "START DATE (#{timezone_name})",
         render_fn: &__MODULE__.render_date/3
       },
       %ColumnSpec{
         name: :end_date,
-        label: "END DATE",
+        label: "END DATE (#{timezone_name})",
         render_fn: &__MODULE__.render_date/3
       },
       %ColumnSpec{
@@ -35,7 +45,7 @@ defmodule OliWeb.Delivery.Actions.SectionsToTransferTableModel do
       column_specs: column_specs,
       event_suffix: "",
       id_field: [:id],
-      data: %{target: target}
+      data: %{target: target, timezone: timezone}
     )
   end
 
@@ -53,7 +63,9 @@ defmodule OliWeb.Delivery.Actions.SectionsToTransferTableModel do
     assigns = Map.put(assigns, :start_date, section.start_date)
 
     ~H"""
-    {FormatDateTime.format_datetime(@start_date, show_timezone: false)}
+    {FormatDateTime.format_datetime(FormatDateTime.convert_datetime(@start_date, @timezone),
+      show_timezone: false
+    )}
     """
   end
 
@@ -61,7 +73,9 @@ defmodule OliWeb.Delivery.Actions.SectionsToTransferTableModel do
     assigns = Map.put(assigns, :end_date, section.end_date)
 
     ~H"""
-    {FormatDateTime.format_datetime(@end_date, show_timezone: false)}
+    {FormatDateTime.format_datetime(FormatDateTime.convert_datetime(@end_date, @timezone),
+      show_timezone: false
+    )}
     """
   end
 

@@ -202,6 +202,7 @@ defmodule OliWeb.Delivery.Student.AssignmentsLive do
           OliWeb.Common.FormatDateTime.tz_preference_or_default(
             @ctx.author,
             @ctx.user,
+            @ctx.section,
             @ctx.browser_timezone
           )
         } />
@@ -310,7 +311,12 @@ defmodule OliWeb.Delivery.Student.AssignmentsLive do
           class="text-Text-text-low dark:text-[#eeebf5]/75 text-xs font-semibold leading-3 whitespace-nowrap truncate"
         >
           <span>
-            Available: {ScheduleDisplay.available_date(@assignment.start_date, @ctx)}
+            Available: {ScheduleDisplay.available_date(
+              @assignment.start_date,
+              @ctx,
+              "{WDshort} {Mshort} {D}, {YYYY}",
+              show_timezone: true
+            )}
           </span>
           <span class="ml-6">
             {Utils.label_for_scheduling_type(@assignment.scheduling_type)}
@@ -568,5 +574,11 @@ defmodule OliWeb.Delivery.Student.AssignmentsLive do
         assignment.id in certificate.custom_assessments
 
   defp format_date(date, ctx, _format),
-    do: ScheduleDisplay.due_date(date, ctx)
+    do:
+      ScheduleDisplay.due_date(
+        date,
+        ctx,
+        "{WDshort} {Mshort} {D}, {YYYY}",
+        show_timezone: true
+      )
 end
