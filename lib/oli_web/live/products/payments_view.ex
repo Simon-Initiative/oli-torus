@@ -1275,7 +1275,7 @@ defmodule OliWeb.Products.PaymentsView do
       <div class="flex flex-wrap items-center justify-between gap-3">
         <Toolbar.toolbar
           id="payment-codes-toolbar"
-          class="w-full flex-wrap items-center gap-4 sm:w-auto"
+          class="w-full flex-wrap items-center gap-4 pr-4 sm:w-auto"
         >
           <PaymentCodes.search_form
             id="payment-codes-search"
