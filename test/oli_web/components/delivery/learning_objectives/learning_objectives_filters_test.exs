@@ -4,7 +4,7 @@ defmodule OliWeb.Components.Delivery.LearningObjectives.FiltersTest do
   alias OliWeb.Components.Delivery.LearningObjectives
 
   describe "filtered_objectives/2 and objectives_count/1" do
-    test "counts only top-level outcomes and filtered low sub-objectives" do
+    test "counts distinct low objectives and sub-objectives represented in the scoped rows" do
       objectives = [
         %{
           resource_id: 1,
@@ -85,10 +85,18 @@ defmodule OliWeb.Components.Delivery.LearningObjectives.FiltersTest do
 
       children = Enum.reject(filtered, &is_nil(&1.subobjective))
 
-      assert LearningObjectives.objectives_count(children).low_proficiency_skills == 0
+      assert LearningObjectives.objectives_count(children) == %{
+               low_proficiency_outcomes: 1,
+               low_proficiency_skills: 1
+             }
 
-      assert LearningObjectives.objectives_count(children, :all_scoped_subobjectives).low_proficiency_skills ==
-               1
+      low_child = Enum.find(children, &(&1.student_proficiency_subobj == "Low"))
+      shared_child = %{low_child | objective_resource_id: 5, objective: "LO.99"}
+
+      assert LearningObjectives.objectives_count([shared_child | children]) == %{
+               low_proficiency_outcomes: 2,
+               low_proficiency_skills: 1
+             }
     end
 
     test "module scope keeps parent rows when only subobjectives match" do

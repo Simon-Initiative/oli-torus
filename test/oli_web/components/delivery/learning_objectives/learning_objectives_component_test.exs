@@ -352,9 +352,27 @@ defmodule OliWeb.Components.Delivery.LearningObjectives.ComponentTest do
                [2, 2, 5, 8]
 
       assert Enum.map(updated_socket.assigns.card_props, &{&1.value, &1.count}) == [
-               low_proficiency_outcomes: 1,
-               low_proficiency_skills: 0
+               low_proficiency_outcomes: 2,
+               low_proficiency_skills: 1
              ]
+
+      for {card, expected_ids} <- [
+            {"low_proficiency_outcomes", [2, 8]},
+            {"low_proficiency_skills", [2, 2]}
+          ] do
+        assert {:ok, updated_socket} =
+                 LearningObjectives.update(
+                   %{
+                     assigns
+                     | patch_url_type: :student_dashboard,
+                       params: Map.put(assigns.params, "selected_card_value", card)
+                   },
+                   socket
+                 )
+
+        assert Enum.sort(Enum.map(updated_socket.assigns.table_model.rows, & &1.resource_id)) ==
+                 expected_ids
+      end
     end
 
     test "keeps the targeted parent objective visible for tile deep-link context", %{conn: conn} do
