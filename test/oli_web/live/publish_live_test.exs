@@ -464,6 +464,41 @@ defmodule OliWeb.PublishLiveTest do
       assert has_element?(view, "h6", "This project has not been published yet")
     end
 
+    test "offers Preview published course beside the latest publication", %{
+      conn: conn,
+      project: project
+    } do
+      insert(:publication,
+        project: project,
+        published: yesterday(),
+        edition: 0,
+        major: 1,
+        minor: 2
+      )
+
+      {:ok, view, _html} = live(conn, live_view_publish_route(project.slug))
+
+      assert has_element?(view, "#latest-publication-version", "Latest Publication: v0.1.2")
+
+      button_html = view |> element("button#preview-published-course") |> render()
+
+      assert button_html =~ "Preview published course"
+      assert button_html =~ "(opens in a new tab)"
+      assert button_html =~ "phx:template-preview-open"
+      assert button_html =~ "/workspaces/course_author/#{project.slug}/full_course_preview"
+      assert has_element?(view, ".publish_changes_table")
+    end
+
+    test "does not offer Preview published course before the first publication", %{
+      conn: conn,
+      project: project
+    } do
+      {:ok, view, _html} = live(conn, live_view_publish_route(project.slug))
+
+      refute has_element?(view, "#latest-publication-version")
+      refute has_element?(view, "#preview-published-course")
+    end
+
     test "shows versioning details", %{
       conn: conn,
       publication: publication,

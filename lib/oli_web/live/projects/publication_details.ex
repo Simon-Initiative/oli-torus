@@ -3,6 +3,8 @@ defmodule OliWeb.Projects.PublicationDetails do
 
   alias OliWeb.Common.Utils
   alias OliWeb.Common.{PagedTable, Utils}
+  alias OliWeb.Components.DesignTokens.Primitives.Button
+  alias OliWeb.Icons
   alias OliWeb.Projects.PublishChangesTableModel
   alias Phoenix.LiveView.JS
 
@@ -74,12 +76,35 @@ defmodule OliWeb.Projects.PublicationDetails do
       </div>
       <%= case @latest_published_publication do %>
         <% %{edition: current_edition, major: current_major, minor: current_minor} -> %>
-          <div class="badge badge-secondary">
-            Latest Publication: {Utils.render_version(
-              current_edition,
-              current_major,
-              current_minor
-            )}
+          <div class="flex flex-wrap items-center gap-3">
+            <span
+              id="latest-publication-version"
+              class="inline-flex items-center rounded bg-Fill-Accent-fill-accent-muted px-2 py-1 text-base font-normal leading-6 text-Text-text-high"
+            >
+              Latest Publication: {Utils.render_version(
+                current_edition,
+                current_major,
+                current_minor
+              )}
+            </span>
+            <%!-- The tab is opened from script inside the click so that Exit Preview can close it later. --%>
+            <Button.button
+              id="preview-published-course"
+              variant={:secondary}
+              size={:sm}
+              phx-click={
+                JS.dispatch("phx:template-preview-open",
+                  detail: %{url: ~p"/workspaces/course_author/#{@project.slug}/full_course_preview"}
+                )
+              }
+            >
+              Preview published course<span class="sr-only"> (opens in a new tab)</span>
+              <:icon_right>
+                <span aria-hidden="true" class="inline-flex">
+                  <Icons.chevron_right class="-rotate-90 h-4 w-4 stroke-current" />
+                </span>
+              </:icon_right>
+            </Button.button>
           </div>
         <% _ -> %>
       <% end %>
