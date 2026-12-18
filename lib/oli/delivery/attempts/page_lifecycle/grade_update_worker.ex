@@ -63,6 +63,21 @@ defmodule Oli.Delivery.Attempts.PageLifecycle.GradeUpdateWorker do
 
   """
   def create(section_id, resource_access_id, update_type) do
+    # A manual single-user request still obtains a job and its terminal result.
+    # Automatic and bulk producers can skip ineligible recipients before enqueue.
+    eligible =
+      from e in Oli.Delivery.Sections.grade_passback_enrollments(),
+        join: a in ResourceAccess,
+        on: a.user_id == e.user_id and a.section_id == e.section_id,
+        where: a.id == ^resource_access_id and e.section_id == ^section_id
+
+    case update_type == :manual or Repo.exists?(eligible) do
+      true -> enqueue_and_broadcast(section_id, resource_access_id, update_type)
+      false -> {:error, :ineligible_enrollment}
+    end
+  end
+
+  defp enqueue_and_broadcast(section_id, resource_access_id, update_type) do
     case enqueue(section_id, resource_access_id, update_type) do
       {:ok, job} ->
         broadcast_queued(section_id, resource_access_id, job)

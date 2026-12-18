@@ -811,6 +811,11 @@ defmodule OliWeb.CollaborationLiveTest do
   describe "student - collab space view" do
     setup [:user_conn, :create_project_and_section]
 
+    setup %{user: actor, section: section} do
+      enroll_user_to_section(actor, section, :context_learner)
+      :ok
+    end
+
     test "displays the collab space",
          %{
            conn: conn,
@@ -1570,7 +1575,14 @@ defmodule OliWeb.CollaborationLiveTest do
 
       view
       |> element("#new_post_form")
-      |> render_submit(%{"post" => %{content: %{message: message}}})
+      |> render_submit(%{
+        "post" => %{
+          content: %{message: message},
+          status: "approved",
+          visibility: "private",
+          thread_root_id: "999999"
+        }
+      })
 
       assert view
              |> element("div.alert.alert-info")
@@ -1590,6 +1602,10 @@ defmodule OliWeb.CollaborationLiveTest do
           user.id
         )
         |> Enum.find(&(&1.content.message == message))
+
+      assert created_post.status == :submitted
+      assert created_post.visibility == :public
+      assert is_nil(created_post.thread_root_id)
 
       assert has_element?(
                view,
@@ -1797,6 +1813,11 @@ defmodule OliWeb.CollaborationLiveTest do
 
   describe "instructor - collab space view" do
     setup [:lms_instructor_conn, :create_project_and_section]
+
+    setup %{instructor: actor, section: section} do
+      enroll_user_to_section(actor, section, :context_instructor)
+      :ok
+    end
 
     test "creating a post",
          %{

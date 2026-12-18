@@ -8,10 +8,6 @@ defmodule OliWeb.Delivery.Instructor.PreviewViewSwitch do
   previous perspective, while the original Return destination is carried as `return_to`.
   """
 
-  alias Oli.Accounts
-  alias Oli.Accounts.User
-  alias Oli.Delivery.Sections
-
   @doc """
   Returns the preview perspective for the given socket or conn assigns: `:instructor`, `:student`
   or `nil`.
@@ -26,19 +22,17 @@ defmodule OliWeb.Delivery.Instructor.PreviewViewSwitch do
   def preview_view(%{template_preview_mode: true}), do: nil
 
   def preview_view(%{section: %{slug: section_slug}} = assigns) do
-    case Accounts.is_admin?(assigns[:current_author]) or
-           instructor_role?(assigns[:current_user], section_slug) do
+    case Oli.Delivery.AuthorizationPolicy.access(
+           assigns,
+           :preview_instructor_content,
+           section_slug
+         ) do
       true -> :student
       false -> nil
     end
   end
 
   def preview_view(_assigns), do: nil
-
-  defp instructor_role?(%User{} = user, section_slug),
-    do: Sections.has_instructor_role?(user, section_slug)
-
-  defp instructor_role?(_user, _section_slug), do: false
 
   @doc """
   Returns the path that shows the current page in the other view, or `nil` when the page has no

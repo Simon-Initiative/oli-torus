@@ -3,7 +3,6 @@ defmodule Oli.Delivery.TemplatePreview do
   Prepares template preview launches for template authors and admins.
   """
 
-  alias Oli.Accounts
   alias Oli.Accounts.{Author, User}
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.Blueprint
@@ -72,7 +71,7 @@ defmodule Oli.Delivery.TemplatePreview do
   defp authorize_author(nil, _section), do: {:error, :unauthorized}
 
   defp authorize_author(%Author{} = author, %Section{} = section) do
-    if Accounts.at_least_content_admin?(author) or
+    if Oli.Delivery.AuthorizationPolicy.access(author, :preview_instructor_content, section) or
          Blueprint.is_author_of_blueprint?(section.slug, author.id) do
       :ok
     else

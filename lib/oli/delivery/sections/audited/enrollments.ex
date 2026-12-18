@@ -68,7 +68,7 @@ defmodule Oli.Delivery.Sections.Audited.Enrollments do
            user_ids = Enum.map(invited, & &1.id),
            :ok <- Sections.ensure_batch_enrollment_allowed(Enum.map(to_enroll, & &1.id), section),
            before = states(section.id, user_ids, :lock),
-           {:ok, _enrollments} <- enroll_pending(to_enroll, section, role),
+           {:ok, _enrollments} <- enroll_pending(to_enroll, section, role, context),
            :ok <- set_status(section.id, Enum.map(reinvited, & &1.id), :pending_confirmation),
            {:ok, email_data} <- replace_invitation_tokens(invited, section.slug),
            :ok <-
@@ -93,14 +93,15 @@ defmodule Oli.Delivery.Sections.Audited.Enrollments do
   end
 
   # The raw write of new pending enrollments
-  defp enroll_pending([], _section, _role), do: {:ok, []}
+  defp enroll_pending([], _section, _role, _context), do: {:ok, []}
 
-  defp enroll_pending(users, section, role) do
+  defp enroll_pending(users, section, role, context) do
     case Sections.enroll(
            Enum.map(users, & &1.id),
            section.id,
            [context_role(role)],
-           :pending_confirmation
+           :pending_confirmation,
+           context
          ) do
       {:ok, {:ok, enrollments}} -> {:ok, enrollments}
       {:error, reason} -> {:error, reason}
@@ -266,6 +267,16 @@ defmodule Oli.Delivery.Sections.Audited.Enrollments do
 
   ## Access changes by an instructor or admin
 
+  @doc "Records role changes inside the caller's locked designation transaction."
+  def record_designation(context, section, user_id, operation) do
+    before = states(section.id, [user_id])
+
+    with {:ok, updated} <- operation.(),
+         :ok <- record(context, section, [user_id], before, states(section.id, [user_id])) do
+      {:ok, updated}
+    end
+  end
+
   @doc """
   Gives `user_id` the single `role` (`:student` or `:instructor`) in `section` and records
   `instructor_access_changed` when the instructor role was granted or removed,
@@ -298,15 +309,18 @@ defmodule Oli.Delivery.Sections.Audited.Enrollments do
   suspended. Records `enrollment_changed` when something changed.
   """
   def suspend(%Context{} = context, %Section{} = section, user_id) do
-    transaction(fn ->
-      before = states(section.id, [user_id], :lock)
+    transaction(
+      fn ->
+        before = states(section.id, [user_id], :lock)
 
-      with {:ok, state} <- fetch(before, user_id),
-           {:ok, enrollment} <- remove_learner_role(state),
-           :ok <- record(context, section, [user_id], before, states(section.id, [user_id])) do
-        {:ok, enrollment}
-      end
-    end)
+        with {:ok, state} <- fetch(before, user_id),
+             {:ok, enrollment} <- remove_learner_role(state),
+             :ok <- record(context, section, [user_id], before, states(section.id, [user_id])) do
+          {:ok, enrollment}
+        end
+      end,
+      :join
+    )
   end
 
   # The raw write of a suspension (from `Oli.Delivery.Sections.unenroll/3`)
@@ -331,18 +345,21 @@ defmodule Oli.Delivery.Sections.Audited.Enrollments do
   `enrollment_changed`. An enrollment that is not suspended is `:not_found`.
   """
   def reinstate(%Context{} = context, %Section{} = section, user_id) do
-    transaction(fn ->
-      before = states(section.id, [user_id], :lock)
+    transaction(
+      fn ->
+        before = states(section.id, [user_id], :lock)
 
-      with {:ok, %{status: :suspended} = state} <- fetch(before, user_id),
-           {:ok, enrollment} <- write_status(state.enrollment_id, :enrolled),
-           :ok <- record(context, section, [user_id], before, states(section.id, [user_id])) do
-        {:ok, enrollment}
-      else
-        {:ok, _state} -> {:error, :not_found}
-        error -> error
-      end
-    end)
+        with {:ok, %{status: :suspended} = state} <- fetch(before, user_id),
+             {:ok, enrollment} <- write_status(state.enrollment_id, :enrolled),
+             :ok <- record(context, section, [user_id], before, states(section.id, [user_id])) do
+          {:ok, enrollment}
+        else
+          {:ok, _state} -> {:error, :not_found}
+          error -> error
+        end
+      end,
+      :join
+    )
   end
 
   ## Provisioning and self-enrollment
@@ -362,7 +379,16 @@ defmodule Oli.Delivery.Sections.Audited.Enrollments do
             {:ok, :suspended}
 
           _ ->
-            with {:ok, enrollment} <- Sections.enroll(user.id, section.id, context_roles),
+            result =
+              case Sections.RoleDesignation.lti?(section) do
+                true ->
+                  Sections.RoleDesignation.reconcile_lms_enrollment(user, section, context_roles)
+
+                false ->
+                  Sections.enroll(user.id, section.id, context_roles)
+              end
+
+            with {:ok, enrollment} <- result,
                  :ok <- record(context, section, [user.id], before, states(section.id, [user.id])) do
               {:ok, enrollment}
             end
@@ -434,7 +460,7 @@ defmodule Oli.Delivery.Sections.Audited.Enrollments do
       fn ->
         before = states(section.id, user_ids, :lock)
 
-        with {:ok, enrollments} <- enroll_many(user_ids, section, role),
+        with {:ok, enrollments} <- enroll_many(user_ids, section, role, context),
              :ok <- record(context, section, user_ids, before, states(section.id, user_ids)) do
           {:ok, enrollments}
         end
@@ -443,8 +469,8 @@ defmodule Oli.Delivery.Sections.Audited.Enrollments do
     )
   end
 
-  defp enroll_many(user_ids, section, role) do
-    case Sections.enroll(user_ids, section.id, [context_role(role)]) do
+  defp enroll_many(user_ids, section, role, context) do
+    case Sections.enroll(user_ids, section.id, [context_role(role)], :enrolled, context) do
       {:ok, {:ok, enrollments}} -> {:ok, enrollments}
       {:error, reason} -> {:error, reason}
     end
@@ -455,11 +481,22 @@ defmodule Oli.Delivery.Sections.Audited.Enrollments do
   # The status and role names of the enrollments of `user_ids` in `section_id`, by user ID.
   # With `:lock`, the enrollment rows are locked in ID order.
   defp states(section_id, user_ids, lock \\ :no_lock) do
+    # Enrollment writes also advance the section roster version.
+    if lock == :lock,
+      do:
+        Repo.one!(from s in Section, where: s.id == ^section_id, select: s.id, lock: "FOR UPDATE")
+
     query =
       from(e in Enrollment,
         where: e.section_id == ^section_id and e.user_id in ^user_ids,
         order_by: e.id,
-        select: %{enrollment_id: e.id, user_id: e.user_id, status: e.status}
+        select: %{
+          enrollment_id: e.id,
+          user_id: e.user_id,
+          status: e.status,
+          role_overridden: e.role_overridden,
+          managed_by: e.managed_by
+        }
       )
 
     enrollments =
@@ -509,7 +546,13 @@ defmodule Oli.Delivery.Sections.Audited.Enrollments do
       Enum.flat_map(user_ids, fn user_id ->
         old = Map.get(before, user_id)
         new = Map.get(after_states, user_id)
-        changes = Changes.diff(fields(old), fields(new), Fields.enrollment())
+
+        keys =
+          if old && new,
+            do: [:status, :context_roles, :managed_by, :role_overridden],
+            else: [:status, :context_roles]
+
+        changes = Changes.diff(old, new, Map.take(Fields.enrollment(), keys))
         event_type = Keyword.get_lazy(opts, :event, fn -> access_event(old, new) end)
 
         case {new || old, event_type, map_size(changes)} do
@@ -529,9 +572,6 @@ defmodule Oli.Delivery.Sections.Audited.Enrollments do
 
     Support.record_many(context, proposals)
   end
-
-  defp fields(nil), do: nil
-  defp fields(state), do: Map.take(state, [:status, :context_roles])
 
   defp access_event(old, new) do
     instructor? = fn state -> state != nil and @instructor_role_id in state.role_ids end

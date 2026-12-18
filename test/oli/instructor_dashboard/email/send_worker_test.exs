@@ -1,6 +1,7 @@
 defmodule Oli.InstructorDashboard.Email.SendWorkerTest do
-  use ExUnit.Case, async: false
+  use Oli.DataCase, async: false
 
+  import Oli.Factory
   import Swoosh.TestAssertions
 
   alias Oli.InstructorDashboard.Email.SendWorker
@@ -41,13 +42,20 @@ defmodule Oli.InstructorDashboard.Email.SendWorkerTest do
 
   defp build_job(opts \\ []) do
     email = build_email(opts)
+    user = insert(:user)
+    section = insert(:section)
+
+    {:ok, _} =
+      Oli.Delivery.Sections.enroll(user.id, section.id, [
+        Lti_1p3.Roles.ContextRoles.get_role(:context_learner)
+      ])
 
     %Oban.Job{
       args: %{
         "email" => SendEmailWorker.serialize_email(email),
         "draft_id" => Keyword.get(opts, :draft_id, "draft-#{System.unique_integer([:positive])}"),
-        "user_id" => Keyword.get(opts, :user_id, 101),
-        "section_id" => Keyword.get(opts, :section_id, 42),
+        "user_id" => user.id,
+        "section_id" => section.id,
         "situation_key" => Keyword.get(opts, :situation_key, "struggling_students")
       },
       attempt: Keyword.get(opts, :attempt, 1)
@@ -55,6 +63,18 @@ defmodule Oli.InstructorDashboard.Email.SendWorkerTest do
   end
 
   describe "perform/1" do
+    test "skips a recipient withdrawn after queueing" do
+      job = build_job()
+
+      Oli.Repo.update_all(
+        from(e in Oli.Delivery.Sections.Enrollment, where: e.user_id == ^job.args["user_id"]),
+        set: [status: :unenrolled]
+      )
+
+      assert :ok = SendWorker.perform(job)
+      refute_email_sent()
+    end
+
     test "delivers the email and returns :ok" do
       job = build_job(to: {"Bo", "bo@example.edu"}, subject: "Send test", text_body: "Body")
 
@@ -73,8 +93,6 @@ defmodule Oli.InstructorDashboard.Email.SendWorkerTest do
       job =
         build_job(
           draft_id: "draft-abc",
-          user_id: 999,
-          section_id: 42,
           situation_key: "struggling_students",
           attempt: 2
         )
@@ -84,9 +102,9 @@ defmodule Oli.InstructorDashboard.Email.SendWorkerTest do
       assert_received {:telemetry_event, @attempted, _measurements, metadata}
 
       assert metadata == %{
-               section_id: 42,
+               section_id: job.args["section_id"],
                draft_id: "draft-abc",
-               user_id: 999,
+               user_id: job.args["user_id"],
                situation_key: "struggling_students",
                attempt: 2
              }
@@ -95,11 +113,13 @@ defmodule Oli.InstructorDashboard.Email.SendWorkerTest do
     test "emits :succeeded telemetry after successful delivery" do
       attach_handler([@succeeded])
 
-      job = build_job(draft_id: "draft-ok", user_id: 7)
+      job = build_job(draft_id: "draft-ok")
+      user_id = job.args["user_id"]
 
       assert :ok = SendWorker.perform(job)
 
-      assert_received {:telemetry_event, @succeeded, _, %{draft_id: "draft-ok", user_id: 7}}
+      assert_received {:telemetry_event, @succeeded, _,
+                       %{draft_id: "draft-ok", user_id: ^user_id}}
     end
 
     test "does NOT emit :failed when delivery succeeds" do

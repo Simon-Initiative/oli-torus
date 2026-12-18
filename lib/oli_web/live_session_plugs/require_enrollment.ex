@@ -4,14 +4,19 @@ defmodule OliWeb.LiveSessionPlugs.RequireEnrollment do
   import Phoenix.Component, only: [assign: 2]
   import Phoenix.LiveView, only: [redirect: 2, put_flash: 3]
 
-  alias Oli.Delivery.Sections
+  alias Oli.Delivery.{AuthorizationPolicy, Sections}
   alias Oli.Delivery.Sections.Section
 
   @suspended_message "This enrollment has been suspended. Please contact your instructor or technical support for further details or to reinstate the enrollment."
   @lti_only_message "This course is only available through your LMS."
 
   def on_mount(:default, %{"section_slug" => section_slug}, _session, socket) do
-    is_admin? = Oli.Accounts.is_admin?(socket.assigns[:current_author])
+    is_admin? =
+      AuthorizationPolicy.access(
+        socket.assigns[:current_author],
+        :bypass_enrollment,
+        section_slug
+      )
 
     case {socket.assigns[:current_user], is_admin?} do
       {_, true} ->
@@ -30,11 +35,17 @@ defmodule OliWeb.LiveSessionPlugs.RequireEnrollment do
           end
 
         enrollment =
-          Sections.get_enrollment(section_slug, user.id, filter_by_status: false)
+          case section.status do
+            :active -> AuthorizationPolicy.user_permissions(socket.assigns, section)
+            _ -> Sections.get_enrollment(section.slug, user.id, filter_by_status: false)
+          end
 
         cond do
           enrolled?(enrollment, section) ->
             {:cont, assign(socket, is_enrolled: true)}
+
+          match?(%{status: :unenrolled}, enrollment) ->
+            {:halt, redirect(socket, to: ~p"/workspaces/student")}
 
           section.registration_open && suspended?(enrollment) ->
             if user.independent_learner do

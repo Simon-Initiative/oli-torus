@@ -6,6 +6,7 @@ defmodule OliWeb.Sections.OpenFreeSettings do
   attr(:form, :any, required: true)
   attr(:disabled, :boolean, required: true)
   attr(:is_admin, :boolean, required: true)
+  attr(:can_edit_facilitator, :boolean, required: true)
   attr(:ctx, :map, required: true)
 
   def render(assigns) do
@@ -38,6 +39,14 @@ defmodule OliWeb.Sections.OpenFreeSettings do
             class="form-check-input"
           />
         </div>
+
+        <.input
+          :if={@can_edit_facilitator}
+          type="checkbox"
+          field={@form[:uses_facilitator]}
+          label={gettext("Enable Facilitators")}
+          class="form-check-input"
+        />
 
         <div class="form-row">
           <small class="text-nowrap form-text text-muted">

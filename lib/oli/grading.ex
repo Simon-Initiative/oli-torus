@@ -10,7 +10,6 @@ defmodule Oli.Grading do
 
   alias Oli.Publishing.{DeliveryResolver, PublishedResource}
   alias Oli.Delivery.Sections
-  alias Oli.Delivery.Sections
 
   alias Oli.Delivery.Sections.{
     EnrollmentBrowseOptions,
@@ -45,7 +44,7 @@ defmodule Oli.Grading do
   """
   def send_score_to_lms(section, user, %ResourceAccess{} = resource_access, access_token_provider) do
     # First check to see if grade passback is enabled
-    if section.grade_passback_enabled do
+    if section.grade_passback_enabled and Sections.lms_grade_eligible?(section.id, user.id) do
       case access_token_provider.() do
         {:ok, access_token} -> send_score(section, user, resource_access, access_token)
         e -> e
@@ -79,10 +78,13 @@ defmodule Oli.Grading do
          ) do
       # Finally, post the score for this line item
       {:ok, line_item} ->
-        case to_score(user.sub, resource_access)
-             |> AGS.post_score(line_item, token) do
-          {:ok, _} -> {:ok, :synced}
-          e -> e
+        case Sections.lms_grade_eligible?(section.id, user.id) do
+          true ->
+            with {:ok, _} <- AGS.post_score(to_score(user.sub, resource_access), line_item, token),
+                 do: {:ok, :synced}
+
+          false ->
+            {:ok, :not_synced}
         end
 
       {:error, e} ->
@@ -109,13 +111,18 @@ defmodule Oli.Grading do
     }
   end
 
+  @doc "Parses the section gradebook status filter from web requests."
+  def enrollment_status("all"), do: :all
+  def enrollment_status("unenrolled"), do: :unenrolled
+  def enrollment_status(_), do: :enrolled
+
   @doc """
   Exports the gradebook for the provided section in CSV format
 
   Returns a Stream which can be written to a file or other IO
   """
-  def export_csv(%Section{} = section) do
-    {gradebook, assessments_column_labels} = generate_gradebook_for_section(section)
+  def export_csv(%Section{} = section, status \\ :enrolled) do
+    {gradebook, assessments_column_labels} = generate_gradebook_for_section(section, status)
 
     column_labels =
       ["Status", "Name", "Email", "LMS ID" | assessments_column_labels]
@@ -124,7 +131,7 @@ defmodule Oli.Grading do
     |> sort_data()
     |> DataTable.new()
     |> DataTable.headers(column_labels)
-    |> DataTable.to_csv_content()
+    |> DataTable.to_csv_content(escape_formulas: true)
   end
 
   defp build_gradebook_row(%{user: user} = row) do
@@ -167,7 +174,7 @@ defmodule Oli.Grading do
   `{[%GradebookRow{user: %User{}, scores: [%GradebookScore{}, ...]}, ...], ["Assessment 1 - Points Earned", "Assessment 1 - Points Possible", "Assessment 1 - Percentage"]}`
 
   """
-  def generate_gradebook_for_section(%Section{} = section) do
+  def generate_gradebook_for_section(%Section{} = section, status \\ :enrolled) do
     # get publication page resources, filtered by graded: true and ordered by numbering index
     graded_pages = SectionResourceDepot.graded_pages(section.id)
 
@@ -179,59 +186,14 @@ defmodule Oli.Grading do
         %Oli.Repo.Sorting{direction: :desc, field: :name},
         %EnrollmentBrowseOptions{
           text_search: "",
+          status: status,
+          require_learner: true,
           is_student: true,
           is_instructor: false
         }
       )
 
-    # create a map of all resource accesses, keyed off resource id
-    resource_accesses = fetch_resource_accesses(section.id)
-
-    # Build gradebook map - for each user in the section, create a gradebook row. Using
-    # resource_accesses, create a list of gradebook scores leaving scores null if they do not exist.
-    gradebook =
-      students
-      |> Enum.reverse()
-      |> Enum.reduce([], fn %{id: user_id} = student, acc_rows ->
-        scores =
-          graded_pages
-          |> Enum.reverse()
-          |> Enum.reduce([], fn section_resource, acc_scores ->
-            score =
-              with %{^user_id => student_resource_accesses} <-
-                     resource_accesses[section_resource.resource_id],
-                   %ResourceAccess{
-                     score: score,
-                     out_of: out_of,
-                     was_late: was_late,
-                     resource_attempts_count: resource_attempts_count
-                   } <-
-                     student_resource_accesses do
-                %GradebookScore{
-                  resource_id: section_resource.resource_id,
-                  label: section_resource.title,
-                  score: score,
-                  out_of: out_of,
-                  was_late: was_late,
-                  resource_attempts_count: resource_attempts_count
-                }
-              else
-                _ ->
-                  %GradebookScore{
-                    resource_id: section_resource.resource_id,
-                    label: section_resource.title,
-                    score: nil,
-                    out_of: nil,
-                    was_late: nil,
-                    resource_attempts_count: 0
-                  }
-              end
-
-            [score | acc_scores]
-          end)
-
-        [%GradebookRow{user: student, scores: scores} | acc_rows]
-      end)
+    gradebook = gradebook_rows(section, students, graded_pages)
 
     assessments_column_labels =
       graded_pages
@@ -254,9 +216,39 @@ defmodule Oli.Grading do
   @doc """
   Returns the instructor-facing gradebook rows for a section.
   """
-  def list_gradebook_rows(%Section{} = section) do
-    {rows, _labels} = generate_gradebook_for_section(section)
+  def list_gradebook_rows(%Section{} = section, status \\ :enrolled) do
+    {rows, _labels} = generate_gradebook_for_section(section, status)
     rows
+  end
+
+  @doc "Builds scores for the given section roster page, in the supplied student and assessment order."
+  def gradebook_rows(section, students, graded_pages) do
+    ids = Enum.map(students, & &1.id)
+    resource_ids = Enum.map(graded_pages, & &1.resource_id)
+
+    accesses =
+      gradebook_access_query(section.id, resource_ids)
+      |> where([a], a.user_id in ^ids)
+      |> Repo.all()
+      |> Map.new(fn a -> {{a.user_id, a.resource_id}, a} end)
+
+    for student <- students do
+      scores =
+        for page <- graded_pages do
+          access = accesses[{student.id, page.resource_id}]
+
+          %GradebookScore{
+            resource_id: page.resource_id,
+            label: page.title,
+            score: access && access.score,
+            out_of: access && access.out_of,
+            was_late: access && access.was_late,
+            resource_attempts_count: if(access, do: access.resource_attempts_count, else: 0)
+          }
+        end
+
+      %GradebookRow{user: student, scores: scores}
+    end
   end
 
   @doc """
@@ -428,46 +420,23 @@ defmodule Oli.Grading do
   defp ensure_valid_number(value) when is_float(value), do: value
   defp ensure_valid_number(_), do: 1.0
 
+  @doc "Returns gradebook resource accesses keyed by resource and user ID."
   def fetch_resource_accesses(section_id) do
-    fetch_gradebook_resource_accesses(section_id)
-    |> Enum.reduce(%{}, fn resource_access, acc ->
-      case acc[resource_access.resource_id] do
-        nil ->
-          Map.put_new(
-            acc,
-            resource_access.resource_id,
-            Map.put_new(%{}, resource_access.user_id, resource_access)
-          )
+    resource_ids = Enum.map(SectionResourceDepot.graded_pages(section_id), & &1.resource_id)
 
-        resource_accesses ->
-          Map.put(
-            acc,
-            resource_access.resource_id,
-            Map.put_new(resource_accesses, resource_access.user_id, resource_access)
-          )
-      end
-    end)
+    gradebook_access_query(section_id, resource_ids)
+    |> Repo.all()
+    |> Enum.group_by(& &1.resource_id)
+    |> Map.new(fn {id, rows} -> {id, Map.new(rows, &{&1.user_id, &1})} end)
   end
 
-  defp fetch_gradebook_resource_accesses(section_id) do
-    graded_resource_ids =
-      SectionResourceDepot.graded_pages(section_id)
-      |> Enum.map(& &1.resource_id)
-
-    Repo.all(
-      from(
-        resource_access in ResourceAccess,
-        left_join: resource_attempt in Attempts.ResourceAttempt,
-        on: resource_access.id == resource_attempt.resource_access_id,
-        where:
-          resource_access.resource_id in ^graded_resource_ids and
-            resource_access.section_id == ^section_id,
-        group_by: resource_access.id,
-        select: resource_access,
-        select_merge: %{
-          resource_attempts_count: count(resource_attempt.id)
-        }
-      )
-    )
+  defp gradebook_access_query(section_id, graded_resource_ids) do
+    from a in ResourceAccess,
+      left_join: attempt in Attempts.ResourceAttempt,
+      on: a.id == attempt.resource_access_id,
+      where: a.section_id == ^section_id and a.resource_id in ^graded_resource_ids,
+      group_by: a.id,
+      select: a,
+      select_merge: %{resource_attempts_count: count(attempt.id)}
   end
 end

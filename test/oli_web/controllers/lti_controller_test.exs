@@ -430,7 +430,9 @@ defmodule OliWeb.LtiControllerTest do
         verified_at =
           case mode do
             :stale -> now - 301
-            :future -> now + 31
+            # The unit test covers the exact skew boundary with a fixed clock.
+            # Allow for a second to roll over during the signed HTTP request.
+            :future -> now + 60
             _ -> now
           end
 
@@ -797,6 +799,94 @@ defmodule OliWeb.LtiControllerTest do
       refute Oli.Repo.get_by(User, email: another_lti_user.email).name == new_name
     end
 
+    test "signed LMS launches use the assigned Instructor role until the override is cleared", %{
+      conn: conn,
+      registration: registration,
+      deployment: deployment,
+      institution: institution
+    } do
+      jwk = jwk_fixture()
+      cache_keyset_for_registration(registration, jwk)
+      signer = Joken.Signer.create("RS256", %{"pem" => jwk.pem}, %{"kid" => jwk.kid})
+
+      section =
+        insert(:section,
+          type: :enrollable,
+          institution: institution,
+          lti_1p3_deployment: deployment
+        )
+
+      user =
+        insert(:user,
+          independent_learner: false,
+          sub: Oli.Lti.TestHelpers.security_detail_data()["sub"],
+          lti_institution_id: institution.id
+        )
+
+      instructor = ContextRoles.get_role(:context_instructor)
+      learner = ContextRoles.get_role(:context_learner)
+      actor = insert(:user)
+      Sections.enroll(actor.id, section.id, [instructor])
+      {:ok, enrollment} = Sections.enroll(user.id, section.id, [learner])
+      {:ok, _} = Sections.RoleDesignation.change_role(actor, section.id, user.id, instructor.id)
+
+      launch = fn roles ->
+        state = UUID.uuid4()
+        conn = init_launch_session(conn, state)
+
+        claims =
+          Oli.Lti.TestHelpers.all_default_claims()
+          |> Map.drop(["iss", "aud"])
+          |> put_in(
+            ["https://purl.imsglobal.org/spec/lti/claim/context", "id"],
+            section.context_id
+          )
+          |> Map.put("https://purl.imsglobal.org/spec/lti/claim/roles", roles)
+
+        {:ok, claims} =
+          Joken.Config.default_claims(iss: registration.issuer, aud: registration.client_id)
+          |> Joken.generate_claims(claims)
+
+        {:ok, id_token, _} = Joken.encode_and_sign(claims, signer)
+        post(conn, Routes.lti_path(conn, :launch, %{state: state, id_token: id_token}))
+      end
+
+      assert redirected_to(launch.([learner.uri])) == "/sections/#{section.slug}/manage"
+      assert Oli.Repo.reload!(enrollment).role_overridden
+
+      {:ok, cleared} =
+        Sections.RoleDesignation.change_role(actor, section.id, user.id, :clear_override)
+
+      assert Enum.map(cleared.context_roles, & &1.id) == [instructor.id]
+      assert redirected_to(launch.([learner.uri])) == "/sections/#{section.slug}"
+      enrollment = enrollment |> Oli.Repo.reload!() |> Oli.Repo.preload(:context_roles)
+      assert Enum.map(enrollment.context_roles, & &1.id) == [learner.id]
+      refute enrollment.role_overridden
+
+      mentor = ContextRoles.get_role(:context_mentor).uri
+      assert redirected_to(launch.([mentor, learner.uri])) == "/sections/#{section.slug}"
+      assert Oli.Delivery.AuthorizationPolicy.access(user, :start_attempt, section)
+
+      section |> Ecto.Changeset.change(uses_facilitator: true) |> Oli.Repo.update!()
+
+      for others <- [
+            [],
+            [instructor.uri],
+            [learner.uri],
+            [ContextRoles.get_role(:context_content_developer).uri],
+            [ContextRoles.get_role(:context_administrator).uri]
+          ] do
+        assert redirected_to(launch.([mentor | others])) == "/sections/#{section.slug}"
+        assert Oli.Delivery.AuthorizationPolicy.facilitator?(user, section)
+        refute Oli.Delivery.AuthorizationPolicy.access(user, :manage_section, section)
+        refute Oli.Delivery.AuthorizationPolicy.access(user, :start_attempt, section)
+      end
+
+      assert redirected_to(launch.(["Mentor", learner.uri])) == "/sections/#{section.slug}"
+      refute Oli.Delivery.AuthorizationPolicy.facilitator?(user, section)
+      assert Oli.Delivery.AuthorizationPolicy.access(user, :start_attempt, section)
+    end
+
     test "launch does not re-enroll a suspended learner", %{
       conn: conn,
       registration: registration,
@@ -884,6 +974,7 @@ defmodule OliWeb.LtiControllerTest do
         insert(:section,
           lti_1p3_deployment: deployment,
           institution: institution,
+          type: :enrollable,
           context_id: "new-learner-context",
           status: :active
         )
@@ -905,6 +996,8 @@ defmodule OliWeb.LtiControllerTest do
         )
 
       launch = fn state ->
+        claims = Map.put(claims, "nonce", UUID.uuid4())
+
         {:ok, claims} =
           Joken.Config.default_claims(iss: registration.issuer, aud: registration.client_id)
           |> Joken.generate_claims(claims)
@@ -940,7 +1033,10 @@ defmodule OliWeb.LtiControllerTest do
       assert event.entity_id == to_string(enrollment.id)
       assert event.changes["context_roles"] == %{"operation" => "set", "after" => ["learner"]}
 
-      launch.("second-launch-state")
+      assert enrollment.lms_membership_status == :active
+      version = Oli.Repo.reload!(section).roster_version
+      assert launch.("second-launch-state").status == 302
+      assert Oli.Repo.reload!(section).roster_version == version
 
       assert length(audit_events(:enrollment_changed, affected_user_id: lti_user.id)) == 1
     end

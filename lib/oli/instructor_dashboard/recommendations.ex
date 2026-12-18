@@ -385,6 +385,17 @@ defmodule Oli.InstructorDashboard.Recommendations do
     end
   end
 
+  @doc "Lists the latest saved recommendation per scope without generating new recommendations."
+  def ready_messages(section_id) do
+    from(r in RecommendationInstance,
+      where: r.section_id == ^section_id and r.state == :ready,
+      distinct: [r.container_type, r.container_id],
+      order_by: [desc: r.inserted_at, desc: r.id],
+      select: r.message
+    )
+    |> Repo.all()
+  end
+
   @doc """
   Returns the latest terminal recommendation instance for a section and scope.
   """
@@ -952,7 +963,7 @@ defmodule Oli.InstructorDashboard.Recommendations do
        when is_integer(section_id) and is_integer(user_id) and user_id > 0 do
     case {Accounts.get_user(user_id, preload: []), Sections.get_section_by(id: section_id)} do
       {%User{} = user, %{slug: slug}} ->
-        if Sections.is_instructor?(user, slug) do
+        if Oli.Delivery.AuthorizationPolicy.access(user, :give_recommendation_feedback, slug) do
           :ok
         else
           {:error, :section_access_denied}

@@ -70,7 +70,7 @@ defmodule Oli.Delivery.Sections.SecureDeliverySettingsTest do
   end
 
   test "institution administrator without instructor role can edit secure delivery", ctx do
-    administrator = insert(:user)
+    administrator = insert(:user, lti_institution_id: ctx.section.institution_id)
 
     {:ok, administrator} =
       Oli.TestHelpers.put_platform_roles_fixture(administrator, [

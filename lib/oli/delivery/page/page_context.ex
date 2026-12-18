@@ -49,7 +49,7 @@ defmodule Oli.Delivery.Page.PageContext do
   alias Oli.Delivery.Attempts.Core, as: Attempts
   alias Oli.Delivery.Page.ObjectivesRollup
   alias Oli.Delivery.Experiments.PageDecisions
-  alias Oli.Delivery.Sections
+  alias Oli.Delivery.{AuthorizationPolicy, Sections}
   alias Oli.Delivery.Sections.Section
   alias Oli.Resources.Collaboration
   alias Oli.Utils.BibUtils
@@ -64,7 +64,7 @@ defmodule Oli.Delivery.Page.PageContext do
   to a renderer.
   """
   @decorate transaction_event()
-  def create_for_review(section_slug, attempt_guid, user, is_admin?) do
+  def create_for_review(section_slug, attempt_guid, user, is_admin?, permissions \\ nil) do
     section = Oli.Delivery.Sections.get_section_by_slug(section_slug)
 
     {progress_state, resource_attempts, latest_attempts, activities, user_for_attempt,
@@ -130,7 +130,7 @@ defmodule Oli.Delivery.Page.PageContext do
           {true, false}
 
         _ ->
-          user_roles = Sections.get_user_roles(user, section_slug)
+          user_roles = display_roles(permissions, user, section_slug)
           {user_roles.is_instructor?, user_roles.is_student?}
       end
 
@@ -152,6 +152,15 @@ defmodule Oli.Delivery.Page.PageContext do
       effective_settings: effective_settings
     }
   end
+
+  defp display_roles(
+         %AuthorizationPolicy{user_id: id, slug: slug} = permissions,
+         %{id: id},
+         slug
+       ),
+       do: Sections.get_user_roles(permissions)
+
+  defp display_roles(_, user, slug), do: Sections.get_user_roles(user, slug)
 
   # For the given resource attempt, retrieve all historical activity attempt records,
   # assembling them into a map of activity_id to a list of the activity attempts, including
@@ -175,15 +184,15 @@ defmodule Oli.Delivery.Page.PageContext do
   information is collected and then assembled in a fashion that can be given
   to a renderer.
 
-  The `opts` parameter is a keyword list that can contain the following options:
-  - track_access: a boolean that determines whether to track access to the page. Defaults to true.
+  The caller may pass the current request's delivery permissions for display flags.
   """
   @decorate transaction_event()
   def create_for_visit(
         %Section{slug: section_slug, id: section_id} = section,
         page_slug,
         user,
-        datashop_session_id
+        datashop_session_id,
+        permissions \\ nil
       ) do
     # resolve the page revision per section
     page_revision =
@@ -273,7 +282,7 @@ defmodule Oli.Delivery.Page.PageContext do
         )
       end)
 
-    user_roles = Sections.get_user_roles(user, section_slug)
+    user_roles = display_roles(permissions, user, section_slug)
 
     license = Oli.Authoring.Course.get_project_license(page_revision.id, section_slug)
 

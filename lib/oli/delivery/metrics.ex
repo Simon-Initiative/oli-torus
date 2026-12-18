@@ -32,7 +32,7 @@ defmodule Oli.Delivery.Metrics do
       from(e in Enrollment,
         join: ecr in assoc(e, :context_roles),
         join: u in assoc(e, :user),
-        where: e.section_id == ^section_id,
+        where: e.section_id == ^section_id and e.status == :enrolled,
         where: ecr.id == ^learner_id,
         select: u,
         distinct: u
@@ -642,8 +642,7 @@ defmodule Oli.Delivery.Metrics do
       student_id_n => student_n_last_interaction
     }
   """
-  @spec students_last_interaction_across(section :: map, container_id :: any) :: map
-  def students_last_interaction_across(section, container_id \\ nil) do
+  def students_last_interaction_across(section, container_id \\ nil, student_ids \\ nil) do
     on =
       case container_id do
         nil ->
@@ -671,19 +670,22 @@ defmodule Oli.Delivery.Metrics do
         on: e.section_id == s.id,
         left_join: ra in ResourceAccess,
         on: ^on,
-        where: s.slug == ^section.slug and e.status == :enrolled,
-        group_by: [e.user_id, e.updated_at],
+        where: s.slug == ^section.slug,
+        group_by: [e.user_id, e.updated_at, e.status],
         select: {
           e.user_id,
           fragment(
-            "coalesce(MAX(?), ?)",
+            "coalesce(MAX(?), CASE WHEN ? = 'enrolled' THEN ? END)",
             ra.updated_at,
+            e.status,
             e.updated_at
           )
         }
       )
 
-    Repo.all(query)
+    query
+    |> interaction_cohort(student_ids)
+    |> Repo.all()
     |> Enum.into(%{})
   end
 
@@ -699,32 +701,36 @@ defmodule Oli.Delivery.Metrics do
       student_id_n => student_n_last_interaction
     }
   """
-  @spec students_last_interaction_for_page(section_slug :: String.t(), page_id :: integer) :: map
-  def students_last_interaction_for_page(section_slug, page_id) do
+  def students_last_interaction_for_page(section_slug, page_id, student_ids \\ nil) do
     query =
       from(
         s in Section,
         join: e in Enrollment,
         on: e.section_id == s.id,
         left_join: ra in ResourceAccess,
-        on: e.user_id == ra.user_id and e.section_id == ra.section_id,
-        where:
-          s.slug == ^section_slug and (ra.resource_id == ^page_id or is_nil(ra.resource_id)) and
-            e.status == :enrolled,
-        group_by: [e.user_id, e.updated_at],
+        on:
+          e.user_id == ra.user_id and e.section_id == ra.section_id and ra.resource_id == ^page_id,
+        where: s.slug == ^section_slug,
+        group_by: [e.user_id, e.updated_at, e.status],
         select: {
           e.user_id,
           fragment(
-            "coalesce(MAX(?), ?)",
+            "coalesce(MAX(?), CASE WHEN ? = 'enrolled' THEN ? END)",
             ra.updated_at,
+            e.status,
             e.updated_at
           )
         }
       )
 
-    Repo.all(query)
+    query
+    |> interaction_cohort(student_ids)
+    |> Repo.all()
     |> Enum.into(%{})
   end
+
+  defp interaction_cohort(query, nil), do: where(query, [_, e], e.status == :enrolled)
+  defp interaction_cohort(query, ids), do: where(query, [_, e], e.user_id in ^ids)
 
   @doc """
   Given a list of objective revisions it calculates the aggregated proficiency for each of those objectives

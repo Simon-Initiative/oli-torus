@@ -41,7 +41,7 @@ defmodule Oli.Delivery.Paywall do
       ) do
     user = Repo.preload(user, :platform_roles)
 
-    if Sections.is_instructor?(user, slug) or Sections.is_admin?(user, slug) do
+    if Oli.Delivery.AuthorizationPolicy.access(user, :bypass_paywall, section) do
       AccessSummary.instructor()
     else
       enrollment = Sections.get_enrollment(slug, id)
@@ -88,14 +88,22 @@ defmodule Oli.Delivery.Paywall do
 
   def summarize_access(
         %User{} = user,
-        %Section{slug: slug, requires_payment: true, amount: amount} = section,
-        user_role_id,
+        %Section{requires_payment: true, amount: amount} = section,
+        _user_role_id,
         enrollment,
         payment
       ) do
-    user = Repo.preload(user, :platform_roles)
+    actor =
+      case enrollment do
+        %Enrollment{context_roles: roles, user: %User{platform_roles: platform}}
+        when is_list(roles) and is_list(platform) ->
+          enrollment
 
-    if user_role_id in Sections.get_instructor_role_ids() or Sections.is_admin?(user, slug) do
+        _ ->
+          user
+      end
+
+    if Oli.Delivery.AuthorizationPolicy.access(actor, :bypass_paywall, section) do
       AccessSummary.instructor()
     else
       if is_nil(enrollment) and section.requires_enrollment do
@@ -1092,6 +1100,32 @@ defmodule Oli.Delivery.Paywall do
   """
   def get_payment_by(clauses) do
     Repo.get_by(Payment, clauses)
+  end
+
+  @doc "Changes payment for the current section enrollment using the authenticated administrator."
+  def manage_payment(actor, %Section{} = section, student_id, action)
+      when action in [:bypass, :invalidate] do
+    with :ok <-
+           Oli.Delivery.AuthorizationPolicy.authorize_current(actor, :manage_payment, section),
+         %Section{requires_payment: true} <- Sections.get_section_by(id: section.id),
+         %Enrollment{} = enrollment <- Sections.get_enrollment(section.slug, student_id) do
+      context = Oli.Auditing.Context.for_actor(actor, source: :ui)
+
+      case action do
+        :invalidate ->
+          Oli.Delivery.Paywall.Audited.invalidate_payment(
+            context,
+            section,
+            enrollment.id,
+            actor.id
+          )
+
+        :bypass ->
+          Oli.Delivery.Paywall.Audited.bypass_payment(context, section, enrollment.id, actor.id)
+      end
+    else
+      _ -> {:error, :forbidden}
+    end
   end
 
   @doc """

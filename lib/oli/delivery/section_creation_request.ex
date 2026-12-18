@@ -66,7 +66,9 @@ defmodule Oli.Delivery.SectionCreationRequest do
   """
   @spec actor_account(Author.t() | nil, User.t() | nil) :: Author.t() | User.t() | nil
   def actor_account(author, user) do
-    if Oli.Accounts.is_admin?(author), do: author, else: user || author
+    if Oli.Delivery.AuthorizationPolicy.access(author, :create_section, :direct),
+      do: author,
+      else: user || author
   end
 
   @doc """

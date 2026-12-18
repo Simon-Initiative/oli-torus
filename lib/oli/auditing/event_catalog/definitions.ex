@@ -352,7 +352,19 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
          change_fields: Fields.section_settings(),
          detail_keys:
            ~w(section_title type base_project_id creation_source copied_groups blueprint_id)
-       ], section_lifecycle_events()},
+       ],
+       section_lifecycle_events() ++
+         [
+           {:roster_sync_requested, "Roster sync requested",
+            "A roster sync preview was requested for the section.",
+            entity_types: [:section], detail_keys: ~w(run_id)},
+           {:roster_sync_applied, "Roster sync applied",
+            "The approved roster changes were committed for the section.",
+            entity_types: [:section], detail_keys: ~w(run_id)},
+           {:roster_sync_approved, "Roster sync approved",
+            "The roster sync preview was approved for application.",
+            entity_types: [:section], detail_keys: ~w(run_id)}
+         ]},
       {:enrollment, "Enrollment and access",
        [
          entity_types: [:invitation, :enrollment],

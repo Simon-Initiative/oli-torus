@@ -11,7 +11,6 @@ defmodule Oli.Dashboard.ScopeResolver do
   alias Oli.Dashboard.Scope
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.SectionResourceDepot
-  alias Oli.Repo
 
   @type dashboard_context_type :: :section | :project
   @type dashboard_context :: %{type: dashboard_context_type(), id: pos_integer()}
@@ -123,15 +122,7 @@ defmodule Oli.Dashboard.ScopeResolver do
   end
 
   defp default_section_authorizer(%User{} = user, section) do
-    case Sections.is_instructor?(user, section.slug) do
-      true ->
-        true
-
-      false ->
-        user
-        |> Repo.preload(:platform_roles)
-        |> Sections.is_admin?(section.slug)
-    end
+    Oli.Delivery.AuthorizationPolicy.access(user, :read_dashboard, section)
   end
 
   defp user_from_opts(opts) do

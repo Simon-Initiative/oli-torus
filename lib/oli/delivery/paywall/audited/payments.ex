@@ -57,6 +57,7 @@ defmodule Oli.Delivery.Paywall.Audited.Payments do
     transaction(fn ->
       with %Enrollment{} = enrollment <- lock_enrollment(section, enrollment_id),
            before = active_payment(enrollment.id),
+           :ok <- if(before, do: {:error, :already_paid}, else: :ok),
            {:ok, payment} <-
              Paywall.create_payment(%{
                type: :bypass,

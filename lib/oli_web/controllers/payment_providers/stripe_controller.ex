@@ -107,7 +107,7 @@ defmodule OliWeb.PaymentProviders.StripeController do
       user_id: user.id
     })
 
-    if Sections.is_enrolled?(user.id, section_slug) do
+    if Oli.Delivery.AuthorizationPolicy.access(user, :make_payment, section_slug) do
       # Lookup the section, determine the product, and determine the cost. For security
       # reasons, we *always* calculate cost on the server instead of allowing the client
       # to pass the cost along to the server.

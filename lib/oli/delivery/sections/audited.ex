@@ -12,8 +12,7 @@ defmodule Oli.Delivery.Sections.Audited do
 
   Enrollment commands that a person uses to give a role (`invite_to_section/4`,
   `change_enrollment_role/4`, `enroll_users/4`) take `:student` or `:instructor` and map it
-  to the LTI context role, so no application path grants another context role. Granting
-  another role means extending these commands and deciding its event. LTI launches keep
+  to the LTI context role. Role designation also supports a facilitator when enabled. LTI launches keep
   the roles the platform sends (`provision_lti_enrollment/4`), and `Sections.enroll/4`
   stays available for setup without recording.
 
@@ -54,12 +53,37 @@ defmodule Oli.Delivery.Sections.Audited do
     Lifecycle,
     PublicationUpdates,
     Remix,
-    Schedule
+    Schedule,
+    Support
   }
 
   alias Oli.Delivery.Sections.Audited.SectionSettings
   alias Oli.Publishing.Publications.Publication
   alias Oli.Resources.Collaboration.CollabSpaceConfig
+
+  @doc "Records a roster preview request, approval or application inside the sync transaction."
+  def record_roster_sync(%Context{} = context, event, %Section{} = section, run_id)
+      when event in [:roster_sync_requested, :roster_sync_applied, :roster_sync_approved] do
+    Support.record(context, %{
+      event_type: event,
+      entity: {:section, section.id, section},
+      scope: Support.scope(section),
+      details: %{run_id: run_id},
+      event_key: "roster_sync:#{run_id}:#{event}"
+    })
+  end
+
+  @doc "Audits the role designation operation in the caller's locked transaction."
+  defdelegate record_designation(context, section, user_id, operation), to: Enrollments
+
+  @doc "Saves the section details form with deployment and facilitator validation."
+  def update_details(section, attrs, actor) do
+    context = Context.for_actor(actor, source: :ui)
+
+    SectionSettings.write_details(context, section, attrs, fn current, attrs ->
+      Oli.Delivery.Sections.details_changeset(current, attrs, actor, section.uses_facilitator)
+    end)
+  end
 
   @type command_error ::
           :invalid_request

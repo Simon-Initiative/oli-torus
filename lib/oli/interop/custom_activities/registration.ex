@@ -9,7 +9,7 @@ defmodule Oli.Interop.CustomActivities.Registration do
       %{
         date_created: DateTime.to_unix(context.enrollment.inserted_at),
         guid: context.enrollment.id,
-        role: Oli.Delivery.Sections.contains_instructor_role?(context.enrollment.context_roles),
+        role: context.can_instruct,
         section_guid: context.section.slug,
         status: "valid",
         user_guid: context.user.email

@@ -9,6 +9,38 @@ defmodule OliWeb.AttemptControllerTest do
   describe "bulk activity attempt request" do
     setup [:setup_session]
 
+    test "a previous learner loses access to prior attempts after designation", %{
+      conn: conn,
+      map: map
+    } do
+      section = map.section |> Ecto.Changeset.change(uses_facilitator: true) |> Oli.Repo.update!()
+
+      {:ok, _} =
+        Oli.Delivery.Sections.enroll(map.user1.id, section.id, [
+          Lti_1p3.Roles.ContextRoles.get_role(:context_mentor)
+        ])
+
+      path = Routes.attempt_path(conn, :bulk_retrieve, section.slug)
+
+      assert response(
+               post(conn, path, %{"attemptGuids" => [map.activity_attempt1.attempt_guid]}),
+               403
+             )
+
+      attempt = map.attempt1.attempt_guid
+      before = Core.get_resource_access_from_guid(attempt)
+
+      assert response(
+               post(conn, Routes.page_lifecycle_path(conn, :transition), %{
+                 "attempt_guid" => attempt,
+                 "action" => "mark_completed"
+               }),
+               403
+             )
+
+      assert Core.get_resource_access_from_guid(attempt).progress == before.progress
+    end
+
     test "can fetch many activity attempts", %{
       conn: conn,
       map: map
@@ -344,6 +376,11 @@ defmodule OliWeb.AttemptControllerTest do
       )
 
     user = map.user1
+
+    {:ok, _} =
+      Oli.Delivery.Sections.enroll(user.id, map.section.id, [
+        Lti_1p3.Roles.ContextRoles.get_role(:context_learner)
+      ])
 
     Oli.Lti.TestHelpers.all_default_claims()
     |> put_in(["https://purl.imsglobal.org/spec/lti/claim/context", "id"], map.section.slug)

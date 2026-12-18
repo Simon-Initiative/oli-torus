@@ -39,11 +39,17 @@ defmodule OliWeb.Delivery.Student.ReviewLive do
       ) do
     Logger.debug("ReviewLive mount")
 
-    is_admin = Map.get(socket.assigns, :is_admin, false)
     current_user = Map.get(socket.assigns, :current_user)
 
     if connected?(socket) do
-      attempt_owner = Oli.Delivery.Attempts.Core.get_user_from_attempt_guid(attempt_guid)
+      access =
+        Oli.Delivery.Attempts.PageLifecycle.attempt_access(attempt_guid, socket.assigns, section)
+
+      attempt_owner =
+        if access != :denied do
+          Oli.Delivery.Attempts.Core.get_user_from_attempt_guid(attempt_guid)
+        end
+
       socket = maybe_hide_preview_header(socket, attempt_owner, current_user)
 
       case attempt_owner do
@@ -54,7 +60,14 @@ defmodule OliWeb.Delivery.Student.ReviewLive do
            |> redirect(to: Utils.learn_live_path(section.slug))}
 
         student ->
-          page_context = PageContext.create_for_review(section.slug, attempt_guid, student, false)
+          page_context =
+            PageContext.create_for_review(
+              section.slug,
+              attempt_guid,
+              student,
+              false,
+              socket.assigns[:delivery_permissions]
+            )
 
           socket = assign(socket, page_context: page_context)
 
@@ -88,13 +101,7 @@ defmodule OliWeb.Delivery.Student.ReviewLive do
 
           page_revision = page_context.page
 
-          admin_or_instructor? =
-            is_admin || Oli.Delivery.Sections.has_instructor_role?(current_user, section.slug)
-
-          can_access_attempt? =
-            ReviewPolicy.allowed?(attempt_guid, current_user, section, page_context)
-
-          if admin_or_instructor? || can_access_attempt? do
+          if ReviewPolicy.allowed?(access, page_context) do
             socket =
               socket
               |> assign(page_context: page_context)

@@ -11,9 +11,7 @@ defmodule OliWeb.LiveSessionPlugs.AuthorizeSectionPreview do
   use OliWeb, :verified_routes
 
   import Phoenix.LiveView, only: [redirect: 2]
-
-  alias Oli.Accounts
-  alias Oli.Delivery.Sections
+  alias Oli.Delivery.AuthorizationPolicy
 
   @doc """
   Continues the mount for section instructors and admins; halts with a redirect otherwise.
@@ -24,8 +22,9 @@ defmodule OliWeb.LiveSessionPlugs.AuthorizeSectionPreview do
   def on_mount(:default, :not_mounted_at_router, _session, socket), do: {:cont, socket}
 
   def on_mount(:default, %{"section_slug" => section_slug}, _session, socket) do
-    case Accounts.is_admin?(socket.assigns[:current_author]) or
-           Sections.is_instructor?(socket.assigns[:current_user], section_slug) do
+    permissions = AuthorizationPolicy.resolve(socket.assigns, section_slug)
+
+    case AuthorizationPolicy.allowed?(permissions, :preview_instructor_content) do
       true -> {:cont, socket}
       false -> {:halt, redirect(socket, to: ~p"/sections/#{section_slug}")}
     end

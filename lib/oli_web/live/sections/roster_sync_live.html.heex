@@ -1,0 +1,401 @@
+<div
+  :if={@summary}
+  class="mx-auto w-full min-w-0 max-w-5xl space-y-6 px-4 py-6 text-Text-text-high"
+>
+  <header class="space-y-2">
+    <h1 class="text-2xl font-semibold">{gettext("Roster Synchronization")}</h1>
+    <p class="text-sm leading-relaxed text-Text-text-low">
+      {gettext(
+        "Sync can enroll LMS members before their first launch. Students withdrawn by the LMS keep their coursework, grades and progress. An active LMS membership or a later valid launch restores access. Independently managed enrollments and manual role overrides are preserved."
+      )}
+    </p>
+  </header>
+
+  <section
+    aria-label={gettext("Course and LMS")}
+    class="rounded-xl border border-Border-border-default bg-Surface-surface-primary"
+  >
+    <div class="flex flex-wrap items-center justify-between gap-4 p-4 sm:px-6">
+      <div class="min-w-0 space-y-1">
+        <h2 class="text-lg font-semibold">{@summary.course}</h2>
+        <p :if={@summary.lms} class="break-words text-sm text-Text-text-low">
+          {@summary.lms} · {@summary.context_id}
+        </p>
+      </div>
+      <Button.button
+        :if={@summary.can_request?}
+        variant={:primary}
+        id="request-roster"
+        phx-click="request"
+        phx-disable-with={gettext("Synchronizing…")}
+      >
+        {gettext("Synchronize Roster")}
+      </Button.button>
+      <.link
+        :if={@summary.open && (@run == nil || @run.id != @summary.open.id)}
+        patch={roster_path(@section, %{run_id: @summary.open.id})}
+        class="font-semibold text-Text-text-link underline"
+      >
+        {gettext("View current run")}
+      </.link>
+    </div>
+    <p
+      :if={match?({:error, _}, @summary.capability)}
+      class="mx-4 mb-4 rounded-md border border-Border-border-default bg-Background-bg-secondary px-4 py-3 text-sm sm:mx-6"
+    >
+      {reason_text(elem(@summary.capability, 1))}
+    </p>
+    <dl class="grid grid-cols-2 gap-4 rounded-b-xl border-t border-Border-border-default bg-Background-bg-secondary p-4 text-sm sm:grid-cols-4 sm:px-6">
+      <div>
+        <dt class="text-Text-text-low">{gettext("Active enrollments")}</dt>
+        <dd class="mt-1 font-semibold tabular-nums">{@summary.active}</dd>
+      </div>
+      <div>
+        <dt class="text-Text-text-low">{gettext("Unenrolled")}</dt>
+        <dd class="mt-1 font-semibold tabular-nums">{@summary.unenrolled}</dd>
+      </div>
+      <div>
+        <dt class="text-Text-text-low">{gettext("Last successful sync")}</dt>
+        <dd class="mt-1 font-semibold">
+          {display_time(@summary.latest_success && @summary.latest_success.finished_at, @ctx)}
+        </dd>
+      </div>
+      <div :if={@summary.latest}>
+        <dt class="text-Text-text-low">{gettext("Latest attempt")}</dt>
+        <dd class="mt-1 font-semibold">{status(@summary.latest.status)}</dd>
+        <dd>{display_time(@summary.latest.inserted_at, @ctx)}</dd>
+      </div>
+    </dl>
+  </section>
+
+  <section
+    :if={@run}
+    id="roster-run"
+    aria-labelledby="roster-run-heading"
+    class="rounded-xl border border-Border-border-default bg-Surface-surface-primary"
+  >
+    <div class="space-y-4 p-4 sm:px-6">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <h2 id="roster-run-heading" class="text-lg font-semibold">{gettext("Run")} #{@run.id}</h2>
+        <p
+          role="status"
+          class="rounded-md border border-Border-border-default bg-Background-bg-secondary px-3 py-1 text-sm font-semibold"
+        >
+          {status(@run.status)}<span :if={@run.status in [:queued, :running]}> · {if @run.step == :apply, do: gettext("Applying changes"), else: gettext("Retrieving roster")}</span>
+        </p>
+      </div>
+      <dl class="grid grid-cols-2 gap-4 text-sm sm:grid-cols-4">
+        <div>
+          <dt class="text-Text-text-low">{gettext("Requested by")}</dt>
+          <dd class="mt-1 break-words font-semibold">{@run.requester_label}</dd>
+        </div>
+        <div :if={@run.approver_label}>
+          <dt class="text-Text-text-low">{gettext("Approved by")}</dt>
+          <dd class="mt-1 break-words font-semibold">{@run.approver_label}</dd>
+        </div>
+        <div>
+          <dt class="text-Text-text-low">{gettext("LMS memberships retrieved")}</dt>
+          <dd class="mt-1 font-semibold tabular-nums">{@run.retrieved}</dd>
+        </div>
+        <div>
+          <dt class="text-Text-text-low">{gettext("Pages")}</dt>
+          <dd class="mt-1 font-semibold tabular-nums">{@run.pages}</dd>
+        </div>
+        <div :if={@run.status == :queued && @run.retry_at}>
+          <dt class="text-Text-text-low">{gettext("Next retry")}</dt>
+          <dd class="mt-1 font-semibold">{display_time(@run.retry_at, @ctx)}</dd>
+        </div>
+        <div :if={@run.status == :awaiting_confirmation}>
+          <dt class="text-Text-text-low">{gettext("Preview expires")}</dt>
+          <dd class="mt-1 font-semibold">{display_time(@run.expires_at, @ctx)}</dd>
+        </div>
+      </dl>
+      <p :if={@run.status in [:completed, :failed]} class="text-sm font-semibold">
+        {gettext("Committed enrollment changes")}: {@run.committed_changes}
+      </p>
+      <p
+        :if={@run.reason && @run.status in [:awaiting_confirmation, :failed]}
+        class="rounded-md bg-Background-bg-secondary p-3 text-sm"
+      >
+        {reason_text(@run.reason)}
+      </p>
+      <p
+        :if={
+          @run.status == :awaiting_confirmation && match?({:error, _}, @run.approval) &&
+            @run.approval != {:error, :last_manager}
+        }
+        class="rounded-md bg-Background-bg-secondary p-3 text-sm"
+      >
+        {reason_text(elem(@run.approval, 1))}
+      </p>
+    </div>
+    <div
+      :if={@run.can_inspect?}
+      class="space-y-3 border-t border-Border-border-default p-4 sm:px-6"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="text-base font-semibold">
+          {if @run.status == :completed, do: gettext("Results"), else: gettext("Proposed changes")}
+        </h3>
+        <.link
+          :if={@params["details"] != "1"}
+          patch={roster_path(@section, %{"run_id" => @run.id, "details" => "1"})}
+          class="text-sm font-semibold text-Text-text-link underline"
+        >
+          {if @run.status == :completed,
+            do: gettext("View affected people"),
+            else: gettext("View proposed changes")}
+        </.link>
+      </div>
+      <dl class="grid grid-cols-2 gap-3 rounded-lg bg-Background-bg-secondary p-3 sm:grid-cols-5">
+        <div :for={key <- ~w(new reactivated unenrolled updated unchanged)}>
+          <dt class="text-sm text-Text-text-low">{outcome(key)}</dt>
+          <dd class="mt-1 text-lg font-semibold tabular-nums">{@run.counts[key] || 0}</dd>
+        </div>
+      </dl>
+      <p class="flex flex-wrap gap-x-4 gap-y-1 text-sm text-Text-text-low">
+        <span>
+          {gettext("Role changes")}: {@run.counts["role_changes"] || 0}
+        </span>
+        <span>
+          {gettext("Independent enrollments preserved")}: {@run.counts["independent_preserved"] ||
+            0}
+        </span>
+      </p>
+      <p :if={@run.counts["active_lms_instructors"] == 0} class="text-sm">
+        {gettext("The LMS roster lists no active instructors.")}
+      </p>
+      <p :if={(@run.counts["unmapped"] || 0) > 0} class="text-sm">
+        {gettext("Memberships without a recognized role")}: {@run.counts["unmapped"]}
+      </p>
+    </div>
+    <div
+      :if={@run.can_confirm? || @run.can_refresh?}
+      class="flex flex-wrap gap-3 border-t border-Border-border-default px-4 py-3 sm:px-6"
+    >
+      <Button.button
+        :if={@run.can_confirm?}
+        id="confirm-roster"
+        variant={:primary}
+        phx-click="confirm"
+        phx-disable-with={gettext("Applying changes…")}
+        phx-value-id={@run.id}
+        phx-value-ref={@run.preview_ref}
+      >
+        {gettext("Apply changes")}
+      </Button.button>
+      <Button.button
+        :if={@run.can_refresh?}
+        id="refresh-roster"
+        variant={:secondary}
+        phx-click="refresh"
+        phx-disable-with={gettext("Refreshing preview…")}
+        phx-value-id={@run.id}
+        phx-value-ref={@run.preview_ref}
+      >
+        {gettext("Refresh preview")}
+      </Button.button>
+    </div>
+
+    <div
+      :if={@params["details"] == "1" && @run.can_inspect?}
+      id="roster-changes"
+      class="space-y-3 border-t border-Border-border-default p-4 sm:px-6"
+    >
+      <h3
+        id="roster-changes-heading"
+        tabindex="-1"
+        phx-mounted={Phoenix.LiveView.JS.focus()}
+        class="text-base font-semibold"
+      >
+        {gettext("Enrollment changes")}
+      </h3>
+      <nav aria-label={gettext("Filter changes")} class="flex flex-wrap gap-2">
+        <.link
+          :for={key <- [nil | ~w(new reactivated unenrolled updated)]}
+          patch={
+            roster_path(
+              @section,
+              Map.merge(
+                Map.drop(@params, ["changes", "outcome"]),
+                if(key, do: %{"outcome" => key}, else: %{})
+              )
+            )
+          }
+          aria-current={if @params["outcome"] == key, do: "true"}
+          class={[
+            "rounded-md border px-3 py-1.5 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-Text-text-link",
+            if(@params["outcome"] == key,
+              do: "border-Border-border-active bg-Table-table-select text-Text-text-high",
+              else: "border-Border-border-default text-Text-text-link hover:bg-Table-table-hover"
+            )
+          ]}
+        >
+          {if key, do: outcome(key), else: gettext("All changes")}
+        </.link>
+      </nav>
+      <p
+        :if={@changes == []}
+        class="rounded-lg bg-Background-bg-secondary px-4 py-3 text-sm text-Text-text-low"
+      >
+        {gettext("No changes on this page.")}
+      </p>
+      <div
+        :if={@changes != []}
+        tabindex="0"
+        role="region"
+        aria-label={gettext("Enrollment changes")}
+        class="overflow-x-auto rounded-lg border border-Table-table-border focus-visible:outline focus-visible:outline-2 focus-visible:outline-Text-text-link"
+      >
+        <table class="instructor_dashboard_table w-full min-w-[40rem] border-collapse [&_td]:px-4 [&_td]:py-3 [&_td]:align-top [&_td]:font-normal [&_th]:px-4">
+          <caption class="sr-only">{gettext("Enrollment changes")}</caption>
+          <thead>
+            <tr>
+              <th scope="col">{gettext("Person")}</th>
+              <th scope="col">{gettext("Outcome")}</th>
+              <th scope="col">{gettext("Before")}</th>
+              <th scope="col">{gettext("After")}</th>
+              <th scope="col">{gettext("LMS membership")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              :for={row <- @changes}
+              class="odd:bg-Table-table-row-1 even:bg-Table-table-row-2 hover:bg-Table-table-hover"
+            >
+              <td>
+                {if String.trim(row.name || "") == "",
+                  do: gettext("Unnamed member"),
+                  else: row.name}
+              </td>
+              <td>{outcome(row.outcome)}</td>
+              <td>{membership(row.before, @roles)}</td>
+              <td>{membership(row.after, @roles)}</td>
+              <td>
+                {lms_membership(row.reason)}<span :if={
+                  row.before && row.after && row.before["observation"] != row.after["observation"]
+                }> ({lms_membership(row.before["observation"])} → {lms_membership(
+                    row.after["observation"]
+                  )})</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div
+        :if={next_cursor(@changes) || @params["changes"]}
+        class="flex flex-wrap justify-end gap-4 text-sm font-semibold"
+      >
+        <.link
+          :if={@params["changes"]}
+          patch={roster_path(@section, Map.delete(@params, "changes"))}
+          class="text-Text-text-link underline"
+        >
+          {gettext("First changes")}
+        </.link>
+        <.link
+          :if={previous_cursor(@changes)}
+          patch={roster_path(@section, Map.put(@params, "changes", previous_cursor(@changes)))}
+          class="text-Text-text-link underline"
+        >
+          {gettext("Previous changes")}
+        </.link>
+        <.link
+          :if={next_cursor(@changes)}
+          patch={roster_path(@section, Map.put(@params, "changes", next_cursor(@changes)))}
+          class="text-Text-text-link underline"
+        >
+          {gettext("Next changes")}
+        </.link>
+      </div>
+    </div>
+  </section>
+
+  <section
+    aria-labelledby="history-heading"
+    class="rounded-xl border border-Border-border-default bg-Surface-surface-primary"
+  >
+    <h2 id="history-heading" class="px-4 py-4 text-lg font-semibold sm:px-6">
+      {gettext("Run history")}
+    </h2>
+    <p
+      :if={@history == []}
+      class="border-t border-Border-border-default px-4 py-4 text-sm text-Text-text-low sm:px-6"
+    >
+      {gettext("No runs on this page.")}
+    </p>
+    <div
+      :if={@history != []}
+      tabindex="0"
+      role="region"
+      aria-labelledby="history-heading"
+      class="overflow-x-auto rounded-b-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-Text-text-link"
+    >
+      <table
+        id="roster-history"
+        class="instructor_dashboard_table w-full min-w-[40rem] border-collapse [&_td]:px-4 [&_td]:py-3 [&_td]:font-normal [&_th]:px-4 sm:[&_td:first-child]:pl-6 sm:[&_th:first-child]:pl-6"
+      >
+        <caption class="sr-only">{gettext("Roster synchronization history")}</caption>
+        <thead>
+          <tr>
+            <th scope="col">{gettext("Run")}</th>
+            <th scope="col">{gettext("Requested by")}</th>
+            <th scope="col">{gettext("Started")}</th>
+            <th scope="col">{gettext("Finished")}</th>
+            <th scope="col">{gettext("Status")}</th>
+            <th scope="col" class="!text-right">{gettext("Committed changes")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr
+            :for={run <- @history}
+            class="odd:bg-Table-table-row-1 even:bg-Table-table-row-2 hover:bg-Table-table-hover"
+          >
+            <td>
+              <.link
+                patch={
+                  roster_path(@section, Map.put(Map.take(@params, ["history"]), "run_id", run.id))
+                }
+                aria-current={if @run && @run.id == run.id, do: "true"}
+                class="whitespace-nowrap font-semibold text-Text-text-link underline"
+              >
+                {gettext("Run")} #{run.id}
+              </.link>
+            </td>
+            <td>{run.requester_label}</td>
+            <td>{display_time(run.started_at, @ctx)}</td>
+            <td>{display_time(run.finished_at, @ctx)}</td>
+            <td>{status(run.status)}</td>
+            <td class="text-right tabular-nums">{run.committed_changes}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div
+      :if={next_cursor(@history) || @params["history"]}
+      class="flex flex-wrap justify-end gap-4 border-t border-Border-border-default px-4 py-3 text-sm font-semibold sm:px-6"
+    >
+      <.link
+        :if={@params["history"]}
+        patch={roster_path(@section, Map.delete(@params, "history"))}
+        class="text-Text-text-link underline"
+      >
+        {gettext("First runs")}
+      </.link>
+      <.link
+        :if={previous_cursor(@history)}
+        patch={roster_path(@section, Map.put(@params, "history", previous_cursor(@history)))}
+        class="text-Text-text-link underline"
+      >
+        {gettext("Previous runs")}
+      </.link>
+      <.link
+        :if={next_cursor(@history)}
+        patch={roster_path(@section, Map.put(@params, "history", next_cursor(@history)))}
+        class="text-Text-text-link underline"
+      >
+        {gettext("Next runs")}
+      </.link>
+    </div>
+  </section>
+</div>

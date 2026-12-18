@@ -615,6 +615,8 @@ defmodule Oli.Delivery.AttemptsTest do
        page_2_revision: _page_2_revision} =
         section_with_assessment(%{})
 
+      for user <- [user1, user2], do: insert(:enrollment, user: user, section: section)
+
       last_successful_grade_update = insert(:lms_grade_update)
       last_grade_update = insert(:lms_grade_update)
 

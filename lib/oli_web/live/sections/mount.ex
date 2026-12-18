@@ -1,20 +1,37 @@
 defmodule OliWeb.Sections.Mount do
-  alias Oli.Accounts
-  alias Oli.Accounts.{SystemRole, User, Author}
   alias OliWeb.Router.Helpers, as: Routes
   alias Phoenix.LiveView
-  alias Oli.Delivery.Sections
+  alias Oli.Delivery.{AuthorizationPolicy, Sections}
 
-  import OliWeb.ViewHelpers,
-    only: [
-      is_section_instructor_or_admin?: 2
-    ]
+  @doc "Selects the signed-in roster reviewer, respecting delivery and template preview sessions."
+  def roster_sync_actor(%{assigns: assigns}) do
+    user = assigns[:current_user]
+    author = assigns[:current_author]
 
-  def for(section_slug, socket) do
+    cond do
+      assigns[:template_preview_mode] || assigns[:preview_mode] || (user && user.is_preview) ->
+        nil
+
+      AuthorizationPolicy.access(author, :read_roster_sync, assigns[:section]) ->
+        author
+
+      true ->
+        user
+    end
+  end
+
+  @doc "Checks the requested section operation and returns the authorized actor."
+  def for(section_slug, socket, action \\ :manage_section) do
     current_author = socket.assigns[:current_author]
     current_user = socket.assigns[:current_user]
 
-    case Sections.get_section_by_slug(section_slug) do
+    section =
+      case socket.assigns[:section] do
+        %Sections.Section{slug: ^section_slug} = section -> section
+        _ -> Sections.get_section_by_slug(section_slug)
+      end
+
+    case section do
       nil ->
         {:error, :not_found}
 
@@ -25,19 +42,18 @@ defmodule OliWeb.Sections.Mount do
         end
 
       section ->
-        case {current_user, current_author} do
-          {nil, author} ->
-            ensure_admin(section, author)
+        cond do
+          AuthorizationPolicy.access(current_author, action, section) ->
+            {:admin, current_author, section}
 
-          {user, nil} ->
-            ensure_instructor(section, user)
+          AuthorizationPolicy.allowed?(
+            AuthorizationPolicy.user_permissions(socket.assigns, section),
+            action
+          ) ->
+            {:user, current_user, section}
 
-          {user, author} ->
-            # prioritize system admin over instructor
-            case ensure_admin(section, author) do
-              {:error, _} -> ensure_instructor(section, user)
-              e -> e
-            end
+          true ->
+            {:error, :unauthorized}
         end
     end
   end
@@ -54,28 +70,14 @@ defmodule OliWeb.Sections.Mount do
   defp ensure_admin(_, nil), do: {:error, :unauthorized}
 
   defp ensure_admin(section, author) do
-    case Accounts.is_admin?(author) do
+    case AuthorizationPolicy.access(author, :manage_section, section) do
       true -> {:admin, author, section}
       _ -> {:error, :unauthorized}
     end
   end
 
-  defp ensure_instructor(section, user) do
-    if is_section_instructor_or_admin?(section.slug, user) do
-      {:user, user, section}
-    else
-      {:error, :unauthorized}
-    end
-  end
-
   def is_lms_or_system_admin?(user, section) do
-    admin_role_id = SystemRole.role_id().system_admin
-
-    case user do
-      %Author{system_role_id: ^admin_role_id} -> true
-      %User{} = user -> OliWeb.ViewHelpers.is_admin?(section.slug, user)
-      _ -> false
-    end
+    AuthorizationPolicy.access(user, :manage_failed_sync, section)
   end
 
   def handle_error(socket, {:error, exact_error}) do

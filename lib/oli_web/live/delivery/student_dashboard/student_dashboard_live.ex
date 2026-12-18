@@ -15,6 +15,9 @@ defmodule OliWeb.Delivery.StudentDashboard.StudentDashboardLive do
 
     survey_responses =
       case socket.assigns.section do
+        _ when socket.assigns.read_only ->
+          []
+
         %{required_survey_resource_id: nil} ->
           []
 
@@ -100,28 +103,6 @@ defmodule OliWeb.Delivery.StudentDashboard.StudentDashboardLive do
   end
 
   @impl Phoenix.LiveView
-  def handle_params(%{"active_tab" => "actions"} = params, _, socket) do
-    enrollment = Sections.get_enrollment(socket.assigns.section.slug, socket.assigns.student.id)
-
-    user_role_id =
-      if is_nil(enrollment), do: nil, else: Sections.get_user_role_from_enrollment(enrollment)
-
-    socket =
-      socket
-      |> assign(params: params, active_tab: String.to_existing_atom(params["active_tab"]))
-      |> assign_new(:enrollment_info, fn ->
-        %{
-          enrollment: enrollment,
-          user_role_id: user_role_id,
-          bypassed_by_user_id: (socket.assigns.current_user || socket.assigns.current_author).id,
-          is_suspended?: is_nil(enrollment)
-        }
-      end)
-
-    {:noreply, socket}
-  end
-
-  @impl Phoenix.LiveView
   def handle_params(params, _, socket) do
     {:noreply,
      assign(socket,
@@ -147,6 +128,7 @@ defmodule OliWeb.Delivery.StudentDashboard.StudentDashboardLive do
     {render_modal(assigns)}
     <Helpers.student_details survey_responses={@survey_responses || []} student={@student} />
     <Helpers.tabs
+      hidden_tabs={if @read_only, do: [:actions], else: []}
       active_tab={@active_tab}
       section_slug={@section.slug}
       student_id={@student.id}
@@ -161,6 +143,7 @@ defmodule OliWeb.Delivery.StudentDashboard.StudentDashboardLive do
     ~H"""
     <.live_component
       id="content_tab"
+      read_only={@read_only}
       module={OliWeb.Delivery.StudentDashboard.Components.ContentTab}
       params={@params}
       section_slug={@section.slug}
@@ -175,6 +158,7 @@ defmodule OliWeb.Delivery.StudentDashboard.StudentDashboardLive do
     <div class="container mx-auto">
       <.live_component
         id="learning_objectives_tab"
+        read_only={@read_only}
         module={OliWeb.Delivery.StudentDashboard.Components.LearningObjectivesTab}
         params={@params}
         section={@section}
@@ -189,6 +173,7 @@ defmodule OliWeb.Delivery.StudentDashboard.StudentDashboardLive do
     ~H"""
     <.live_component
       id="quiz_scores_table"
+      read_only={@read_only}
       module={OliWeb.Delivery.StudentDashboard.Components.QuizzScoresTab}
       params={@params}
       section={@section}
@@ -204,6 +189,7 @@ defmodule OliWeb.Delivery.StudentDashboard.StudentDashboardLive do
     <div class="container mx-auto">
       <.live_component
         id="progress_tab"
+        read_only={@read_only}
         module={OliWeb.Delivery.StudentDashboard.Components.ProgressTab}
         params={@params}
         section_slug={@section.slug}
@@ -219,13 +205,14 @@ defmodule OliWeb.Delivery.StudentDashboard.StudentDashboardLive do
     ~H"""
     <div class="container mx-auto">
       <.live_component
-        id="actions_table"
+        id={"actions-#{@section.id}-#{@student.id}"}
         module={OliWeb.Components.Delivery.Actions}
         user={@student}
         section={@section}
-        enrollment_info={@enrollment_info}
-        is_admin={@is_admin}
-        actor={audit_actor(assigns)}
+        actor={unless @preview_mode, do: @role_editor_actor}
+        is_admin={@can_manage_payment}
+        can_transfer={@can_transfer}
+        can_manage_role={@can_manage_role}
       />
     </div>
     """
@@ -357,9 +344,4 @@ defmodule OliWeb.Delivery.StudentDashboard.StudentDashboardLive do
   def handle_info(_any, socket) do
     {:noreply, socket}
   end
-
-  # As `OliWeb.Sections.Mount.for/2` chooses: an admin author first, otherwise the instructor
-  defp audit_actor(%{is_admin: true, current_author: %Oli.Accounts.Author{} = author}), do: author
-  defp audit_actor(%{current_user: %Oli.Accounts.User{} = user}), do: user
-  defp audit_actor(%{current_author: author}), do: author
 end

@@ -16,7 +16,7 @@ defmodule OliWeb.Sections.GatingAndScheduling.Edit do
         _session,
         socket
       ) do
-    case Mount.for(section_slug, socket) do
+    case Mount.for(section_slug, socket, :manage_gating) do
       {:error, e} ->
         Mount.handle_error(socket, {:error, e})
 

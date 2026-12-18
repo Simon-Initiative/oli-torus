@@ -5,6 +5,7 @@ defmodule Oli.Delivery.Transfer do
 
   import Ecto.Query, warn: false
 
+  alias Oli.Delivery.AuthorizationPolicy
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.{Section, SectionsProjectsPublications}
   alias Oli.Repo
@@ -14,6 +15,15 @@ defmodule Oli.Delivery.Transfer do
   """
 
   def get_sections_to_transfer_data(source_section) do
+    sections = compatible_sections(source_section)
+    instructors = Sections.instructors_by_section(Enum.map(sections, & &1.id))
+
+    Enum.map(sections, fn section ->
+      Map.put(section, :instructors, Map.get(instructors, section.id, []))
+    end)
+  end
+
+  defp compatible_sections(source_section) do
     data =
       Repo.all(
         from(
@@ -21,7 +31,9 @@ defmodule Oli.Delivery.Transfer do
           join: spp in SectionsProjectsPublications,
           on: spp.section_id == section.id,
           ## condition 1: sections must have the same base_project_id (taken from the sections table)
-          where: section.base_project_id == ^source_section.base_project_id,
+          where:
+            section.base_project_id == ^source_section.base_project_id and
+              section.status == :active,
           select: {spp, spp.section_id, section},
           order_by: [asc: section.title]
         )
@@ -54,7 +66,6 @@ defmodule Oli.Delivery.Transfer do
     end)
     |> Enum.map(fn {target_section_id, _target_section_data} ->
       section_mapper[target_section_id]
-      |> Map.put(:instructors, Sections.get_instructors_for_section(target_section_id))
     end)
     |> Enum.sort_by(fn section -> section.id end)
   end
@@ -90,6 +101,27 @@ defmodule Oli.Delivery.Transfer do
          true <- target != %{},
          true <- project_match?(source, target) do
       valid_publication_ids?(source, target)
+    end
+  end
+
+  @doc "Checks current transfer privileges and both active learners before the audited transfer."
+  def transfer_enrollment(actor, source, student_id, target, recipient_id) do
+    with :ok <- AuthorizationPolicy.authorize_current(actor, :transfer_enrollment, source),
+         %{} <- Sections.learner_enrollment(source.id, student_id, :enrolled),
+         %{} <- Sections.learner_enrollment(target.id, recipient_id, :enrolled) do
+      Oli.Delivery.Attempts.Audited.transfer_enrollment(
+        Oli.Auditing.Context.for_actor(actor, source: :ui),
+        source,
+        student_id,
+        target,
+        recipient_id
+      )
+      |> case do
+        {:error, :not_found} -> {:error, :forbidden}
+        result -> result
+      end
+    else
+      _ -> {:error, :forbidden}
     end
   end
 

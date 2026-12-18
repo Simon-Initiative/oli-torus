@@ -533,7 +533,9 @@ defmodule Oli.Analytics.Datasets do
   end
 
   defp set_ignore_student_ids(%DatasetJob{configuration: config} = job) do
-    ignored_student_ids = Utils.determine_ignored_student_ids(config.section_ids)
+    ignored_student_ids =
+      Utils.determine_ignored_student_ids(config.section_ids, config.cohort_as_of)
+
     %JobConfig{} = current_config = job.configuration
     config = %JobConfig{current_config | ignored_student_ids: ignored_student_ids}
     %DatasetJob{job | configuration: config}
@@ -544,7 +546,10 @@ defmodule Oli.Analytics.Datasets do
 
     result =
       Oli.Analytics.Datasets.Utils.context_sql(config.section_ids, include_users?)
-      |> Repo.query([project_id, project_id, project_id, project_id])
+      |> Repo.query(
+        List.duplicate(project_id, 4) ++
+          if(include_users?, do: [config.ignored_student_ids], else: [])
+      )
 
     case result do
       {:ok, %Postgrex.Result{rows: [[context]]}} ->

@@ -766,6 +766,17 @@ defmodule Oli.Auditing.EventExamples do
 
   # Section lifecycle and settings
 
+  defp spec(event)
+       when event in [:roster_sync_requested, :roster_sync_applied, :roster_sync_approved],
+       do: [
+         actor: :instructor,
+         entity: {:section, @section},
+         scope: [section_id: 301],
+         source: if(event == :roster_sync_applied, do: :job, else: :ui),
+         key: "roster_sync:42:#{event}",
+         details: %{"run_id" => 42}
+       ]
+
   defp spec(:section_created),
     do: [
       actor: :instructor,

@@ -7,11 +7,11 @@ defmodule OliWeb.Api.SchedulingController do
   alias OpenApiSpex.Schema
   alias OliWeb.Common.SessionContext
   alias Oli.Delivery.Sections.Scheduling
+  alias Oli.Accounts
   alias Oli.Auditing.Context
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.Audited, as: SectionsAudited
   alias Oli.Delivery.Sections.SectionResource
-  alias Oli.Accounts
   alias Oli.Resources.Numbering
   alias Oli.Resources.ResourceType
 
@@ -240,9 +240,7 @@ defmodule OliWeb.Api.SchedulingController do
   # Restrict access to enrolled instructors, LMS admins, or system
   # (authoring) admins
   defp can_access_section?(conn, section) do
-    Sections.is_instructor?(conn.assigns.current_user, section.slug) or
-      Accounts.at_least_content_admin?(conn.assigns.current_author) or
-      Sections.is_admin?(conn.assigns.current_user, section.slug)
+    Oli.Delivery.AuthorizationPolicy.access(conn.assigns, :manage_schedule, section)
   end
 
   defp serialize_resource(resources, local_tz, numbering_map) when is_list(resources) do

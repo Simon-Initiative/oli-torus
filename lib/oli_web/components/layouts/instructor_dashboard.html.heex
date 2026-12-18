@@ -1,12 +1,16 @@
 <div class="flex flex-col min-h-screen">
   <Components.Delivery.InstructorDashboard.header
+    read_only={assigns[:read_only] || false}
     ctx={@ctx}
     is_admin={@is_admin}
     view={assigns[:view] || :manage}
     section={@section}
     preview_mode={@preview_mode}
   />
-  <Components.Delivery.InstructorDashboard.section_details_header section={@section} />
+  <Components.Delivery.InstructorDashboard.section_details_header
+    section={@section}
+    instructors={assigns[:dashboard_instructors]}
+  />
   <OliWeb.Components.Header.delivery_breadcrumb
     :if={assigns[:breadcrumbs] && length(assigns[:breadcrumbs]) > 1}
     socket_or_conn={socket_or_conn(assigns)}

@@ -1,10 +1,7 @@
 defmodule OliWeb.Delivery.Actions.TransferEnrollment do
   use Phoenix.LiveComponent
 
-  alias Oli.Accounts
-  alias Oli.Auditing.Context
-  alias Oli.Delivery.Attempts.Audited
-  alias Oli.Delivery.{Sections, Transfer}
+  alias Oli.Delivery.{AuthorizationPolicy, Sections, Transfer}
   alias OliWeb.Common.{PagedTable, Params, SearchInput}
   alias OliWeb.Common.Table.SortableTableModel
   alias OliWeb.Delivery.Actions.{SectionsToTransferTableModel, StudentsToTransferTableModel}
@@ -23,7 +20,7 @@ defmodule OliWeb.Delivery.Actions.TransferEnrollment do
 
     list_sections = Transfer.get_sections_to_transfer_data(assigns.section)
 
-    {total_count, rows} = apply_filters(list_sections, params, :step_1)
+    {total_count, rows} = section_page(list_sections, params)
 
     {:ok, sections_table_model} = SectionsToTransferTableModel.new(rows, socket.assigns.myself)
 
@@ -57,11 +54,7 @@ defmodule OliWeb.Delivery.Actions.TransferEnrollment do
     case socket.assigns.transfer_data_step do
       :step_1 ->
         {total_count, rows} =
-          apply_filters(
-            socket.assigns.list_sections,
-            socket.assigns.params,
-            :step_1
-          )
+          section_page(socket.assigns.list_sections, socket.assigns.params)
 
         sections_table_model =
           socket.assigns.sections_table_model
@@ -88,10 +81,9 @@ defmodule OliWeb.Delivery.Actions.TransferEnrollment do
 
   def set_students_table_model(socket) do
     {total_count, rows} =
-      apply_filters(
-        socket.assigns.list_students,
-        socket.assigns.params,
-        :step_2
+      Sections.transfer_students(
+        socket.assigns.selected_section_to_transfer.id,
+        socket.assigns.params
       )
 
     {:ok, students_table_model} = StudentsToTransferTableModel.new(rows, socket.assigns.myself)
@@ -106,6 +98,7 @@ defmodule OliWeb.Delivery.Actions.TransferEnrollment do
 
     {:noreply,
      assign(socket,
+       list_students: rows,
        students_table_model: students_table_model,
        students_total_count: total_count,
        transfer_data_step: :step_2
@@ -222,7 +215,7 @@ defmodule OliWeb.Delivery.Actions.TransferEnrollment do
         This will transfer this student's enrollment, and all their current progress, to the selected course section. If this student is already enrolled in the selected course section, that progress will be lost.
       </p>
       <hr class="my-5" />
-      <%= if length(assigns.list_students) > 0 do %>
+      <%= if @students_total_count > 0 or @params.text_search not in [nil, ""] do %>
         <div class="flex flex-col gap-2">
           <div class="flex justify-between items-center">
             <small class="torus-small uppercase">Select student to transfer enrollment</small>
@@ -280,6 +273,7 @@ defmodule OliWeb.Delivery.Actions.TransferEnrollment do
         params: @default_params,
         transfer_data_step: :step_1,
         selected_section_to_transfer: nil,
+        list_students: nil,
         selected_student_to_transfer: nil
       )
     )
@@ -294,6 +288,13 @@ defmodule OliWeb.Delivery.Actions.TransferEnrollment do
     )
   end
 
+  def handle_event(
+        "finish_transfer_enrollment",
+        _,
+        %{assigns: %{transfer_data_step: step}} = socket
+      )
+      when step != :step_3, do: {:noreply, socket}
+
   def handle_event("finish_transfer_enrollment", _params, socket) do
     %{
       current_section: current_section,
@@ -302,8 +303,8 @@ defmodule OliWeb.Delivery.Actions.TransferEnrollment do
       selected_student_to_transfer: target_student
     } = socket.assigns
 
-    case Audited.transfer_enrollment(
-           Context.for_actor(socket.assigns.actor, source: :ui),
+    case Transfer.transfer_enrollment(
+           socket.assigns.actor,
            current_section,
            current_student.id,
            target_section,
@@ -324,34 +325,54 @@ defmodule OliWeb.Delivery.Actions.TransferEnrollment do
         %{"id" => selected_section_id},
         socket
       ) do
-    selected_target_section = Sections.get_section!(String.to_integer(selected_section_id))
-
-    set_students_table_model(
-      assign(
-        socket,
-        list_students:
-          Sections.get_students_for_section_with_enrollment_date(selected_target_section.id),
-        params: update_params(socket.assigns.params, %{sort_by: :name, offset: 0}),
-        selected_section_to_transfer: selected_target_section,
-        selected_student_to_transfer: nil
+    with :ok <-
+           AuthorizationPolicy.authorize_current(
+             socket.assigns.actor,
+             :transfer_enrollment,
+             socket.assigns.current_section
+           ),
+         %{} = target <-
+           Enum.find(
+             socket.assigns.list_sections,
+             &(to_string(&1.id) == to_string(selected_section_id))
+           ) do
+      set_students_table_model(
+        assign(socket,
+          params:
+            update_params(socket.assigns.params, %{sort_by: :name, offset: 0, text_search: nil}),
+          selected_section_to_transfer: target,
+          selected_student_to_transfer: nil
+        )
       )
-    )
+    else
+      _ ->
+        send(self(), {:put_flash, :error, "Couldn't transfer enrollment data. Please try again"})
+
+        {:noreply,
+         assign(socket,
+           selected_section_to_transfer: nil,
+           selected_student_to_transfer: nil,
+           list_students: [],
+           transfer_data_step: :step_1
+         )}
+    end
   end
 
-  def handle_event(
-        "paged_table_selection_student_change",
-        %{"id" => selected_student_id},
-        socket
-      ) do
-    target_student = Accounts.get_user!(String.to_integer(selected_student_id))
-
-    update_table_model(
-      assign(
-        socket,
-        selected_student_to_transfer: target_student,
-        transfer_data_step: :step_3
+  def handle_event("paged_table_selection_student_change", %{"id" => id}, socket) do
+    with %{} = student <-
+           Enum.find(socket.assigns.list_students || [], &(to_string(&1.id) == to_string(id))),
+         %{} <-
+           Sections.learner_enrollment(
+             socket.assigns.selected_section_to_transfer.id,
+             student.id,
+             :enrolled
+           ) do
+      update_table_model(
+        assign(socket, selected_student_to_transfer: student, transfer_data_step: :step_3)
       )
-    )
+    else
+      _ -> {:noreply, socket}
+    end
   end
 
   def handle_event(
@@ -378,8 +399,8 @@ defmodule OliWeb.Delivery.Actions.TransferEnrollment do
         socket,
         :params,
         update_params(socket.assigns.params, %{
-          limit: String.to_integer(limit),
-          offset: String.to_integer(offset)
+          limit: limit |> String.to_integer() |> max(1) |> min(100),
+          offset: max(String.to_integer(offset), 0)
         })
       )
     )
@@ -430,63 +451,21 @@ defmodule OliWeb.Delivery.Actions.TransferEnrollment do
     }
   end
 
-  defp apply_filters(list_to_work, params, step) do
-    list_to_work =
-      list_to_work
-      |> maybe_filter_by_text(params.text_search, step)
-      |> sort_by(params.sort_by, params.sort_order)
+  defp section_page(sections, params) do
+    search = safe_downcase(params.text_search)
+    filtered = Enum.filter(sections, &String.contains?(safe_downcase(&1.title), search))
 
-    {length(list_to_work), list_to_work |> Enum.drop(params.offset) |> Enum.take(params.limit)}
-  end
+    key =
+      case params.sort_by do
+        :start_date -> & &1.start_date
+        :end_date -> & &1.end_date
+        _ -> &safe_downcase(&1.title)
+      end
 
-  defp maybe_filter_by_text(list_to_work, nil, _), do: list_to_work
-  defp maybe_filter_by_text(list_to_work, "", _), do: list_to_work
+    rows =
+      filtered |> Enum.sort_by(key, params.sort_order) |> Enum.slice(params.offset, params.limit)
 
-  defp maybe_filter_by_text(list_to_work, text_search, step) do
-    case step do
-      :step_1 ->
-        Enum.filter(list_to_work, fn data ->
-          String.contains?(
-            safe_downcase(data.title),
-            safe_downcase(text_search)
-          )
-        end)
-
-      :step_2 ->
-        Enum.filter(list_to_work, fn data ->
-          String.contains?(
-            safe_downcase(data.name),
-            safe_downcase(text_search)
-          )
-        end)
-    end
-  end
-
-  defp sort_by(list_to_work, sort_by, sort_order) do
-    case sort_by do
-      :title ->
-        Enum.sort_by(
-          list_to_work,
-          fn data -> data.title |> safe_downcase end,
-          sort_order
-        )
-
-      :start_date ->
-        Enum.sort_by(list_to_work, fn data -> data.start_date end, sort_order)
-
-      :end_date ->
-        Enum.sort_by(list_to_work, fn data -> data.end_date end, sort_order)
-
-      :enrollment_date ->
-        Enum.sort_by(list_to_work, fn data -> data.enrollment_date end, sort_order)
-
-      :name ->
-        Enum.sort_by(
-          list_to_work,
-          fn data -> data.name |> safe_downcase end,
-          sort_order
-        )
-    end
+    {length(filtered), rows}
   end
 
   defp safe_downcase(nil), do: ""

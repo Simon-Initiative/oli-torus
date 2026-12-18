@@ -6,7 +6,8 @@ defmodule OliWeb.Components.Delivery.Surveys do
   alias OliWeb.Common.StripedPagedTable
   alias OliWeb.Common.Params
   alias OliWeb.Common.SearchInput
-  alias OliWeb.Common.Table.SortableTableModel
+  alias OliWeb.Common.Table.{ColumnSpec, SortableTableModel}
+  alias OliWeb.Components.Delivery.Pages.PagesTableModel
   alias OliWeb.Delivery.Surveys.SurveysAssessmentsTableModel
   alias OliWeb.Router.Helpers, as: Routes
   alias Phoenix.LiveView.JS
@@ -31,7 +32,9 @@ defmodule OliWeb.Components.Delivery.Surveys do
   end
 
   def update(assigns, socket) do
+    read_only = assigns[:read_only] || false
     params = decode_params(assigns.params)
+    params = if read_only, do: %{params | selected_survey_ids: []}, else: params
 
     {total_count, rows} = apply_filters(assigns.assessments, params)
 
@@ -44,6 +47,27 @@ defmodule OliWeb.Components.Delivery.Surveys do
       )
 
     table_model =
+      if read_only,
+        do: %{
+          table_model
+          | column_specs:
+              Enum.filter(table_model.column_specs, &(&1.name == :title)) ++
+                [
+                  %ColumnSpec{
+                    name: :students_completion,
+                    label: "Student Progress",
+                    render_fn: &PagesTableModel.render_students_completion_column/3
+                  },
+                  %ColumnSpec{
+                    name: :avg_score,
+                    label: "Avg Score",
+                    render_fn: &PagesTableModel.render_avg_score_column/3
+                  }
+                ]
+        },
+        else: table_model
+
+    table_model =
       Map.merge(table_model, %{
         rows: rows,
         sort_order: params.sort_order
@@ -53,6 +77,7 @@ defmodule OliWeb.Components.Delivery.Surveys do
     socket =
       assign(socket,
         params: params,
+        read_only: read_only,
         section: assigns.section,
         view: assigns.view,
         ctx: assigns.ctx,
@@ -105,7 +130,7 @@ defmodule OliWeb.Components.Delivery.Surveys do
           page_change={JS.push("paged_table_page_change", target: @myself)}
           limit_change={JS.push("paged_table_limit_change", target: @myself)}
           selection_change={JS.push("paged_table_selection_change", target: @myself)}
-          allow_selection={true}
+          allow_selection={!assigns[:read_only]}
           show_bottom_paging={false}
           show_limit_change={true}
           no_records_message={no_records_message(@params.text_search)}
@@ -116,6 +141,9 @@ defmodule OliWeb.Components.Delivery.Surveys do
     </div>
     """
   end
+
+  def handle_event("paged_table_selection_change", _, %{assigns: %{read_only: true}} = socket),
+    do: {:noreply, socket}
 
   def handle_event("paged_table_selection_change", %{"id" => survey_id}, socket) do
     decoded_id = parse_survey_id(survey_id)

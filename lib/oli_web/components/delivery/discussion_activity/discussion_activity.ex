@@ -19,14 +19,19 @@ defmodule OliWeb.Components.Delivery.DiscussionActivity do
   }
 
   @impl true
-  def update(%{section: section, actor: actor, params: params, ctx: ctx}, socket) do
+  def update(%{section: section, actor: actor, params: params, ctx: ctx} = assigns, socket) do
     socket =
       socket
       |> assign(
         title: section.title,
         description: section.description,
         limit: safe_to_integer(params["limit"] || @default_params.limit),
-        filter: safe_to_atom(params["filter"] || @default_params.filter),
+        read_only: assigns[:read_only] || false,
+        filter:
+          if(assigns[:read_only],
+            do: :approved_course,
+            else: safe_to_atom(params["filter"] || @default_params.filter)
+          ),
         offset: safe_to_integer(params["offset"] || @default_params.offset),
         section: section,
         section_slug: section.slug,
@@ -52,6 +57,7 @@ defmodule OliWeb.Components.Delivery.DiscussionActivity do
     ~H"""
     <div class="p-10">
       <Modal.modal
+        :if={!@read_only}
         id="accept_post_modal"
         on_confirm={JS.push("accept_post", target: @myself) |> Modal.hide_modal("accept_post_modal")}
         on_cancel={JS.push("cancel_confirm_modal", target: @myself)}
@@ -63,6 +69,7 @@ defmodule OliWeb.Components.Delivery.DiscussionActivity do
       </Modal.modal>
 
       <Modal.modal
+        :if={!@read_only}
         id="reject_post_modal"
         on_confirm={JS.push("reject_post", target: @myself) |> Modal.hide_modal("reject_post_modal")}
         on_cancel={JS.push("cancel_confirm_modal", target: @myself)}
@@ -77,7 +84,10 @@ defmodule OliWeb.Components.Delivery.DiscussionActivity do
           Discussion Activity
         </h4>
 
-        <div class="flex items-end gap-2 px-10 py-6 border-b border-b-gray-200 dark:border-b-gray-700">
+        <div
+          :if={!@read_only}
+          class="flex items-end gap-2 px-10 py-6 border-b border-b-gray-200 dark:border-b-gray-700"
+        >
           <form phx-change="filter" phx-target={@myself}>
             <label class="cursor-pointer inline-flex flex-col gap-2">
               <small class="torus-small uppercase">Filter by</small>
@@ -128,6 +138,10 @@ defmodule OliWeb.Components.Delivery.DiscussionActivity do
   end
 
   @impl true
+  def handle_event(event, _, %{assigns: %{read_only: true}} = socket)
+      when event not in ["paged_table_page_change", "paged_table_limit_change"],
+      do: {:noreply, socket}
+
   def handle_event("filter", %{"filter" => filter}, socket) do
     push_with(socket, %{filter: filter, offset: 0})
   end
@@ -164,7 +178,13 @@ defmodule OliWeb.Components.Delivery.DiscussionActivity do
 
   @impl true
   def handle_event("accept_post", _, socket) do
-    with {:ok, post_id} <- parse_post_id(socket.assigns.post_id),
+    with :ok <-
+           Oli.Delivery.AuthorizationPolicy.authorize_current(
+             socket.assigns.actor,
+             :moderate_discussions,
+             socket.assigns.section
+           ),
+         {:ok, post_id} <- parse_post_id(socket.assigns.post_id),
          {:ok, _post} <-
            Collaboration.Audited.moderate_post(
              audit_context(socket),
@@ -189,7 +209,13 @@ defmodule OliWeb.Components.Delivery.DiscussionActivity do
   end
 
   def handle_event("reject_post", _, socket) do
-    with {:ok, post_id} <- parse_post_id(socket.assigns.post_id),
+    with :ok <-
+           Oli.Delivery.AuthorizationPolicy.authorize_current(
+             socket.assigns.actor,
+             :moderate_discussions,
+             socket.assigns.section
+           ),
+         {:ok, post_id} <- parse_post_id(socket.assigns.post_id),
          {:ok, _count} <-
            Collaboration.Audited.delete_post(
              audit_context(socket),
@@ -276,7 +302,11 @@ defmodule OliWeb.Components.Delivery.DiscussionActivity do
 
         discussion_table_model =
           Map.put(discussion_table_model, :rows, rows)
-          |> Map.put(:data, %{section_slug: section_slug, target: socket.assigns.myself})
+          |> Map.put(:data, %{
+            section_slug: section_slug,
+            target: socket.assigns.myself,
+            read_only: socket.assigns.read_only
+          })
 
         assign(socket,
           discussion_table_model: discussion_table_model,

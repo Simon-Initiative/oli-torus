@@ -18,7 +18,6 @@ defmodule OliWeb.Api.DirectedDiscussionController do
 
   alias Oli.Auditing.Context
   alias Oli.Repo
-  alias Oli.Delivery.Sections
 
   alias Oli.Resources.Collaboration
   alias Phoenix.PubSub
@@ -51,7 +50,7 @@ defmodule OliWeb.Api.DirectedDiscussionController do
     # Parse resource_id to integer if it's a string
     case parse_integer(resource_id) do
       {:ok, resource_id_int} ->
-        if Sections.is_enrolled?(current_user.id, section_slug) do
+        if Oli.Delivery.AuthorizationPolicy.access(current_user, :post_discussion, section_slug) do
           Collaboration.create_post(%{
             status: :approved,
             user_id: current_user.id,
@@ -69,7 +68,8 @@ defmodule OliWeb.Api.DirectedDiscussionController do
               PubSub.broadcast(
                 Oli.PubSub,
                 topic_name(section_slug, resource_id_int),
-                {:post_created, Repo.preload(post, :user), current_user.id}
+                {:post_created, Repo.preload(post, :user), current_user.id},
+                OliWeb.DirectedDiscussionChannel
               )
 
               # Check if participation requirements are met and evaluate if so
@@ -171,7 +171,11 @@ defmodule OliWeb.Api.DirectedDiscussionController do
                 if post.user_id == current_user.id and
                      post.section_id == section.id and
                      post.resource_id == resource_id_int and
-                     Sections.is_enrolled?(current_user.id, section_slug) do
+                     Oli.Delivery.AuthorizationPolicy.access(
+                       current_user,
+                       :delete_own_post,
+                       section_slug
+                     ) do
                   case Collaboration.Audited.delete_post(
                          Context.for_actor(current_user, source: :api),
                          section,
@@ -181,7 +185,8 @@ defmodule OliWeb.Api.DirectedDiscussionController do
                       PubSub.broadcast(
                         Oli.PubSub,
                         topic_name(section_slug, resource_id_int),
-                        {:post_deleted, post_id_int, current_user.id}
+                        {:post_deleted, post_id_int, current_user.id},
+                        OliWeb.DirectedDiscussionChannel
                       )
 
                       # Check if participation requirements are still met after deletion
@@ -262,7 +267,7 @@ defmodule OliWeb.Api.DirectedDiscussionController do
     # Parse resource_id to integer if it's a string
     case parse_integer(resource_id) do
       {:ok, resource_id_int} ->
-        if Sections.is_enrolled?(current_user.id, section_slug) do
+        if Oli.Delivery.AuthorizationPolicy.access(current_user, :read_discussions, section_slug) do
           section = conn.assigns.section
 
           posts =

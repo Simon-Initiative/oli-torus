@@ -4,7 +4,6 @@ defmodule OliWeb.Delivery.Student.DiscussionsLive do
   alias Oli.Auditing.Context
   alias Oli.Resources.Collaboration
   alias Oli.Resources.Collaboration.Post
-  import OliWeb.ViewHelpers, only: [is_section_instructor_or_admin?: 2]
   alias Oli.Publishing.DeliveryResolver
   alias OliWeb.Components.Modal
   alias OliWeb.Components.Delivery.Buttons
@@ -1110,8 +1109,8 @@ defmodule OliWeb.Delivery.Student.DiscussionsLive do
   end
 
   defp authorized_to_delete?(post, %Oli.Accounts.User{} = current_user, section) do
-    post.user_id == current_user.id ||
-      is_section_instructor_or_admin?(section.slug, current_user)
+    action = if post.user_id == current_user.id, do: :delete_own_post, else: :moderate_discussions
+    Oli.Delivery.AuthorizationPolicy.access(current_user, action, section)
   end
 
   defp authorized_to_delete?(_, _, _), do: false

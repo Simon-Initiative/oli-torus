@@ -613,11 +613,16 @@ defmodule Oli.Delivery.Paywall.AuditedTest do
     end
 
     test "nothing changes with an invalid context", ctx do
-      paid = insert(:payment, section: ctx.section, enrollment: ctx.enrollment)
       context = invalid_audit_context(audit_context())
 
       assert {:error, %Ecto.Changeset{valid?: false}} =
                Audited.bypass_payment(context, ctx.section, ctx.enrollment.id, 41)
+
+      assert Repo.all(Payment) == []
+      paid = insert(:payment, section: ctx.section, enrollment: ctx.enrollment)
+
+      assert {:error, :already_paid} =
+               Audited.bypass_payment(audit_context(), ctx.section, ctx.enrollment.id, 41)
 
       assert {:error, %Ecto.Changeset{valid?: false}} =
                Audited.invalidate_payment(context, ctx.section, ctx.enrollment.id, 41)

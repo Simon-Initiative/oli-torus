@@ -436,6 +436,18 @@ defmodule Oli.Delivery.Sections.AuditedEnrollmentsTest do
       assert length(audit_events(:enrollment_changed, affected_user_id: user.id)) == 1
     end
 
+    test "taking over an LMS enrollment records the ownership change", %{
+      section: section,
+      context: context
+    } do
+      student = insert(:user)
+      {:ok, enrollment} = Sections.enroll(student.id, section.id, [@learner])
+      enrollment |> Ecto.Changeset.change(managed_by: :lms) |> Repo.update!()
+      assert {:ok, _} = Audited.enroll_users(context, section, [student.id], :student)
+      event = assert_audited(:enrollment_changed, affected_user_id: student.id)
+      assert %{"before" => "lms", "after" => "torus"} = event.changes["managed_by"]
+    end
+
     test "enrolling several people records one event each and keeps existing status", %{
       section: section,
       context: context

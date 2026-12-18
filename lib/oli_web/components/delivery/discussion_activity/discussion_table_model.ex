@@ -58,7 +58,10 @@ defmodule OliWeb.Discussion.TableModel do
     ~H"""
     <div class="flex flex-col px-10 py-5">
       <div class="flex justify-between mb-6">
-        <a class="text-delivery-primary hover:text-delivery-primary" href={href(@section_slug, @post)}>
+        <a
+          class="text-delivery-primary hover:text-delivery-primary"
+          href={unless assigns[:read_only], do: href(@section_slug, @post)}
+        >
           {@post.title}
         </a>
         <span class="torus-span">

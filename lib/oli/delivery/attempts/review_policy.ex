@@ -5,27 +5,16 @@ defmodule Oli.Delivery.Attempts.ReviewPolicy do
 
   alias Oli.Delivery.Attempts.PageLifecycle
   alias Oli.Delivery.Page.PageContext
-  alias Oli.Delivery.Sections
 
-  def allowed?(
-        attempt_guid,
-        current_user,
-        section,
-        %PageContext{} = page_context,
-        opts \\ []
-      ) do
-    cond do
-      Keyword.get(opts, :is_admin?, false) ->
-        true
-
-      Sections.has_instructor_role?(current_user, section.slug) ->
-        true
-
-      true ->
-        PageLifecycle.can_access_attempt?(attempt_guid, current_user, section) &&
-          review_submission_allowed?(page_context)
-    end
+  @doc "Checks attempt ownership, staff access, and the page's submission review setting."
+  def allowed?(attempt_guid, actor, section, %PageContext{} = page_context) do
+    allowed?(PageLifecycle.attempt_access(attempt_guid, actor, section), page_context)
   end
+
+  @doc "Applies page settings to the access decision made before loading the review context."
+  def allowed?(:staff, _), do: true
+  def allowed?(:owner, page_context), do: review_submission_allowed?(page_context)
+  def allowed?(_, _), do: false
 
   def review_submission_allowed?(%PageContext{effective_settings: effective_settings}),
     do: review_submission_allowed?(effective_settings)

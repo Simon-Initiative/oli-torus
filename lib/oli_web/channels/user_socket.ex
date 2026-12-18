@@ -9,6 +9,11 @@ defmodule OliWeb.UserSocket do
   channel "directed_discussion:*", OliWeb.DirectedDiscussionChannel
   channel "clickhouse_chunk_logs:*", OliWeb.ClickhouseChunkLogsChannel
 
+  @doc "Signs the local account ID used by delivery channels."
+  def delivery_token(conn_or_socket, %Oli.Accounts.User{id: id}) do
+    Phoenix.Token.sign(conn_or_socket, "user socket", {:delivery_user, id})
+  end
+
   # Socket params are passed from the client and can
   # be used to verify and authenticate a user. After
   # verification, you can put default assigns into
@@ -23,6 +28,9 @@ defmodule OliWeb.UserSocket do
   def connect(%{"token" => token}, socket, _connect_info) do
     # max_age: 1209600 is equivalent to two weeks in seconds
     case Phoenix.Token.verify(socket, "user socket", token, max_age: 1_209_600) do
+      {:ok, {:delivery_user, id}} when is_integer(id) ->
+        {:ok, assign(socket, :user_id, id)}
+
       {:ok, user_id} ->
         {:ok, assign(socket, :user, user_id)}
 

@@ -43,7 +43,7 @@ defmodule OliWeb.Attempt.AttemptLive do
 
   def mount(%{"section_slug" => section_slug, "attempt_guid" => attempt_guid}, _session, socket) do
     # Admin-only; defense-in-depth in case the UI entry-point gate is ever bypassed.
-    case Mount.for(section_slug, socket) do
+    case Mount.for(section_slug, socket, :manage_grades) do
       {:admin, _, _} = result ->
         if connected?(socket), do: Broadcaster.subscribe_to_attempt(attempt_guid)
         do_mount(result, attempt_guid, socket)

@@ -10,7 +10,12 @@ defmodule OliWeb.LiveSessionPlugs.EnsureResearchConsent do
   page context initialization.
   """
   def on_mount(:default, _params, _session, socket) do
-    with false <- socket.assigns[:is_admin] == true,
+    with false <-
+           Oli.Delivery.AuthorizationPolicy.access(
+             socket.assigns[:current_author],
+             :bypass_research_consent,
+             socket.assigns[:section]
+           ),
          true <-
            Delivery.user_research_consent_pending?(
              socket.assigns[:current_user],

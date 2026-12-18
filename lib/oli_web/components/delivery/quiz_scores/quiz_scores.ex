@@ -19,11 +19,19 @@ defmodule OliWeb.Components.Delivery.QuizScores do
     sort_order: :asc,
     sort_by: :index,
     text_search: nil,
+    status: :enrolled,
     show_all_links: false
   }
 
   def update(%{params: params, section: section} = assigns, socket) do
+    read_only = assigns[:read_only] || false
+    socket = assign(socket, read_only: read_only)
     params = decode_params(params, assigns[:student_id])
+
+    params =
+      if read_only,
+        do: Map.merge(params, %{status: :enrolled, show_all_links: false}),
+        else: params
 
     if is_nil(assigns[:student_id]) do
       get_grades_all_students(section, assigns[:view], assigns[:patch_url_type], params, socket)
@@ -59,10 +67,11 @@ defmodule OliWeb.Components.Delivery.QuizScores do
               Assessment Scores
             </div>
             <a
+              :if={!@read_only}
               role="button"
               download="gradebook.csv"
               class="flex items-center justify-center gap-x-2 text-Text-text-button hover:text-Text-text-button-hover font-bold leading-none hover:no-underline"
-              href={download_path(@section_slug, @student_id)}
+              href={download_path(@section_slug, @student_id, @params.status)}
             >
               <span class="border-b border-transparent hover:border-Text-text-button-hover transition-all duration-100 ease-out py-1">
                 Download CSV
@@ -72,7 +81,25 @@ defmodule OliWeb.Components.Delivery.QuizScores do
           </div>
           <div class="flex flex-col gap-6 pl-[16px]">
             <%= if is_nil(assigns[:student_id]) do %>
-              <div class="form-check">
+              <form :if={!@read_only} phx-change="enrollment_status" phx-target={@myself}>
+                <label for="gradebook-status">{gettext("Enrollment status")}</label>
+                <select id="gradebook-status" name="status">
+                  <option
+                    :for={
+                      {value, label} <- [
+                        {:enrolled, gettext("Active")},
+                        {:unenrolled, gettext("Unenrolled")},
+                        {:all, gettext("All")}
+                      ]
+                    }
+                    value={value}
+                    selected={@params.status == value}
+                  >
+                    {label}
+                  </option>
+                </select>
+              </form>
+              <div :if={!@read_only} class="form-check">
                 <input
                   type="checkbox"
                   id="toggle_show_all_links"
@@ -126,9 +153,13 @@ defmodule OliWeb.Components.Delivery.QuizScores do
     """
   end
 
-  defp download_path(section_slug, nil), do: ~p"/sections/#{section_slug}/grades/export"
+  defp download_path(section_slug, nil, :enrolled),
+    do: ~p"/sections/#{section_slug}/grades/export"
 
-  defp download_path(section_slug, student_id) do
+  defp download_path(section_slug, nil, status),
+    do: ~p"/sections/#{section_slug}/grades/export?#{[status: status]}"
+
+  defp download_path(section_slug, student_id, _status) do
     Routes.delivery_path(
       OliWeb.Endpoint,
       :download_quiz_scores,
@@ -161,7 +192,7 @@ defmodule OliWeb.Components.Delivery.QuizScores do
      assign(
        socket,
        total_count: total_count,
-       grades_table_model: table_model,
+       grades_table_model: put_in(table_model.data[:read_only], socket.assigns.read_only),
        params: params,
        section_slug: section.slug,
        patch_url_type: patch_url_type,
@@ -178,6 +209,8 @@ defmodule OliWeb.Components.Delivery.QuizScores do
         %Sorting{direction: params.sort_order, field: params.sort_by},
         %EnrollmentBrowseOptions{
           text_search: params.text_search,
+          status: params.status,
+          require_learner: true,
           is_student: true,
           is_instructor: false
         }
@@ -192,15 +225,7 @@ defmodule OliWeb.Components.Delivery.QuizScores do
         Map.put(page, :has_lti_activity, page.resource_id in lti_page_ids)
       end)
 
-    gradebook_rows =
-      section
-      |> Grading.list_gradebook_rows()
-      |> Map.new(fn row -> {row.user.id, row} end)
-
-    visible_gradebook_rows =
-      Enum.map(enrollments, fn enrollment ->
-        Map.get(gradebook_rows, enrollment.id, %{user: enrollment, scores: []})
-      end)
+    visible_gradebook_rows = Grading.gradebook_rows(section, enrollments, graded_pages)
 
     {:ok, table_model} =
       GradebookTableModel.new_from_gradebook_rows(
@@ -221,12 +246,20 @@ defmodule OliWeb.Components.Delivery.QuizScores do
      assign(
        socket,
        total_count: determine_total(enrollments),
-       grades_table_model: table_model,
+       grades_table_model: put_in(table_model.data[:read_only], socket.assigns.read_only),
        params: params,
        section_slug: section.slug,
        patch_url_type: patch_url_type,
        view: view
      )}
+  end
+
+  def handle_event("enrollment_status", _, %{assigns: %{read_only: true}} = socket),
+    do: {:noreply, socket}
+
+  def handle_event("enrollment_status", %{"status" => status}, socket) do
+    params = %{status: Grading.enrollment_status(status), offset: 0}
+    {:noreply, push_patch(socket, to: route_for(socket, params, socket.assigns.patch_url_type))}
   end
 
   def handle_event("search_student", %{"student_name" => student_name}, socket) do
@@ -284,6 +317,9 @@ defmodule OliWeb.Components.Delivery.QuizScores do
     {:noreply, push_patch(socket, to: route_for(socket, %{sort_by: sort_by}, patch_url_type))}
   end
 
+  def handle_event("show_all_links", _, %{assigns: %{read_only: true}} = socket),
+    do: {:noreply, socket}
+
   def handle_event("show_all_links", _params, socket) do
     {:noreply,
      push_patch(socket,
@@ -303,6 +339,7 @@ defmodule OliWeb.Components.Delivery.QuizScores do
         else: %{@default_params | sort_by: :name}
 
     %{
+      status: Grading.enrollment_status(params["status"]),
       offset: Params.get_int_param(params, "offset", @default_params.offset),
       limit: Params.get_int_param(params, "limit", @default_params.limit),
       sort_order:

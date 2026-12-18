@@ -72,13 +72,12 @@ defmodule OliWeb.ActivityBankController do
       }) do
     user = conn.assigns.current_user
     author = conn.assigns.current_author
-    is_admin? = Accounts.at_least_content_admin?(author)
 
     offset =
       Map.get(conn.query_params, "offset", "0")
       |> String.to_integer()
 
-    if Oli.Delivery.Sections.is_instructor?(user, section_slug) or is_admin? do
+    if Oli.Delivery.AuthorizationPolicy.access(conn.assigns, :preview_activity_bank, section_slug) do
       case retrieve(section_slug, revision_slug, selection_id, offset, user, author) do
         {:ok, {revision, selection, activities, total_count}} ->
           activities =

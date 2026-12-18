@@ -27,7 +27,7 @@ defmodule OliWeb.LiveSessionPlugs.InitPage do
         section,
         current_user,
         ctx: ctx,
-        is_admin?: Oli.Accounts.is_admin?(ctx.author)
+        is_admin?: Oli.Delivery.AuthorizationPolicy.access(ctx.author, :bypass_gating, section)
       )
 
     {:cont, prologue_assigns(socket, prologue_state)}
@@ -56,10 +56,11 @@ defmodule OliWeb.LiveSessionPlugs.InitPage do
           section,
           revision_slug,
           current_user,
-          datashop_session_id
+          datashop_session_id,
+          socket.assigns[:delivery_permissions]
         )
 
-      is_admin? = Oli.Accounts.is_admin?(ctx.author)
+      is_admin? = Oli.Delivery.AuthorizationPolicy.access(ctx.author, :bypass_gating, section)
 
       blocking_gates = blocking_gates(section, current_user, page_context, is_admin?)
 
