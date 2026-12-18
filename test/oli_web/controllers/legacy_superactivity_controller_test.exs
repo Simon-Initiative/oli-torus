@@ -730,11 +730,16 @@ defmodule OliWeb.LegacySuperactivityControllerTest do
       other_user = user_fixture()
       Sections.enroll(other_user.id, section.id, [ContextRoles.get_role(:context_learner)])
 
+      path =
+        Routes.legacy_superactivity_path(conn, :process,
+          submitting_view_id: "phx-submitting-view"
+        )
+
       unauthorized_conn =
         recycle(conn)
         |> log_in_user(other_user)
         |> post(
-          Routes.legacy_superactivity_path(conn, :process),
+          path,
           %{
             "commandName" => "endAttempt",
             "activityContextGuid" => attempt_map.activity_attempt.attempt_guid
@@ -742,6 +747,7 @@ defmodule OliWeb.LegacySuperactivityControllerTest do
         )
 
       assert response(unauthorized_conn, 403) == "Unauthorized"
+      refute_receive {:page_attempt_finalized, _resource_attempt_guid, _view_id}
       refute_receive {:page_attempt_finalized, _resource_attempt_guid}
 
       assert Attempts.get_resource_attempt_by(
@@ -754,7 +760,7 @@ defmodule OliWeb.LegacySuperactivityControllerTest do
         recycle(conn)
         |> log_in_user(user)
         |> post(
-          Routes.legacy_superactivity_path(conn, :process),
+          path,
           %{
             "commandName" => "endAttempt",
             "activityContextGuid" => attempt_map.activity_attempt.attempt_guid
@@ -763,7 +769,7 @@ defmodule OliWeb.LegacySuperactivityControllerTest do
 
       assert conn.resp_body =~ ~s(<attempt_history max_attempts=)
 
-      assert_receive {:page_attempt_finalized, resource_attempt_guid}
+      assert_receive {:page_attempt_finalized, resource_attempt_guid, "phx-submitting-view"}
       assert resource_attempt_guid == attempt_map.resource_attempt.attempt_guid
 
       assert Attempts.get_resource_attempt_by(

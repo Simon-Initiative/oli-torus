@@ -21,6 +21,18 @@ defmodule OliWeb.Dialogue.WindowLiveTest do
   alias OliWeb.Sections.Assistant.StudentConversationsLive
 
   describe "message containers" do
+    test "only the learner's collapsed DOT button includes the analytics command" do
+      html = render_component(&WindowLive.collapsed_bot/1, %{})
+      document = Floki.parse_fragment!(html)
+      [automatic_open] = Floki.attribute(document, "#ai_bot_collapsed", "data-open-dot")
+      [manual_open] = Floki.attribute(document, "#ai_bot_collapsed_button", "phx-click")
+
+      assert Enum.map(Jason.decode!(automatic_open), &hd/1) == ["hide", "show", "focus"]
+      refute automatic_open =~ "dot_opened"
+      assert Jason.decode!(manual_open) |> Enum.take(3) == Jason.decode!(automatic_open)
+      assert manual_open =~ "dot_opened"
+    end
+
     test "the student dialogue attaches the scroll hook to a data-role container" do
       html =
         render_component(&WindowLive.messages/1, %{
