@@ -1529,6 +1529,44 @@ defmodule OliWeb.PaymentsLiveTest do
                Enum.sort([deactivated.id, match_deactivated.id])
     end
 
+    test "a batch's status is a chip; removing it keeps the search and returns focus to the Status select",
+         %{conn: conn, product: product, batch: batch} do
+      {:ok, view, _html} =
+        live(
+          conn,
+          batch_path(product, batch.id, %{offset: 20, text_search: "qp92qt", status: "unused"})
+        )
+
+      render_async(view, @async_timeout)
+
+      assert has_element?(view, "#payment-codes-chips-status", "Status: Unused")
+
+      view |> element("#payment-codes-chips-status button") |> render_click()
+
+      assert_patch(
+        view,
+        batch_path(product, batch.id, %{
+          "batches_offset" => 0,
+          "batches_sort_by" => "created_at",
+          "batches_sort_order" => "desc",
+          "offset" => 0,
+          "sort_by" => "code",
+          "sort_order" => "asc",
+          "text_search" => "qp92qt"
+        })
+      )
+
+      assert_push_event(view, "js-exec", %{
+        to: "#payment-codes-status-select",
+        attr: "data-focus"
+      })
+
+      render_async(view, @async_timeout)
+
+      refute has_element?(view, "#payment-codes-chips")
+      assert has_element?(view, "#payment-codes-announcement", "3 codes match “qp92qt”.")
+    end
+
     test "Clear All Filters drops the status and keeps the search; Clear Search keeps the status",
          %{conn: conn, product: product, batch: batch} do
       {:ok, view, _html} =
@@ -1990,6 +2028,117 @@ defmodule OliWeb.PaymentsLiveTest do
       assert has_element?(view, ~s(#payment-batches-filters-created_after[value=""]))
     end
 
+    test "each applied filter is a chip; removing one keeps the rest and the search, from the first page, and moves focus to a remaining chip or Filter",
+         %{conn: conn, product: product, hal: hal} = c do
+      view =
+        open_list(conn, product, %{
+          offset: 20,
+          sort_by: "name",
+          sort_order: "asc",
+          text_search: "spring",
+          created_after: "2026-03-01T00:00",
+          created_by: "author-#{hal.id}"
+        })
+
+      assert has_element?(
+               view,
+               "#payment-batches-chips-created_after",
+               "After: Mar 1, 2026 12:00 AM"
+             )
+
+      assert has_element?(view, "#payment-batches-chips-created_by", "Created by: Hal Turner")
+      refute has_element?(view, "#payment-batches-chips-created_before")
+      refute has_element?(view, "#payment-batches-chips-text_search")
+
+      view |> element("#payment-batches-chips-created_after button") |> render_click()
+
+      assert_patch(
+        view,
+        payments_path(product, %{
+          "created_by" => "author-#{hal.id}",
+          "offset" => 0,
+          "sort_by" => "name",
+          "sort_order" => "asc",
+          "text_search" => "spring"
+        })
+      )
+
+      assert_push_event(view, "js-exec", %{
+        to: "#payment-batches-chips-created_by",
+        attr: "data-focus"
+      })
+
+      render_async(view, @async_timeout)
+
+      refute has_element?(view, "#payment-batches-chips-created_after")
+      assert listed_batch_ids(view) == ids([c.hal_spring])
+
+      assert has_element?(
+               view,
+               "#payment-code-batches-announcement",
+               "1 batch matches the current search or filters."
+             )
+
+      view |> element("#payment-batches-chips-created_by button") |> render_click()
+
+      assert_patch(
+        view,
+        payments_path(product, %{
+          "offset" => 0,
+          "sort_by" => "name",
+          "sort_order" => "asc",
+          "text_search" => "spring"
+        })
+      )
+
+      assert_push_event(view, "js-exec", %{
+        to: "#payment-batches-filters-button",
+        attr: "data-focus"
+      })
+
+      render_async(view, @async_timeout)
+      refute has_element?(view, "#payment-batches-chips")
+
+      view =
+        open_list(conn, product, %{
+          created_after: "2026-03-01T00:00",
+          created_before: "2026-03-31T23:59",
+          created_by: "author-#{hal.id}"
+        })
+
+      assert has_element?(
+               view,
+               "#payment-batches-chips-created_before",
+               "Before: Mar 31, 2026 11:59 PM"
+             )
+
+      view |> element("#payment-batches-chips-created_before button") |> render_click()
+
+      assert_patch(
+        view,
+        payments_path(product, %{
+          "created_after" => "2026-03-01T00:00",
+          "created_by" => "author-#{hal.id}",
+          "offset" => 0,
+          "sort_by" => "created_at",
+          "sort_order" => "desc"
+        })
+      )
+
+      assert_push_event(view, "js-exec", %{
+        to: "#payment-batches-chips-created_by",
+        attr: "data-focus"
+      })
+
+      render_async(view, @async_timeout)
+      view |> element("#payment-batches-chips-created_by button") |> render_click()
+
+      assert_push_event(view, "js-exec", %{
+        to: "#payment-batches-chips-created_after",
+        attr: "data-focus"
+      })
+    end
+
     test "dates are read in the admin's time zone, from the panel and from a link",
          %{conn: conn, product: product} = c do
       conn = Plug.Test.init_test_session(conn, %{browser_timezone: "America/New_York"})
@@ -2267,6 +2416,7 @@ defmodule OliWeb.PaymentsLiveTest do
       clear_view = open_list(conn, product, %{created_by: "author-#{hal.id}"})
       toggle_view = open_list(conn, product)
       cancel_view = open_list(conn, product)
+      chip_view = open_list(conn, product, %{created_by: "author-#{hal.id}"})
       apply_view |> element("#payment-batches-filters-button") |> render_click()
       cancel_view |> element("#payment-batches-filters-button") |> render_click()
       remove_admin_role(admin)
@@ -2278,6 +2428,9 @@ defmodule OliWeb.PaymentsLiveTest do
                cancel_view
                |> element("#payment-batches-filters-panel")
                |> render_keydown(%{"key" => "Escape"})
+
+      assert {:error, {:redirect, %{to: "/workspaces/course_author"}}} =
+               chip_view |> element("#payment-batches-chips-created_by button") |> render_click()
 
       assert {:error, {:redirect, %{to: "/workspaces/course_author"}}} =
                apply_filters(apply_view, %{created_by: "author-#{hal.id}"})

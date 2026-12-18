@@ -352,6 +352,46 @@ defmodule OliWeb.Components.PaymentCodesTest do
     end
   end
 
+  describe "filter_chips/1" do
+    test "one chip per applied filter, each removed by a button named after it" do
+      doc =
+        render_component(&PaymentCodes.filter_chips/1,
+          id: "payment-batches-chips",
+          remove: "remove_filter",
+          chips: [
+            %{key: "created_after", label: "After: Mar 1, 2026 9:00 AM"},
+            %{key: "created_by", label: "Created by: Hal Turner"}
+          ]
+        )
+        |> Floki.parse_document!()
+
+      buttons = Floki.find(doc, "#payment-batches-chips button")
+
+      assert Floki.attribute(buttons, "aria-label") == [
+               "Remove filter After: Mar 1, 2026 9:00 AM",
+               "Remove filter Created by: Hal Turner"
+             ]
+
+      assert Floki.attribute(buttons, "phx-click") == ["remove_filter", "remove_filter"]
+      assert Floki.attribute(buttons, "phx-value-filter") == ["created_after", "created_by"]
+
+      assert doc |> Floki.find("#payment-batches-chips-created_by") |> Floki.text() =~
+               "Created by: Hal Turner"
+
+      [command] = Floki.attribute(doc, "#payment-batches-chips-created_by", "data-focus")
+
+      assert Jason.decode!(command) == [
+               ["focus", %{"to" => "#payment-batches-chips-created_by button"}]
+             ]
+
+      assert render_component(&PaymentCodes.filter_chips/1,
+               id: "payment-batches-chips",
+               remove: "remove_filter",
+               chips: []
+             ) =~ ~r/\A\s*\z/
+    end
+  end
+
   describe "clear_filters_button/1" do
     test "sends its event, and is disabled while no filter is active" do
       for active? <- [true, false] do

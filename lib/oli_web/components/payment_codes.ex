@@ -17,7 +17,7 @@ defmodule OliWeb.Components.PaymentCodes do
   alias Oli.Delivery.Paywall.PaymentCodeBatches
   alias OliWeb.Common.{FormatDateTime, SessionContext, StripedPagedTable}
   alias OliWeb.Components.DesignTokens.Primitives.{Button, SearchBar}
-  alias OliWeb.Components.Modal
+  alias OliWeb.Components.{Modal, RemovableChip}
   alias OliWeb.Icons
   alias Phoenix.LiveView.AsyncResult
 
@@ -451,6 +451,32 @@ defmodule OliWeb.Components.PaymentCodes do
 
   defp filters_applied(1), do: "1 filter applied"
   defp filters_applied(count), do: "#{count} filters applied"
+
+  @doc """
+  The applied filters as removable chips, in the order given. Each chip's remove button is named
+  "Remove filter <label>" and sends `remove` with `filter` set to the chip's `key`. A chip's id is
+  `<id>-<key>` and its `data-focus` holds the command that focuses its remove button. Renders
+  nothing without chips.
+  """
+  attr :id, :string, required: true
+  attr :chips, :list, required: true, doc: "maps with a `key` and a `label`"
+  attr :remove, :string, required: true
+
+  def filter_chips(assigns) do
+    ~H"""
+    <div :if={@chips != []} id={@id} class="flex flex-wrap items-center gap-x-1 gap-y-2">
+      <RemovableChip.removable_chip
+        :for={chip <- @chips}
+        id={"#{@id}-#{chip.key}"}
+        data-focus={JS.focus(to: "##{@id}-#{chip.key} button")}
+        label={chip.label}
+        remove_label={"Remove filter #{chip.label}"}
+        on_remove={@remove}
+        values={%{filter: chip.key}}
+      />
+    </div>
+    """
+  end
 
   @doc """
   The Clear All Filters button. It sends `clear`, and is disabled while no filter is `active`

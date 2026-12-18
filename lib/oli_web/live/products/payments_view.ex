@@ -615,6 +615,37 @@ defmodule OliWeb.Products.PaymentsView do
     end)
   end
 
+  def handle_event("remove_filter", %{"filter" => key}, socket) when is_binary(key) do
+    with_admin(socket, fn socket ->
+      {chips, table, fallback} =
+        case socket.assigns.live_action do
+          :batch ->
+            {code_chips(socket.assigns.code_params), :detail, "#payment-codes-status-select"}
+
+          _list ->
+            {list_chips(socket.assigns.list_params, socket.assigns.creator_options), :batches,
+             "#payment-batches-filters-button"}
+        end
+
+      case Enum.find_index(chips, &(&1.key == key)) do
+        nil ->
+          {:noreply, socket}
+
+        index ->
+          {:noreply, socket} =
+            socket
+            |> assign(announce: table)
+            |> patch_with(%{key => "", "offset" => "0"})
+
+          {:noreply,
+           push_event(socket, "js-exec", %{
+             to: chip_focus_target(chips, index, table) || fallback,
+             attr: "data-focus"
+           })}
+      end
+    end)
+  end
+
   def handle_event("toggle_filters", _params, socket) do
     with_admin(socket, fn socket ->
       case socket.assigns.filter_panel_open do
@@ -682,6 +713,51 @@ defmodule OliWeb.Products.PaymentsView do
   end
 
   def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  defp list_chips(list_params, creator_options) do
+    [
+      list_params.created_after != "" &&
+        %{key: "created_after", label: "After: #{chip_minute(list_params.created_after)}"},
+      list_params.created_before != "" &&
+        %{key: "created_before", label: "Before: #{chip_minute(list_params.created_before)}"},
+      list_params.created_by != "" &&
+        %{
+          key: "created_by",
+          label: "Created by: #{creator_label(creator_options, list_params.created_by)}"
+        }
+    ]
+    |> Enum.filter(& &1)
+  end
+
+  defp code_chips(%{status: ""}), do: []
+
+  defp code_chips(%{status: status}) do
+    %{status: status} = PaymentCodeBatches.code_criteria(%{"status" => status})
+    [%{key: "status", label: "Status: #{PaymentCodeBatches.status_label(status)}"}]
+  end
+
+  defp chip_minute(value),
+    do:
+      (value <> ":00")
+      |> NaiveDateTime.from_iso8601!()
+      |> Calendar.strftime("%b %-d, %Y %-I:%M %p")
+
+  defp creator_label(creator_options, value),
+    do:
+      Enum.find_value(creator_options, value, fn {label, option} -> option == value && label end)
+
+  # A chip's id names its filter, so the chip that takes focus keeps its id across the patch.
+  defp chip_focus_target(chips, index, table) do
+    remaining = List.delete_at(chips, index)
+
+    case Enum.at(remaining, index) || (index > 0 && Enum.at(remaining, index - 1)) do
+      %{key: key} -> "##{chips_id(table)}-#{key}"
+      _none -> nil
+    end
+  end
+
+  defp chips_id(:batches), do: "payment-batches-chips"
+  defp chips_id(:detail), do: "payment-codes-chips"
 
   defp close_open_filters(%{assigns: %{filter_panel_open: true}} = socket),
     do: close_filters(socket, false)
@@ -1087,6 +1163,12 @@ defmodule OliWeb.Products.PaymentsView do
         </Button.button>
       </div>
 
+      <PaymentCodes.filter_chips
+        id="payment-batches-chips"
+        chips={list_chips(@list_params, @creator_options)}
+        remove="remove_filter"
+      />
+
       <.dropped_filters :if={@dropped_filters} id="payment-batches-dropped" />
 
       <PaymentCodes.batch_table
@@ -1226,6 +1308,12 @@ defmodule OliWeb.Products.PaymentsView do
           batch_name={@batch.name}
         />
       </div>
+
+      <PaymentCodes.filter_chips
+        id="payment-codes-chips"
+        chips={code_chips(@code_params)}
+        remove="remove_filter"
+      />
 
       <.dropped_filters :if={@dropped_filters} id="payment-codes-dropped" />
 
