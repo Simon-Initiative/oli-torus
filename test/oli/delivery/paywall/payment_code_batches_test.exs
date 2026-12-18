@@ -583,6 +583,11 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
                {:ok, %{created_before: ~U[2026-11-01 06:31:00Z]}}
     end
 
+    test "a before minute just ahead of a repeated hour ends with that minute" do
+      assert batch_criteria(%{"created_before" => "2026-11-01T00:59"}) ==
+               {:ok, %{created_before: ~U[2026-11-01 05:00:00Z]}}
+    end
+
     test "reads the minutes as UTC when the time zone is unknown" do
       assert batch_criteria(%{"created_after" => "2026-01-15T16:30"}, "Mars/Olympus_Mons") ==
                {:ok, %{created_after: ~U[2026-01-15 16:30:00Z]}}

@@ -156,7 +156,7 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
     * `"text_search"` - read by `search_criteria/1`
     * `"created_after"` and `"created_before"` - a minute typed as `YYYY-MM-DDTHH:MM` in
       `time_zone`, both inclusive: `:created_after` is the instant the minute starts and
-      `:created_before` the instant the next minute starts, which the list excludes. A minute that
+      `:created_before` the instant the minute ends, which the list excludes. A minute that
       a daylight saving change skips or repeats is read so the range only widens. An unknown
       time zone reads the minutes as UTC. A blank value is no bound.
     * `"created_by"` - `"author-<id>"`, `"api"` or `"not_available"`, read as `{:author, id}`,
@@ -556,9 +556,15 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   defp put_bound(criteria, :created_after, {:ok, minute}, time_zone),
     do: Map.put(criteria, :created_after, to_utc(minute, time_zone, :first))
 
-  defp put_bound(criteria, :created_before, {:ok, minute}, time_zone) do
-    next_minute = NaiveDateTime.add(minute, 60)
-    Map.put(criteria, :created_before, to_utc(next_minute, time_zone, :second))
+  defp put_bound(criteria, :created_before, {:ok, minute}, time_zone),
+    do: Map.put(criteria, :created_before, minute_end(minute, time_zone))
+
+  # A skipped minute lasts no time, so it ends where the gap does.
+  defp minute_end(minute, time_zone) do
+    case DateTime.from_naive(minute, time_zone) do
+      {:gap, _just_before, just_after} -> DateTime.shift_zone!(just_after, "Etc/UTC")
+      _ -> minute |> to_utc(time_zone, :second) |> DateTime.add(60)
+    end
   end
 
   # A minute skipped by a daylight saving change reads as the first instant after the gap, and a
