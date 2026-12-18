@@ -332,8 +332,8 @@ requirements:
     - path: repo:test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs
       supports: A ready preview redirects to Learn on mount, and a remount after it became
         ready does too; an updating preview waits and redirects to Learn in the same view
-        once the creation, or a Publish made while the view is open, completes. Pending in later sub-tasks, the Review and Publish entry points opening it in a
-        new tab (MER-6238, MER-6239).
+        once the creation, or a Publish made while the view is open, completes. The Publish entry point opening it in a new tab is covered in MER-6238 (AC-028); the
+        Review entry point is pending MER-6239.
       command: mix test test/oli/delivery/project_preview_test.exs test/oli/delivery/project_preview_exclusion_test.exs
         test/oli/delivery/sections/preview_section_updates_test.exs test/oli_web/live/workspaces/course_author/
         test/oli_web/live/sections/preview_section_management_test.exs test/oli/publishing_test.exs
@@ -494,12 +494,54 @@ requirements:
     title: Publish shows Preview published course beside the latest version, announces
       the new tab, and keeps the existing table unchanged; unpublished or unauthorized
       launches are denied
+    evidence:
+    - path: repo:test/oli_web/live/workspaces/course_author/publish_live_test.exs
+      supports: Both Publish views (also repo:test/oli_web/live/publish_live_test.exs) show the
+        restyled Latest Publication badge with Preview published course beside it, whose accessible
+        name announces the new tab and whose click opens the launch route from script; the changes
+        table still renders, and nothing is offered before the first publication. Unpublished and
+        unauthorized launches are denied by the launch view (repo:test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs).
+      command: mix test test/oli_web/live/delivery/student test/oli_web/delivery test/oli_web/plugs
+        test/oli_web/live_session_plugs test/oli/delivery/template_preview_test.exs test/oli/delivery_test.exs
+        test/oli_web/controllers/products_controller_test.exs test/oli_web/controllers/page_delivery_controller_test.exs
+        test/oli_web/components/delivery test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs
+        test/oli_web/live/workspaces/course_author/publish_live_test.exs test/oli_web/live/publish_live_test.exs
+        test/oli/delivery/project_preview_test.exs
+      result: '2026-12-18: 1350 tests, 0 failures (42 excluded), seed 136346'
   - id: AC-029
     title: The preview banner with a primary Exit Preview stays available across course
       navigation, with no draft content or instructor controls
+    evidence:
+    - path: repo:test/oli_web/live/delivery/student/full_course_preview_shell_test.exs
+      supports: Home, Learn, Schedule, Assignments and a lesson of a preview section show the Full
+        Course Preview banner with an Exit preview that closes the tab and no instructor preview
+        header, also for an instructor-role enrollment. The component and the student-only rule are
+        covered in repo:test/oli_web/components/delivery/layouts_test.exs and
+        repo:test/oli_web/delivery/instructor/preview_view_switch_test.exs. The section serves only
+        published content (MER-6235). Keyboard, focus, zoom and dark mode are checked in the
+        browser pass at the end of MER-6238.
+      command: mix test test/oli_web/live/delivery/student test/oli_web/delivery test/oli_web/plugs
+        test/oli_web/live_session_plugs test/oli/delivery/template_preview_test.exs test/oli/delivery_test.exs
+        test/oli_web/controllers/products_controller_test.exs test/oli_web/controllers/page_delivery_controller_test.exs
+        test/oli_web/components/delivery test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs
+        test/oli_web/live/workspaces/course_author/publish_live_test.exs test/oli_web/live/publish_live_test.exs
+        test/oli/delivery/project_preview_test.exs
+      result: '2026-12-18: 1350 tests, 0 failures (42 excluded), seed 136346'
   - id: AC-030
     title: Learner flows that do not apply to a project preview, such as surveys,
       onboarding and schedule-dependent views, are bypassed or handled gracefully
+    evidence:
+    - path: repo:test/oli_web/live/delivery/student/full_course_preview_shell_test.exs
+      supports: A learner in a preview section opens the course without the onboarding wizard,
+        research consent, required survey or paywall redirects, and the Schedule and Assignments
+        pages render without section dates; an ordinary section keeps the onboarding redirect.
+      command: mix test test/oli_web/live/delivery/student test/oli_web/delivery test/oli_web/plugs
+        test/oli_web/live_session_plugs test/oli/delivery/template_preview_test.exs test/oli/delivery_test.exs
+        test/oli_web/controllers/products_controller_test.exs test/oli_web/controllers/page_delivery_controller_test.exs
+        test/oli_web/components/delivery test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs
+        test/oli_web/live/workspaces/course_author/publish_live_test.exs test/oli_web/live/publish_live_test.exs
+        test/oli/delivery/project_preview_test.exs
+      result: '2026-12-18: 1350 tests, 0 failures (42 excluded), seed 136346'
 - id: FR-011
   title: '[MER-6239] Review shows the Full Course Preview card'
   acceptance_criteria:

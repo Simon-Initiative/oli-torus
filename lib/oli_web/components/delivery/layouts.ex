@@ -16,6 +16,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
   alias Oli.Branding
   alias OliWeb.Components.Delivery.UserAccount
   alias OliWeb.Delivery.Instructor.PreviewReturn
+  alias OliWeb.Components.DesignTokens.Primitives.Button
   alias OliWeb.Icons
   alias Oli.Resources.Collaboration.CollabSpaceConfig
   alias OliWeb.Delivery.Student.Utils
@@ -167,6 +168,51 @@ defmodule OliWeb.Components.Delivery.Layouts do
 
   attr(:template_preview_mode, :boolean, default: false)
   attr(:template_preview_exit_path, :string, default: nil)
+  attr(:full_course_preview_mode, :boolean, default: false)
+
+  @doc """
+  Renders the Preview Mode banner for template previews and, with `full_course_preview_mode`, for
+  a project's Full Course Preview.
+
+  The Full Course Preview variant follows the MER-6215 banner design. Its Exit Preview closes the
+  tab, which the Publish and Review entry points open from script; it tracks no return URL.
+  """
+  def template_preview_banner(%{full_course_preview_mode: true} = assigns) do
+    ~H"""
+    <div
+      id="full-course-preview-banner"
+      class="border-b border-Border-border-subtle bg-Fill-Accent-fill-accent-blue px-4 py-5 shadow-[0_2px_10px_rgba(0,50,99,0.10)] sm:px-12"
+      role="region"
+      aria-labelledby="full-course-preview-label"
+    >
+      <div class="flex flex-col items-center gap-3 sm:grid sm:grid-cols-[1fr_auto_1fr] sm:gap-4">
+        <div class="hidden sm:block" />
+        <p
+          id="full-course-preview-label"
+          class="m-0 text-center font-['Open_Sans'] text-lg font-bold leading-6 text-Text-text-high"
+        >
+          Preview Mode
+        </p>
+        <div class="sm:justify-self-end">
+          <Button.button
+            id="full-course-preview-exit"
+            variant={:primary}
+            size={:sm}
+            onclick="window.close()"
+            class="!bg-Fill-Buttons-fill-primary hover:!bg-Fill-Buttons-fill-primary-hover dark:border dark:border-white/50 dark:!bg-transparent dark:!text-Text-text-white dark:hover:border-white dark:hover:!bg-white/10 dark:focus-visible:!outline-white"
+          >
+            Exit preview
+            <:icon_right>
+              <span aria-hidden="true" class="inline-flex">
+                <Icons.exit class="h-4 w-4 -scale-x-100 stroke-current" />
+              </span>
+            </:icon_right>
+          </Button.button>
+        </div>
+      </div>
+    </div>
+    """
+  end
 
   def template_preview_banner(assigns) do
     ~H"""

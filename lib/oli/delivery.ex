@@ -310,6 +310,9 @@ defmodule Oli.Delivery do
   Returns true when a user must answer the research consent form before accessing
   section content. Either explicit answer completes the form; nil remains pending.
   """
+  # Authors previewing a project's published course are not research participants.
+  def user_research_consent_pending?(_user, %Section{type: :preview}), do: false
+
   def user_research_consent_pending?(%User{research_opt_out: nil} = user, %Section{} = section) do
     user_research_consent_required?(user, section)
   end

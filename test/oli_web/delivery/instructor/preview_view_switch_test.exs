@@ -55,6 +55,15 @@ defmodule OliWeb.Delivery.Instructor.PreviewViewSwitchTest do
                current_author: admin
              }) == nil
     end
+
+    test "a Full Course Preview section gets no preview perspective, even for instructors and admins",
+         %{instructor: instructor, admin: admin} do
+      preview = insert(:section, type: :preview)
+      Sections.enroll(instructor.id, preview.id, [ContextRoles.get_role(:context_instructor)])
+
+      assert PreviewViewSwitch.preview_view(%{section: preview, current_user: instructor}) == nil
+      assert PreviewViewSwitch.preview_view(%{section: preview, current_author: admin}) == nil
+    end
   end
 
   describe "path/4 from Instructor View" do

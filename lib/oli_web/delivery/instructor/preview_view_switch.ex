@@ -18,12 +18,14 @@ defmodule OliWeb.Delivery.Instructor.PreviewViewSwitch do
 
   Instructor View routes (`instructor_view: true`) were already authorized by
   `AuthorizeSectionPreview`. On ordinary routes, Student Preview requires a section instructor or
-  an admin and is never granted inside a template preview. Callers have already checked the
+  an admin and is never granted inside a template preview or a Full Course Preview, which
+  stays student-only even for admins enrolled as instructors. Callers have already checked the
   enrollment (`RequireEnrollment` or the controller action), so only the instructor role is
   queried, and only for non-admins.
   """
   def preview_view(%{instructor_view: true}), do: :instructor
   def preview_view(%{template_preview_mode: true}), do: nil
+  def preview_view(%{section: %{type: :preview}}), do: nil
 
   def preview_view(%{section: %{slug: section_slug}} = assigns) do
     case Accounts.is_admin?(assigns[:current_author]) or
