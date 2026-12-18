@@ -1795,6 +1795,25 @@ defmodule OliWeb.PaymentsLiveTest do
       assert length(listed_code_ids(view)) == 1
       assert view |> element("#payment-codes-announcement") |> render() =~ ~r/>\s*<\/p>/
     end
+
+    test "the batch list's Apply sent to a batch page changes nothing", %{
+      conn: conn,
+      product: product,
+      batch: batch
+    } do
+      {:ok, view, _html} = live(conn, batch_path(product, batch.id, %{status: "unused"}))
+      render_async(view, @async_timeout)
+
+      render_hook(view, "apply_filters", %{
+        "created_after" => "",
+        "created_before" => "",
+        "created_by" => ""
+      })
+
+      refute_patch(view)
+      assert has_element?(view, "h1", "Batch: #{batch.name}")
+      assert selected_status(view) == ["unused"]
+    end
   end
 
   describe "filtering the batch list" do

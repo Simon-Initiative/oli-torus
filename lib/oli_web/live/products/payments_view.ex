@@ -679,7 +679,7 @@ defmodule OliWeb.Products.PaymentsView do
 
   # Values equal to the applied ones still patch while the link's dropped filters are named, so
   # the URL stops asking for them.
-  def handle_event("apply_filters", params, socket) do
+  def handle_event("apply_filters", params, %{assigns: %{live_action: :index}} = socket) do
     with_admin(socket, fn socket ->
       %{list_params: list_params} = socket.assigns
 
