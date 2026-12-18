@@ -147,19 +147,19 @@ Phase 1 verification:
 Goal: no automatic submission happens before the attempt's current cutoff, whatever the browser or a
 stale job believes.
 
-- [ ] `AutoSubmit.Worker.perform/1`: under the attempt's lock, check that the job is still the
+- [x] `AutoSubmit.Worker.perform/1`: under the attempt's lock, check that the job is still the
   attempt's linked job and that the current cutoff has passed. Otherwise exit without finalizing, and
   reschedule if the attempt is unlinked.
-- [ ] Distinguish an automatic (timer) submission from an intentional one in both entry points.
-  Today they are indistinguishable:
-  - The basic timer hooks click `#submit_answers`, whose `DelayedSubmit` hook
-    (`assets/src/hooks/delayed_submit.ts`) disables the inputs, shows "Submitting Answers..." and
-    pushes `finalize_attempt` with no params.
-  - Adaptive `LessonDeadlineDialog` calls `finalizePageAttempt` without a marker, ignores the result
-    and redirects.
+- [x] Distinguish an automatic (timer) submission from an intentional one in both entry points.
+  Before this phase the two actions were indistinguishable.
+  - The basic timer hooks clicked `#submit_answers`, whose `DelayedSubmit` hook
+    (`assets/src/hooks/delayed_submit.ts`) disabled the inputs, showed "Submitting Answers..." and
+    pushed `finalize_attempt` with no params.
+  - Adaptive `LessonDeadlineDialog` called `finalizePageAttempt` without a marker, ignored the result
+    and redirected.
 
   Changes:
-  - The timer hooks push their own event (for example `finalize_attempt` with `%{"auto" => true}`)
+  - The timer hooks push their own event (`finalize_attempt` with `%{"auto" => true}`)
     instead of clicking the button.
   - `finalizePageAttempt` (`assets/src/data/persistence/page_lifecycle.ts`) and
     `OliWeb.Api.PageLifecycleController` accept an `auto` flag.
@@ -169,21 +169,32 @@ stale job believes.
   - On rejection, the basic page re-enables its inputs and button and restarts the timer with the
     returned deadline. The adaptive page takes the new deadline, stays on the page and does not
     redirect.
-- [ ] Mount-time auto-submit of expired attempts (`lesson_live` and the adaptive mount check) uses
+- [x] Mount-time auto-submit of expired attempts (`lesson_live` and the adaptive mount check) uses
   the same cutoff check.
-- [ ] Chromeless adaptive pages: today, when the open attempt's deadline has passed, the redirect plug
-  (`redirect_by_attempt_state.ex`) sends the student to the prologue instead of submitting. "Begin"
-  then fails with "You already have an active attempt". After a switch to late submit disallow, no
-  job exists, so the student stays blocked. Make that path finalize the expired attempt (or route it to
-  the same expiry handling as the other page types). First confirm the blocked case manually; so far
-  it comes from reading the code only.
+- [x] Use the server's effective deadline when mounting the basic countdown (moved from Phase 6).
+  Recalculating from the original time limit could undo an extension during mount or miss an
+  earlier due date. Keep the countdown hidden during grace. When late work is allowed, show
+  the late notice at the effective deadline and leave the attempt open.
+- [x] Chromeless adaptive pages route active attempts through the fullscreen controller.
+  After access checks, the controller rechecks expiry through the same finalization path before
+  returning the student to the prologue. If an extension wins the lock, it reloads the lesson.
 
-Verification:
-- ExUnit for the worker (stale job, extended cutoff, unlinked attempt, normal expiry) and for both
-  entry points (automatic before/after cutoff, intentional submit unaffected).
-- Test for the chromeless adaptive expired-attempt path (finalized, not stuck on the prologue).
-- Jest and LiveView tests: a rejected automatic submit restores the page (inputs enabled, timer
-  restarted) on basic pages, and keeps the student on the adaptive page.
+### Phase 2 verification
+
+- Before the fix, a temporary Phoenix LiveView reproduction followed the redirect to the prologue
+  and clicked Begin. It returned "You already have an active attempt" for an overdue attempt
+  without a job. The permanent regression follows the fullscreen route and checks the persisted
+  submission state. This was exercised through the test harness, without a graphical browser.
+- The first regression run had 8 failures in 241 tests. The expanded ExUnit run reported 598 tests,
+  0 failures (39 excluded), covering stale, early, unlinked and expired jobs, automatic and
+  intentional submissions, late policy and re-entry. A secure reconnect test failed once and
+  passed on the repeat run with the same seed (851736).
+- The Phoenix and delivery Jest suites passed (63 tests). Fake clocks verify control restoration,
+  timer restart, removal of a deadline, and the adaptive dialog waiting for confirmed submission.
+  Three of four additional basic countdown cases failed before switching to the server deadline.
+  All four passed afterward, covering an extension during mount, an earlier due date, the hidden
+  grace period and the late notice without automatic submission. The project type check, ESLint
+  and formatting checks passed.
 
 ## Phase 3: Instructor confirmation on extension (single setting edits)
 
@@ -237,9 +248,6 @@ Goal: an open basic page picks up a new cutoff without a reload and tells the st
 - [ ] Refactor `assets/src/hooks/countdown_timer.ts` and `end_date_timer.ts`: keep the interval on
   the hook, restart it on `handleEvent`, clear it in `destroyed()`, and refresh from current data on
   reconnect.
-- [ ] Make the time-limit countdown (`countdown_timer.ts`) count to the effective cutoff. Today it
-  counts to start + time limit and compares against the real deadline only once, on load, so an
-  earlier due date is never shown while the countdown runs.
 - [ ] Calculate the extension in the browser from the last effective deadline applied for this
   attempt and the new absolute deadline from the server. Compare instants before replacing
   local state. A server delta would describe only the last edit if the browser missed updates.

@@ -23,6 +23,25 @@ defmodule OliWeb.Delivery.Student.Utils do
   alias OliWeb.Common.SessionContext
   alias Oli.Experiments.XAPI.Attributions, as: ExperimentAttributions
 
+  @doc """
+  Builds the timing shared by LiveView hooks and the adaptive React client.
+
+  Both timestamps are Unix milliseconds. Subtracting `serverTime` from `deadline`
+  gives the remaining duration even when the device clock is off.
+
+  If the instructor removes the only time limit, `deadline` becomes nil and the
+  client stops the timer. If the instructor allows late work instead, the deadline
+  stays in place and `autoSubmit` becomes false. The student can keep working
+  after the deadline, but their submission may be marked late.
+  """
+  def deadline_reply(timing, now) do
+    %{
+      deadline: timing.deadline && DateTime.to_unix(timing.deadline, :millisecond),
+      autoSubmit: timing.auto_submit,
+      serverTime: DateTime.to_unix(now, :millisecond)
+    }
+  end
+
   attr :page_context, Oli.Delivery.Page.PageContext
   attr :ctx, SessionContext
   attr :objectives, :list

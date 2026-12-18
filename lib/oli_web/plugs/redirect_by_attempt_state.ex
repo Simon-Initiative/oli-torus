@@ -47,7 +47,7 @@ defmodule OliWeb.Plugs.RedirectByAttemptState do
 
     with false <- already_been_redirected?(conn),
          {true, current_user_id} <- user_already_authenticated?(conn),
-         {lesson_type, page_type, resource_id, is_attempt_review_path?, page_revision} <-
+         {lesson_type, page_type, resource_id, is_attempt_review_path?} <-
            classify_request(conn),
          latest_resource_attempt <-
            maybe_get_resource_attempt(
@@ -57,16 +57,6 @@ defmodule OliWeb.Plugs.RedirectByAttemptState do
              current_user_id,
              section_slug
            ) do
-      attempt_expired? =
-        case {lesson_type, page_type, latest_resource_attempt} do
-          {:graded, :adaptive_chromeless,
-           %Oli.Delivery.Attempts.Core.ResourceAttempt{lifecycle_state: :active} = attempt} ->
-            attempt_has_expired?(attempt, conn.assigns.section, page_revision, current_user_id)
-
-          _ ->
-            false
-        end
-
       case {lesson_type, page_type, latest_resource_attempt, is_attempt_review_path?} do
         {:graded, :adaptive_chromeless, _, true} ->
           ensure_path(conn, :review, :adaptive)
@@ -83,11 +73,6 @@ defmodule OliWeb.Plugs.RedirectByAttemptState do
 
         {:graded, _, %Oli.Delivery.Attempts.Core.ResourceAttempt{lifecycle_state: state}, false}
         when state in [:submitted, :evaluated] ->
-          ensure_path(conn, :prologue)
-
-        {:graded, :adaptive_chromeless,
-         %Oli.Delivery.Attempts.Core.ResourceAttempt{lifecycle_state: :active}, false}
-        when attempt_expired? ->
           ensure_path(conn, :prologue)
 
         {:graded, :not_adaptive,
@@ -173,31 +158,25 @@ defmodule OliWeb.Plugs.RedirectByAttemptState do
             page_revision.content["displayApplicationChrome"]} do
         # Adaptive chromeless (fullscreen)
         {false, true, display_application_chrome} when display_application_chrome in [nil, false] ->
-          {:practice, :adaptive_chromeless, page_revision.resource_id, is_attempt_review_path?,
-           page_revision}
+          {:practice, :adaptive_chromeless, page_revision.resource_id, is_attempt_review_path?}
 
         {true, true, display_application_chrome}
         when display_application_chrome in [nil, false] ->
-          {:graded, :adaptive_chromeless, page_revision.resource_id, is_attempt_review_path?,
-           page_revision}
+          {:graded, :adaptive_chromeless, page_revision.resource_id, is_attempt_review_path?}
 
         # Adaptive with chrome
         {false, true, true} ->
-          {:practice, :adaptive_with_chrome, page_revision.resource_id, is_attempt_review_path?,
-           page_revision}
+          {:practice, :adaptive_with_chrome, page_revision.resource_id, is_attempt_review_path?}
 
         {true, true, true} ->
-          {:graded, :adaptive_with_chrome, page_revision.resource_id, is_attempt_review_path?,
-           page_revision}
+          {:graded, :adaptive_with_chrome, page_revision.resource_id, is_attempt_review_path?}
 
         # Not adaptive
         {false, _, _} ->
-          {:practice, :not_adaptive, page_revision.resource_id, is_attempt_review_path?,
-           page_revision}
+          {:practice, :not_adaptive, page_revision.resource_id, is_attempt_review_path?}
 
         {true, _, _} ->
-          {:graded, :not_adaptive, page_revision.resource_id, is_attempt_review_path?,
-           page_revision}
+          {:graded, :not_adaptive, page_revision.resource_id, is_attempt_review_path?}
       end
     end
   end
@@ -403,31 +382,4 @@ defmodule OliWeb.Plugs.RedirectByAttemptState do
     do: URI.decode_query(query_string || "")
 
   defp query_params(%{query_params: query_params}) when is_map(query_params), do: query_params
-
-  defp attempt_has_expired?(resource_attempt, section, page_revision, user_id) do
-    effective_settings =
-      Oli.Delivery.Settings.get_combined_settings(
-        page_revision,
-        section.id,
-        user_id
-      )
-
-    late_submit_disallowed = effective_settings.late_submit == :disallow
-    is_read_by = effective_settings.scheduling_type == :read_by
-
-    if late_submit_disallowed && !is_read_by do
-      case Oli.Delivery.Settings.determine_effective_deadline(
-             resource_attempt,
-             effective_settings
-           ) do
-        nil ->
-          false
-
-        deadline ->
-          DateTime.compare(DateTime.utc_now(), deadline) == :gt
-      end
-    else
-      false
-    end
-  end
 end

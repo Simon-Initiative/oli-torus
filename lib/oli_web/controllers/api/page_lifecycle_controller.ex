@@ -3,17 +3,49 @@ defmodule OliWeb.Api.PageLifecycleController do
   alias Oli.Delivery.Attempts.PageLifecycle.FinalizationSummary
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Attempts.PageLifecycle
+  alias OliWeb.Delivery.Student.Utils
   require Logger
 
-  def transition(conn, %{
-        "action" => "finalize",
-        "section_slug" => section_slug,
-        "revision_slug" => revision_slug,
-        "attempt_guid" => attempt_guid
-      }) do
+  @doc """
+  Handles page transitions. React's adaptive timer sends `"auto": true` when
+  its countdown reaches zero. An instructor may have extended the exam since
+  React loaded the page, so PageLifecycle checks the current cutoff under lock.
+  Intentional submissions omit the flag and can finish early.
+
+  For an automatic request, `result: "success"` means the request was processed.
+  If `commandResult` is `"failure"` with reason `"deadline_changed"`, the attempt
+  is still open. React must read both `deadline` and `autoSubmit` before deciding
+  what to display. An instructor can allow late work without moving the deadline,
+  in which case React can show a late notice and keep the student on the lesson.
+  """
+  def transition(
+        conn,
+        %{
+          "action" => "finalize",
+          "section_slug" => section_slug,
+          "revision_slug" => revision_slug,
+          "attempt_guid" => attempt_guid
+        } = params
+      ) do
     datashop_session_id = Plug.Conn.get_session(conn, :datashop_session_id)
 
-    case PageLifecycle.finalize(section_slug, attempt_guid, datashop_session_id) do
+    source =
+      case params["auto"] do
+        true -> {:auto, conn.assigns.current_user.id}
+        _ -> :manual
+      end
+
+    case PageLifecycle.finalize(section_slug, attempt_guid, datashop_session_id, source) do
+      {:error, {:deadline_changed, timing, now}} ->
+        json(
+          conn,
+          Map.merge(Utils.deadline_reply(timing, now), %{
+            result: "success",
+            commandResult: "failure",
+            reason: "deadline_changed"
+          })
+        )
+
       {:ok,
        %FinalizationSummary{
          graded: true,

@@ -144,17 +144,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       single_embedded_page = single_embedded_page?(page_context)
       auto_finalize_single_embedded = auto_finalize_single_embedded?(page_context)
 
-      now = DateTime.utc_now() |> to_epoch
-
-      attempt_expired_auto_submit =
-        with true <- now > effective_end_time,
-             true <- auto_submit,
-             false <- page_context.review_mode do
-          true
-        else
-          _ ->
-            false
-        end
+      attempt_expired_auto_submit = check_attempt_expired_auto_submit(page_context)
 
       Oli.Delivery.ScoreAsYouGoNotifications.subscribe(resource_attempt.id)
 
@@ -197,7 +187,6 @@ defmodule OliWeb.Delivery.Student.LessonLive do
           auto_finalize_single_embedded: auto_finalize_single_embedded,
           time_limit: page_context.effective_settings.time_limit,
           grace_period: page_context.effective_settings.grace_period,
-          attempt_start_time: resource_attempt.inserted_at |> to_epoch,
           review_mode: page_context.review_mode,
           current_score: resource_attempt.score,
           current_out_of: current_out_of,
@@ -355,8 +344,14 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     {:noreply, assign(socket, scripts_loaded: true)}
   end
 
+  # Timer hooks mark their own events so a stale countdown can be corrected
+  # without blocking a student who intentionally clicks Submit Answers.
+  def handle_event("finalize_attempt", %{"auto" => true}, socket) do
+    finalize_attempt(socket, :timer)
+  end
+
   def handle_event("finalize_attempt", _params, socket) do
-    finalize_attempt(socket)
+    finalize_attempt(socket, :manual)
   end
 
   def handle_event("update_point_markers", %{"point_markers" => point_markers}, socket) do
@@ -924,7 +919,15 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   def handle_params(_params, _url, socket) do
     if Map.has_key?(socket.assigns, :attempt_expired_auto_submit) and
          socket.assigns.attempt_expired_auto_submit do
-      finalize_attempt(socket)
+      page = socket.assigns.page_context
+
+      socket
+      |> assign(
+        attempt_expired_auto_submit: false,
+        revision_slug: page.page.slug,
+        attempt_guid: hd(page.resource_attempts).attempt_guid
+      )
+      |> finalize_attempt(:mount)
     else
       {:noreply, socket}
     end
@@ -1620,8 +1623,6 @@ defmodule OliWeb.Delivery.Student.LessonLive do
         phx-hook="CountdownTimer"
         data-timer-id="countdown_timer_display"
         data-submit-button-id="submit_answers"
-        data-time-out-in-mins={@time_limit}
-        data-start-time-in-ms={@attempt_start_time}
         data-effective-time-in-ms={@effective_end_time}
         data-grace-period-in-mins={@grace_period}
         data-auto-submit={if @auto_submit, do: "true", else: "false"}
@@ -1775,9 +1776,31 @@ defmodule OliWeb.Delivery.Student.LessonLive do
              revision_slug: revision_slug,
              attempt_guid: attempt_guid
            }
-         } = socket
+         } = socket,
+         trigger
        ) do
-    case PageLifecycle.finalize(section.slug, attempt_guid, datashop_session_id) do
+    source =
+      case trigger do
+        :manual -> :manual
+        _ -> {:auto, socket.assigns.current_user.id}
+      end
+
+    case PageLifecycle.finalize(section.slug, attempt_guid, datashop_session_id, source) do
+      {:error, {:deadline_changed, timing, now}} ->
+        reply = Utils.deadline_reply(timing, now)
+
+        # A timer request has a pushEvent callback that can restore the form.
+        # On page entry, an instructor may have extended the exam between building
+        # the page context and locking the attempt. Refresh the assigns so the
+        # page opens with the new deadline instead of immediately expiring again.
+        case trigger do
+          :timer ->
+            {:reply, reply, socket}
+
+          :mount ->
+            {:noreply, refresh_mount_deadline(socket, reply)}
+        end
+
       {:ok,
        %FinalizationSummary{
          graded: true,
@@ -1825,6 +1848,21 @@ defmodule OliWeb.Delivery.Student.LessonLive do
 
         {:noreply, put_flash(socket, :error, "Unable to finalize page")}
     end
+  end
+
+  defp refresh_mount_deadline(%{assigns: %{app_params: params}} = socket, reply) do
+    assign(socket,
+      app_params:
+        Map.merge(params, %{
+          effectiveEndTime: reply.deadline,
+          currentServerTime: reply.serverTime,
+          lateSubmit: if(reply.autoSubmit, do: :disallow, else: :allow)
+        })
+    )
+  end
+
+  defp refresh_mount_deadline(socket, reply) do
+    assign(socket, effective_end_time: reply.deadline, auto_submit: reply.autoSubmit)
   end
 
   defp redirect_after_finalization(
@@ -2268,33 +2306,16 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     |> Kernel.*(1000)
   end
 
-  defp check_attempt_expired_auto_submit(page_context) do
-    if page_context.page.graded && length(page_context.resource_attempts) > 0 do
-      resource_attempt = hd(page_context.resource_attempts)
-
-      effective_end_time =
-        Settings.determine_effective_deadline(
-          resource_attempt,
-          page_context.effective_settings
-        )
-        |> to_epoch()
-
-      late_submit_disallowed = page_context.effective_settings.late_submit == :disallow
-      now = DateTime.utc_now() |> to_epoch
-
-      with true <- !is_nil(effective_end_time),
-           true <- now > effective_end_time,
-           true <- late_submit_disallowed,
-           false <- page_context.review_mode do
-        true
-      else
-        _ ->
-          false
-      end
-    else
-      false
-    end
+  defp check_attempt_expired_auto_submit(%{
+         page: %{graded: true},
+         review_mode: false,
+         resource_attempts: [%{lifecycle_state: :active} = attempt | _],
+         effective_settings: settings
+       }) do
+    match?({:expired, _}, Settings.InProgressDeadlines.check_expiry(attempt, settings))
   end
+
+  defp check_attempt_expired_auto_submit(_), do: false
 
   defp get_selected_view(params) do
     case params["selected_view"] do

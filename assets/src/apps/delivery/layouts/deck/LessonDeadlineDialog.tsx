@@ -1,13 +1,6 @@
-import React, { Fragment, useCallback, useEffect } from 'react';
+import React, { Fragment, useCallback } from 'react';
 import { useSelector } from 'react-redux';
-import { finalizePageAttempt } from 'data/persistence/page_lifecycle';
-import {
-  selectIsGraded,
-  selectPageSlug,
-  selectPreviewMode,
-  selectResourceAttemptGuid,
-  selectSectionSlug,
-} from '../../store/features/page/slice';
+import { selectIsGraded, selectPreviewMode } from '../../store/features/page/slice';
 
 interface LessonDeadlineDialogProps {
   lateSubmit: 'allow' | 'disallow';
@@ -15,6 +8,12 @@ interface LessonDeadlineDialogProps {
   overviewURL: string;
 }
 
+/**
+ * Displays the deadline message and handles navigation on close.
+ * If the instructor allows late work, closing the notice leaves the student
+ * on the lesson. For a graded exam that disallows late work, DeadlineTimer
+ * confirms submission first because closing the dialog takes the student away.
+ */
 const LessonDeadlineDialog: React.FC<LessonDeadlineDialogProps> = ({
   lateSubmit,
   onClose,
@@ -22,19 +21,6 @@ const LessonDeadlineDialog: React.FC<LessonDeadlineDialogProps> = ({
 }) => {
   const isPreviewMode = useSelector(selectPreviewMode);
   const graded = useSelector(selectIsGraded);
-  const revisionSlug = useSelector(selectPageSlug);
-  const sectionSlug = useSelector(selectSectionSlug);
-  const resourceAttemptGuid = useSelector(selectResourceAttemptGuid);
-
-  useEffect(() => {
-    if (lateSubmit === 'disallow' && !isPreviewMode && graded) {
-      /*
-        We'll attempt to finalize the page, but the return value is not important since it'll get done server-side a minute later anyway.
-      */
-      finalizePageAttempt(sectionSlug, revisionSlug, resourceAttemptGuid);
-    }
-  }, []);
-
   const handleCloseModalClick = useCallback(() => {
     onClose && onClose();
     if (lateSubmit === 'disallow') {
@@ -44,7 +30,7 @@ const LessonDeadlineDialog: React.FC<LessonDeadlineDialogProps> = ({
         window.location.href = overviewURL;
       }
     }
-  }, [isPreviewMode]);
+  }, [graded, isPreviewMode, lateSubmit, onClose, overviewURL]);
 
   return (
     <Fragment>

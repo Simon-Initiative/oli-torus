@@ -357,8 +357,52 @@ defmodule OliWeb.PageDeliveryController do
           false -> conn
         end
 
-      PageContext.create_for_visit(section, revision_slug, user, datashop_session_id)
-      |> render_adaptive_fullscreen_content(conn, section_slug, false)
+      context = PageContext.create_for_visit(section, revision_slug, user, datashop_session_id)
+
+      # Fullscreen lessons bypass LessonLive. Check expiry here, after access checks,
+      # so an active attempt cannot be stranded on the prologue.
+      with %{
+             page: %{graded: true},
+             review_mode: false,
+             resource_attempts: [%{lifecycle_state: :active} = attempt | _]
+           } <- context,
+           {:expired, _} <-
+             Settings.InProgressDeadlines.check_expiry(attempt, context.effective_settings) do
+        # The adaptive URL omits query params. Carry the validated preview destination
+        # from the session handoff back to the prologue when the attempt ends.
+        return_params = PreviewReturn.put_return_to([], conn.assigns[:instructor_preview_return])
+        prologue = StudentUtils.prologue_live_path(section_slug, revision_slug, return_params)
+
+        case PageLifecycle.finalize(
+               section_slug,
+               attempt.attempt_guid,
+               datashop_session_id,
+               {:auto, user.id}
+             ) do
+          {:ok, summary} ->
+            if section.grade_passback_enabled do
+              PageLifecycle.GradeUpdateWorker.create(
+                section.id,
+                summary.resource_access.id,
+                :inline
+              )
+            end
+
+            redirect(conn, to: prologue)
+
+          {:error, {:already_submitted}} ->
+            redirect(conn, to: prologue)
+
+          {:error, {:deadline_changed, _, _}} ->
+            # Reload the full page context using the settings that won the race.
+            redirect(conn, to: conn.request_path)
+
+          {:error, _} ->
+            send_resp(conn, 500, "Unable to finalize page")
+        end
+      else
+        _ -> render_adaptive_fullscreen_content(context, conn, section_slug, false)
+      end
     else
       render(conn, "not_authorized.html")
     end

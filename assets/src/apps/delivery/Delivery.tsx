@@ -285,9 +285,9 @@ const Delivery: React.FC<DeliveryProps> = ({
   const screenIdleTimeOutTriggered = useSelector(selectScreenIdleTimeOutTriggered);
 
   const [currentTheme, setCurrentTheme] = useState('auto');
-  // Gives us the deadline for this assessment to be completed by.
-  // We subtract out the server time and add in our local time in case the client system clock is off.
-  // Measured in milliseconds-epoch to match Date.now()
+  // Anchor the server's remaining time to the device clock once per timing update.
+  // Recomputing it on every render would keep moving the deadline forward.
+  // DeadlineTimer treats MAX_SAFE_INTEGER as an assessment without a deadline.
   const localDeadline = useMemo(() => {
     if (!effectiveEndTime) {
       return Number.MAX_SAFE_INTEGER;
@@ -526,7 +526,9 @@ const Delivery: React.FC<DeliveryProps> = ({
           hideCloseButton={hideLessonFinishedCloseButton}
         />
       ) : null}
-      <DeadlineTimer deadline={localDeadline} lateSubmit={lateSubmit} overviewURL={overviewURL} />
+      {!reviewMode && (
+        <DeadlineTimer deadline={localDeadline} lateSubmit={lateSubmit} overviewURL={overviewURL} />
+      )}
       {screenIdleTimeOutTriggered ? (
         <ScreenIdleTimeOutDialog remainingTime={5} signoutUrl={signoutUrl} />
       ) : null}

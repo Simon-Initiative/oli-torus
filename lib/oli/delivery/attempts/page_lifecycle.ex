@@ -245,48 +245,54 @@ defmodule Oli.Delivery.Attempts.PageLifecycle do
   If the resource attempt has already been finalized:
 
   `{:error, {:already_submitted}}`
+
+  Intentional submissions default to `:manual` and can finish early.
+
+  While a student is taking an assessment, an instructor may change its
+  settings without the student's browser receiving the update. For example:
+
+    * Extending the time limit moves the cutoff later if the due date
+      does not already impose an earlier limit.
+    * Changing late submission from `:disallow` to `:allow` removes the
+      cutoff entirely, even though the deadline remains unchanged.
+
+  Timers and expiry checks on page entry pass `{:auto, user_id}` so the
+  attempt owner and current cutoff are checked under the same lock used
+  by settings changes.
+
+  If the cutoff is still ahead or there is no mandatory cutoff, the attempt
+  stays active and the caller receives
+  `{:error, {:deadline_changed, timing, server_time}}` to update the
+  student's timer accordingly.
   """
   @decorate transaction_event("PageLifeCycle: finalize")
-  def finalize(section_slug, resource_attempt_guid, datashop_session_id) do
+  def finalize(section_slug, resource_attempt_guid, datashop_session_id, source \\ :manual) do
     result =
       Repo.transaction(fn _ ->
-        case get_resource_attempt_by(attempt_guid: resource_attempt_guid) do
-          nil ->
-            Repo.rollback({:not_found})
+        context =
+          FinalizationContext.lock(section_slug, resource_attempt_guid, datashop_session_id)
 
-          resource_attempt ->
-            resource_access = Oli.Repo.get(ResourceAccess, resource_attempt.resource_access_id)
+        resource_attempt = context.resource_attempt
+        resource_access = resource_attempt.resource_access
+        check_submission(context, source)
 
-            context = %FinalizationContext{
-              resource_attempt: resource_attempt,
-              section_slug: section_slug,
-              datashop_session_id: datashop_session_id,
-              effective_settings:
-                Oli.Delivery.Settings.get_combined_settings(
-                  resource_attempt.revision,
-                  resource_access.section_id,
-                  resource_access.user_id
-                )
-            }
+        impl = determine_page_impl(resource_attempt.revision.graded)
 
-            impl = determine_page_impl(resource_attempt.revision.graded)
-
-            case impl.finalize(context) do
-              {:ok, %FinalizationSummary{graded: true, lifecycle_state: :evaluated} = results} ->
-                case RewardHandoff.record_if_active_thompson(
-                       resource_attempt.id,
-                       resource_access.section_id
-                     ) do
-                  :ok -> results
-                  {:error, reason} -> Repo.rollback({:reward_processing_failed, reason})
-                end
-
-              {:ok, results} ->
-                results
-
-              {:error, error} ->
-                Repo.rollback(error)
+        case impl.finalize(context) do
+          {:ok, %FinalizationSummary{graded: true, lifecycle_state: :evaluated} = results} ->
+            case RewardHandoff.record_if_active_thompson(
+                   resource_attempt.id,
+                   resource_access.section_id
+                 ) do
+              :ok -> results
+              {:error, reason} -> Repo.rollback({:reward_processing_failed, reason})
             end
+
+          {:ok, results} ->
+            results
+
+          {:error, error} ->
+            Repo.rollback(error)
         end
       end)
 
@@ -302,9 +308,36 @@ defmodule Oli.Delivery.Attempts.PageLifecycle do
 
         {:ok, finalization_summary}
 
+      {:error, {:deadline_changed, _, _}} = rejected ->
+        rejected
+
       e ->
         Logger.error("Failed to finalize attempt: #{inspect(e)}")
         e
+    end
+  end
+
+  defp check_submission(_context, :manual), do: :ok
+
+  defp check_submission(
+         %FinalizationContext{resource_attempt: attempt} = context,
+         {:auto, user_id}
+       ) do
+    cond do
+      attempt.resource_access.user_id != user_id or not attempt.revision.graded ->
+        Repo.rollback({:not_found})
+
+      attempt.lifecycle_state != :active ->
+        Repo.rollback({:already_submitted})
+
+      true ->
+        case Oli.Delivery.Settings.InProgressDeadlines.check_expiry(
+               attempt,
+               context.effective_settings
+             ) do
+          {:expired, _} -> :ok
+          {:continue, timing, now} -> Repo.rollback({:deadline_changed, timing, now})
+        end
     end
   end
 

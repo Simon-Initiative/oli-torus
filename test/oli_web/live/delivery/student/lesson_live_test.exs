@@ -2456,6 +2456,64 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       refute has_element?(view, ~s{svg[data-role="flag icon"]})
     end
 
+    test "an automatic request finalizes after the cutoff", %{
+      conn: conn,
+      user: user,
+      section: section,
+      page_3: page
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+      Sections.mark_section_visited_for_student(section, user)
+      sr = Sections.get_section_resource(section.id, page.resource_id)
+      deadline = DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.add(1, :hour)
+
+      {:ok, sr} =
+        put_section_resource_fields(sr, %{
+          end_date: deadline,
+          scheduling_type: :due_by,
+          late_submit: :disallow
+        })
+
+      attempt = create_attempt(user, section, page, %{lifecycle_state: :active})
+      {:ok, view, _} = live(conn, Utils.lesson_live_path(section.slug, page.slug))
+      ensure_content_is_visible(view)
+      {:ok, _} = put_section_resource_fields(sr, %{end_date: yesterday()})
+      render_hook(view, "finalize_attempt", %{"auto" => true})
+      assert Oli.Repo.reload!(attempt).lifecycle_state == :evaluated
+    end
+
+    test "a stale timer receives the new deadline and leaves intentional submit available", %{
+      conn: conn,
+      user: user,
+      section: section,
+      page_3: page
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+      Sections.mark_section_visited_for_student(section, user)
+      sr = Sections.get_section_resource(section.id, page.resource_id)
+      deadline = DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.add(1, :hour)
+
+      {:ok, sr} =
+        put_section_resource_fields(sr, %{
+          end_date: deadline,
+          scheduling_type: :due_by,
+          late_submit: :disallow
+        })
+
+      attempt = create_attempt(user, section, page, %{lifecycle_state: :active})
+      {:ok, view, _} = live(conn, Utils.lesson_live_path(section.slug, page.slug))
+      ensure_content_is_visible(view)
+      extended = DateTime.add(deadline, 30, :minute)
+      {:ok, _} = put_section_resource_fields(sr, %{end_date: extended})
+      render_hook(view, "finalize_attempt", %{"auto" => true})
+      expected = DateTime.to_unix(extended, :millisecond)
+      assert_reply view, %{deadline: ^expected, autoSubmit: true}
+      assert Oli.Repo.reload!(attempt).lifecycle_state == :active
+      assert has_element?(view, "#submit_answers:not([disabled])")
+      render_hook(view, "finalize_attempt")
+      assert Oli.Repo.reload!(attempt).lifecycle_state == :evaluated
+    end
+
     test "no auto-submit when late disallowed, no time limit, and scheduling type is read_by", %{
       conn: conn,
       user: user,
@@ -3631,7 +3689,10 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       ensure_content_is_visible(view)
 
       view
-      |> element("#finish_quiz_confirmation_modal button", "Yes, Finish The Attempt")
+      |> element(
+        "#finish_quiz_confirmation_modal button#submit_answers",
+        "Yes, Finish The Attempt"
+      )
       |> render_click()
 
       assert_redirected(

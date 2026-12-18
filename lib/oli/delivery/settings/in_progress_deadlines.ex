@@ -86,6 +86,20 @@ defmodule Oli.Delivery.Settings.InProgressDeadlines do
     end)
   end
 
+  @doc """
+  Checks the mandatory cutoff, including grace. Routing may use this as a hint,
+  but finalization must repeat the check with fresh settings under the attempt lock.
+  """
+  def check_expiry(attempt, settings) do
+    timing = deadline(attempt, settings)
+    now = DateTime.utc_now()
+
+    case timing.cutoff && DateTime.compare(now, timing.cutoff) do
+      order when order in [:eq, :gt] -> {:expired, timing.cutoff}
+      _ -> {:continue, timing, now}
+    end
+  end
+
   defp deadline(attempt, settings) do
     effective = Settings.determine_effective_deadline(attempt, settings)
     auto_submit = settings.late_submit == :disallow
