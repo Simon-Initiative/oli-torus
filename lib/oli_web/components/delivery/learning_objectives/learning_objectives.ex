@@ -61,7 +61,7 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
         patch_url_type
       )
 
-    scoped_objectives = scoped_objectives(objectives_tab.objectives, params)
+    scoped_objectives = scoped_objectives(objectives_tab.objectives, params, patch_url_type)
     socket = maybe_handle_tile_navigation(socket, scoped_objectives, params)
 
     {total_count, rows, search_expanded_parent_ids} =
@@ -128,7 +128,7 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
 
     selected_card_value = Map.get(assigns.params, "selected_card_value", nil)
 
-    objectives_count = objectives_count(scoped_objectives)
+    objectives_count = objectives_count(scoped_objectives, patch_url_type)
 
     card_props = [
       %{
@@ -728,7 +728,7 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
          %{navigation_source: "challenging_objectives_tile"} = params,
          :instructor_dashboard
        ) do
-    scoped_objectives = scoped_objectives(objectives, params)
+    scoped_objectives = scoped_objectives(objectives, params, :instructor_dashboard)
 
     case resolve_deep_link_parent_id(scoped_objectives, params) do
       nil ->
@@ -751,9 +751,9 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
   defp maybe_adjust_params_for_navigation(
          objectives,
          %{navigation_source: "challenging_objectives_tile"} = params,
-         _patch_url_type
+         patch_url_type
        ) do
-    scoped_objectives = scoped_objectives(objectives, params)
+    scoped_objectives = scoped_objectives(objectives, params, patch_url_type)
 
     sorted_objectives =
       scoped_objectives
@@ -831,7 +831,23 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
   end
 
   # Unit/Module scope filter defines base set (unordered) of objectives/subobjectives for the view
-  defp scoped_objectives(objectives, params) do
+  defp scoped_objectives(objectives, %{filter_by: container_id}, :instructor_dashboard)
+       when is_integer(container_id) do
+    parent_ids =
+      objectives
+      |> maybe_filter_by_option(container_id)
+      |> Enum.filter(&subobjective?/1)
+      |> MapSet.new(&parent_resource_id/1)
+
+    # Include the existing parent rows for tagged children. Other children retain their
+    # own container membership so the sub-objective tile only counts tagged children.
+    Enum.filter(objectives, fn objective ->
+      container_id in objective.container_ids or
+        (top_level_objective?(objective) and MapSet.member?(parent_ids, objective.resource_id))
+    end)
+  end
+
+  defp scoped_objectives(objectives, params, _patch_url_type) do
     objectives
     |> maybe_filter_by_option(params.filter_by)
   end
@@ -1135,20 +1151,30 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
   end
 
   @doc false
-  def objectives_count(objectives) do
-    in_scope_parent_ids = in_scope_parent_ids(objectives)
-
+  def objectives_count(objectives, patch_url_type \\ :instructor_dashboard) do
     %{
       low_proficiency_outcomes:
         Enum.count(objectives, fn obj ->
           obj.student_proficiency_obj == "Low" and top_level_objective?(obj)
         end),
-      low_proficiency_skills:
-        Enum.count(objectives, fn obj ->
-          obj.student_proficiency_subobj == "Low" and
-            subobjective_with_in_scope_parent?(obj, in_scope_parent_ids)
-        end)
+      low_proficiency_skills: low_proficiency_subobjective_count(objectives, patch_url_type)
     }
+  end
+
+  defp low_proficiency_subobjective_count(objectives, :instructor_dashboard) do
+    objectives
+    |> Enum.filter(&(subobjective?(&1) and &1.student_proficiency_subobj == "Low"))
+    |> Enum.uniq_by(& &1.resource_id)
+    |> length()
+  end
+
+  defp low_proficiency_subobjective_count(objectives, _patch_url_type) do
+    in_scope_parent_ids = in_scope_parent_ids(objectives)
+
+    Enum.count(objectives, fn obj ->
+      obj.student_proficiency_subobj == "Low" and
+        subobjective_with_in_scope_parent?(obj, in_scope_parent_ids)
+    end)
   end
 
   defp subobjective?(objective), do: not is_nil(objective.subobjective)

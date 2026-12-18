@@ -653,6 +653,62 @@ defmodule OliWeb.Delivery.InstructorDashboard.LearningObjectivesTabTest do
       assert has_element?(view, "span", "#{revisions.obj_revision_c.title}")
     end
 
+    test "unit and module filters show an untagged parent of a contained subobjective", %{
+      conn: conn,
+      instructor: instructor,
+      section: section,
+      revisions: revisions
+    } do
+      Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      Sections.rebuild_contained_objectives(section)
+
+      parent_id = revisions.obj_revision_c.resource_id
+
+      {deleted, _} =
+        Repo.delete_all(
+          from(co in ContainedObjective,
+            where: co.section_id == ^section.id and co.objective_id == ^parent_id
+          )
+        )
+
+      assert deleted > 0
+
+      {:ok, view, _html} =
+        live(
+          conn,
+          live_view_learning_objectives_route(section.slug, %{
+            filter_by: revisions.unit_revision.resource_id
+          })
+        )
+
+      assert has_element?(
+               view,
+               "tr[data-row-id='row_#{parent_id}']",
+               revisions.obj_revision_c.title
+             )
+
+      render_patch(
+        view,
+        live_view_learning_objectives_route(section.slug, %{
+          filter_by: revisions.module_revision_1.resource_id
+        })
+      )
+
+      assert has_element?(
+               view,
+               "tr[data-row-id='row_#{parent_id}']",
+               revisions.obj_revision_c.title
+             )
+
+      refute has_element?(view, "#objectives-table", revisions.obj_revision_f.title)
+
+      render_click(element(view, "[aria-controls='details-row_#{parent_id}']"))
+
+      wait_until(fn ->
+        has_element?(view, "#details-row_#{parent_id}", revisions.obj_revision_c1.title)
+      end)
+    end
+
     test "searching for a subobjective shows and expands its parent objective", %{
       conn: conn,
       instructor: instructor,
