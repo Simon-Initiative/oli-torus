@@ -19,6 +19,7 @@ import {
 } from 'data/activities/DeliveryState';
 import { isCorrect } from 'data/activities/utils';
 import { configureStore } from 'state/store';
+import { withPreviewContextHeader } from '../../../phoenix/preview_context';
 import { DeliveryElementProvider, useDeliveryElementContext } from '../DeliveryElementProvider';
 
 interface Context {
@@ -111,6 +112,7 @@ const EmbeddedDelivery = (props: DeliveryElementProps<OliEmbeddedModelSchema>) =
 
     fetch(`/jcourse/superactivity/context/${activityState.attemptGuid}?mode=${activityMode}`, {
       method: 'GET',
+      headers: withPreviewContextHeader(),
     })
       .then((response) => response.json())
       .then((json) => {

@@ -31,6 +31,7 @@ defmodule OliWeb.PageDeliveryController do
   alias OliWeb.Delivery.Instructor.PreviewViewSwitch
   alias OliWeb.Delivery.Student.Utils, as: StudentUtils
   alias OliWeb.PageDeliveryView
+  alias OliWeb.PreviewContext
   alias Lti_1p3.Roles.ContextRoles
 
   plug(Oli.Plugs.AuthorizeSection when action in [:export_enrollments, :export_gradebook])
@@ -819,11 +820,11 @@ defmodule OliWeb.PageDeliveryController do
           lateSubmit: context.effective_settings.late_submit,
           activityGuidMapping: context.activities,
           signoutUrl: unless(screen_idle_timeout_disabled?, do: ~p"/users/log_out"),
-          previousPageURL: previous_url,
-          nextPageURL: next_url,
+          previousPageURL: with_preview_token(conn, previous_url),
+          nextPageURL: with_preview_token(conn, next_url),
           previewMode: instructor_view,
           reviewMode: context.review_mode,
-          overviewURL: ~p"/sections/#{section_slug}",
+          overviewURL: with_preview_token(conn, ~p"/sections/#{section_slug}"),
           finalizeGradedURL:
             Routes.page_lifecycle_path(
               conn,
@@ -907,7 +908,7 @@ defmodule OliWeb.PageDeliveryController do
   # PREVIEW
 
   def index_preview(conn, %{"section_slug" => section_slug}) do
-    current_user = conn.assigns.current_author || conn.assigns.current_user
+    current_user = conn.assigns.current_user
 
     section =
       conn.assigns.section
@@ -993,13 +994,13 @@ defmodule OliWeb.PageDeliveryController do
       instructor_view: true,
       page_link_url: &Routes.page_delivery_path(conn, :page, section_slug, &1),
       container_link_url: &Routes.page_delivery_path(conn, :container, section_slug, &1),
-      user: conn.assigns.current_user || conn.assigns.current_author
+      user: conn.assigns.current_user
     )
   end
 
   def assignments_preview(conn, %{"section_slug" => section_slug}) do
     section = conn.assigns.section
-    user = conn.assigns.current_user || conn.assigns.current_author
+    user = conn.assigns.current_user
 
     render(
       conn,
@@ -1039,79 +1040,16 @@ defmodule OliWeb.PageDeliveryController do
         )
 
       %{content: %{"advancedDelivery" => true}} = revision ->
-        case conn.assigns.current_user do
-          nil ->
-            # instructor preview and user is nil, simply render a "preview unsupported" message for now
-            section = conn.assigns.section
-
-            {:ok, {previous, next, current}, _} =
-              PreviousNextIndex.retrieve(section, revision.resource_id)
-
-            html =
-              ~s|<div class="text-center"><em>Instructor preview of adaptive activities by admin accounts is not supported</em></div>|
-
-            effective_settings =
-              Settings.get_combined_settings(
-                revision,
-                section.id
-              )
-
-            numbered_revisions = Sections.get_revision_indexes(section.slug)
-
-            conn
-            |> put_root_layout({OliWeb.LayoutView, :delivery})
-            |> put_layout(html: {OliWeb.Layouts, :page})
-            |> render(
-              "instructor_page_preview.html",
-              %{
-                user: nil,
-                summary: %{title: section.title},
-                section_slug: section_slug,
-                scripts: [],
-                instructor_view: true,
-                previous_page: previous,
-                next_page: next,
-                page_number: 1,
-                graded: false,
-                review_mode: false,
-                numbered_revisions: numbered_revisions,
-                current_page: current,
-                title: revision.title,
-                html: html,
-                objectives: [],
-                section: section,
-                revision: revision,
-                page_link_url: &PreviewRoutes.lesson_path(section_slug, &1),
-                container_link_url:
-                  &Routes.page_delivery_path(conn, :container_preview, section_slug, &1),
-                resource_slug: revision.slug,
-                display_curriculum_item_numbering: section.display_curriculum_item_numbering,
-                bib_app_params: %{
-                  bibReferences: []
-                },
-                collab_space_config: effective_settings.collab_space_config,
-                is_instructor: true,
-                is_student: false,
-                has_scheduled_resources?:
-                  SectionResourceDepot.has_scheduled_resources?(section.id),
-                instructor_preview_return: resolve_preview_return(conn)
-              }
-            )
-
-          user ->
-            activity_types = Activities.activities_for_section()
-
-            render_advanced_page_preview(
-              conn,
-              section_slug,
-              revision,
-              user,
-              revision.content,
-              revision.graded,
-              activity_types,
-              is_instructor: instructor_preview?
-            )
-        end
+        render_advanced_page_preview(
+          conn,
+          section_slug,
+          revision,
+          conn.assigns.current_user,
+          revision.content,
+          revision.graded,
+          Activities.activities_for_section(),
+          is_instructor: instructor_preview?
+        )
 
       revision ->
         redirect(conn,
@@ -1213,7 +1151,7 @@ defmodule OliWeb.PageDeliveryController do
          %{activity_type_id: activity_type_id} <- screen_revision,
          %{slug: "oli_adaptive"} <- Enum.find(activity_types, &(&1.id == activity_type_id)),
          %{content: %{"advancedDelivery" => true}} <- page_revision,
-         user when not is_nil(user) <- current_preview_user(conn) do
+         user when not is_nil(user) <- conn.assigns[:current_user] do
       case attempt_guid do
         guid when is_binary(guid) and guid != "" ->
           render_adaptive_screen_review_preview(
@@ -1382,9 +1320,6 @@ defmodule OliWeb.PageDeliveryController do
   end
 
   defp extract_sequence_id_for_screen(_, _), do: nil
-
-  defp current_preview_user(conn),
-    do: conn.assigns[:current_user] || conn.assigns[:current_author]
 
   defp resolve_adaptive_preview_revisions(params, section_slug, page_revision_slug, revision_slug) do
     with attempt_guid when is_binary(attempt_guid) and attempt_guid != "" <-
@@ -1864,4 +1799,10 @@ defmodule OliWeb.PageDeliveryController do
         content
     end
   end
+
+  # The adaptive player navigates with these URLs, so a preview tab keeps its preview context.
+  defp with_preview_token(_conn, nil), do: nil
+
+  defp with_preview_token(conn, path),
+    do: PreviewContext.with_token(path, conn.assigns[:preview_token])
 end

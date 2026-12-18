@@ -281,6 +281,7 @@
             }>
               {live_render(@socket, OliWeb.Dialogue.WindowLive,
                 session: %{
+                  "current_user_id" => assigns[:current_user] && @current_user.id,
                   "section_slug" => @section.slug,
                   "resource_id" => @page_context.page.resource_id,
                   "revision_id" => @page_context.page.id,
