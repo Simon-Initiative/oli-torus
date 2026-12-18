@@ -1935,11 +1935,12 @@ defmodule OliWeb.PaymentsLiveTest do
       assert panel_open?(view)
 
       assert_push_event(view, "js-exec", %{
-        to: "#payment-batches-filters-created_after",
+        to: ~s(#payment-batches-filters-panel input[name="created_after"]),
         attr: "data-focus"
       })
 
-      assert focus_command(view, "#payment-batches-filters-created_after") == [["focus", %{}]]
+      assert focus_command(view, ~s(#payment-batches-filters-panel input[name="created_after"])) ==
+               [["focus", %{}]]
 
       apply_filters(view, %{
         created_after: "2026-03-01T00:00",
@@ -2047,7 +2048,7 @@ defmodule OliWeb.PaymentsLiveTest do
 
       assert has_element?(
                view,
-               ~s(#payment-batches-filters-created_before[aria-invalid="true"])
+               ~s(#payment-batches-filters-panel input[name="created_before"][aria-invalid="true"])
              )
 
       assert has_element?(
@@ -2058,12 +2059,12 @@ defmodule OliWeb.PaymentsLiveTest do
 
       assert has_element?(
                view,
-               ~s(#payment-batches-filters-created_after[value="2026-03-15T09:00"])
+               ~s(#payment-batches-filters-panel input[name="created_after"][value="2026-03-15T09:00"])
              )
 
       assert has_element?(
                view,
-               ~s(#payment-batches-filters-created_before[value="2026-03-05T09:00"])
+               ~s(#payment-batches-filters-panel input[name="created_before"][value="2026-03-05T09:00"])
              )
 
       assert has_element?(
@@ -2075,7 +2076,9 @@ defmodule OliWeb.PaymentsLiveTest do
       assert listed_batch_ids(view) == hal_ids
       assert has_element?(view, "#payment-batches-filters-button .sr-only", "1 filter applied")
 
-      assert has_element?(view, "#payment-batches-filters-created_by-#{form_key_of(form_before)}")
+      for field <- ["created_by", "created_after", "created_before"] do
+        assert has_element?(view, "#payment-batches-filters-#{field}-#{form_key_of(form_before)}")
+      end
 
       view |> element("#payment-batches-filters-panel button", "Cancel") |> render_click()
 
@@ -2088,12 +2091,14 @@ defmodule OliWeb.PaymentsLiveTest do
       refute has_element?(view, ~s(#payment-batches-filters-panel [role="alert"]))
       refute filter_form_id(view) == form_before
 
-      refute has_element?(view, "#payment-batches-filters-created_by-#{form_key_of(form_before)}")
+      for field <- ["created_by", "created_after", "created_before"] do
+        refute has_element?(view, "#payment-batches-filters-#{field}-#{form_key_of(form_before)}")
 
-      assert has_element?(
-               view,
-               "#payment-batches-filters-created_by-#{form_key_of(filter_form_id(view))}"
-             )
+        assert has_element?(
+                 view,
+                 "#payment-batches-filters-#{field}-#{form_key_of(filter_form_id(view))}"
+               )
+      end
 
       assert has_element?(
                view,
@@ -2101,7 +2106,11 @@ defmodule OliWeb.PaymentsLiveTest do
              )
 
       assert shown_creator(view) == ["Hal Turner"]
-      assert has_element?(view, ~s(#payment-batches-filters-created_after[value=""]))
+
+      assert has_element?(
+               view,
+               ~s(#payment-batches-filters-panel input[name="created_after"][value=""])
+             )
     end
 
     test "each applied filter is a chip; removing one keeps the rest and the search, from the first page, and moves focus to a remaining chip or Filter",
@@ -2270,7 +2279,11 @@ defmodule OliWeb.PaymentsLiveTest do
       end
 
       render_click(button)
-      assert_push_event(view, "js-exec", %{to: "#payment-batches-filters-created_after"})
+
+      assert_push_event(view, "js-exec", %{
+        to: ~s(#payment-batches-filters-panel input[name="created_after"])
+      })
+
       render_click(view, "cancel_filters", %{})
 
       refute panel_open?(view)
@@ -2445,7 +2458,11 @@ defmodule OliWeb.PaymentsLiveTest do
       refute panel_open?(view)
       refute filter_form_id(view) == form_before
       refute has_element?(view, ~s(#payment-batches-filters-panel [role="alert"]))
-      assert has_element?(view, ~s(#payment-batches-filters-created_after[value=""]))
+
+      assert has_element?(
+               view,
+               ~s(#payment-batches-filters-panel input[name="created_after"][value=""])
+             )
 
       view |> element("#payment-batches-filters-button") |> render_click()
       assert panel_open?(view)

@@ -661,7 +661,7 @@ defmodule OliWeb.Products.PaymentsView do
            socket
            |> assign(filter_panel_open: true)
            |> push_event("js-exec", %{
-             to: "#payment-batches-filters-created_after",
+             to: ~s(#payment-batches-filters-panel input[name="created_after"]),
              attr: "data-focus"
            })}
       end

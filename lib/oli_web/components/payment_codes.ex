@@ -413,9 +413,9 @@ defmodule OliWeb.Components.PaymentCodes do
   focuses it.
 
   `values` are the values the form shows; `errors` maps `:created_after` / `:created_before` to
-  the message shown under that field. A new `form_key` renders a new form, so a rejected draft
-  is not restored; the page makes it unique to each mount, so a reconnect does not restore one
-  either. `active_count` is the number of filters applied: the Filter button shows a dot
+  the message shown under that field. A new `form_key` renders a new form with new fields, so
+  neither a rejected draft nor a value typed and then cancelled comes back; the page makes it
+  unique to each mount, so a reconnect does not restore one either. `active_count` is the number of filters applied: the Filter button shows a dot
   and says the count inside its accessible name.
   """
   attr :id, :string, required: true
@@ -487,6 +487,7 @@ defmodule OliWeb.Components.PaymentCodes do
               <div class="flex flex-wrap items-start gap-x-1.5 gap-y-2">
                 <.date_bound
                   id={@id}
+                  form_key={@form_key}
                   field="created_after"
                   error_key={:created_after}
                   label="After"
@@ -496,6 +497,7 @@ defmodule OliWeb.Components.PaymentCodes do
                 />
                 <.date_bound
                   id={@id}
+                  form_key={@form_key}
                   field="created_before"
                   error_key={:created_before}
                   label="and/or before"
@@ -538,6 +540,7 @@ defmodule OliWeb.Components.PaymentCodes do
   end
 
   attr :id, :string, required: true
+  attr :form_key, :string, required: true
   attr :field, :string, required: true
   attr :error_key, :atom, required: true
   attr :label, :string, required: true
@@ -548,7 +551,7 @@ defmodule OliWeb.Components.PaymentCodes do
   defp date_bound(assigns) do
     assigns =
       assign(assigns,
-        input_id: "#{assigns.id}-#{assigns.field}",
+        input_id: "#{assigns.id}-#{assigns.field}-#{assigns.form_key}",
         error: Map.get(assigns.errors, assigns.error_key)
       )
 
