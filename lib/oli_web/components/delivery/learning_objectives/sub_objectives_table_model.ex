@@ -60,7 +60,7 @@ defmodule OliWeb.Delivery.LearningObjectives.SubObjectivesTableModel do
       rows: sub_objectives,
       column_specs: column_specs,
       event_suffix: "",
-      id_field: ["subobj", :id],
+      id_field: ["subobj", :id, parent_unique_id],
       data: %{
         parent_unique_id: parent_unique_id,
         text_search: text_search,
