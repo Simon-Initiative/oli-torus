@@ -106,7 +106,8 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
 
   The returned function takes zero arguments, and returns either :ok or :error.
 
-  This function makes at most three read queries to the database.
+  This function makes at most three read queries to the database, plus one
+  pinned page revision lookup when score-as-you-go has eligible bank siblings.
   """
   def rollup_evaluated(activity_attempt_guid) do
     # First query: retrieve the latest part attempts
@@ -120,6 +121,7 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
       activity_id: activity_id,
       resource_attempt_id: resource_attempt_id,
       resource_access_id: resource_access_id,
+      page_revision_id: page_revision_id,
       activity_scoring_strategy_id: activity_scoring_strategy_id,
       page_scoring_strategy_id: page_scoring_strategy_id,
       graded: graded,
@@ -175,6 +177,8 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
           end)
           |> List.flatten()
 
+        sibling_bank_points = sibling_bank_points(attempts_for_other_activities, page_revision_id)
+
         all_aggregate_attempts =
           [
             %{
@@ -188,17 +192,20 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
             # If the aggregate out of is nil, this signifies that the activity has not been evaluated yet
             # so we need to use the original score and out_of values, because the original out_of will
             # at least have the "preset" out_of value for the activity
-            case a.aggregate_out_of do
-              nil ->
-                %{score: a.score, out_of: a.out_of, date_evaluated: a.date_evaluated}
+            result =
+              case a.aggregate_out_of do
+                nil ->
+                  %{score: a.score, out_of: a.out_of, date_evaluated: a.date_evaluated}
 
-              _ ->
-                %{
-                  score: a.aggregate_score,
-                  out_of: a.aggregate_out_of,
-                  date_evaluated: a.date_evaluated
-                }
-            end
+                _ ->
+                  %{
+                    score: a.aggregate_score,
+                    out_of: a.aggregate_out_of,
+                    date_evaluated: a.date_evaluated
+                  }
+              end
+
+            rescale_score(result, Map.get(sibling_bank_points, bank_average_selection_id(a)))
           end)
 
         total_scoring_strategy_id = Oli.Resources.ScoringStrategy.get_id_by_type("total")
@@ -548,6 +555,7 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
         resource_attempt_id: ra.id,
         activity_id: a.resource_id,
         resource_access_id: ra.resource_access_id,
+        page_revision_id: ra.revision_id,
         activity_scoring_strategy_id: rev.scoring_strategy_id,
         graded: rev2.graded,
         page_scoring_strategy_id: sr.scoring_strategy_id,
@@ -562,10 +570,15 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
   defp get_relevant_activity_attempts(resource_attempt_id) do
     Repo.all(
       from(aa in ActivityAttempt,
+        left_join: revision in Revision,
+        on: not is_nil(aa.selection_id) and revision.id == aa.revision_id,
         where: aa.resource_attempt_id == ^resource_attempt_id,
         select: %{
           attempt_guid: aa.attempt_guid,
           resource_id: aa.resource_id,
+          selection_id: aa.selection_id,
+          scoreable: aa.scoreable,
+          revision: %{scoring_strategy_id: revision.scoring_strategy_id},
           score: aa.score,
           out_of: aa.out_of,
           aggregate_score: aa.aggregate_score,
@@ -575,6 +588,21 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
         }
       )
     )
+  end
+
+  defp sibling_bank_points(activity_attempts, page_revision_id) do
+    case Enum.any?(activity_attempts, &bank_average_selection_id/1) do
+      true ->
+        page_revision =
+          Repo.one(
+            from r in Revision, where: r.id == ^page_revision_id, select: %{content: r.content}
+          )
+
+        bank_average_points_by_selection(activity_attempts, page_revision)
+
+      false ->
+        %{}
+    end
   end
 
   defp determine_activity_rollup_attrs(part_inputs, part_attempts, activity_attempt, bank_points) do

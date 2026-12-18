@@ -49,6 +49,25 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
         :targeted_activity
       )
 
+    map =
+      case tags do
+        %{embedded_sibling: true} ->
+          Seeder.add_activity(
+            map,
+            %{
+              title: "embedded sibling",
+              content: content,
+              scope: "embedded",
+              activity_type_id: activity_type_id,
+              scoring_strategy_id: ScoringStrategy.get_id_by_type("total")
+            },
+            :embedded_sibling
+          )
+
+        _ ->
+          map
+      end
+
     Seeder.ensure_published(map.publication.id)
 
     selection = %{
@@ -66,6 +85,15 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
 
     elements =
       case tags do
+        %{embedded_sibling: true} ->
+          [
+            selection,
+            %{
+              "type" => "activity-reference",
+              "activity_id" => map.embedded_sibling.revision.resource_id
+            }
+          ]
+
         %{activity_scope: "embedded"} ->
           [
             %{
@@ -99,7 +127,12 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
     {:ok, map}
   end
 
-  defp start_attempt(%{graded_page: %{revision: revision}, section: section, user1: user}) do
+  defp start_attempt(%{
+         graded_page: %{revision: revision},
+         section: section,
+         user1: user,
+         targeted_activity: targeted_activity
+       }) do
     Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
 
     effective_settings =
@@ -127,7 +160,9 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
     {activity_attempt, part_attempts} =
       attempt_hierarchy
       |> Map.values()
-      |> hd()
+      |> Enum.find(fn {attempt, _} ->
+        attempt.resource_id == targeted_activity.revision.resource_id
+      end)
 
     {resource_attempt, activity_attempt, part_attempts, datashop_session_id}
   end
@@ -242,6 +277,64 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
 
       assert %{score: 0.5, out_of: 2.0} = access
       assert %{score: 0.5, out_of: 2.0} = Repo.reload!(activity_attempt)
+    end
+
+    @tag isolation: "serializable",
+         strategy: "average",
+         points: 2,
+         batch_scoring: false,
+         embedded_sibling: true
+    test "score-as-you-go restores an older bank aggregate when another question is submitted",
+         %{section: section, embedded_sibling: sibling} = context do
+      {resource_attempt, bank_attempt, _, datashop_session_id} = start_attempt(context)
+      now = DateTime.utc_now(:second)
+
+      bank_attempt
+      |> Ecto.Changeset.change(
+        score: 1.0,
+        out_of: 1.0,
+        aggregate_score: 0.25,
+        aggregate_out_of: 1.0,
+        lifecycle_state: :evaluated,
+        date_evaluated: now,
+        date_submitted: now
+      )
+      |> Repo.update!()
+
+      sibling_attempt =
+        resource_attempt.id
+        |> Core.get_latest_activity_attempts()
+        |> Enum.find(&(&1.resource_id == sibling.revision.resource_id))
+
+      inputs =
+        sibling_attempt.attempt_guid
+        |> Core.get_latest_part_attempts()
+        |> Enum.map(fn part ->
+          input = if part.part_id == "1", do: "1s^2 2s^2 2p^3", else: "1s^2 2s^2 2p^6 3s^2 3p^1"
+          %{attempt_guid: part.attempt_guid, input: %StudentInput{input: input}}
+        end)
+
+      assert {:ok, _} =
+               Evaluate.evaluate_from_input(
+                 section.slug,
+                 sibling_attempt.attempt_guid,
+                 inputs,
+                 datashop_session_id
+               )
+
+      scored_sibling = Repo.reload!(sibling_attempt)
+      assert scored_sibling.score == scored_sibling.out_of
+      assert scored_sibling.score > 0
+
+      expected_score = scored_sibling.score + 0.5
+      expected_points = scored_sibling.out_of + 2.0
+
+      assert %{score: ^expected_score, out_of: ^expected_points} = Repo.reload!(resource_attempt)
+
+      assert %{score: ^expected_score, out_of: ^expected_points} =
+               Repo.reload!(resource_attempt)
+               |> Repo.preload(:resource_access)
+               |> Map.fetch!(:resource_access)
     end
 
     for {label, points, expected_points} <- [{"configured", 2, 2.0}, {"default", nil, 1.0}] do

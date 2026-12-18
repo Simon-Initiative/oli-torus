@@ -32,7 +32,7 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.Utils do
   def bank_average_points(_, _, _), do: nil
 
   @doc "Returns the selection ID for a scoreable bank activity using Average."
-  def bank_average_selection_id(%ActivityAttempt{
+  def bank_average_selection_id(%{
         selection_id: selection_id,
         scoreable: true,
         revision: %{scoring_strategy_id: @average_strategy_id}
@@ -42,7 +42,7 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.Utils do
 
   def bank_average_selection_id(_), do: nil
 
-  @doc "Indexes the pinned page's bank points when bulk grading has eligible activities."
+  @doc "Indexes the pinned page's bank points when grading has eligible activities."
   def bank_average_points_by_selection(activity_attempts, %{content: %{"model" => elements}})
       when is_list(elements) do
     case Enum.any?(activity_attempts, &bank_average_selection_id/1) do
