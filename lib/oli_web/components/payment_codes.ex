@@ -190,6 +190,93 @@ defmodule OliWeb.Components.PaymentCodes do
   end
 
   @doc """
+  The status filter of a batch's codes: a select named by its visible "Status" label, offering
+  "All" (value `""`) and each status a code can be filtered by. It sends `change` with `status`
+  when the choice changes, and shows a chosen status in the active style. The select's
+  `data-focus` holds the command that focuses it, for the page to run once the filters clear.
+
+  The select is as wide as its chosen option where the browser supports `field-sizing`, so the
+  box hugs its text as the design draws it; elsewhere it is as wide as its longest option.
+  """
+  attr :id, :string, required: true
+  attr :value, :string, default: ""
+  attr :change, :string, required: true
+
+  def status_filter(assigns) do
+    assigns =
+      assign(assigns,
+        options:
+          for(
+            status <- [:unused, :redeemed, :deactivated, :invalidated],
+            do: {Atom.to_string(status), PaymentCodeBatches.status_label(status)}
+          )
+      )
+
+    ~H"""
+    <.form for={%{}} id={@id} phx-change={@change} class="flex">
+      <div class={[
+        "relative flex h-[35px] items-center rounded-[3px] border bg-Background-bg-secondary pl-[9px] text-base font-semibold leading-6",
+        "focus-within:outline focus-within:outline-2 focus-within:outline-Text-text-link",
+        if(@value == "",
+          do:
+            "border-Border-border-default text-Text-text-high hover:border-Text-text-button hover:text-Text-text-button",
+          else: "border-Text-text-button text-Text-text-button"
+        )
+      ]}>
+        <label for={"#{@id}-select"} class="cursor-pointer">Status</label><span aria-hidden="true">:</span>
+        <select
+          id={"#{@id}-select"}
+          name="status"
+          data-focus={JS.focus()}
+          class="h-full cursor-pointer appearance-none border-0 bg-transparent bg-none py-0 pl-1 pr-[35px] text-base font-semibold leading-6 text-current [field-sizing:content] focus:outline-none focus:ring-0"
+        >
+          <option value="" selected={@value == ""}>All</option>
+          <option
+            :for={{value, label} <- @options}
+            value={value}
+            selected={@value == value}
+            phx-no-format
+          >{label}</option>
+        </select>
+        <Icons.chevron_down
+          variant="stroke"
+          view_box="0 0 16 16"
+          path="M4 7L8 11L12 7"
+          width="16"
+          height="16"
+          class="pointer-events-none absolute right-[9px] top-1/2 -translate-y-1/2"
+        />
+      </div>
+    </.form>
+    """
+  end
+
+  @doc """
+  The Clear All Filters button. It sends `clear`, and is disabled while no filter is `active`
+  (a search alone is not a filter).
+  """
+  attr :id, :string, required: true
+  attr :active, :boolean, required: true
+  attr :clear, :string, required: true
+
+  def clear_filters_button(assigns) do
+    ~H"""
+    <button
+      id={@id}
+      type="button"
+      phx-click={@clear}
+      disabled={!@active}
+      class="flex items-center gap-1.5 whitespace-nowrap text-base font-medium leading-6 text-Text-text-high enabled:hover:text-Text-text-button disabled:cursor-not-allowed disabled:text-Text-text-low"
+    >
+      <span aria-hidden="true">
+        <Icons.trash stroke_width="1.5" class="h-6 w-6" />
+      </span>
+      Clear All Filters
+    </button>
+    """
+  end
+
+  @doc """
   The table of batches, with its loading, failed and empty states.
 
   `batches` is an `AsyncResult` whose result is `%{model: table_model, total_count: count}`.
@@ -230,8 +317,9 @@ defmodule OliWeb.Components.PaymentCodes do
   The table of the codes of one batch, with its loading, failed and empty states.
 
   `codes` is an `AsyncResult` whose result is `%{model: table_model, total_count: count}`. With a
-  `search`, an empty result names it and offers `clear`. `announcement` is the text of the table's
-  polite live region.
+  `search`, an empty result names it and offers `clear`; while `filtered`, it says that the search
+  or filters match no code instead, and also offers `clear_filters`. `announcement` is the text of
+  the table's polite live region.
   """
   attr :id, :string, default: "payment-codes"
   attr :codes, AsyncResult, required: true
@@ -241,6 +329,8 @@ defmodule OliWeb.Components.PaymentCodes do
   attr :empty_message, :string, default: "This batch has no codes."
   attr :search, :string, default: nil, doc: "the active search text, if any"
   attr :clear, :string, default: nil, doc: "the event that clears the search"
+  attr :filtered, :boolean, default: false, doc: "whether a filter is active"
+  attr :clear_filters, :string, default: nil, doc: "the event that clears the filters"
   attr :announcement, :string, default: nil
 
   def code_table(assigns) do
@@ -257,7 +347,10 @@ defmodule OliWeb.Components.PaymentCodes do
       empty_message={@empty_message}
       search={@search}
       no_match_message={"No codes in this batch match “#{@search}”."}
+      filtered_no_match_message="No codes match the current search or filters."
       clear={@clear}
+      filtered={@filtered}
+      clear_filters={@clear_filters}
       announcement={@announcement}
     />
     """
@@ -274,7 +367,10 @@ defmodule OliWeb.Components.PaymentCodes do
   attr :empty_message, :string, required: true
   attr :search, :string, required: true
   attr :no_match_message, :string, required: true
+  attr :filtered_no_match_message, :string, default: nil
   attr :clear, :string, required: true
+  attr :filtered, :boolean, default: false
+  attr :clear_filters, :string, default: nil
   attr :announcement, :string, required: true
 
   @table_class "w-full !table-auto border-0 font-medium text-Text-text-high " <>
@@ -291,6 +387,8 @@ defmodule OliWeb.Components.PaymentCodes do
         settled?: is_nil(assigns.result.loading) and is_nil(assigns.result.failed),
         searching?: assigns.search not in [nil, ""]
       )
+
+    assigns = assign(assigns, criteria?: assigns.searching? or assigns.filtered)
 
     ~H"""
     <section
@@ -327,19 +425,27 @@ defmodule OliWeb.Components.PaymentCodes do
       <%= case @result do %>
         <% %AsyncResult{ok?: true, result: %{total_count: 0}} -> %>
           <div
-            :if={@settled? and @searching?}
+            :if={@settled? and @criteria?}
             id={"#{@id}-no-match"}
             class="flex flex-wrap items-center gap-3 px-4 py-8 border border-Border-border-default bg-Background-bg-secondary"
           >
             <p class="min-w-0 text-Text-text-medium [overflow-wrap:anywhere]">
-              {@no_match_message}
+              {if @filtered, do: @filtered_no_match_message, else: @no_match_message}
             </p>
-            <Button.button variant={:secondary} size={:sm} phx-click={@clear}>
+            <Button.button
+              :if={@filtered}
+              variant={:secondary}
+              size={:sm}
+              phx-click={@clear_filters}
+            >
+              Clear All Filters
+            </Button.button>
+            <Button.button :if={@searching?} variant={:secondary} size={:sm} phx-click={@clear}>
               Clear Search
             </Button.button>
           </div>
           <div
-            :if={@settled? and not @searching?}
+            :if={@settled? and not @criteria?}
             id={"#{@id}-empty"}
             class="px-4 py-8 border border-Border-border-default bg-Background-bg-secondary"
           >

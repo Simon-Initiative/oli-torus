@@ -314,4 +314,95 @@ defmodule OliWeb.Components.PaymentCodesTest do
       assert header |> Floki.find(".sr-only") |> Floki.text() == "Download"
     end
   end
+
+  describe "status_filter/1" do
+    test "a select named by a visible label, offering All and each status a code can be filtered by" do
+      for {value, selected} <- [{"deactivated", ["deactivated"]}, {"", [""]}] do
+        html =
+          render_component(&PaymentCodes.status_filter/1,
+            id: "payment-codes-status",
+            value: value,
+            change: "filter_status"
+          )
+
+        [form] = html |> Floki.parse_document!() |> Floki.find("form#payment-codes-status")
+        assert Floki.attribute(form, "phx-change") == ["filter_status"]
+
+        [select] = Floki.find(form, "select#payment-codes-status-select")
+        assert Floki.attribute(select, "name") == ["status"]
+        assert Floki.attribute(select, "multiple") == []
+
+        [label] = Floki.find(form, ~s(label[for="payment-codes-status-select"]))
+        assert Floki.text(label) == "Status"
+
+        options =
+          for option <- Floki.find(select, "option"),
+              do: {hd(Floki.attribute(option, "value")), Floki.text(option)}
+
+        assert options == [
+                 {"", "All"},
+                 {"unused", "Unused"},
+                 {"redeemed", "Redeemed"},
+                 {"deactivated", "Deactivated"},
+                 {"invalidated", "Invalidated"}
+               ]
+
+        assert Floki.attribute(select, "option[selected]", "value") == selected
+      end
+    end
+  end
+
+  describe "clear_filters_button/1" do
+    test "sends its event, and is disabled while no filter is active" do
+      for active? <- [true, false] do
+        html =
+          render_component(&PaymentCodes.clear_filters_button/1,
+            id: "payment-codes-clear-filters",
+            active: active?,
+            clear: "clear_filters"
+          )
+
+        [button] =
+          html |> Floki.parse_document!() |> Floki.find("button#payment-codes-clear-filters")
+
+        assert Floki.attribute(button, "type") == ["button"]
+        assert Floki.attribute(button, "phx-click") == ["clear_filters"]
+        assert button |> Floki.text() |> String.trim() == "Clear All Filters"
+        assert Floki.attribute(button, "[aria-hidden=true] svg", "class") != []
+        assert Floki.attribute(button, "disabled") == if(active?, do: [], else: ["disabled"])
+      end
+    end
+  end
+
+  describe "the code table under a filter" do
+    test "a settled empty result names the criteria and offers to clear the filters, and the search when there is one" do
+      for {search, buttons} <- [
+            {"", [{"clear_filters", "Clear All Filters"}]},
+            {"zz", [{"clear_filters", "Clear All Filters"}, {"clear_search", "Clear Search"}]}
+          ] do
+        html =
+          render_component(&PaymentCodes.code_table/1,
+            codes: AsyncResult.ok(AsyncResult.loading(), %{model: nil, total_count: 0}),
+            offset: 0,
+            limit: 20,
+            retry: "retry_load",
+            search: search,
+            clear: "clear_search",
+            filtered: true,
+            clear_filters: "clear_filters"
+          )
+
+        [no_match] = html |> Floki.parse_document!() |> Floki.find("#payment-codes-no-match")
+        assert Floki.text(no_match) =~ "No codes match the current search or filters."
+        refute Floki.text(no_match) =~ "No codes in this batch match"
+
+        assert for(
+                 button <- Floki.find(no_match, "button"),
+                 do: {hd(Floki.attribute(button, "phx-click")), String.trim(Floki.text(button))}
+               ) == buttons
+
+        refute html =~ "This batch has no codes."
+      end
+    end
+  end
 end

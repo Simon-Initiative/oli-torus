@@ -1300,6 +1300,426 @@ defmodule OliWeb.PaymentsLiveTest do
     end
   end
 
+  describe "filtering a batch's codes by status" do
+    setup [:admin_conn, :create_product]
+
+    setup %{admin: admin, product: product} do
+      batch = named_batch(product, admin, 22, "Quokka Status Pilot")
+
+      [deactivated, inconsistent | _] =
+        Repo.all(from p in Payment, where: p.payment_code_batch_id == ^batch.id, order_by: p.id)
+
+      [match_unused, match_redeemed, match_deactivated] =
+        insert_code_values(product, batch, ["QP92QTAA", "QP92QTBB", "QP92QTCC"])
+
+      enrollment =
+        insert(:enrollment, section: insert(:section, type: :enrollable), user: insert(:user))
+
+      Repo.update_all(from(p in Payment, where: p.id in ^[deactivated.id, match_deactivated.id]),
+        set: [code_enabled: false]
+      )
+
+      Repo.update_all(from(p in Payment, where: p.id == ^match_redeemed.id),
+        set: [enrollment_id: enrollment.id, application_date: ~U[2026-08-27 15:00:00Z]]
+      )
+
+      Repo.update_all(from(p in Payment, where: p.id == ^inconsistent.id),
+        set: [application_date: ~U[2026-08-27 15:00:00Z]]
+      )
+
+      unused_ids =
+        Repo.all(
+          from p in Payment,
+            where:
+              p.payment_code_batch_id == ^batch.id and
+                p.id not in ^[
+                  deactivated.id,
+                  inconsistent.id,
+                  match_redeemed.id,
+                  match_deactivated.id
+                ],
+            select: p.id
+        )
+
+      %{
+        batch: batch,
+        deactivated: deactivated,
+        inconsistent: inconsistent,
+        match_unused: match_unused,
+        match_redeemed: match_redeemed,
+        match_deactivated: match_deactivated,
+        unused_ids: Enum.sort(unused_ids)
+      }
+    end
+
+    defp listed_code_ids(view) do
+      view
+      |> render()
+      |> Floki.parse_document!()
+      |> Floki.attribute("#payment-codes-table tbody tr", "id")
+      |> Enum.map(fn "code-" <> id -> String.to_integer(id) end)
+    end
+
+    defp download_href(view) do
+      [href] =
+        view |> render() |> Floki.parse_document!() |> Floki.attribute("#download-batch", "href")
+
+      href
+    end
+
+    defp exported_codes(conn, href) do
+      response = get(conn, href)
+      assert response.status == 200
+      response.resp_body |> NimbleCSV.RFC4180.parse_string() |> Enum.map(&hd/1) |> Enum.sort()
+    end
+
+    defp readable_codes(ids) do
+      Repo.all(from p in Payment, where: p.id in ^ids, select: p.code)
+      |> Enum.map(&Payment.to_human_readable/1)
+      |> Enum.sort()
+    end
+
+    defp choose_status(view, status),
+      do: view |> form("#payment-codes-status", %{status: status}) |> render_change()
+
+    defp selected_status(view) do
+      view
+      |> render()
+      |> Floki.parse_document!()
+      |> Floki.attribute("#payment-codes-status-select option[selected]", "value")
+    end
+
+    test "a status lists its codes on every page from the first one, and paging keeps it", %{
+      conn: conn,
+      product: product,
+      batch: batch,
+      unused_ids: unused_ids
+    } do
+      assert length(unused_ids) == 21
+
+      {:ok, view, _html} = live(conn, batch_path(product, batch.id, %{offset: 20}))
+      render_async(view, @async_timeout)
+
+      assert has_element?(view, "#payment-codes-toolbar #payment-codes-status")
+      assert selected_status(view) == [""]
+
+      choose_status(view, "unused")
+
+      assert_patch(
+        view,
+        batch_path(product, batch.id, %{
+          "batches_offset" => 0,
+          "batches_sort_by" => "created_at",
+          "batches_sort_order" => "desc",
+          "offset" => 0,
+          "sort_by" => "code",
+          "sort_order" => "asc",
+          "status" => "unused"
+        })
+      )
+
+      render_async(view, @async_timeout)
+
+      assert selected_status(view) == ["unused"]
+
+      assert has_element?(
+               view,
+               "#payment-codes-announcement",
+               "21 codes match the current search or filters."
+             )
+
+      first_page = listed_code_ids(view)
+      assert length(first_page) == 20
+
+      render_click(view, "paged_table_page_change", %{"offset" => "20"})
+
+      assert_patch(
+        view,
+        batch_path(product, batch.id, %{
+          "batches_offset" => 0,
+          "batches_sort_by" => "created_at",
+          "batches_sort_order" => "desc",
+          "offset" => 20,
+          "sort_by" => "code",
+          "sort_order" => "asc",
+          "status" => "unused"
+        })
+      )
+
+      render_async(view, @async_timeout)
+
+      assert Enum.sort(first_page ++ listed_code_ids(view)) == unused_ids
+    end
+
+    test "a status and a search must both match, and All keeps the search", %{
+      conn: conn,
+      product: product,
+      batch: batch,
+      match_unused: match_unused,
+      match_redeemed: match_redeemed,
+      match_deactivated: match_deactivated
+    } do
+      {:ok, view, _html} = live(conn, batch_path(product, batch.id, %{text_search: "qp92qt"}))
+      render_async(view, @async_timeout)
+
+      choose_status(view, "unused")
+      render_async(view, @async_timeout)
+
+      assert listed_code_ids(view) == [match_unused.id]
+      assert has_element?(view, ~s(#payment-codes-search-input[value="qp92qt"]))
+
+      assert has_element?(
+               view,
+               "#payment-codes-announcement",
+               "1 code matches the current search or filters."
+             )
+
+      choose_status(view, "")
+
+      assert_patch(
+        view,
+        batch_path(product, batch.id, %{
+          "batches_offset" => 0,
+          "batches_sort_by" => "created_at",
+          "batches_sort_order" => "desc",
+          "offset" => 0,
+          "sort_by" => "code",
+          "sort_order" => "asc",
+          "text_search" => "qp92qt"
+        })
+      )
+
+      render_async(view, @async_timeout)
+
+      assert Enum.sort(listed_code_ids(view)) ==
+               Enum.sort([match_unused.id, match_redeemed.id, match_deactivated.id])
+
+      assert has_element?(view, "#payment-codes-announcement", "3 codes match “qp92qt”.")
+    end
+
+    test "an inconsistent code is listed only without a status, and a status a link cannot choose is ignored",
+         %{
+           conn: conn,
+           product: product,
+           batch: batch,
+           inconsistent: inconsistent,
+           deactivated: deactivated,
+           match_deactivated: match_deactivated
+         } do
+      # Sorted by status, the inconsistent code is the last of the 25, on the second page.
+      {:ok, view, _html} =
+        live(
+          conn,
+          batch_path(product, batch.id, %{sort_by: "status", offset: 20, status: "inconsistent"})
+        )
+
+      render_async(view, @async_timeout)
+
+      listed = listed_code_ids(view)
+      assert inconsistent.id in listed
+      assert length(listed) == 5
+      assert selected_status(view) == [""]
+
+      {:ok, view, _html} = live(conn, batch_path(product, batch.id, %{status: "deactivated"}))
+      render_async(view, @async_timeout)
+
+      assert selected_status(view) == ["deactivated"]
+
+      assert Enum.sort(listed_code_ids(view)) ==
+               Enum.sort([deactivated.id, match_deactivated.id])
+    end
+
+    test "Clear All Filters drops the status and keeps the search; Clear Search keeps the status",
+         %{conn: conn, product: product, batch: batch} do
+      {:ok, view, _html} =
+        live(
+          conn,
+          batch_path(product, batch.id, %{offset: 20, text_search: "qp92qt", status: "unused"})
+        )
+
+      render_async(view, @async_timeout)
+
+      view |> element("#payment-codes-clear-filters") |> render_click()
+
+      assert_patch(
+        view,
+        batch_path(product, batch.id, %{
+          "batches_offset" => 0,
+          "batches_sort_by" => "created_at",
+          "batches_sort_order" => "desc",
+          "offset" => 0,
+          "sort_by" => "code",
+          "sort_order" => "asc",
+          "text_search" => "qp92qt"
+        })
+      )
+
+      assert_push_event(view, "js-exec", %{
+        to: "#payment-codes-status-select",
+        attr: "data-focus"
+      })
+
+      render_async(view, @async_timeout)
+
+      assert selected_status(view) == [""]
+      assert has_element?(view, "#payment-codes-announcement", "3 codes match “qp92qt”.")
+      assert has_element?(view, "#payment-codes-clear-filters[disabled]")
+
+      choose_status(view, "unused")
+      render_async(view, @async_timeout)
+      refute has_element?(view, "#payment-codes-clear-filters[disabled]")
+
+      view |> element("#payment-codes-search-input-clear") |> render_click()
+
+      assert_patch(
+        view,
+        batch_path(product, batch.id, %{
+          "batches_offset" => 0,
+          "batches_sort_by" => "created_at",
+          "batches_sort_order" => "desc",
+          "offset" => 0,
+          "sort_by" => "code",
+          "sort_order" => "asc",
+          "status" => "unused"
+        })
+      )
+
+      render_async(view, @async_timeout)
+
+      assert selected_status(view) == ["unused"]
+
+      assert has_element?(
+               view,
+               "#payment-codes-announcement",
+               "21 codes match the current search or filters."
+             )
+    end
+
+    test "with no code in a status, the page says the criteria match nothing and clears them", %{
+      conn: conn,
+      product: product,
+      batch: batch
+    } do
+      {:ok, view, _html} = live(conn, batch_path(product, batch.id, %{text_search: "zzzz"}))
+      render_async(view, @async_timeout)
+
+      choose_status(view, "unused")
+      render_async(view, @async_timeout)
+
+      assert has_element?(
+               view,
+               "#payment-codes-no-match",
+               "No codes match the current search or filters."
+             )
+
+      assert has_element?(view, "#payment-codes-no-match button", "Clear Search")
+
+      assert has_element?(
+               view,
+               "#payment-codes-announcement",
+               "No codes match the current search or filters."
+             )
+
+      {:ok, view, _html} = live(conn, batch_path(product, batch.id, %{status: "invalidated"}))
+      render_async(view, @async_timeout)
+
+      assert has_element?(
+               view,
+               "#payment-codes-no-match",
+               "No codes match the current search or filters."
+             )
+
+      refute has_element?(view, "#payment-codes-no-match button", "Clear Search")
+      view |> element("#payment-codes-no-match button", "Clear All Filters") |> render_click()
+
+      assert_push_event(view, "js-exec", %{
+        to: "#payment-codes-status-select",
+        attr: "data-focus"
+      })
+
+      render_async(view, @async_timeout)
+
+      assert length(listed_code_ids(view)) == 20
+      assert has_element?(view, "#payment-codes-announcement", "Showing all 25 codes.")
+    end
+
+    test "filtering after losing the admin role sends the admin away", %{
+      conn: conn,
+      admin: admin,
+      product: product,
+      batch: batch
+    } do
+      {:ok, status_view, _html} = live(conn, batch_path(product, batch.id, %{status: "unused"}))
+      {:ok, clear_view, _html} = live(conn, batch_path(product, batch.id, %{status: "unused"}))
+      render_async(status_view, @async_timeout)
+      render_async(clear_view, @async_timeout)
+      remove_admin_role(admin)
+
+      assert {:error, {:redirect, %{to: "/workspaces/course_author"}}} =
+               choose_status(status_view, "deactivated")
+
+      assert {:error, {:redirect, %{to: "/workspaces/course_author"}}} =
+               clear_view |> element("#payment-codes-clear-filters") |> render_click()
+    end
+
+    test "the batch download exports what the page lists, and its return keeps the criteria", %{
+      conn: conn,
+      product: product,
+      batch: batch,
+      match_unused: match_unused,
+      unused_ids: unused_ids
+    } do
+      {:ok, view, _html} =
+        live(
+          conn,
+          batch_path(product, batch.id, %{
+            batches_text_search: "quokka",
+            text_search: "qp92qt",
+            status: "unused"
+          })
+        )
+
+      render_async(view, @async_timeout)
+
+      href = download_href(view)
+      assert exported_codes(conn, href) == readable_codes([match_unused.id])
+
+      query = href |> URI.parse() |> Map.get(:query) |> URI.decode_query()
+      assert query["status"] == "unused"
+      assert query["text_search"] == "qp92qt"
+
+      return_query = query["return"] |> URI.parse() |> Map.get(:query) |> URI.decode_query()
+      assert return_query["status"] == "unused"
+      assert return_query["text_search"] == "qp92qt"
+      assert return_query["batches_text_search"] == "quokka"
+      refute Map.has_key?(return_query, "batches_status")
+
+      {:ok, view, _html} = live(conn, batch_path(product, batch.id, %{status: "unused"}))
+      render_async(view, @async_timeout)
+
+      assert length(listed_code_ids(view)) == 20
+      assert exported_codes(conn, download_href(view)) == readable_codes(unused_ids)
+    end
+
+    test "replaying the same status keeps the page and announces nothing", %{
+      conn: conn,
+      product: product,
+      batch: batch
+    } do
+      {:ok, view, _html} =
+        live(conn, batch_path(product, batch.id, %{status: "unused", offset: 20}))
+
+      render_async(view, @async_timeout)
+      assert length(listed_code_ids(view)) == 1
+
+      choose_status(view, "unused")
+      render_async(view, @async_timeout)
+
+      assert length(listed_code_ids(view)) == 1
+      assert view |> element("#payment-codes-announcement") |> render() =~ ~r/>\s*<\/p>/
+    end
+  end
+
   describe "the existing payments view" do
     setup [:admin_conn, :create_product]
 

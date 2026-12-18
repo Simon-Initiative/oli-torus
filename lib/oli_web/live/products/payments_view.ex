@@ -43,7 +43,7 @@ defmodule OliWeb.Products.PaymentsView do
 
   @limit 20
   @list_defaults %{offset: 0, sort_by: :created_at, sort_order: :desc, text_search: ""}
-  @code_defaults %{offset: 0, sort_by: :code, sort_order: :asc, text_search: ""}
+  @code_defaults %{offset: 0, sort_by: :code, sort_order: :asc, text_search: "", status: ""}
   @return_prefix "batches_"
   @maximum_bigint 9_223_372_036_854_775_807
 
@@ -166,16 +166,28 @@ defmodule OliWeb.Products.PaymentsView do
           defaults.offset
       end
 
-    %{
+    table_params = %{
       offset: offset,
       sort_by: sort_by,
       sort_order: sort_order,
       text_search: search_text(params[prefix <> "text_search"])
     }
+
+    case defaults do
+      %{status: _} -> Map.put(table_params, :status, status_value(params[prefix <> "status"]))
+      _ -> table_params
+    end
   end
 
   defp search_text(value),
     do: value |> PaymentCodeBatches.search_criteria() |> Map.get(:text_search, "")
+
+  defp status_value(value) do
+    case PaymentCodeBatches.code_criteria(%{"status" => value}) do
+      %{status: status} -> Atom.to_string(status)
+      _ -> ""
+    end
+  end
 
   defp parse_id(id) when is_binary(id) do
     case Integer.parse(id) do
@@ -209,7 +221,11 @@ defmodule OliWeb.Products.PaymentsView do
   defp load_detail(socket) do
     %{scope: scope, batch_id: batch_id, code_params: code_params} = socket.assigns
 
-    criteria = PaymentCodeBatches.search_criteria(code_params.text_search)
+    criteria =
+      PaymentCodeBatches.code_criteria(%{
+        "text_search" => code_params.text_search,
+        "status" => code_params.status
+      })
 
     socket
     |> assign(announcement: nil)
@@ -273,10 +289,7 @@ defmodule OliWeb.Products.PaymentsView do
            detail: AsyncResult.ok(socket.assigns.detail, detail),
            title: "Batch: #{batch.name}"
          )
-         |> announce(
-           :detail,
-           codes_announcement(total_count, socket.assigns.code_params.text_search)
-         )}
+         |> announce(:detail, codes_announcement(total_count, socket.assigns.code_params))}
 
       {:ok, {:error, :not_found}} ->
         {:noreply, batch_not_found(socket)}
@@ -453,6 +466,45 @@ defmodule OliWeb.Products.PaymentsView do
      push_event(socket, "js-exec", %{to: "##{search_input_id(socket)}", attr: "data-focus"})}
   end
 
+  # LiveView replays a form's value after a reconnect: an unchanged status must keep the page.
+  def handle_event("filter_status", params, socket) do
+    with_admin(socket, fn socket ->
+      status = status_value(params["status"])
+
+      case socket.assigns do
+        %{live_action: :batch, code_params: %{status: ^status}} ->
+          {:noreply, socket}
+
+        %{live_action: :batch} ->
+          socket
+          |> assign(announce: :detail)
+          |> patch_with(%{"status" => status, "offset" => "0"})
+
+        _ ->
+          {:noreply, socket}
+      end
+    end)
+  end
+
+  # The clear control is disabled once nothing is filtered, so focus moves to the status filter.
+  def handle_event("clear_filters", _params, socket) do
+    with_admin(socket, fn socket ->
+      case socket.assigns do
+        %{live_action: :batch, code_params: %{status: status}} when status != "" ->
+          {:noreply, socket} =
+            socket
+            |> assign(announce: :detail)
+            |> patch_with(%{"status" => "", "offset" => "0"})
+
+          {:noreply,
+           push_event(socket, "js-exec", %{to: "#payment-codes-status-select", attr: "data-focus"})}
+
+        _ ->
+          {:noreply, socket}
+      end
+    end)
+  end
+
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
   defp search(socket, text) do
@@ -495,6 +547,17 @@ defmodule OliWeb.Products.PaymentsView do
 
   defp batches_announcement(count, text),
     do: "#{PaymentCodes.format_count(count)} batches match “#{text}”."
+
+  defp codes_announcement(0, %{status: status}) when status != "",
+    do: "No codes match the current search or filters."
+
+  defp codes_announcement(1, %{status: status}) when status != "",
+    do: "1 code matches the current search or filters."
+
+  defp codes_announcement(count, %{status: status}) when status != "",
+    do: "#{PaymentCodes.format_count(count)} codes match the current search or filters."
+
+  defp codes_announcement(count, %{text_search: text}), do: codes_announcement(count, text)
 
   defp codes_announcement(1, ""), do: "Showing 1 code."
   defp codes_announcement(count, ""), do: "Showing all #{PaymentCodes.format_count(count)} codes."
@@ -670,14 +733,15 @@ defmodule OliWeb.Products.PaymentsView do
   defp return_path(product, list_params, batch_id),
     do: index_path(product, list_params, %{"focus_batch" => batch_id})
 
-  # `return` is where a failed download sends the admin back to; a `text_search` limits the
-  # download to the matching codes.
-  defp download_path(product, batch_id, return, text_search \\ "") do
+  # `return` is where a failed download sends the admin back to; the search and status of
+  # `code_params` limit the download to the matching codes.
+  defp download_path(product, batch_id, return, code_params \\ %{}) do
     query =
-      case text_search do
-        "" -> %{return: return}
-        text -> %{return: return, text_search: text}
-      end
+      code_params
+      |> Map.take([:text_search, :status])
+      |> Enum.reject(fn {_key, value} -> value == "" end)
+      |> Map.new()
+      |> Map.put(:return, return)
 
     ~p"/authoring/products/#{product.slug}/payments/batches/#{batch_id}/download?#{query}"
   end
@@ -689,9 +753,15 @@ defmodule OliWeb.Products.PaymentsView do
       (prefix <> "sort_order") => params.sort_order
     }
 
-    case params.text_search do
+    query =
+      case params.text_search do
+        "" -> query
+        text -> Map.put(query, prefix <> "text_search", text)
+      end
+
+    case Map.get(params, :status, "") do
       "" -> query
-      text -> Map.put(query, prefix <> "text_search", text)
+      status -> Map.put(query, prefix <> "status", status)
     end
   end
 
@@ -873,7 +943,10 @@ defmodule OliWeb.Products.PaymentsView do
 
     <div class="flex flex-col gap-4">
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <Toolbar.toolbar id="payment-codes-toolbar" class="w-full sm:w-auto">
+        <Toolbar.toolbar
+          id="payment-codes-toolbar"
+          class="w-full flex-wrap items-center gap-4 sm:w-auto"
+        >
           <PaymentCodes.search_form
             id="payment-codes-search"
             value={@code_params.text_search}
@@ -881,6 +954,18 @@ defmodule OliWeb.Products.PaymentsView do
             change="search"
             clear="clear_search"
           />
+          <div class="flex flex-wrap items-center gap-2">
+            <PaymentCodes.status_filter
+              id="payment-codes-status"
+              value={@code_params.status}
+              change="filter_status"
+            />
+            <PaymentCodes.clear_filters_button
+              id="payment-codes-clear-filters"
+              active={@code_params.status != ""}
+              clear="clear_filters"
+            />
+          </div>
         </Toolbar.toolbar>
         <PaymentCodes.download_button
           :if={@batch}
@@ -891,7 +976,7 @@ defmodule OliWeb.Products.PaymentsView do
               @product,
               @batch.id,
               batch_path(@product, @batch.id, @code_params, @list_params),
-              @code_params.text_search
+              @code_params
             )
           }
           batch_name={@batch.name}
@@ -905,6 +990,8 @@ defmodule OliWeb.Products.PaymentsView do
         retry="retry_load"
         search={@code_params.text_search}
         clear="clear_search"
+        filtered={@code_params.status != ""}
+        clear_filters="clear_filters"
         announcement={@announcement}
       />
     </div>

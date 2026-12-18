@@ -189,8 +189,9 @@ defmodule OliWeb.PaymentController do
   @doc """
   Downloads the codes of payment code batch `batch_id` of the template `product_id` as a CSV
   attachment named after the template and the batch, whatever the batch's size: every code, or,
-  with a non-blank `text_search` parameter, every code that matches it (see
-  `Oli.Delivery.Paywall.PaymentCodeBatches.search_criteria/1`), on every page of the batch.
+  with a non-blank `text_search` or a `status` that
+  `Oli.Delivery.Paywall.PaymentCodeBatches.code_criteria/1` accepts, every code that matches them,
+  on every page of the batch.
 
   Admins only (the route's pipeline). The batch is looked up within the template's scope, so an
   id from another template finds nothing. The CSV is written in full to a temporary file and is
@@ -206,7 +207,7 @@ defmodule OliWeb.PaymentController do
     case Plug.Upload.random_file("payment_codes") do
       {:ok, path} ->
         try do
-          case export_code_batch_file(product_slug, batch_id, params["text_search"], path) do
+          case export_code_batch_file(product_slug, batch_id, params, path) do
             {:ok, filename} -> send_code_batch_file(conn, path, filename)
             :error -> code_batch_download_failed(conn, return_path)
           end
@@ -220,11 +221,11 @@ defmodule OliWeb.PaymentController do
     end
   end
 
-  # Writes the CSV of the batch's codes that match `text_search` (every code when it is blank) to
-  # `path` and returns `{:ok, filename}` only when the file is complete; any failure returns
-  # `:error`, before anything is sent.
-  defp export_code_batch_file(product_slug, batch_id, text_search, path) do
-    criteria = PaymentCodeBatches.search_criteria(text_search)
+  # Writes the CSV of the batch's codes that match the criteria of `params` (every code without
+  # any) to `path` and returns `{:ok, filename}` only when the file is complete; any failure
+  # returns `:error`, before anything is sent.
+  defp export_code_batch_file(product_slug, batch_id, params, path) do
+    criteria = PaymentCodeBatches.code_criteria(params)
 
     with %Section{type: :blueprint} = product <- Sections.get_section_by(slug: product_slug),
          {batch_id, ""} <- Integer.parse(batch_id),

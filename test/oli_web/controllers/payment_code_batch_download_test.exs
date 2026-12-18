@@ -222,6 +222,64 @@ defmodule OliWeb.PaymentCodeBatchDownloadTest do
       assert length(CSVParser.parse_string(unfiltered.resp_body)) == 28
     end
 
+    test "a download with a status exports exactly the codes in it that match the search", %{
+      conn: conn,
+      admin: admin,
+      template: template
+    } do
+      batch = create_batch(template, admin, 25, "Filtered")
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+      [match_unused, match_deactivated] =
+        for encoded <- ["EF92QTAA", "EF92QTBB"] do
+          Repo.insert!(%Payment{
+            type: :deferred,
+            code: Base32Crockford.decode!(encoded),
+            generation_date: now,
+            amount: Money.new(10, "USD"),
+            section_id: template.id,
+            payment_code_batch_id: batch.id
+          })
+        end
+
+      [deactivated | _] =
+        Repo.all(
+          from p in Payment,
+            where: p.payment_code_batch_id == ^batch.id and p.id != ^match_unused.id,
+            order_by: p.id
+        )
+
+      Repo.update_all(
+        from(p in Payment, where: p.id in ^[deactivated.id, match_deactivated.id]),
+        set: [code_enabled: false]
+      )
+
+      exported_codes = fn params ->
+        response = get(conn, download_path(template, batch.id, params))
+        assert response.status == 200
+        response.resp_body |> CSVParser.parse_string() |> Enum.map(&hd/1) |> Enum.sort()
+      end
+
+      readable = fn payments ->
+        payments |> Enum.map(&Payment.to_human_readable(&1.code)) |> Enum.sort()
+      end
+
+      assert exported_codes.(%{status: "unused", text_search: "ef92qt"}) ==
+               readable.([match_unused])
+
+      assert exported_codes.(%{status: "deactivated"}) ==
+               readable.([deactivated, match_deactivated])
+
+      all_codes = Repo.all(from p in Payment, where: p.payment_code_batch_id == ^batch.id)
+
+      assert exported_codes.(%{status: "unused"}) ==
+               readable.(
+                 Enum.reject(all_codes, &(&1.id in [deactivated.id, match_deactivated.id]))
+               )
+
+      assert exported_codes.(%{status: "inconsistent"}) == readable.(all_codes)
+    end
+
     test "a section that is not a template is not found", %{conn: conn, admin: admin} do
       course = insert(:section, type: :enrollable)
       template = insert(:section, type: :blueprint, amount: Money.new(1, "USD"))
