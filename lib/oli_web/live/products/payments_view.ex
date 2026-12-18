@@ -1280,7 +1280,7 @@ defmodule OliWeb.Products.PaymentsView do
             change="search"
             clear="clear_search"
           />
-          <div class="flex flex-wrap items-center gap-2">
+          <div class="flex min-w-0 max-w-full flex-wrap items-center gap-2">
             <PaymentCodes.status_filter
               id="payment-codes-status"
               value={@code_params.status}

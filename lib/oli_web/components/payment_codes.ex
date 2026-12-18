@@ -196,7 +196,8 @@ defmodule OliWeb.Components.PaymentCodes do
   `data-focus` holds the command that focuses it, for the page to run once the filters clear.
 
   The select is as wide as its chosen option where the browser supports `field-sizing`, so the
-  box hugs its text as the design draws it; elsewhere it is as wide as its longest option.
+  box hugs its text as the design draws it; elsewhere it is as wide as its longest option. The
+  box never grows past its container: in a narrower one it clips the chosen option's text.
   """
   attr :id, :string, required: true
   attr :value, :string, default: ""
@@ -213,9 +214,9 @@ defmodule OliWeb.Components.PaymentCodes do
       )
 
     ~H"""
-    <.form for={%{}} id={@id} phx-change={@change} class="flex">
+    <.form for={%{}} id={@id} phx-change={@change} class="flex max-w-full">
       <div class={[
-        "relative flex h-[35px] items-center rounded-[3px] border bg-Background-bg-secondary pl-[9px] text-base font-semibold leading-6",
+        "relative flex h-[35px] min-w-0 max-w-full items-center rounded-[3px] border bg-Background-bg-secondary pl-[9px] text-base font-semibold leading-6",
         "focus-within:outline focus-within:outline-2 focus-within:outline-Text-text-link",
         if(@value == "",
           do:
@@ -228,7 +229,7 @@ defmodule OliWeb.Components.PaymentCodes do
           id={"#{@id}-select"}
           name="status"
           data-focus={JS.focus()}
-          class="h-full cursor-pointer appearance-none border-0 bg-transparent bg-none py-0 pl-1 pr-[35px] text-base font-semibold leading-6 text-current [field-sizing:content] focus:outline-none focus:ring-0"
+          class="h-full min-w-0 cursor-pointer appearance-none border-0 bg-transparent bg-none py-0 pl-1 pr-[35px] text-base font-semibold leading-6 text-current [field-sizing:content] focus:outline-none focus:ring-0"
         >
           <option value="" selected={@value == ""}>All</option>
           <option
@@ -281,7 +282,7 @@ defmodule OliWeb.Components.PaymentCodes do
     ~H"""
     <div
       id={@id}
-      class="relative flex items-center gap-2"
+      class="relative flex flex-wrap items-center gap-2"
       phx-click-away={@open && JS.push(@cancel)}
     >
       <button
@@ -311,8 +312,9 @@ defmodule OliWeb.Components.PaymentCodes do
         aria-label={@open && "Filters"}
         phx-window-keydown={@open && JS.push(@cancel, value: %{focus: "true"})}
         phx-key="Escape"
+        phx-hook="KeepInViewport"
         class={[
-          "absolute left-0 top-full z-50 mt-2 w-[660px] max-w-[calc(100vw-2rem)] rounded-md bg-Background-bg-secondary pb-9 pl-[23px] pr-[27px] pt-5 shadow-[0px_2px_6.1px_0px_rgba(0,0,0,0.25)]",
+          "absolute left-0 top-full z-50 mt-2 w-[660px] rounded-md bg-Background-bg-secondary pb-9 pl-[23px] pr-[27px] pt-5 shadow-[0px_2px_6.1px_0px_rgba(0,0,0,0.25)]",
           !@open && "hidden"
         ]}
       >
@@ -464,7 +466,11 @@ defmodule OliWeb.Components.PaymentCodes do
 
   def filter_chips(assigns) do
     ~H"""
-    <div :if={@chips != []} id={@id} class="flex flex-wrap items-center gap-x-1 gap-y-2">
+    <div
+      :if={@chips != []}
+      id={@id}
+      class="flex flex-wrap items-center gap-x-1 gap-y-2 [&>*]:max-w-full [&_span]:whitespace-normal [&_span]:break-words sm:[&_span]:whitespace-nowrap"
+    >
       <RemovableChip.removable_chip
         :for={chip <- @chips}
         id={"#{@id}-#{chip.key}"}

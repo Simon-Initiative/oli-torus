@@ -522,6 +522,11 @@ defmodule OliWeb.Components.PaymentCodesTest do
       end
     end
 
+    test "the panel is kept inside a narrow or zoomed window" do
+      [panel] = Floki.find(render_filter_panel(open: true), "#payment-batches-filters-panel")
+      assert Floki.attribute(panel, "phx-hook") == ["KeepInViewport"]
+    end
+
     test "the Filter button says inside its name how many filters are applied; a search is not one" do
       for {count, text} <- [{2, "2 filters applied"}, {1, "1 filter applied"}, {0, nil}] do
         doc = render_filter_panel(active_count: count)
