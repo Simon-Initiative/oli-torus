@@ -54,14 +54,15 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
     patch_url_type = assigns[:patch_url_type]
     confidence_supported? = Map.get(assigns, :confidence_supported?, false)
 
+    scoped_objectives = scoped_objectives(objectives_tab.objectives, params, patch_url_type)
+
     params =
       maybe_adjust_params_for_navigation(
-        objectives_tab.objectives,
+        scoped_objectives,
         params,
         patch_url_type
       )
 
-    scoped_objectives = scoped_objectives(objectives_tab.objectives, params, patch_url_type)
     socket = maybe_handle_tile_navigation(socket, scoped_objectives, params)
 
     {total_count, rows, search_expanded_parent_ids} =
@@ -724,12 +725,10 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
   end
 
   defp maybe_adjust_params_for_navigation(
-         objectives,
+         scoped_objectives,
          %{navigation_source: "challenging_objectives_tile"} = params,
          :instructor_dashboard
        ) do
-    scoped_objectives = scoped_objectives(objectives, params, :instructor_dashboard)
-
     case resolve_deep_link_parent_id(scoped_objectives, params) do
       nil ->
         params
@@ -749,12 +748,10 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
   end
 
   defp maybe_adjust_params_for_navigation(
-         objectives,
+         scoped_objectives,
          %{navigation_source: "challenging_objectives_tile"} = params,
-         patch_url_type
+         _patch_url_type
        ) do
-    scoped_objectives = scoped_objectives(objectives, params, patch_url_type)
-
     sorted_objectives =
       scoped_objectives
       |> filtered_objectives(params)
@@ -1155,7 +1152,7 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
   end
 
   @doc false
-  def objectives_count(objectives, patch_url_type \\ :instructor_dashboard) do
+  def objectives_count(objectives, patch_url_type \\ :student_dashboard) do
     %{
       low_proficiency_outcomes:
         Enum.count(objectives, fn obj ->
