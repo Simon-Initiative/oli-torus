@@ -530,13 +530,14 @@ defmodule Oli.Analytics.Summary.UpsertTest do
       assert [{"janus_mcq-1", "1", "Option 1"}] = response_rows
     end
 
-    test "upsert_response_summaries includes manually graded persisted adaptive CAPI parts", %{
-      a1: a1,
-      project: project,
-      section: section,
-      page1: page1,
-      user1: user1
-    } do
+    test "upsert_response_summaries persists small and large adaptive CAPI point arrays",
+         %{
+           a1: a1,
+           project: project,
+           section: section,
+           page1: page1,
+           user1: user1
+         } do
       adaptive_registration = Activities.get_registration_by_slug("oli_adaptive")
 
       adaptive_content = %{
@@ -578,6 +579,10 @@ defmodule Oli.Analytics.Summary.UpsertTest do
           %{
             part_id: "janus_capi_iframe-1",
             response: %{
+              "points" => %{
+                "path" => "screen|stage.janus_capi_iframe-1.points",
+                "value" => [[%{"x" => 1.25, "y" => 2.5}]]
+              },
               "simScore" => %{
                 "path" => "screen|stage.janus_capi_iframe-1.simScore",
                 "value" => 85
@@ -640,16 +645,41 @@ defmodule Oli.Analytics.Summary.UpsertTest do
         )
         |> Repo.all()
 
-      assert [
-               {"janus_capi_iframe-1", "simScore: 85; status: reviewed",
-                "simScore: 85; status: reviewed"}
-             ] = response_rows
+      expected = ~s(points: [[{"x":1.25,"y":2.5}]]; simScore: 85; status: reviewed)
+
+      assert [{"janus_capi_iframe-1", ^expected, ^expected}] = response_rows
 
       assert %StudentResponse{user_id: user_id, page_id: page_id} =
                Repo.one(from(sr in StudentResponse, limit: 1))
 
       assert user_id == user1.id
       assert page_id == page1.id
+
+      points =
+        for index <- 1..512 do
+          %{"x" => :erlang.phash2({:x, index}), "y" => :erlang.phash2({:y, index})}
+        end
+
+      [simulation, navigation] = group.part_attempts
+      points_entry = %{simulation.response["points"] | "value" => [points]}
+      simulation = %{simulation | response: %{"points" => points_entry}}
+
+      assert %Pipeline{errors: []} =
+               Pipeline.init("adaptive-large-capi-response-summary")
+               |> Map.put(:data, %{group | part_attempts: [simulation, navigation]})
+               |> Summary.upsert_response_summaries()
+
+      assert {response, label} =
+               Repo.one(
+                 from(rpr in ResourcePartResponse,
+                   where: rpr.resource_id == ^adaptive_resource_id and rpr.response != ^expected,
+                   select: {rpr.response, rpr.label}
+                 )
+               )
+
+      assert byte_size(response) <= 2_048
+      assert Jason.decode!(label) == [points]
+      assert response =~ Base.encode16(:crypto.hash(:sha256, label), case: :lower)
     end
 
     test "upsert_response_summaries safely handles quoted part ids", %{
