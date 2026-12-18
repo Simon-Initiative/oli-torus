@@ -331,14 +331,73 @@ browsers. There were no concurrent writers.
 
 Goal: every other writer that moves a cutoff reconciles open attempts.
 
-- [ ] `Oli.Delivery.Sections.Audited.Schedule.update/4` and `clear/2`: reconcile the affected
+- [x] `Oli.Delivery.Sections.Audited.Schedule.update/4` and `clear/2`: reconcile the affected
   resources, including end dates moved by a start-date shift.
-- [ ] `StudentExceptions` create and delete: reconcile the student's open attempt. Edit already does
+- [x] `StudentExceptions` create and delete: reconcile the student's open attempt. Edit already does
   this, so move it onto the shared core.
 
 Verification:
-- ExUnit for scheduler moves (later, earlier, cleared) and for exception create/delete with open
+- [x] ExUnit for scheduler moves (later, earlier, cleared) and for exception create/delete with open
   attempts.
+
+### Phase 5 implementation notes
+
+- The scheduler compares the locked rows before the write with the rows the update
+  actually returns. An end date moved by a start-date shift therefore counts even when
+  the request did not name it. Clearing a schedule recomputes the cutoff from any remaining
+  time limit or student exception, and cancels the job when no cutoff remains.
+- `StudentExceptions.set/6` and `remove/4` lock the section resource first, even when the
+  exception does not exist yet. The order is section resource, exceptions, then attempts.
+  This is the same order as starts and section edits.
+- The previous edit-only maintenance code was removed. Create, edit, and delete use
+  `InProgressDeadlines.reconcile_exceptions/3`. It filters open attempts to students whose
+  timing overrides changed. It uses the locked old exception (nil on creation) for the
+  old deadline and the written row for the new deadline.
+- Exceptions live in their own table. A SERIALIZABLE start whose snapshot predates the
+  exception could wait for the lock and then read the stale override. When timing changed,
+  the write touches the section resource row (`updated_at` set to itself). The start's
+  `FOR SHARE` then sees a newer row version and retries through the existing retry path,
+  and no setting changes.
+- Broadcasts run only after commit, and only when at least one open attempt changed.
+- Audit events record the effect on open attempts, as `assessment_settings_changed` does.
+  Both writers now reconcile before recording, in the same transaction, so a failed audit
+  still rolls back the jobs.
+  - `curriculum_schedule_changed.details.in_progress_attempts` carries extended, shortened
+    and unchanged counts per assessment when its timing changed, zeros included. A change
+    that cannot move a cutoff, such as a start-date-only shift on a `read_by` item, omits it.
+  - `student_exception_created`, `_updated` and `_deleted` carry
+    `details.in_progress_attempt` with `change` (`extended`, `shortened` or `unchanged`),
+    `previous_cutoff` and `cutoff` (ISO 8601, `null` when unbounded). Each event covers one
+    student, so a count would always be 0 or 1. The two cutoffs give the net extension, which
+    `changes` alone cannot show: a created exception has no recorded inherited value. The
+    impact query already computed them, so no extra read is needed. The key is present only
+    when the student's timing changed while they had an open attempt.
+  - Section-level events (settings and schedule) keep aggregate counts only. Each student's
+    net change depends on their start time, and individual attempt data stays out of those
+    events. Their `changes` show the nominal before and after.
+  - Both keys are registered in the event catalog with examples.
+    `docs/design-docs/audit-log-events.md` was regenerated.
+
+### Phase 5 verification
+
+The five new regressions failed before the fix because the old job was still scheduled
+or linked. They covered moving the due date later and earlier, clearing the schedule,
+creating and editing an exception, and deleting exceptions. Each test checks the job's
+`scheduled_at` and the link on the attempt. The exception tests also check that other
+students' attempts keep their jobs.
+
+The same tests assert the audit details. Moving the due date to 2 hours records one
+shortened attempt and moving it to 2 days records one extended. Clearing the schedule
+counts as an extension. The exception events record the change and both cutoffs:
+`shortened` from 1,450 to 40 minutes after the start (a 30-minute limit plus grace), then
+`extended` to 70 minutes. Both deletions record `shortened` from no cutoff (late submission
+allowed) to 1,450 minutes. A student without an open attempt gets no detail.
+
+`mix format --check-formatted` and `mix compile --warnings-as-errors` are clean.
+A run of every test file that touches scheduling, gating, settings, exceptions,
+auto-submit, or the audit catalog and UI passed (1,626 tests, 0 failures).
+`Oli.Auditing.PartitionsTest` failed once in an earlier run but passed alone and in the
+final run. It creates audit table partitions and does not exercise this change.
 
 ## Phase 6: Live deadline update on basic pages
 

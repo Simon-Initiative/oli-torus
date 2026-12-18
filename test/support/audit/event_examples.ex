@@ -378,6 +378,13 @@ defmodule Oli.Auditing.EventExamples do
       scope: [section_id: 301, resource_id: 4512],
       affected: {:user, 77},
       key: "exception:77:created",
+      details: %{
+        "in_progress_attempt" => %{
+          "change" => "extended",
+          "previous_cutoff" => "2026-11-05T20:10:00Z",
+          "cutoff" => "2026-11-06T00:09:00Z"
+        }
+      },
       changes: %{"end_date" => %{"operation" => "set", "after" => "2026-11-05T23:59:00Z"}}
     ]
 
@@ -388,6 +395,13 @@ defmodule Oli.Auditing.EventExamples do
       scope: [section_id: 301, resource_id: 4512],
       affected: {:user, 77},
       key: "exception:77:updated",
+      details: %{
+        "in_progress_attempt" => %{
+          "change" => "unchanged",
+          "previous_cutoff" => "2026-11-05T20:10:00Z",
+          "cutoff" => "2026-11-05T20:10:00Z"
+        }
+      },
       changes: %{
         "max_attempts" => %{"operation" => "set", "before" => 2, "after" => 3},
         "password" => Changes.secret_record()
@@ -401,6 +415,13 @@ defmodule Oli.Auditing.EventExamples do
       scope: [section_id: 301, resource_id: 4512],
       affected: {:user, 77},
       key: "exception:77:deleted",
+      details: %{
+        "in_progress_attempt" => %{
+          "change" => "shortened",
+          "previous_cutoff" => nil,
+          "cutoff" => "2026-11-05T20:10:00Z"
+        }
+      },
       changes: %{"max_attempts" => %{"operation" => "set", "before" => 3}}
     ]
 
@@ -989,6 +1010,9 @@ defmodule Oli.Auditing.EventExamples do
       entity: {:section_resource, EntityId.compose(section: 301, resource: 4512), @resource},
       scope: [section_id: 301, resource_id: 4512],
       key: "schedule:4512:changed",
+      details: %{
+        "in_progress_attempts" => %{"extended" => 8, "shortened" => 0, "unchanged" => 2}
+      },
       changes: %{
         "scheduling_type" => %{"operation" => "set", "before" => "read_by", "after" => "due_by"}
       }

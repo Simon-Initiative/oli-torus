@@ -233,15 +233,7 @@ defmodule Oli.Delivery.Settings.Audited.AssessmentSettings do
   defp impact_details(before, updated, counts) do
     case InProgressDeadlines.timing_changed?(before, updated) do
       true ->
-        summary = Map.get(counts, updated.resource_id, %{extended: 0, shortened: 0, unchanged: 0})
-
-        %{
-          "in_progress_attempts" => %{
-            "extended" => summary.extended,
-            "shortened" => summary.shortened,
-            "unchanged" => summary.unchanged
-          }
-        }
+        InProgressDeadlines.audit_details(Map.get(counts, updated.resource_id))
 
       false ->
         %{}

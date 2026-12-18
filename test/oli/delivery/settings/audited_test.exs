@@ -84,6 +84,146 @@ defmodule Oli.Delivery.Settings.AuditedTest do
       %{save: save, now: now, attempt: attempt}
     end
 
+    for minutes <- [120, 2880] do
+      test "scheduler moves an open attempt's due date to #{minutes} minutes from start", c do
+        schedule(c)
+        guid = c.attempt.attempt_guid
+        InProgressDeadlines.subscribe(guid)
+        resource = Sections.get_section_resource(c.section.id, c.resource_id)
+        due = DateTime.add(c.now, unquote(minutes), :minute)
+
+        update = %{
+          id: resource.id,
+          scheduling_type: "due_by",
+          start_date: Calendar.strftime(DateTime.add(due, -1, :day), "%Y-%m-%d %H:%M:%S"),
+          end_date: Calendar.strftime(due, "%Y-%m-%d %H:%M:%S"),
+          manually_scheduled: true,
+          removed_from_schedule: false
+        }
+
+        assert {:ok, 1} =
+                 SectionsAudited.update_schedule(c.context, c.section, [update], "Etc/UTC")
+
+        assert_job(c, DateTime.add(due, 11, :minute))
+        deadline = DateTime.add(due, 10, :minute)
+        assert_received {:deadline_changed, %{attempt_guid: ^guid, deadline: ^deadline}}
+
+        # The original due date is one day after the start
+        expected = if unquote(minutes) < 1440, do: {0, 1}, else: {1, 0}
+
+        event =
+          List.last(audit_events(:curriculum_schedule_changed, resource_id: c.resource_id))
+
+        assert event.details == impact_details(elem(expected, 0), elem(expected, 1), 0)
+      end
+    end
+
+    test "clearing a schedule cancels the job when no time limit remains", c do
+      schedule(c)
+      job = Repo.reload!(c.attempt).auto_submit_job_id
+      InProgressDeadlines.subscribe(c.attempt.attempt_guid)
+      assert {:ok, _} = SectionsAudited.clear_schedule(c.context, c.section)
+      assert is_nil(Repo.reload!(c.attempt).auto_submit_job_id)
+      assert Repo.get!(Oban.Job, job).state == "cancelled"
+      assert_received {:deadline_changed, %{deadline: nil}}
+
+      event = List.last(audit_events(:curriculum_schedule_changed, resource_id: c.resource_id))
+      assert event.details == impact_details(1, 0, 0)
+    end
+
+    test "creating and editing an exception updates only its owner's open attempt", c do
+      schedule(c)
+      user = c.attempt.resource_access.user_id
+
+      other =
+        insert(:resource_attempt,
+          resource_access:
+            insert(:resource_access,
+              section: c.section,
+              resource: c.attempt.resource_access.resource
+            ),
+          revision: c.attempt.revision
+        )
+
+      guid = c.attempt.attempt_guid
+      InProgressDeadlines.subscribe(guid)
+      InProgressDeadlines.subscribe(other.attempt_guid)
+
+      for limit <- [30, 60] do
+        assert {:ok, _} =
+                 Audited.set_student_exception(c.context, c.section, c.resource_id, user, %{
+                   time_limit: limit
+                 })
+
+        assert_job(c, DateTime.add(c.now, limit + 11, :minute))
+        assert_received {:deadline_changed, %{attempt_guid: ^guid}}
+        assert is_nil(Repo.reload!(other).auto_submit_job_id)
+        refute_received {:deadline_changed, _}
+      end
+
+      # 30 minutes is earlier than the day-long due date; 60 extends it again.
+      # Cutoffs include the 10-minute grace period.
+      [created] = audit_events(:student_exception_created, resource_id: c.resource_id)
+      [updated] = audit_events(:student_exception_updated, resource_id: c.resource_id)
+      assert_effect(created, "shortened", minutes_after(c, 1450), minutes_after(c, 40))
+      assert_effect(updated, "extended", minutes_after(c, 40), minutes_after(c, 70))
+
+      # A student without an open attempt gets no effect in the event
+      idle = insert(:user)
+
+      assert {:ok, _} =
+               Audited.set_student_exception(c.context, c.section, c.resource_id, idle.id, %{
+                 time_limit: 30
+               })
+
+      [_, idle_event] = audit_events(:student_exception_created, resource_id: c.resource_id)
+      assert idle_event.details == %{}
+    end
+
+    test "deleting exceptions restores the section cutoff for each affected student", c do
+      other =
+        insert(:resource_attempt,
+          resource_access:
+            insert(:resource_access,
+              section: c.section,
+              resource: c.attempt.resource_access.resource
+            ),
+          revision: c.attempt.revision,
+          inserted_at: c.now
+        )
+
+      attempts = [c.attempt, other]
+
+      users =
+        for attempt <- attempts do
+          user = attempt.resource_access.user_id
+
+          Repo.insert!(%StudentException{
+            section_id: c.section.id,
+            resource_id: c.resource_id,
+            user_id: user,
+            late_submit: :allow
+          })
+
+          InProgressDeadlines.subscribe(attempt.attempt_guid)
+          user
+        end
+
+      assert {:ok, 2} =
+               Audited.remove_student_exceptions(c.context, c.section, c.resource_id, users)
+
+      for attempt <- attempts do
+        assert_job(%{attempt: attempt}, DateTime.add(c.now, 1451, :minute))
+        guid = attempt.attempt_guid
+        assert_received {:deadline_changed, %{attempt_guid: ^guid, auto_submit: true}}
+      end
+
+      # Late submission was allowed (no cutoff), so restoring the section cutoff shortens both
+      events = audit_events(:student_exception_deleted, resource_id: c.resource_id)
+      assert length(events) == 2
+      Enum.each(events, &assert_effect(&1, "shortened", nil, minutes_after(c, 1450)))
+    end
+
     test "audits only the aggregate cutoff impact of each timing change", %{
       save: save,
       resource_id: id,
@@ -259,6 +399,22 @@ defmodule Oli.Delivery.Settings.AuditedTest do
       assert %{deadline_impact: %{attempts: []}} = save.(%{time_limit: 10})
       assert is_nil(Repo.reload!(attempt).auto_submit_job_id)
     end
+  end
+
+  defp minutes_after(c, minutes), do: DateTime.add(c.now, minutes, :minute)
+
+  defp assert_effect(event, change, previous_cutoff, cutoff) do
+    assert %{"in_progress_attempt" => effect} = event.details
+    assert effect["change"] == change
+    assert parse_instant(effect["previous_cutoff"]) == previous_cutoff
+    assert parse_instant(effect["cutoff"]) == cutoff
+  end
+
+  defp parse_instant(nil), do: nil
+
+  defp parse_instant(value) do
+    {:ok, instant, 0} = DateTime.from_iso8601(value)
+    DateTime.truncate(instant, :second)
   end
 
   defp impact_details(extended, shortened, unchanged) do

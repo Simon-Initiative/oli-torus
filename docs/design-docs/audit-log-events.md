@@ -1323,7 +1323,7 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `lifecycle` (written without changes) |
 | Change fields | `assessment_mode`, `batch_scoring`, `end_date`, `explanation_strategy`, `feedback_mode`, `feedback_scheduled_date`, `grace_period`, `late_policy`, `late_start`, `late_submit`, `max_attempts`, `password` (secret), `replacement_strategy`, `retake_mode`, `review_submission`, `scoring_strategy_id`, `start_date`, `time_limit` |
-| Detail keys | none |
+| Detail keys | `in_progress_attempt` |
 | Reference roles | none |
 | Status | active |
 
@@ -1346,6 +1346,7 @@ Example:
   "section_id": 301,
   "resource_id": 4512,
   "changes": {"end_date":{"after":"2026-11-05T23:59:00Z","operation":"set"}},
+  "details": {"in_progress_attempt":{"change":"extended","cutoff":"2026-11-06T00:09:00Z","previous_cutoff":"2026-11-05T20:10:00Z"}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "exception:77:created",
@@ -1367,7 +1368,7 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
 | Change fields | `assessment_mode`, `batch_scoring`, `end_date`, `explanation_strategy`, `feedback_mode`, `feedback_scheduled_date`, `grace_period`, `late_policy`, `late_start`, `late_submit`, `max_attempts`, `password` (secret), `replacement_strategy`, `retake_mode`, `review_submission`, `scoring_strategy_id`, `start_date`, `time_limit` |
-| Detail keys | none |
+| Detail keys | `in_progress_attempt` |
 | Reference roles | none |
 | Status | active |
 
@@ -1390,6 +1391,7 @@ Example:
   "section_id": 301,
   "resource_id": 4512,
   "changes": {"max_attempts":{"after":3,"before":2,"operation":"set"},"password":{"changed":true,"operation":"set","redacted":true}},
+  "details": {"in_progress_attempt":{"change":"unchanged","cutoff":"2026-11-05T20:10:00Z","previous_cutoff":"2026-11-05T20:10:00Z"}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "exception:77:updated",
@@ -1411,7 +1413,7 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `lifecycle` (written without changes) |
 | Change fields | `assessment_mode`, `batch_scoring`, `end_date`, `explanation_strategy`, `feedback_mode`, `feedback_scheduled_date`, `grace_period`, `late_policy`, `late_start`, `late_submit`, `max_attempts`, `password` (secret), `replacement_strategy`, `retake_mode`, `review_submission`, `scoring_strategy_id`, `start_date`, `time_limit` |
-| Detail keys | none |
+| Detail keys | `in_progress_attempt` |
 | Reference roles | none |
 | Status | active |
 
@@ -1434,6 +1436,7 @@ Example:
   "section_id": 301,
   "resource_id": 4512,
   "changes": {"max_attempts":{"before":3,"operation":"set"}},
+  "details": {"in_progress_attempt":{"change":"shortened","cutoff":"2026-11-05T20:10:00Z","previous_cutoff":null}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "exception:77:deleted",
@@ -3241,7 +3244,7 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
 | Change fields | `end_date`, `end_datetime`, `graded_resource_policy`, `manually_scheduled`, `minimum_percentage`, `parent_id`, `removed_from_schedule`, `scheduling_type`, `source_resource_id`, `start_date`, `start_datetime`, `type` |
-| Detail keys | none |
+| Detail keys | `in_progress_attempts` |
 | Reference roles | none |
 | Status | active |
 
@@ -3263,6 +3266,7 @@ Example:
   "section_id": 301,
   "resource_id": 4512,
   "changes": {"scheduling_type":{"after":"due_by","before":"read_by","operation":"set"}},
+  "details": {"in_progress_attempts":{"extended":8,"shortened":0,"unchanged":2}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "schedule:4512:changed",

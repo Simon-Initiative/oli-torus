@@ -80,11 +80,46 @@ defmodule Oli.Delivery.Settings.InProgressDeadlines do
     {reconcile(section, impacts), counts}
   end
 
-  defp impacts(_, changes) when map_size(changes) == 0, do: []
+  @doc """
+  Reconciles only students whose timing overrides changed. The caller holds the
+  resource lock and has already written the exceptions, so the join sees the new
+  values. The old values (including nil for a creation) come from the locked rows.
+  """
+  def reconcile_exceptions(section, resource, previous) do
+    id = resource.resource_id
+    impacts = impacts(section.id, %{id => {resource, resource}}, previous)
+    {reconcile(section, impacts), Map.new(impacts, &{&1.user_id, effect(&1)})}
+  end
 
-  defp impacts(section_id, changes) do
+  @doc """
+  Audit details for one assessment whose timing changed: how many open attempts
+  had their cutoff extended, shortened or left unchanged. Missing counts are zero.
+  """
+  def audit_details(counts) do
+    %{extended: extended, shortened: shortened, unchanged: unchanged} =
+      Map.merge(empty_counts(), counts || %{})
+
+    %{
+      "in_progress_attempts" => %{
+        "extended" => extended,
+        "shortened" => shortened,
+        "unchanged" => unchanged
+      }
+    }
+  end
+
+  defp impacts(section_id, changes, previous \\ nil)
+  defp impacts(_, changes, _) when map_size(changes) == 0, do: []
+
+  defp impacts(section_id, changes, previous) do
     ids = Map.keys(changes)
     worker = Oban.Worker.to_string(Worker)
+
+    students =
+      case previous do
+        nil -> true
+        rows -> dynamic([_attempt, access], access.user_id in ^Map.keys(rows))
+      end
 
     from(a in ResourceAttempt,
       join: access in assoc(a, :resource_access),
@@ -100,21 +135,31 @@ defmodule Oli.Delivery.Settings.InProgressDeadlines do
       where:
         access.section_id == ^section_id and access.resource_id in ^ids and
           a.lifecycle_state == :active and rev.graded,
+      where: ^students,
       order_by: a.id,
       lock: fragment("FOR NO KEY UPDATE OF ?", a),
       select:
-        {access.resource_id, struct(a, [:id, :attempt_guid, :inserted_at, :auto_submit_job_id]),
+        {access.resource_id, access.user_id,
+         struct(a, [:id, :attempt_guid, :inserted_at, :auto_submit_job_id]),
          struct(rev, [:resource_id, :max_attempts, :explanation_strategy, :collab_space_config]),
          ex, struct(job, [:id, :state, :scheduled_at, :args])}
     )
     |> Repo.all()
-    |> Enum.map(fn {id, attempt, revision, exception, job} ->
+    |> Enum.map(fn {id, user_id, attempt, revision, exception, job} ->
       {before, updated} = Map.fetch!(changes, id)
-      old = deadline(attempt, Settings.combine(revision, before, exception))
+
+      old_exception =
+        case previous do
+          nil -> exception
+          rows -> Map.fetch!(rows, user_id)
+        end
+
+      old = deadline(attempt, Settings.combine(revision, before, old_exception))
       new = deadline(attempt, Settings.combine(revision, updated, exception))
 
       %{
         resource_id: id,
+        user_id: user_id,
         attempt: attempt,
         job: job,
         previous: old,
@@ -189,12 +234,17 @@ defmodule Oli.Delivery.Settings.InProgressDeadlines do
     |> AutoSubmitCustodian.link_jobs()
   end
 
-  defp counts(impacts) do
-    Map.merge(
-      %{extended: 0, shortened: 0, unchanged: 0},
-      Enum.frequencies_by(impacts, & &1.change)
-    )
-  end
+  defp counts(impacts), do: Map.merge(empty_counts(), Enum.frequencies_by(impacts, & &1.change))
+
+  defp empty_counts, do: %{extended: 0, shortened: 0, unchanged: 0}
+
+  # Already computed by the impact query, so auditing one student needs no extra read.
+  defp effect(impact),
+    do: %{
+      change: impact.change,
+      previous_cutoff: impact.previous.cutoff,
+      cutoff: impact.current.cutoff
+    }
 
   defp summarize(impacts) do
     attempts =
