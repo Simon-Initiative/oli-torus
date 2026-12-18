@@ -833,18 +833,22 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
   # Unit/Module scope filter defines base set (unordered) of objectives/subobjectives for the view
   defp scoped_objectives(objectives, %{filter_by: container_id}, :instructor_dashboard)
        when is_integer(container_id) do
-    parent_ids =
-      objectives
-      |> maybe_filter_by_option(container_id)
-      |> Enum.filter(&subobjective?/1)
-      |> MapSet.new(&parent_resource_id/1)
+    # Shared children have the same container memberships under each parent, so resource
+    # IDs can identify scoped rows while preserving their original order and parent links.
+    scoped_ids =
+      Enum.reduce(objectives, MapSet.new(), fn objective, ids ->
+        case container_id in objective.container_ids do
+          true ->
+            ids
+            |> MapSet.put(objective.resource_id)
+            |> MapSet.put(parent_resource_id(objective))
 
-    # Include the existing parent rows for tagged children. Other children retain their
-    # own container membership so the sub-objective tile only counts tagged children.
-    Enum.filter(objectives, fn objective ->
-      container_id in objective.container_ids or
-        (top_level_objective?(objective) and MapSet.member?(parent_ids, objective.resource_id))
-    end)
+          false ->
+            ids
+        end
+      end)
+
+    Enum.filter(objectives, &MapSet.member?(scoped_ids, &1.resource_id))
   end
 
   defp scoped_objectives(objectives, params, _patch_url_type) do
@@ -1162,10 +1166,13 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
   end
 
   defp low_proficiency_subobjective_count(objectives, :instructor_dashboard) do
-    objectives
-    |> Enum.filter(&(subobjective?(&1) and &1.student_proficiency_subobj == "Low"))
-    |> Enum.uniq_by(& &1.resource_id)
-    |> length()
+    low_ids =
+      for objective <- objectives,
+          subobjective?(objective) and objective.student_proficiency_subobj == "Low",
+          into: MapSet.new(),
+          do: objective.resource_id
+
+    MapSet.size(low_ids)
   end
 
   defp low_proficiency_subobjective_count(objectives, _patch_url_type) do
