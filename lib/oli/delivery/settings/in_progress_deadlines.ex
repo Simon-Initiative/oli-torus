@@ -56,7 +56,34 @@ defmodule Oli.Delivery.Settings.InProgressDeadlines do
   end
 
   @doc "Locks active graded attempts in ID order and computes both deadlines in one query."
-  def impact(before, updated) do
+  def impact(before, updated),
+    do: impacts(before.section_id, %{before.resource_id => {before, updated}})
+
+  @doc """
+  Locks attempts across all timing changes in a single ID order. Keep the jobs in
+  one stream for batched writes, but count their impact separately for each audit event.
+  """
+  def reconcile_bulk(section, pairs) do
+    changes =
+      for {before, updated} <- pairs,
+          timing_changed?(before, updated),
+          into: %{},
+          do: {before.resource_id, {before, updated}}
+
+    impacts = impacts(section.id, changes)
+
+    counts =
+      impacts
+      |> Enum.group_by(& &1.resource_id)
+      |> Map.new(fn {id, rows} -> {id, counts(rows)} end)
+
+    {reconcile(section, impacts), counts}
+  end
+
+  defp impacts(_, changes) when map_size(changes) == 0, do: []
+
+  defp impacts(section_id, changes) do
+    ids = Map.keys(changes)
     worker = Oban.Worker.to_string(Worker)
 
     from(a in ResourceAttempt,
@@ -71,21 +98,23 @@ defmodule Oli.Delivery.Settings.InProgressDeadlines do
         job.id == a.auto_submit_job_id and job.worker == ^worker and
           fragment("?->>'attempt_guid'", job.args) == a.attempt_guid,
       where:
-        access.section_id == ^before.section_id and access.resource_id == ^before.resource_id and
+        access.section_id == ^section_id and access.resource_id in ^ids and
           a.lifecycle_state == :active and rev.graded,
       order_by: a.id,
       lock: fragment("FOR NO KEY UPDATE OF ?", a),
       select:
-        {struct(a, [:id, :attempt_guid, :inserted_at, :auto_submit_job_id]),
+        {access.resource_id, struct(a, [:id, :attempt_guid, :inserted_at, :auto_submit_job_id]),
          struct(rev, [:resource_id, :max_attempts, :explanation_strategy, :collab_space_config]),
          ex, struct(job, [:id, :state, :scheduled_at, :args])}
     )
     |> Repo.all()
-    |> Enum.map(fn {attempt, revision, exception, job} ->
+    |> Enum.map(fn {id, attempt, revision, exception, job} ->
+      {before, updated} = Map.fetch!(changes, id)
       old = deadline(attempt, Settings.combine(revision, before, exception))
       new = deadline(attempt, Settings.combine(revision, updated, exception))
 
       %{
+        resource_id: id,
         attempt: attempt,
         job: job,
         previous: old,
@@ -160,9 +189,14 @@ defmodule Oli.Delivery.Settings.InProgressDeadlines do
     |> AutoSubmitCustodian.link_jobs()
   end
 
-  defp summarize(impacts) do
-    counts = Enum.frequencies_by(impacts, & &1.change)
+  defp counts(impacts) do
+    Map.merge(
+      %{extended: 0, shortened: 0, unchanged: 0},
+      Enum.frequencies_by(impacts, & &1.change)
+    )
+  end
 
+  defp summarize(impacts) do
     attempts =
       Enum.map(impacts, fn impact ->
         Map.merge(impact.current, %{
@@ -179,10 +213,7 @@ defmodule Oli.Delivery.Settings.InProgressDeadlines do
         version
       end
 
-    Map.merge(
-      %{extended: 0, shortened: 0, unchanged: 0, attempts: attempts, version: version},
-      counts
-    )
+    Map.merge(counts(impacts), %{attempts: attempts, version: version})
   end
 
   @doc "Subscribes to committed deadline changes for one attempt."

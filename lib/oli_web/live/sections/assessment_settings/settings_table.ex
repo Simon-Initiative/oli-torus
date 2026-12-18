@@ -370,6 +370,9 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTable do
                   Are you sure you want to apply the <strong>{@base_assessment.name}</strong>
                   settings to all other assessments?
                 </p>
+                <p>
+                  Changes to time settings will also apply to students currently taking these exams.
+                </p>
                 <div
                   :if={@scoring_mode_warning}
                   class="alert alert-warning mb-0"

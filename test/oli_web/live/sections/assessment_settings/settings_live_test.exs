@@ -1410,6 +1410,12 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsLiveTest do
       assert element(view, "#confirm_bulk_apply_modal")
              |> render() =~
                "Are you sure you want to apply the <strong>Page 2</strong>"
+
+      assert has_element?(
+               view,
+               "#confirm_bulk_apply_modal",
+               "Changes to time settings will also apply to students currently taking these exams."
+             )
     end
 
     test "confirming the bulk apply modal applies the selected setting to all other assessments",

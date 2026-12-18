@@ -69,37 +69,24 @@ defmodule Oli.Delivery.Settings.Audited.AssessmentSettings do
         {:ok, {updated, summary}}
       end)
       |> Multi.run(:event, fn _repo, %{before: [before], result: {updated, summary}} ->
-        details =
-          case InProgressDeadlines.timing_changed?(before, updated) do
-            true ->
-              %{
-                "in_progress_attempts" => %{
-                  "extended" => summary.extended,
-                  "shortened" => summary.shortened,
-                  "unchanged" => summary.unchanged
-                }
-              }
-
-            false ->
-              %{}
-          end
-
-        record(context, section, [{before, updated}], details)
+        record(context, section, [{before, updated}], %{updated.resource_id => summary})
       end)
     end)
   end
 
   # Bulk apply
 
+  @doc "Copies settings and reconciles target jobs atomically, then broadcasts committed deadlines."
   def bulk_apply(%Context{} = context, %Section{} = section, base_resource_id) do
     assessments = graded_pages(section)
 
     with {:ok, base} <- find_base(assessments, base_resource_id),
-         {:ok, changed} <- bulk_write(context, section, base, assessments) do
+         {:ok, {changed, summary}} <- bulk_write(context, section, base, assessments) do
       section.id
       |> section_resources(Enum.map(assessments, & &1.resource_id))
       |> then(&DepotCoordinator.update_all(SectionResourceDepot.depot_desc(), &1))
 
+      InProgressDeadlines.broadcast(summary)
       {:ok, changed}
     end
   end
@@ -130,7 +117,7 @@ defmodule Oli.Delivery.Settings.Audited.AssessmentSettings do
 
   # Writes what the settings table wrote: the common settings on every other graded page, the
   # replacement strategy on the basic (non-adaptive) ones, and the scoring mode on the basic
-  # ones no student has started. Auto-submits are not adjusted, as before.
+  # ones no student has started.
   defp bulk_write(context, section, base, assessments) do
     targets = Enum.reject(assessments, &(&1.resource_id == base.resource_id))
     target_ids = Enum.map(targets, & &1.resource_id)
@@ -147,7 +134,7 @@ defmodule Oli.Delivery.Settings.Audited.AssessmentSettings do
       end)
       |> Multi.run(:written, fn repo, %{started: started} ->
         unstarted_ids = Enum.reject(basic_ids, &MapSet.member?(started, &1))
-        {:ok, bulk_update(repo, section, base, basic_ids, unstarted_ids)}
+        {:ok, bulk_update(repo, section, base, target_ids, basic_ids, unstarted_ids)}
       end)
       |> Multi.run(:after, fn _repo, _changes ->
         {:ok, section_resources(section.id, target_ids)}
@@ -156,14 +143,17 @@ defmodule Oli.Delivery.Settings.Audited.AssessmentSettings do
         after_by_id = Map.new(after_rows, &{&1.id, &1})
         pairs = Enum.map(before, &{&1, Map.fetch!(after_by_id, &1.id)})
 
-        with {:ok, _} <- record(context, section, pairs) do
-          {:ok, Enum.count(pairs, fn {old, new} -> diff(old, new) != %{} end)}
+        {summary, counts} = InProgressDeadlines.reconcile_bulk(section, pairs)
+
+        with {:ok, _} <- record(context, section, pairs, counts) do
+          changed = Enum.count(pairs, fn {old, new} -> diff(old, new) != %{} end)
+          {:ok, {changed, summary}}
         end
       end)
     end)
   end
 
-  defp bulk_update(repo, section, base, basic_ids, unstarted_ids) do
+  defp bulk_update(repo, section, base, target_ids, basic_ids, unstarted_ids) do
     feedback_date =
       case base.feedback_mode do
         :scheduled -> [feedback_scheduled_date: base.feedback_scheduled_date]
@@ -190,7 +180,7 @@ defmodule Oli.Delivery.Settings.Audited.AssessmentSettings do
     from([sr, _s, _spp, _pr, rev] in DeliveryResolver.section_resource_revisions(section.slug),
       where:
         rev.resource_type_id == 1 and rev.graded == true and
-          sr.resource_id != ^base.resource_id,
+          sr.resource_id in ^target_ids,
       select: sr
     )
     |> repo.update_all(set: common)
@@ -240,7 +230,25 @@ defmodule Oli.Delivery.Settings.Audited.AssessmentSettings do
     |> Oli.Repo.all()
   end
 
-  defp record(context, section, pairs, details \\ %{}) do
+  defp impact_details(before, updated, counts) do
+    case InProgressDeadlines.timing_changed?(before, updated) do
+      true ->
+        summary = Map.get(counts, updated.resource_id, %{extended: 0, shortened: 0, unchanged: 0})
+
+        %{
+          "in_progress_attempts" => %{
+            "extended" => summary.extended,
+            "shortened" => summary.shortened,
+            "unchanged" => summary.unchanged
+          }
+        }
+
+      false ->
+        %{}
+    end
+  end
+
+  defp record(context, section, pairs, counts) do
     proposals =
       Enum.map(pairs, fn {before, updated} ->
         %{
@@ -248,7 +256,7 @@ defmodule Oli.Delivery.Settings.Audited.AssessmentSettings do
           entity: {:resource, updated.resource_id, updated},
           scope: %{section_id: section.id, resource_id: updated.resource_id},
           event_key: "assessment:#{updated.resource_id}:settings_changed",
-          details: details,
+          details: impact_details(before, updated, counts),
           changes: diff(before, updated)
         }
       end)

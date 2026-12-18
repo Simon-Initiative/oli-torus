@@ -256,13 +256,76 @@ mix test test/oli_web/live/sections/assessment_settings/settings_live_test.exs \
 
 Goal: bulk apply moves the auto-submits of open attempts on every target assessment.
 
-- [ ] In `AssessmentSettings.bulk_apply/3`, compute the impact per target assessment inside the
+- [x] In `Oli.Delivery.Settings.Audited.AssessmentSettings.bulk_apply/3`, compute the impact per target assessment inside the
   existing transaction and reconcile, batching across assessments.
-- [ ] Broadcast after commit as in Phase 1.
+- [x] Broadcast after commit as in Phase 1.
 
-Verification:
-- ExUnit for bulk apply across several assessments with open attempts.
-- Measure the lock time with a large section and record it in the PR.
+- [x] Warn instructors in the existing Bulk Apply dialog without querying open attempts
+  before confirmation. The dialog says “Changes to time settings will also apply to
+  students currently taking these exams.” Phase 9 covers restrictions on reductions.
+
+The transaction compares the locked targets with their persisted settings. One query
+locks active attempts in ID order across all targets with timing changes. Each attempt
+uses its own assessment settings and student exception. Job repairs share batches of
+up to 500 across assessments. Each audit event carries only that assessment's counts.
+A failed audit rolls back the settings and jobs together and publishes nothing.
+
+### Phase 4 review decisions
+
+- Keep the existing lock order and timeout behavior. A slow finalization can delay
+  bulk apply while it holds the section and target locks. Starts on other targets
+  may wait too. The measurements below exclude this contention.
+- Keep audit validation in the existing write path. The UI builds the context from
+  the authenticated actor. Prevalidating it would only save work on invalid contexts
+  and would still require rollback if the audit insert failed.
+- After commit, request the depot refresh before broadcasting deadlines, as for
+  individual edits. The distributed coordinator updates ETS asynchronously. A failure
+  in that background update does not interrupt the caller. An exception during the
+  post-commit read or dispatch can still prevent a deadline notification. Phase 2
+  rechecks the cutoff before automatic submission even if a timer misses the update.
+
+### Phase 4 verification
+
+The regression initially failed because the old job was still scheduled. Tests now
+cover an extension and a reduction in one operation, rollback, the untouched source,
+repeat application, and a student whose exception preserves a mandatory cutoff on
+only one target. The audit assertions verify that removing a mandatory cutoff counts
+as an extension and that a timing change with no open attempts records three zeros.
+The LiveView test checks the warning in the confirmation dialog.
+
+A permanent regression test creates 300 attempts on one target and 250 on another
+with `Repo.insert_all`. The first batch includes both targets, leaving 50 attempts
+for the second. The test verifies cancellation of all 550 original jobs, each new
+job's attempt GUID and schedule, and separate audit counts of 300 and 250.
+Across five local runs with matching ExUnit seeds, the audit suite median rose
+from 1.7 s to 1.8 s. The test itself took a median of 109.5 ms (96.3–136.9 ms).
+
+The following suites passed together (131 tests, 0 failures, 7.2 seconds).
+
+```sh
+mix test test/oli/delivery/settings/audited_test.exs \
+  test/oli_web/live/sections/assessment_settings/settings_live_test.exs \
+  test/oli/delivery/sections/assessment_settings_test.exs \
+  test/oli/delivery/attempts/auto_submit/worker_test.exs
+```
+
+### Bulk apply timings for the PR
+
+Local PostgreSQL in the ExUnit SQL sandbox, ten target assessments with equal numbers
+of distinct students. After a warm-up at 30 minutes, five consecutive bulk saves raised
+the time limit by one minute each. Every save replaced every target job. Setup and
+verification of the linked job count and schedule were outside the timer.
+
+| Open attempts | Section lock interval, median (range) | Full command, median (range) |
+| ---: | ---: | ---: |
+| 500 | 40.1 ms (26.0–60.7) | 41.8 ms (27.5–65.1) |
+| 5,000 | 496.2 ms (358.6–647.2) | 509.9 ms (367.4–660.0) |
+
+Ecto query telemetry measured the interval from completion of the section lock query
+through the command's commit event. This approximates the critical section. The sandbox
+uses an outer transaction, so this does not measure physical lock release or production
+commit I/O. Full command timings include cache refresh and PubSub without connected
+browsers. There were no concurrent writers.
 
 ## Phase 5: Scheduler and student exception create/delete
 

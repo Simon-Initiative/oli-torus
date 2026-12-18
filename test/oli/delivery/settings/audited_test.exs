@@ -4,6 +4,8 @@ defmodule Oli.Delivery.Settings.AuditedTest do
   import Oli.Factory
 
   alias Oli.Auditing.{Changes, Context}
+  alias Oli.Delivery.Attempts.AutoSubmit.Worker
+  alias Oli.Delivery.Attempts.Core.{ResourceAccess, ResourceAttempt}
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.Audited, as: SectionsAudited
   alias Oli.Delivery.Sections.SectionResource
@@ -269,6 +271,75 @@ defmodule Oli.Delivery.Settings.AuditedTest do
     }
   end
 
+  defp insert_open_attempts(section, id, count, now) do
+    revision = Oli.Publishing.DeliveryResolver.from_resource_id(section.slug, id)
+
+    users =
+      for _ <- 1..count do
+        %{
+          sub: UUID.uuid4(),
+          email: "#{UUID.uuid4()}@example.org",
+          inserted_at: now,
+          updated_at: now
+        }
+      end
+
+    {^count, users} = Repo.insert_all(Oli.Accounts.User, users, returning: [:id])
+
+    accesses =
+      for user <- users do
+        %{
+          section_id: section.id,
+          resource_id: id,
+          user_id: user.id,
+          access_count: 1,
+          inserted_at: now,
+          updated_at: now
+        }
+      end
+
+    {^count, accesses} = Repo.insert_all(ResourceAccess, accesses, returning: [:id])
+
+    attempts =
+      for access <- accesses do
+        %{
+          resource_access_id: access.id,
+          revision_id: revision.id,
+          attempt_number: 1,
+          attempt_guid: UUID.uuid4(),
+          lifecycle_state: :active,
+          inserted_at: now,
+          updated_at: now
+        }
+      end
+
+    {^count, _} = Repo.insert_all(ResourceAttempt, attempts)
+  end
+
+  defp scheduled_attempt(section, id, student, minutes, now) do
+    {:ok, _} =
+      put_section_resource_fields(
+        Sections.get_section_resource(section.id, id),
+        %{time_limit: minutes, grace_period: 0, late_submit: :disallow}
+      )
+
+    revision = Oli.Publishing.DeliveryResolver.from_resource_id(section.slug, id)
+
+    access =
+      insert(:resource_access,
+        section: section,
+        resource: Repo.get!(Oli.Resources.Resource, id),
+        user: student
+      )
+
+    attempt =
+      insert(:resource_attempt, resource_access: access, revision: revision, inserted_at: now)
+
+    schedule(%{attempt: attempt, section: section})
+    InProgressDeadlines.subscribe(attempt.attempt_guid)
+    Repo.reload!(attempt)
+  end
+
   defp schedule(%{attempt: attempt, section: section}) do
     current = Repo.reload!(attempt)
 
@@ -452,6 +523,158 @@ defmodule Oli.Delivery.Settings.AuditedTest do
       end
 
       %{section: section, base: base, same: same, other: other}
+    end
+
+    test "reconciles each target and publishes only committed changes", c do
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+      student = insert(:user)
+      base = scheduled_attempt(c.section, c.base, student, 30, now)
+      shorter = scheduled_attempt(c.section, c.same, student, 15, now)
+      longer = scheduled_attempt(c.section, c.other, student, 45, now)
+
+      assert {:error, _} =
+               Audited.bulk_apply_assessment_settings(
+                 invalid_audit_context(c.context),
+                 c.section,
+                 c.base
+               )
+
+      for attempt <- [shorter, longer] do
+        assert Repo.reload!(attempt).auto_submit_job_id == attempt.auto_submit_job_id
+        assert Repo.get!(Oban.Job, attempt.auto_submit_job_id).state == "scheduled"
+      end
+
+      refute_received {:deadline_changed, _}
+
+      assert {:ok, 2} = Audited.bulk_apply_assessment_settings(c.context, c.section, c.base)
+      deadline = DateTime.add(now, 30, :minute)
+
+      for {attempt, id, details} <- [
+            {shorter, c.same, impact_details(1, 0, 0)},
+            {longer, c.other, impact_details(0, 1, 0)}
+          ] do
+        assert Repo.get!(Oban.Job, attempt.auto_submit_job_id).state == "cancelled"
+
+        assert_job(
+          %{attempt: attempt},
+          Oli.Delivery.Attempts.AutoSubmit.Worker.add_slack(deadline)
+        )
+
+        guid = attempt.attempt_guid
+
+        assert_received {:deadline_changed,
+                         %{attempt_guid: ^guid, deadline: ^deadline, auto_submit: true}}
+
+        event = assert_audited(:assessment_settings_changed, resource_id: id)
+        assert event.details == details
+      end
+
+      assert Repo.reload!(base).auto_submit_job_id == base.auto_submit_job_id
+      assert {:ok, 0} = Audited.bulk_apply_assessment_settings(c.context, c.section, c.base)
+      refute_received {:deadline_changed, _}
+    end
+
+    test "removing the cutoff respects the same student's per-assessment exception", c do
+      student = insert(:user)
+
+      {:ok, _} =
+        put_section_resource_fields(
+          Sections.get_section_resource(c.section.id, c.base),
+          %{time_limit: 30, grace_period: 0, late_submit: :allow}
+        )
+
+      Repo.insert!(%StudentException{
+        section_id: c.section.id,
+        resource_id: c.same,
+        user_id: student.id,
+        late_submit: :disallow
+      })
+
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+      protected = scheduled_attempt(c.section, c.same, student, 30, now)
+      affected = scheduled_attempt(c.section, c.other, student, 30, now)
+
+      assert {:ok, 2} = Audited.bulk_apply_assessment_settings(c.context, c.section, c.base)
+      assert Repo.get!(Oban.Job, protected.auto_submit_job_id).state == "scheduled"
+      assert Repo.reload!(protected).auto_submit_job_id == protected.auto_submit_job_id
+      assert Repo.get!(Oban.Job, affected.auto_submit_job_id).state == "cancelled"
+      assert is_nil(Repo.reload!(affected).auto_submit_job_id)
+      guid = affected.attempt_guid
+      assert_received {:deadline_changed, %{attempt_guid: ^guid, auto_submit: false}}
+      refute_received {:deadline_changed, _}
+      event = assert_audited(:assessment_settings_changed, resource_id: c.same)
+      assert event.details == impact_details(0, 0, 1)
+
+      event = assert_audited(:assessment_settings_changed, resource_id: c.other)
+      assert event.details == impact_details(1, 0, 0)
+    end
+
+    test "bulk apply replaces jobs across a mixed batch and a partial final batch", c do
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+      # Attempts are locked by ID. The first 500 include 300 from one target
+      # and 200 from the other, leaving 50 for the second batch.
+      insert_open_attempts(c.section, c.same, 300, now)
+      insert_open_attempts(c.section, c.other, 250, now)
+
+      jobs =
+        from a in ResourceAttempt,
+          join: access in assoc(a, :resource_access),
+          join: job in Oban.Job,
+          on: job.id == a.auto_submit_job_id,
+          where: access.section_id == ^c.section.id and job.state == "scheduled",
+          select: {a.attempt_guid, job.id, job.args, job.scheduled_at}
+
+      apply_limit = fn minutes ->
+        {:ok, _} =
+          put_section_resource_fields(
+            Sections.get_section_resource(c.section.id, c.base),
+            %{time_limit: minutes, grace_period: 0, late_submit: :disallow}
+          )
+
+        assert {:ok, 2} = Audited.bulk_apply_assessment_settings(c.context, c.section, c.base)
+        scheduled = Repo.all(jobs)
+        assert length(scheduled) == 550
+        expected = Worker.add_slack(DateTime.add(now, minutes, :minute))
+
+        for {guid, job_id, args, at} <- scheduled do
+          assert args["attempt_guid"] == guid
+          assert DateTime.compare(at, expected) == :eq
+          job_id
+        end
+      end
+
+      original_ids = apply_limit.(30)
+      apply_limit.(45)
+
+      assert Repo.aggregate(
+               from(j in Oban.Job, where: j.id in ^original_ids and j.state == "cancelled"),
+               :count
+             ) == 550
+
+      for {id, count} <- [{c.same, 300}, {c.other, 250}] do
+        events = audit_events(:assessment_settings_changed, resource_id: id)
+        assert Enum.any?(events, &(&1.details == impact_details(count, 0, 0)))
+      end
+    end
+
+    test "records zero impact for a timing change on a target without open attempts", c do
+      for {id, minutes} <- [{c.base, 60}, {c.other, 20}] do
+        {:ok, _} =
+          put_section_resource_fields(
+            Sections.get_section_resource(c.section.id, id),
+            %{time_limit: minutes, late_submit: :disallow}
+          )
+      end
+
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+      scheduled_attempt(c.section, c.same, insert(:user), 30, now)
+
+      assert {:ok, 2} = Audited.bulk_apply_assessment_settings(c.context, c.section, c.base)
+      event = assert_audited(:assessment_settings_changed, resource_id: c.other)
+      assert event.changes["time_limit"]["before"] == 20
+      assert event.changes["time_limit"]["after"] == 60
+      assert event.details == impact_details(0, 0, 0)
     end
 
     test "records one event per assessment that changed and returns their count", %{

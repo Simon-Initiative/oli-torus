@@ -79,7 +79,8 @@ defmodule Oli.Delivery.Settings.Audited do
   `section`, as the settings table's bulk apply does: the common settings to every page, the
   replacement strategy to the non-adaptive ones, and the scoring mode to the non-adaptive ones
   no student has started. Records one `assessment_settings_changed` per assessment that
-  changed and returns how many changed. Scheduled auto-submits are not adjusted.
+  changed and returns how many changed. Reconciles open attempts across targets in the
+  same transaction and publishes deadline changes after commit.
   """
   @spec bulk_apply_assessment_settings(Context.t(), Section.t(), pos_integer()) ::
           {:ok, non_neg_integer()} | {:error, command_error()}
