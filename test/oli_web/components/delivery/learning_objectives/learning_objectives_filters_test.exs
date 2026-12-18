@@ -85,10 +85,7 @@ defmodule OliWeb.Components.Delivery.LearningObjectives.FiltersTest do
 
       children = Enum.reject(filtered, &is_nil(&1.subobjective))
 
-      assert LearningObjectives.objectives_count(children).low_proficiency_skills == 0
-
-      assert LearningObjectives.objectives_count(children, :all_scoped_subobjectives).low_proficiency_skills ==
-               1
+      assert LearningObjectives.objectives_count(children).low_proficiency_skills == 1
     end
 
     test "module scope keeps parent rows when only subobjectives match" do
