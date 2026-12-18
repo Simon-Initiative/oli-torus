@@ -3,7 +3,8 @@ janus-dropdown {
 }
 
 /*-- label --*/
-janus-dropdown label {
+janus-dropdown label,
+janus-dropdown .janus-dropdown-label {
   font-family: 'OpenSansBold';
   color: var(--grayDark60);
   display: block;

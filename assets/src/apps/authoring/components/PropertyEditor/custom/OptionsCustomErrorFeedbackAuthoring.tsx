@@ -1,5 +1,6 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
+import { htmlToPlainText, sanitizeRichLabelHtml } from '../../../../../utils/richOptionLabel';
 import { selectCurrentActivityTree } from '../../../../delivery/store/features/groups/selectors/deck';
 import { selectCurrentSelection, setCurrentPartPropertyFocus } from '../../../store/parts/slice';
 
@@ -81,6 +82,7 @@ export const OptionsCustomErrorFeedbackAuthoring: React.FC<CorrectOptionProps> =
               dispatch(setCurrentPartPropertyFocus({ focus: true }));
             }}
             key={index}
+            textareaId={`${id}-option-${index}-feedback`}
             index={index}
             option={option}
             feedback={value[index] || ''}
@@ -96,6 +98,7 @@ export const OptionsCustomErrorFeedbackAuthoring: React.FC<CorrectOptionProps> =
 };
 
 interface OptionFeedbackProps {
+  textareaId: string;
   option: string;
   feedback: string;
   index: number;
@@ -104,6 +107,7 @@ interface OptionFeedbackProps {
   onFocusHandler: () => void;
 }
 const OptionFeedback: React.FC<OptionFeedbackProps> = ({
+  textareaId,
   option,
   index,
   onBlur,
@@ -111,11 +115,20 @@ const OptionFeedback: React.FC<OptionFeedbackProps> = ({
   onChange,
   onFocusHandler,
 }) => {
-  const labelOption = option || `Option ${index + 1}`;
+  // Empty string when the label has no visible text (e.g. `<p><br></p>`), to use the fallback.
+  const labelHtml = useMemo(
+    () => (htmlToPlainText(option || '') ? sanitizeRichLabelHtml(option || '') : ''),
+    [option],
+  );
   return (
     <div className="form-group">
-      <label>{labelOption}</label>
+      {labelHtml ? (
+        <label htmlFor={textareaId} dangerouslySetInnerHTML={{ __html: labelHtml }} />
+      ) : (
+        <label htmlFor={textareaId}>{`Option ${index + 1}`}</label>
+      )}
       <textarea
+        id={textareaId}
         onBlur={onBlur}
         className="form-control"
         value={feedback}
