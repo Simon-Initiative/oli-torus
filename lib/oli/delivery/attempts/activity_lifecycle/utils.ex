@@ -158,10 +158,7 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.Utils do
           part_map = Enum.reduce(parts, %{}, fn p, m -> Map.put(m, p.id, p) end)
 
           bank_points = bank_points_for_evaluation(activity_attempt, parts, bank_points)
-          part_maxima = Map.new(parts, fn part -> {part.id, part_maximum(part)} end)
-
-          scale_factor =
-            determine_scale_factor(Map.values(part_maxima), activity_out_of, bank_points)
+          {scale_factor, part_maxima} = scoring_scale(parts, activity_out_of, bank_points)
 
           attempt_map =
             Enum.reduce(part_attempts, %{}, fn p, m -> Map.put(m, p.attempt_guid, p) end)
@@ -186,7 +183,7 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.Utils do
             }
 
             Standard.perform(attempt_guid, context, part, scale_factor)
-            |> set_average_bank_part_maximum(bank_points, part_maxima[part.id] * scale_factor)
+            |> set_average_bank_part_maximum(part_maxima, scale_factor)
             |> Explanation.maybe_set_feedback_action_explanation(%ExplanationContext{
               part: part,
               part_attempt: attempt,
@@ -229,14 +226,18 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.Utils do
     end)
   end
 
+  defp scoring_scale(parts, activity_out_of, nil) do
+    total = Enum.reduce(parts, 0, fn part, total -> total + part_maximum(part) end)
+    {scale_factor(activity_out_of, total), nil}
+  end
+
   # Average rolls up using the largest part maximum. Applying one factor to
   # all parts preserves their percentages while scaling that maximum to the
   # selector's points.
-  defp determine_scale_factor(part_maxima, activity_out_of, nil),
-    do: scale_factor(activity_out_of, Enum.sum(part_maxima))
-
-  defp determine_scale_factor(part_maxima, _activity_out_of, bank_points),
-    do: scale_factor(bank_points, Enum.max(part_maxima))
+  defp scoring_scale(parts, _activity_out_of, bank_points) do
+    part_maxima = Map.new(parts, fn part -> {part.id, part_maximum(part)} end)
+    {scale_factor(bank_points, Enum.max(Map.values(part_maxima))), part_maxima}
+  end
 
   defp scale_factor(points, maximum) when is_number(points) and maximum > 0,
     do: points / maximum
@@ -245,9 +246,11 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.Utils do
 
   # Some evaluation outcomes report only the response-score maximum. Preserve
   # the fraction earned when reporting it out of the scaled authored maximum.
-  defp set_average_bank_part_maximum({:ok, %FeedbackAction{} = action}, bank_points, part_maximum)
-       when is_number(bank_points),
-       do: {:ok, rescale_score(action, part_maximum)}
+  defp set_average_bank_part_maximum({:ok, %FeedbackAction{} = action}, part_maxima, scale_factor)
+       when is_map(part_maxima) do
+    part_maximum = Map.fetch!(part_maxima, action.part_id) * scale_factor
+    {:ok, rescale_score(action, part_maximum)}
+  end
 
   defp set_average_bank_part_maximum(result, _, _), do: result
 end
