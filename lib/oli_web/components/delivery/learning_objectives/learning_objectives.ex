@@ -1343,7 +1343,10 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
   # the subobjective never renders.
   defp deep_link_scroll_target(%{subobjective_id: subobjective_id}, parent_id)
        when is_integer(subobjective_id),
-       do: %{id: "subobj-#{subobjective_id}", fallback_id: "row_#{parent_id}"}
+       do: %{
+         selector: "#details-row_#{parent_id} tr[id^='subobj-#{subobjective_id}-']",
+         fallback_id: "row_#{parent_id}"
+       }
 
   defp deep_link_scroll_target(_params, parent_id), do: %{id: "row_#{parent_id}"}
 end
