@@ -629,7 +629,8 @@ defmodule OliWeb.PageDeliveryController do
       learning_language: base_project_attributes.learning_language,
       effective_settings: effective_settings,
       page_link_params: [],
-      internal_link_url: &StudentUtils.lesson_live_path(section_slug, &1)
+      internal_link_url: &StudentUtils.lesson_live_path(section_slug, &1),
+      show_instructor_preview_notes: conn.assigns[:preview_view] == :student
     }
 
     this_attempt = context.resource_attempts |> hd

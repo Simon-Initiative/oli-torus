@@ -194,6 +194,89 @@ defmodule Oli.TestHelpers do
     id
   end
 
+  @doc """
+  Creates an open-and-free section whose only page realizes a two-question activity bank
+  selection from two banked multiple choice activities.
+
+  Returns `%{section: section, bank_page: page_revision}`.
+  """
+  def bank_selection_section_fixture() do
+    author = insert(:author)
+    project = insert(:project, authors: [author])
+    activity_type = Activities.get_registration_by_slug("oli_multiple_choice")
+
+    banked_activities =
+      Enum.map(1..2, fn index ->
+        insert(:revision,
+          resource_type_id: ResourceType.get_id_by_type("activity"),
+          activity_type_id: activity_type.id,
+          title: "Banked activity #{index}",
+          scope: :banked,
+          content: %{
+            "stem" => %{"content" => [%{"type" => "p", "children" => [%{"text" => "Q#{index}"}]}]},
+            "choices" => [],
+            "authoring" => %{"parts" => [%{"id" => "1", "responses" => [], "hints" => []}]}
+          }
+        )
+      end)
+
+    bank_page =
+      insert(:revision,
+        resource_type_id: ResourceType.get_id_by_type("page"),
+        title: "Bank selection page",
+        graded: false,
+        content: %{
+          "model" => [
+            %{
+              "type" => "selection",
+              "id" => "bank_selection",
+              "logic" => %{"conditions" => nil},
+              "count" => 2,
+              "pointsPerActivity" => 1
+            }
+          ]
+        }
+      )
+
+    root =
+      insert(:revision,
+        resource_type_id: ResourceType.get_id_by_type("container"),
+        children: [bank_page.resource_id],
+        title: "Root Container"
+      )
+
+    revisions = [root, bank_page | banked_activities]
+
+    Enum.each(revisions, fn revision ->
+      insert(:project_resource, %{project_id: project.id, resource_id: revision.resource_id})
+    end)
+
+    publication = insert(:publication, %{project: project, root_resource_id: root.resource_id})
+
+    Enum.each(revisions, fn revision ->
+      insert(:published_resource, %{
+        publication: publication,
+        resource: revision.resource,
+        revision: revision,
+        author: author
+      })
+    end)
+
+    section =
+      insert(:section,
+        base_project: project,
+        open_and_free: true,
+        analytics_version: :v2,
+        lti_1p3_deployment: nil,
+        lti_1p3_deployment_id: nil
+      )
+
+    {:ok, section} = Sections.create_section_resources(section, publication)
+    {:ok, _} = Sections.rebuild_contained_pages(section)
+
+    %{section: section, bank_page: bank_page}
+  end
+
   def project_fixture(author, title \\ "test project") do
     {:ok, project} = create_project_fixture(title, author)
     project

@@ -7,6 +7,7 @@ defmodule OliWeb.Delivery.Student.ReviewLiveTest do
   import Ecto.Query, warn: false
 
   alias Lti_1p3.Roles.ContextRoles
+  alias Oli.Delivery.Page.PageContext
   alias Oli.Delivery.Sections
   alias Oli.Repo
   alias Oli.Resources.ResourceType
@@ -1074,6 +1075,64 @@ defmodule OliWeb.Delivery.Student.ReviewLiveTest do
 
       assert html =~ "/sections/#{section.slug}/debugger/#{attempt.attempt_guid}"
     end
+  end
+
+  describe "instructor preview notes" do
+    setup [:user_conn]
+
+    setup do
+      bank_selection_section_fixture()
+    end
+
+    test "shows a note before each bank-selected question when instructors review their own attempt",
+         %{conn: conn, user: user, section: section, bank_page: bank_page} do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      attempt = visit_bank_page(section, bank_page, user)
+
+      {:ok, view, _html} =
+        live(conn, Utils.review_live_path(section.slug, bank_page.slug, attempt.attempt_guid))
+
+      ensure_content_is_visible(view)
+
+      assert view
+             |> render()
+             |> Floki.parse_document!()
+             |> Floki.find("[data-instructor-preview-note]")
+             |> length() == 2
+
+      assert has_element?(
+               view,
+               "[data-instructor-preview-note]",
+               "This is one example of a question students may receive from the activity bank."
+             )
+    end
+
+    test "does not show notes when instructors review a student's attempt", %{
+      conn: conn,
+      user: user,
+      section: section,
+      bank_page: bank_page
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      student = insert(:user)
+      Sections.enroll(student.id, section.id, [ContextRoles.get_role(:context_learner)])
+      attempt = visit_bank_page(section, bank_page, student)
+
+      {:ok, view, _html} =
+        live(conn, Utils.review_live_path(section.slug, bank_page.slug, attempt.attempt_guid))
+
+      ensure_content_is_visible(view)
+
+      assert has_element?(view, ".activity-container")
+      refute has_element?(view, "[data-instructor-preview-note]")
+    end
+  end
+
+  defp visit_bank_page(section, bank_page, user) do
+    %PageContext{resource_attempts: [attempt | _]} =
+      PageContext.create_for_visit(section, bank_page.slug, user, UUID.uuid4())
+
+    attempt
   end
 
   defp ensure_content_is_visible(view) do
