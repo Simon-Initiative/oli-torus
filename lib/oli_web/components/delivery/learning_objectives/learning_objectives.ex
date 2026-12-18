@@ -54,7 +54,7 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
     patch_url_type = assigns[:patch_url_type]
     confidence_supported? = Map.get(assigns, :confidence_supported?, false)
 
-    scoped_objectives = scoped_objectives(objectives_tab.objectives, params)
+    scoped_objectives = scoped_objectives(objectives_tab.objectives, params, patch_url_type)
 
     params =
       maybe_adjust_params_for_navigation(
@@ -129,7 +129,13 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
 
     selected_card_value = Map.get(assigns.params, "selected_card_value", nil)
 
-    objectives_count = objectives_count(scoped_objectives)
+    subobjective_count_mode =
+      case patch_url_type do
+        :instructor_dashboard -> :all_scoped_subobjectives
+        _ -> :subobjectives_with_scoped_parents
+      end
+
+    objectives_count = objectives_count(scoped_objectives, subobjective_count_mode)
 
     card_props = [
       %{
@@ -828,9 +834,8 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
   end
 
   # Unit/Module scope filter defines base set (unordered) of objectives/subobjectives for the view
-  defp scoped_objectives(objectives, %{filter_by: "root"}), do: objectives
-
-  defp scoped_objectives(objectives, %{filter_by: container_id}) do
+  defp scoped_objectives(objectives, %{filter_by: container_id}, :instructor_dashboard)
+       when is_integer(container_id) do
     # Shared children have the same container memberships under each parent, so resource
     # IDs can identify scoped rows while preserving their original order and parent links.
     scoped_ids =
@@ -847,6 +852,11 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
       end)
 
     Enum.filter(objectives, &MapSet.member?(scoped_ids, &1.resource_id))
+  end
+
+  defp scoped_objectives(objectives, params, _patch_url_type) do
+    objectives
+    |> maybe_filter_by_option(params.filter_by)
   end
 
   @proficiency_rank ["High", "Medium", "Low", "Not enough data"]
@@ -941,6 +951,12 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
     objective
     |> Map.get(:title, "")
     |> String.downcase()
+  end
+
+  defp maybe_filter_by_option(objectives, "root"), do: objectives
+
+  defp maybe_filter_by_option(objectives, container_id) do
+    Enum.filter(objectives, &(container_id in &1.container_ids))
   end
 
   defp maybe_filter_by_text(objectives, nil), do: objectives
@@ -1142,17 +1158,18 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
   end
 
   @doc false
-  def objectives_count(objectives) do
+  def objectives_count(objectives, subobjective_count_mode \\ :subobjectives_with_scoped_parents) do
     %{
       low_proficiency_outcomes:
         Enum.count(objectives, fn obj ->
           obj.student_proficiency_obj == "Low" and top_level_objective?(obj)
         end),
-      low_proficiency_skills: low_proficiency_subobjective_count(objectives)
+      low_proficiency_skills:
+        low_proficiency_subobjective_count(objectives, subobjective_count_mode)
     }
   end
 
-  defp low_proficiency_subobjective_count(objectives) do
+  defp low_proficiency_subobjective_count(objectives, :all_scoped_subobjectives) do
     low_ids =
       for objective <- objectives,
           subobjective?(objective) and objective.student_proficiency_subobj == "Low",
@@ -1162,8 +1179,31 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
     MapSet.size(low_ids)
   end
 
+  defp low_proficiency_subobjective_count(objectives, :subobjectives_with_scoped_parents) do
+    in_scope_parent_ids = in_scope_parent_ids(objectives)
+
+    Enum.count(objectives, fn obj ->
+      obj.student_proficiency_subobj == "Low" and
+        subobjective_with_in_scope_parent?(obj, in_scope_parent_ids)
+    end)
+  end
+
   defp subobjective?(objective), do: not is_nil(objective.subobjective)
   defp top_level_objective?(objective), do: is_nil(objective.subobjective)
+
+  defp in_scope_parent_ids(objectives) do
+    objectives
+    |> Enum.filter(&top_level_objective?/1)
+    |> Enum.map(& &1.resource_id)
+    |> MapSet.new()
+  end
+
+  defp subobjective_with_in_scope_parent?(objective, in_scope_parent_ids) do
+    case Map.get(objective, :objective_resource_id) do
+      nil -> false
+      parent_id -> subobjective?(objective) and MapSet.member?(in_scope_parent_ids, parent_id)
+    end
+  end
 
   # Returns true if the filter by module feature is disabled for the section.
   # This happens when the contained objectives for the section were not yet created.
