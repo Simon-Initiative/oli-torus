@@ -129,7 +129,13 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
 
     selected_card_value = Map.get(assigns.params, "selected_card_value", nil)
 
-    objectives_count = objectives_count(scoped_objectives, patch_url_type)
+    subobjective_count_mode =
+      case patch_url_type do
+        :instructor_dashboard -> :all_scoped_subobjectives
+        _ -> :subobjectives_with_scoped_parents
+      end
+
+    objectives_count = objectives_count(scoped_objectives, subobjective_count_mode)
 
     card_props = [
       %{
@@ -1152,17 +1158,18 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
   end
 
   @doc false
-  def objectives_count(objectives, patch_url_type \\ :student_dashboard) do
+  def objectives_count(objectives, subobjective_count_mode \\ :subobjectives_with_scoped_parents) do
     %{
       low_proficiency_outcomes:
         Enum.count(objectives, fn obj ->
           obj.student_proficiency_obj == "Low" and top_level_objective?(obj)
         end),
-      low_proficiency_skills: low_proficiency_subobjective_count(objectives, patch_url_type)
+      low_proficiency_skills:
+        low_proficiency_subobjective_count(objectives, subobjective_count_mode)
     }
   end
 
-  defp low_proficiency_subobjective_count(objectives, :instructor_dashboard) do
+  defp low_proficiency_subobjective_count(objectives, :all_scoped_subobjectives) do
     low_ids =
       for objective <- objectives,
           subobjective?(objective) and objective.student_proficiency_subobj == "Low",
@@ -1172,7 +1179,7 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
     MapSet.size(low_ids)
   end
 
-  defp low_proficiency_subobjective_count(objectives, _patch_url_type) do
+  defp low_proficiency_subobjective_count(objectives, :subobjectives_with_scoped_parents) do
     in_scope_parent_ids = in_scope_parent_ids(objectives)
 
     Enum.count(objectives, fn obj ->

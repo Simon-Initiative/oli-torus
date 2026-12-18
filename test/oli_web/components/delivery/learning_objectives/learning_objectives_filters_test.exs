@@ -87,7 +87,7 @@ defmodule OliWeb.Components.Delivery.LearningObjectives.FiltersTest do
 
       assert LearningObjectives.objectives_count(children).low_proficiency_skills == 0
 
-      assert LearningObjectives.objectives_count(children, :instructor_dashboard).low_proficiency_skills ==
+      assert LearningObjectives.objectives_count(children, :all_scoped_subobjectives).low_proficiency_skills ==
                1
     end
 
