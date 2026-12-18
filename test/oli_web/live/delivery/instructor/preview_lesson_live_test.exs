@@ -1561,6 +1561,18 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
   describe "learning objective coverage summary with activity banks" do
     setup [:setup_bank_selection_coverage_section]
 
+    @tag page_subobjective: true
+    test "includes embedded and banked coverage for a sub-objective attached to the page", %{
+      section: section,
+      user: user,
+      page_revision: page_revision
+    } do
+      preview = PreviewPageContext.build(section, page_revision, user)
+
+      assert objective_question_range(preview.page_summary, "Thermodynamics") == {2, 3}
+      assert objective_question_range(preview.page_summary, "Physical Chemistry") == {2, 3}
+    end
+
     test "renders bank selection coverage as LO ranges and includes bank points", %{
       conn: conn,
       section: section,
@@ -2114,13 +2126,18 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
      second_activity_id: second_activity_id}
   end
 
-  defp setup_bank_selection_coverage_section(%{conn: conn}) do
+  defp setup_bank_selection_coverage_section(%{conn: conn} = context) do
     user = user_fixture(%{independent_learner: false})
 
     map =
       Seeder.base_project_with_resource2()
       |> Seeder.add_objective("Thermodynamics", :thermodynamics)
       |> Seeder.add_objective("Kinetics", :kinetics)
+
+    map =
+      if context[:page_subobjective],
+        do: Seeder.add_objective_with_children(map, "Physical Chemistry", [:thermodynamics]),
+        else: map
 
     thermodynamics_id = Map.get(map, :thermodynamics).resource.id
     kinetics_id = Map.get(map, :kinetics).resource.id

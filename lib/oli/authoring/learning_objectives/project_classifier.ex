@@ -2,9 +2,8 @@ defmodule Oli.Authoring.LearningObjectives.ProjectClassifier do
   @moduledoc """
   Classifies whether a project follows the supported learning-objective attachment structure.
 
-  A well-formed project attaches only top-level objectives to pages and only sub-objectives
-  to activities. Existing classifications are sticky; only projects whose classification is
-  `nil` are inspected and updated.
+  A well-formed project can attach any objective to a page. Activity tags must use sub-objectives.
+  Projects retain their existing classification. Classification runs when the value is `nil`.
   """
 
   import Ecto.Query, warn: false
@@ -63,13 +62,11 @@ defmodule Oli.Authoring.LearningObjectives.ProjectClassifier do
       |> MapSet.new()
       |> MapSet.intersection(objective_ids)
 
-    top_level_objective_ids = MapSet.difference(objective_ids, sub_objective_ids)
-
     Enum.all?(rows, fn row ->
       attached_ids = row.objectives |> flatten_objective_ids() |> MapSet.new()
 
       case row.resource_type_id do
-        @page_type_id -> MapSet.subset?(attached_ids, top_level_objective_ids)
+        @page_type_id -> MapSet.subset?(attached_ids, objective_ids)
         @activity_type_id -> MapSet.subset?(attached_ids, sub_objective_ids)
         _ -> true
       end

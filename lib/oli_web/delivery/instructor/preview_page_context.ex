@@ -364,13 +364,14 @@ defmodule OliWeb.Delivery.Instructor.PreviewPageContext do
       end)
 
     page_attached_objective_ids = page_attached_objective_ids(revision)
+    page_objective_id_set = MapSet.new(page_attached_objective_ids)
 
     page_activity_objective_rollup_by_id =
       activity_attached_objective_ids_by_id
       |> Map.values()
       |> List.flatten()
       |> Kernel.++(page_attached_objective_ids)
-      |> objective_rollup_by_id(section_slug)
+      |> objective_rollup_by_id(section_slug, page_objective_id_set)
 
     objective_ids_by_activity_id =
       Map.new(activity_attached_objective_ids_by_id, fn {activity_id, objective_ids} ->
@@ -381,7 +382,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewPageContext do
       InstructorCustomizations.get_page_exclusion_view(section.id, revision.resource_id)
 
     bank_selection_summaries =
-      build_bank_selection_summaries(section, revision, content)
+      build_bank_selection_summaries(section, revision, content, page_objective_id_set)
 
     page_objective_ids =
       rolled_objective_ids(page_attached_objective_ids, page_activity_objective_rollup_by_id)
@@ -760,7 +761,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewPageContext do
     )
   end
 
-  defp build_bank_selection_summaries(section, page_revision, content) do
+  defp build_bank_selection_summaries(section, page_revision, content, page_objective_id_set) do
     selections = selection_elements(content)
 
     candidate_results_by_selection_id =
@@ -773,7 +774,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewPageContext do
         {:ok, candidates} -> Enum.flat_map(candidates, &activity_objective_ids/1)
         _ -> []
       end)
-      |> objective_rollup_by_id(section.slug)
+      |> objective_rollup_by_id(section.slug, page_objective_id_set)
 
     Enum.map(selections, fn selection ->
       selection_id = selection["id"]
@@ -904,9 +905,9 @@ defmodule OliWeb.Delivery.Instructor.PreviewPageContext do
   defp bank_summary_objective_ids(%{coverage_by_objective_id: coverage}), do: Map.keys(coverage)
   defp bank_summary_objective_ids(_summary), do: []
 
-  defp objective_rollup_by_id([], _section_slug), do: %{}
+  defp objective_rollup_by_id([], _section_slug, _page_objective_id_set), do: %{}
 
-  defp objective_rollup_by_id(objective_ids, section_slug) do
+  defp objective_rollup_by_id(objective_ids, section_slug, page_objective_id_set) do
     objective_ids = Enum.uniq(objective_ids)
 
     valid_objective_ids =
@@ -924,17 +925,14 @@ defmodule OliWeb.Delivery.Instructor.PreviewPageContext do
         end)
       end)
 
-    Map.new(objective_ids, fn objective_id ->
-      rolled_objective_ids =
-        case Map.fetch(parent_ids_by_child_id, objective_id) do
-          {:ok, parent_ids} ->
-            Enum.uniq(parent_ids)
+    Map.new(valid_objective_ids, fn objective_id ->
+      parent_ids = Map.get(parent_ids_by_child_id, objective_id, [])
 
-          :error ->
-            if MapSet.member?(valid_objective_ids, objective_id), do: [objective_id], else: []
-        end
-
-      {objective_id, rolled_objective_ids}
+      if parent_ids == [] or MapSet.member?(page_objective_id_set, objective_id) do
+        {objective_id, [objective_id | parent_ids]}
+      else
+        {objective_id, parent_ids}
+      end
     end)
   end
 
