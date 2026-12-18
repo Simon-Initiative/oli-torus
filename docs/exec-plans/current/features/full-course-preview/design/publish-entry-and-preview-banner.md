@@ -99,7 +99,7 @@
   - `OliWeb.Components.Delivery.Layouts.template_preview_banner/1`: add a full-course-preview variant (for example a `full_course_preview` boolean or a `kind` attribute, chosen during implementation).
     - Template/product variant: unchanged markup, classes and `DELETE` exit link.
     - Full course preview variant: MER-6215 visuals, the "Preview Mode" label and an Exit button that closes the tab.
-    - Keep `role="region"` with an accessible label, for example "Full course preview".
+    - Keep `role="region"`, labelled by the visible "Preview Mode" text (`aria-labelledby`), so the landmark name matches what is shown.
     - Render the label as text, not a heading, because each delivery page owns its own `h1`.
   - The delivery layouts that already render the banner: `student_delivery.html.heex`, `student_delivery_lesson.html.heex`, `page.html.heex`. They pass the new assign for preview sections.
   - `OliWeb.Projects.PublicationDetails`:

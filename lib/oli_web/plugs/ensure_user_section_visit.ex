@@ -18,6 +18,9 @@ defmodule OliWeb.Plugs.EnsureUserSectionVisit do
       ),
       do: conn
 
+  # A Full Course Preview opens the course directly, without the learner onboarding wizard.
+  def call(%{assigns: %{section: %{type: :preview}}} = conn, _opts), do: conn
+
   def call(conn, _opts) do
     user = conn.assigns[:current_user]
     section = conn.assigns[:section]
