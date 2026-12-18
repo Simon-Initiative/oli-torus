@@ -3,12 +3,15 @@ defmodule OliWeb.PaymentsLiveTest do
   use OliWeb.ConnCase
 
   import Ecto.Query
+  import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
   import Oli.Factory
 
   alias Oli.Delivery.Paywall
-  alias Oli.Delivery.Paywall.{Payment, PaymentCodeBatch}
+  alias Oli.Delivery.Paywall.{Payment, PaymentCodeBatch, PaymentCodeBatches}
   alias Oli.Repo
+  alias Oli.Repo.{Paging, Sorting}
+  alias OliWeb.Products.PaymentsView
 
   @async_timeout 10_000
 
@@ -43,6 +46,71 @@ defmodule OliWeb.PaymentsLiveTest do
       )
 
     batch
+  end
+
+  # The code search's SQL function, renamed for the duration of `fun`, makes every code search fail.
+  defp without_code_encoder(fun) do
+    Repo.query!(
+      "ALTER FUNCTION crockford_base32_encode(bigint) RENAME TO crockford_base32_encode_off"
+    )
+
+    try do
+      fun.()
+    after
+      Repo.query!(
+        "ALTER FUNCTION crockford_base32_encode_off(bigint) RENAME TO crockford_base32_encode"
+      )
+    end
+  end
+
+  # The live socket of a batch page right after a search event on its codes, before the new codes
+  # arrive: the handlers run in the test process, in the order the test gives them.
+  defp searching_codes(conn, product, batch, text) do
+    {:ok, view, _html} = live(conn, batch_path(product, batch.id))
+    render_async(view, @async_timeout)
+    socket = :sys.get_state(view.pid).socket
+    {:noreply, socket} = PaymentsView.handle_event("search", %{"text_search" => text}, socket)
+
+    {:noreply, socket} =
+      PaymentsView.handle_params(
+        %{"batch_id" => "#{batch.id}", "text_search" => text},
+        "",
+        socket
+      )
+
+    await_async_task()
+    socket
+  end
+
+  defp codes_result(socket, batch) do
+    %{scope: scope, code_params: params} = socket.assigns
+
+    {:ok,
+     PaymentCodeBatches.browse_codes(
+       scope,
+       batch.id,
+       PaymentCodeBatches.search_criteria(params.text_search),
+       %Paging{offset: 0, limit: 20},
+       %Sorting{field: :code, direction: :asc}
+     )}
+  end
+
+  # A load started by a handler called in the test process reports to the test process.
+  defp await_async_task, do: assert_receive({:phoenix, :async_result, _}, @async_timeout)
+
+  defp insert_code_values(product, batch, encoded_codes) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    for encoded <- encoded_codes do
+      Repo.insert!(%Payment{
+        type: :deferred,
+        code: Base32Crockford.decode!(encoded),
+        generation_date: now,
+        amount: Money.new(10, "USD"),
+        section_id: product.id,
+        payment_code_batch_id: batch.id
+      })
+    end
   end
 
   defp open_list(conn, product, params \\ %{}) do
@@ -174,11 +242,11 @@ defmodule OliWeb.PaymentsLiveTest do
       for label <- [
             "Batch Name",
             "Cost",
-            "Total Codes",
-            "Redeemed",
-            "Unused",
+            "# Codes",
+            "# Redeemed",
+            "# Unused",
             "Created",
-            "Created By",
+            "Created by",
             "Download"
           ] do
         assert table =~ label
@@ -654,11 +722,24 @@ defmodule OliWeb.PaymentsLiveTest do
       render_async(view, @async_timeout)
 
       assert has_element?(view, "h1#batch-heading[phx-mounted]", "Batch: Summer Pilot")
-      assert has_element?(view, "dd", "Intro to Gardening")
+
+      detail = render(view)
+      for label <- ["Template:", "Cost:", "Total codes:"], do: refute(detail =~ label)
+
+      header =
+        conn
+        |> get(batch_path(product, batch.id))
+        |> html_response(200)
+        |> Floki.parse_document!()
+        |> Floki.find(".workspace-header h3")
+        |> Floki.text()
+        |> String.trim()
+
+      assert header == "Intro to Gardening Payment Codes"
 
       table = view |> element("#payment-codes-table") |> render()
 
-      for label <- ["Payment Code", "Status", "Redeemed By", "Redeemed For"],
+      for label <- ["Payment code", "Status", "Redeemed by", "Redeemed for"],
           do: assert(table =~ label)
 
       assert has_element?(view, "#code-#{redeemed.id}", Payment.to_human_readable(redeemed.code))
@@ -672,7 +753,7 @@ defmodule OliWeb.PaymentsLiveTest do
                "Joe Smith"
              )
 
-      assert has_element?(view, "#code-#{redeemed.id}", "August 27, 2026")
+      assert has_element?(view, "#code-#{redeemed.id}", "Aug 27, 2026")
 
       assert has_element?(
                view,
@@ -684,7 +765,11 @@ defmodule OliWeb.PaymentsLiveTest do
 
       refute unused_row =~ "<a"
 
-      assert has_element?(view, "#download-batch[aria-label=\"Download Batch: Summer Pilot\"]")
+      assert has_element?(
+               view,
+               "#download-batch[aria-label=\"Download Payment Codes: Summer Pilot\"]",
+               "Download Payment Codes"
+             )
     end
 
     test "returning restores the list's page and sort and focuses the batch's link", %{
@@ -789,6 +874,429 @@ defmodule OliWeb.PaymentsLiveTest do
 
       assert href =~
                "/authoring/products/#{product.slug}/payments/batches/#{batch.id}/download?return="
+    end
+  end
+
+  describe "searching" do
+    setup [:admin_conn, :create_product]
+
+    setup %{admin: admin, product: product} do
+      zephyr = named_batch(product, admin, 2, "Zephyr Bookstore 2026")
+      [match_a, match_b] = insert_code_values(product, zephyr, ["QP92QTAA", "QP92QTBB"])
+
+      quokka = named_batch(product, admin, 2, "Quokka Pilot")
+      name_only = named_batch(product, admin, 1, "Spring QP92QT trial")
+      both = named_batch(product, admin, 1, "QP92QT Promo")
+      insert_code_values(product, both, ["QP92QTCC"])
+
+      [other_code | _] =
+        Repo.all(
+          from p in Payment,
+            where: p.payment_code_batch_id == ^zephyr.id and p.id not in ^[match_a.id, match_b.id]
+        )
+
+      %{
+        zephyr: zephyr,
+        quokka: quokka,
+        name_only: name_only,
+        both: both,
+        match_a: match_a,
+        match_b: match_b,
+        other_code: other_code
+      }
+    end
+
+    defp search(view, form, text),
+      do: view |> form("##{form}", %{text_search: text}) |> render_change()
+
+    defp announcement_text(html, region) do
+      [element] = html |> Floki.parse_document!() |> Floki.find(region)
+      Floki.text(element)
+    end
+
+    defp link_query(view, batch) do
+      [href] =
+        view
+        |> render()
+        |> Floki.parse_document!()
+        |> Floki.attribute("#batch-link-#{batch.id}", "href")
+
+      href |> URI.parse() |> Map.get(:query) |> URI.decode_query()
+    end
+
+    test "a search by name lists only the matching batches, from the first page", %{
+      conn: conn,
+      product: product,
+      zephyr: zephyr,
+      quokka: quokka
+    } do
+      view = open_list(conn, product, %{offset: 20, sort_by: "name", sort_order: "asc"})
+
+      assert has_element?(view, "#payment-batches-toolbar #payment-batches-search")
+
+      search(view, "payment-batches-search", " quokka ")
+
+      assert_patch(
+        view,
+        payments_path(product, %{
+          "offset" => 0,
+          "sort_by" => "name",
+          "sort_order" => "asc",
+          "text_search" => "quokka"
+        })
+      )
+
+      render_async(view, @async_timeout)
+
+      assert has_element?(view, "#batch-#{quokka.id}")
+      refute has_element?(view, "#batch-#{zephyr.id}")
+      refute has_element?(view, "#batch-#{quokka.id}", "matching code")
+      refute Map.has_key?(link_query(view, quokka), "text_search")
+      assert link_query(view, quokka)["batches_text_search"] == "quokka"
+    end
+
+    test "only a batch found by one of its codes carries the search into its codes", %{
+      conn: conn,
+      product: product,
+      zephyr: zephyr,
+      name_only: name_only,
+      both: both
+    } do
+      view = open_list(conn, product, %{text_search: "qp92qt"})
+
+      assert has_element?(view, "#batch-#{zephyr.id}", "2 matching codes")
+      assert has_element?(view, "#batch-#{both.id}", "1 matching code")
+      refute has_element?(view, "#batch-#{name_only.id}", "matching code")
+
+      assert link_query(view, zephyr)["text_search"] == "qp92qt"
+      assert link_query(view, both)["text_search"] == "qp92qt"
+      refute Map.has_key?(link_query(view, name_only), "text_search")
+    end
+
+    test "opening a batch found by a code shows only its matching codes, highlighted", %{
+      conn: conn,
+      product: product,
+      zephyr: zephyr,
+      match_a: match_a,
+      match_b: match_b,
+      other_code: other_code
+    } do
+      view = open_list(conn, product, %{text_search: "qp92qt"})
+      view |> element("#batch-link-#{zephyr.id}") |> render_click()
+      render_async(view, @async_timeout)
+
+      assert has_element?(view, ~s(#payment-codes-search-input[value="qp92qt"]))
+      assert has_element?(view, "#code-#{match_a.id} mark", "QP92-QT")
+      assert has_element?(view, "#code-#{match_b.id}")
+      refute has_element?(view, "#code-#{other_code.id}")
+    end
+
+    test "searching a batch's codes filters them, from the first page, and both clear controls bring them back",
+         %{conn: conn, product: product, zephyr: zephyr, match_a: match_a, match_b: match_b} do
+      {:ok, view, _html} = live(conn, batch_path(product, zephyr.id, %{offset: 20}))
+      render_async(view, @async_timeout)
+
+      assert has_element?(view, "#payment-codes-toolbar #payment-codes-search")
+
+      html = search(view, "payment-codes-search", "qp92qtaa")
+
+      assert html =~ ~s(value="qp92qtaa")
+
+      assert_patch(
+        view,
+        batch_path(product, zephyr.id, %{
+          "batches_offset" => 0,
+          "batches_sort_by" => "created_at",
+          "batches_sort_order" => "desc",
+          "offset" => 0,
+          "sort_by" => "code",
+          "sort_order" => "asc",
+          "text_search" => "qp92qtaa"
+        })
+      )
+
+      render_async(view, @async_timeout)
+
+      assert has_element?(view, "#code-#{match_a.id}")
+      refute has_element?(view, "#code-#{match_b.id}")
+      assert has_element?(view, "#payment-codes-announcement", "1 code matches “qp92qtaa”.")
+
+      loading = search(view, "payment-codes-search", "zzzz")
+      assert announcement_text(loading, "#payment-codes-announcement") == ""
+      render_async(view, @async_timeout)
+
+      assert has_element?(view, "#payment-codes-no-match", "No codes in this batch match “zzzz”.")
+      view |> element("#payment-codes-no-match button", "Clear Search") |> render_click()
+      assert_push_event(view, "js-exec", %{to: "#payment-codes-search-input", attr: "data-focus"})
+      render_async(view, @async_timeout)
+
+      assert has_element?(view, ~s(#payment-codes-search-input[value=""]))
+      assert has_element?(view, "#code-#{match_b.id}")
+      assert has_element?(view, "#payment-codes-announcement", "Showing all 4 codes.")
+
+      search(view, "payment-codes-search", "qp92qtbb")
+      render_async(view, @async_timeout)
+      view |> element("#payment-codes-search-input-clear") |> render_click()
+      assert_push_event(view, "js-exec", %{to: "#payment-codes-search-input", attr: "data-focus"})
+      render_async(view, @async_timeout)
+
+      assert has_element?(view, "#code-#{match_a.id}")
+      assert has_element?(view, "#code-#{match_b.id}")
+    end
+
+    test "the list's no-match state names the search and clears it", %{
+      conn: conn,
+      product: product,
+      quokka: quokka
+    } do
+      view = open_list(conn, product)
+
+      assert view |> element("#payment-code-batches-announcement") |> render() =~ ~r/>\s*<\/p>/
+
+      search(view, "payment-batches-search", "zzzz")
+      render_async(view, @async_timeout)
+
+      assert has_element?(view, "#payment-code-batches-no-match", "No batches match “zzzz”.")
+      assert has_element?(view, "#payment-code-batches-announcement", "No batches match “zzzz”.")
+      refute has_element?(view, "#payment-code-batches-empty")
+
+      loading =
+        view
+        |> element("#payment-code-batches-no-match button", "Clear Search")
+        |> render_click()
+
+      assert announcement_text(loading, "#payment-code-batches-announcement") == ""
+
+      assert_push_event(view, "js-exec", %{
+        to: "#payment-batches-search-input",
+        attr: "data-focus"
+      })
+
+      render_async(view, @async_timeout)
+
+      assert has_element?(view, "#batch-#{quokka.id}")
+      assert has_element?(view, "#payment-code-batches-announcement", "Showing all 4 batches.")
+    end
+
+    test "replaying the same search keeps the page and announces nothing", %{
+      conn: conn,
+      product: product
+    } do
+      view = open_list(conn, product, %{text_search: "qp92qt", offset: 1, sort_by: "name"})
+
+      assert [_, _] =
+               view
+               |> render()
+               |> Floki.parse_document!()
+               |> Floki.find("#payment-code-batches-table tbody tr")
+
+      html = search(view, "payment-batches-search", "qp92qt")
+      render_async(view, @async_timeout)
+
+      assert html =~ ~s(value="qp92qt")
+
+      assert [_, _] =
+               view
+               |> render()
+               |> Floki.parse_document!()
+               |> Floki.find("#payment-code-batches-table tbody tr")
+
+      assert view |> element("#payment-code-batches-announcement") |> render() =~ ~r/>\s*<\/p>/
+    end
+
+    test "returning from a searched batch restores the list's search, page and sort", %{
+      conn: conn,
+      product: product,
+      zephyr: zephyr,
+      quokka: quokka
+    } do
+      {:ok, view, _html} =
+        live(
+          conn,
+          batch_path(product, zephyr.id, %{
+            batches_offset: 0,
+            batches_sort_by: "name",
+            batches_sort_order: "asc",
+            batches_text_search: "qp92qt",
+            text_search: "qp92qt"
+          })
+        )
+
+      render_async(view, @async_timeout)
+      view |> element("#return-to-batches") |> render_click()
+
+      assert_patch(
+        view,
+        payments_path(product, %{
+          "focus_batch" => zephyr.id,
+          "offset" => 0,
+          "sort_by" => "name",
+          "sort_order" => "asc",
+          "text_search" => "qp92qt"
+        })
+      )
+
+      render_async(view, @async_timeout)
+
+      assert has_element?(view, "#batch-link-#{zephyr.id}[phx-mounted]")
+      assert has_element?(view, ~s(#payment-batches-search-input[value="qp92qt"]))
+      refute has_element?(view, "#batch-#{quokka.id}")
+    end
+
+    test "the downloads keep the whole batch on the list and the search inside a batch", %{
+      conn: conn,
+      product: product,
+      zephyr: zephyr
+    } do
+      view = open_list(conn, product, %{text_search: "qp92qt"})
+
+      [row_href] =
+        view
+        |> render()
+        |> Floki.parse_document!()
+        |> Floki.attribute("#download-batch-#{zephyr.id}", "href")
+
+      row_query = row_href |> URI.parse() |> Map.get(:query) |> URI.decode_query()
+      refute Map.has_key?(row_query, "text_search")
+      assert row_query["return"] =~ "text_search=qp92qt"
+
+      {:ok, view, _html} =
+        live(
+          conn,
+          batch_path(product, zephyr.id, %{batches_text_search: "zep", text_search: "qp92qt"})
+        )
+
+      render_async(view, @async_timeout)
+
+      [detail_href] =
+        view |> render() |> Floki.parse_document!() |> Floki.attribute("#download-batch", "href")
+
+      detail_query = detail_href |> URI.parse() |> Map.get(:query) |> URI.decode_query()
+      assert detail_query["text_search"] == "qp92qt"
+
+      return_query =
+        detail_query["return"] |> URI.parse() |> Map.get(:query) |> URI.decode_query()
+
+      assert return_query["text_search"] == "qp92qt"
+      assert return_query["batches_text_search"] == "zep"
+    end
+
+    test "a failed search keeps its text and Retry runs the same search again and announces it",
+         %{
+           conn: conn,
+           product: product,
+           zephyr: zephyr,
+           both: both,
+           match_a: match_a,
+           match_b: match_b
+         } do
+      view = open_list(conn, product)
+      {:ok, detail, _html} = live(conn, batch_path(product, zephyr.id))
+      render_async(detail, @async_timeout)
+
+      without_code_encoder(fn ->
+        capture_log(fn ->
+          search(view, "payment-batches-search", "qp92qtc")
+          render_async(view, @async_timeout)
+          search(detail, "payment-codes-search", "qp92qtaa")
+          render_async(detail, @async_timeout)
+        end)
+
+        assert has_element?(view, "#payment-code-batches-state", "could not be loaded")
+        assert has_element?(view, ~s(#payment-batches-search-input[value="qp92qtc"]))
+        assert has_element?(detail, "#payment-codes-state", "could not be loaded")
+        assert has_element?(detail, ~s(#payment-codes-search-input[value="qp92qtaa"]))
+      end)
+
+      view |> element("#payment-code-batches-state button", "Retry") |> render_click()
+      render_async(view, @async_timeout)
+
+      refute has_element?(view, "#payment-code-batches-state", "could not be loaded")
+      assert has_element?(view, "#batch-#{both.id}")
+      refute has_element?(view, "#batch-#{zephyr.id}")
+
+      assert has_element?(
+               view,
+               "#payment-code-batches-announcement",
+               "1 batch matches “qp92qtc”."
+             )
+
+      detail |> element("#payment-codes-state button", "Retry") |> render_click()
+      render_async(detail, @async_timeout)
+
+      refute has_element?(detail, "#payment-codes-state", "could not be loaded")
+      assert has_element?(detail, "#code-#{match_a.id}")
+      refute has_element?(detail, "#code-#{match_b.id}")
+      assert has_element?(detail, "#payment-codes-announcement", "1 code matches “qp92qtaa”.")
+    end
+
+    test "a list result or failure that arrives during a batch search leaves its announcement alone",
+         %{conn: conn, product: product, zephyr: zephyr} do
+      for list_result <- [{:ok, %{rows: [], total_count: 0}}, {:exit, :boom}] do
+        socket = searching_codes(conn, product, zephyr, "qp92qtaa")
+
+        {{:noreply, socket}, _log} =
+          with_log(fn -> PaymentsView.handle_async(:batches, list_result, socket) end)
+
+        assert socket.assigns.announcement == nil
+
+        {:noreply, socket} =
+          PaymentsView.handle_async({:detail, zephyr.id}, codes_result(socket, zephyr), socket)
+
+        assert socket.assigns.announcement == "1 code matches “qp92qtaa”."
+      end
+    end
+
+    test "opening a batch drops the list search's pending announcement", %{
+      conn: conn,
+      product: product,
+      quokka: quokka
+    } do
+      view = open_list(conn, product)
+      socket = :sys.get_state(view.pid).socket
+
+      {:noreply, socket} =
+        PaymentsView.handle_event("search", %{"text_search" => "quokka"}, socket)
+
+      {:noreply, socket} = PaymentsView.handle_params(%{"text_search" => "quokka"}, "", socket)
+      await_async_task()
+
+      socket = Phoenix.Component.assign(socket, :live_action, :batch)
+
+      {:noreply, socket} =
+        PaymentsView.handle_params(%{"batch_id" => "#{quokka.id}"}, "", socket)
+
+      await_async_task()
+
+      list =
+        PaymentCodeBatches.browse_batches(
+          socket.assigns.scope,
+          %{text_search: "quokka"},
+          %Paging{offset: 0, limit: 20},
+          %Sorting{field: :created_at, direction: :desc}
+        )
+
+      {:noreply, socket} = PaymentsView.handle_async(:batches, {:ok, list}, socket)
+
+      assert socket.assigns.announcement == nil
+    end
+
+    test "creating a batch during a search shows the default list with the new batch", %{
+      conn: conn,
+      product: product
+    } do
+      view = open_list(conn, product, %{text_search: "quokka"})
+      open_modal(view)
+      submit_batch(view, %{quantity: "1", name: "Brand New"})
+      render_async(view, @async_timeout)
+
+      assert_patch(
+        view,
+        payments_path(product, %{offset: 0, sort_by: "created_at", sort_order: "desc"})
+      )
+
+      render_async(view, @async_timeout)
+      assert has_element?(view, "#payment-code-batches-table", "Brand New")
     end
   end
 

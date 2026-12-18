@@ -190,6 +190,38 @@ defmodule OliWeb.PaymentCodeBatchDownloadTest do
                "The batch could not be downloaded. Try again."
     end
 
+    test "a download with a text search exports exactly the matching codes", %{
+      conn: conn,
+      admin: admin,
+      template: template
+    } do
+      batch = create_batch(template, admin, 25, "Searched")
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+      matches =
+        for encoded <- ["EF92QTAA", "EF92QTBB", "EF92QTCC"] do
+          Repo.insert!(%Payment{
+            type: :deferred,
+            code: Base32Crockford.decode!(encoded),
+            generation_date: now,
+            amount: Money.new(10, "USD"),
+            section_id: template.id,
+            payment_code_batch_id: batch.id
+          })
+        end
+
+      response = get(conn, download_path(template, batch.id, %{text_search: " ef92-qt "}))
+
+      assert response.status == 200
+      [_headers | rows] = CSVParser.parse_string(response.resp_body, skip_headers: false)
+
+      assert rows |> Enum.map(&hd/1) |> Enum.sort() ==
+               matches |> Enum.map(&Payment.to_human_readable(&1.code)) |> Enum.sort()
+
+      unfiltered = get(conn, download_path(template, batch.id, %{text_search: "  "}))
+      assert length(CSVParser.parse_string(unfiltered.resp_body)) == 28
+    end
+
     test "a section that is not a template is not found", %{conn: conn, admin: admin} do
       course = insert(:section, type: :enrollable)
       template = insert(:section, type: :blueprint, amount: Money.new(1, "USD"))

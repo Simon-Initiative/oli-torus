@@ -15,8 +15,8 @@ defmodule OliWeb.Components.PaymentCodes do
   use OliWeb, :html
 
   alias Oli.Delivery.Paywall.PaymentCodeBatches
-  alias OliWeb.Common.StripedPagedTable
-  alias OliWeb.Components.DesignTokens.Primitives.Button
+  alias OliWeb.Common.{FormatDateTime, SessionContext, StripedPagedTable}
+  alias OliWeb.Components.DesignTokens.Primitives.{Button, SearchBar}
   alias OliWeb.Components.Modal
   alias OliWeb.Icons
   alias Phoenix.LiveView.AsyncResult
@@ -32,6 +32,13 @@ defmodule OliWeb.Components.PaymentCodes do
     |> String.replace(~r/(\d{3})(?=\d)/, "\\1,")
     |> String.reverse()
   end
+
+  @doc """
+  The day of `datetime` in the time zone of the session `ctx`, with a short month: `Dec 14, 2026`.
+  """
+  @spec format_date(DateTime.t(), SessionContext.t()) :: String.t()
+  def format_date(datetime, ctx),
+    do: FormatDateTime.to_formatted_datetime(datetime, ctx, "{Mshort} {D}, {YYYY}")
 
   @doc """
   The current cost of the template that owns `batch`, or "Not available" when the template or
@@ -88,7 +95,7 @@ defmodule OliWeb.Components.PaymentCodes do
       )
 
     ~H"""
-    <span class={["font-semibold", @class]} data-status={@status}>{@label}</span>
+    <span class={["font-bold", @class]} data-status={@status}>{@label}</span>
     """
   end
 
@@ -97,6 +104,64 @@ defmodule OliWeb.Components.PaymentCodes do
   defp status_class(:deactivated), do: "text-Text-text-low"
   defp status_class(:invalidated), do: "text-Text-text-danger"
   defp status_class(_), do: "text-Text-text-accent-orange"
+
+  @doc """
+  The parts of the shown payment code `code` (as `Oli.Delivery.Paywall.Payment.to_human_readable/1`
+  writes it) with every match of the search `text` marked: a list of `{part, matched?}` in order.
+  The text is compared as `Oli.Delivery.Paywall.PaymentCodeBatches.code_query/1` normalizes it,
+  ignoring the code's separators, so a match that spans a separator marks the separator too. A
+  text that cannot match a code marks nothing.
+  """
+  @spec highlight_segments(String.t(), String.t() | nil) :: [{String.t(), boolean()}]
+  def highlight_segments(code, text) when is_binary(text) do
+    case PaymentCodeBatches.code_query(text) do
+      nil -> [{code, false}]
+      query -> mark_matches(code, query)
+    end
+  end
+
+  def highlight_segments(code, _text), do: [{code, false}]
+
+  # "-?" lets a match span the code's separator.
+  defp mark_matches(code, query) do
+    pattern = query |> String.graphemes() |> Enum.join("-?") |> Regex.compile!()
+
+    pattern
+    |> Regex.split(code, include_captures: true, trim: true)
+    |> Enum.map(&{&1, &1 =~ pattern})
+  end
+
+  @doc """
+  A search field for batches or codes, in a form that sends `change` with its `text_search`
+  value on every change (debounced) and on submission, and `clear` from its clear control. `label`
+  is both the visible placeholder and the field's accessible name. It renders only what it is
+  given, so the template and global payment code pages can share it. The field's `data-focus`
+  holds the command that focuses it, for the page to run once a clear has been applied.
+  """
+  attr :id, :string, required: true
+  attr :value, :string, default: ""
+  attr :label, :string, required: true
+  attr :change, :string, required: true
+  attr :clear, :string, required: true
+
+  def search_form(assigns) do
+    ~H"""
+    <.form for={%{}} id={@id} phx-change={@change} phx-submit={@change} class="flex w-full sm:w-auto">
+      <SearchBar.search_bar
+        id={"#{@id}-input"}
+        name="text_search"
+        value={@value}
+        placeholder={@label}
+        aria_label={@label}
+        autocomplete="off"
+        on_clear={@clear}
+        class="min-w-0 flex-1 sm:w-[296px] sm:flex-none focus-within:outline focus-within:outline-2 focus-within:outline-Text-text-link"
+        phx-debounce="300"
+        data-focus={JS.focus()}
+      />
+    </.form>
+    """
+  end
 
   @doc """
   A link that downloads a batch, named after the batch for assistive technology.
@@ -113,7 +178,7 @@ defmodule OliWeb.Components.PaymentCodes do
       variant={:secondary}
       size={:sm}
       href={@href}
-      class="whitespace-nowrap"
+      class="whitespace-nowrap !px-2 [&_svg]:h-4 [&_svg]:w-4"
       aria-label={"#{@label}: #{@batch_name}"}
     >
       <:icon_left>
@@ -128,7 +193,8 @@ defmodule OliWeb.Components.PaymentCodes do
   The table of batches, with its loading, failed and empty states.
 
   `batches` is an `AsyncResult` whose result is `%{model: table_model, total_count: count}`.
-  While a page loads, the previous page stays visible.
+  While a page loads, the previous page stays visible. With a `search`, an empty result names it
+  and offers `clear`. `announcement` is the text of the table's polite live region.
   """
   attr :id, :string, default: "payment-code-batches"
   attr :batches, AsyncResult, required: true
@@ -136,6 +202,9 @@ defmodule OliWeb.Components.PaymentCodes do
   attr :limit, :integer, required: true
   attr :retry, :string, required: true, doc: "the event that loads the batches again"
   attr :empty_message, :string, default: "No batches have been created for this template yet."
+  attr :search, :string, default: nil, doc: "the active search text, if any"
+  attr :clear, :string, default: nil, doc: "the event that clears the search"
+  attr :announcement, :string, default: nil
 
   def batch_table(assigns) do
     ~H"""
@@ -149,6 +218,10 @@ defmodule OliWeb.Components.PaymentCodes do
       loading_message="Loading batches…"
       failed_message="The batches could not be loaded."
       empty_message={@empty_message}
+      search={@search}
+      no_match_message={"No batches match “#{@search}”."}
+      clear={@clear}
+      announcement={@announcement}
     />
     """
   end
@@ -156,7 +229,9 @@ defmodule OliWeb.Components.PaymentCodes do
   @doc """
   The table of the codes of one batch, with its loading, failed and empty states.
 
-  `codes` is an `AsyncResult` whose result is `%{model: table_model, total_count: count}`.
+  `codes` is an `AsyncResult` whose result is `%{model: table_model, total_count: count}`. With a
+  `search`, an empty result names it and offers `clear`. `announcement` is the text of the table's
+  polite live region.
   """
   attr :id, :string, default: "payment-codes"
   attr :codes, AsyncResult, required: true
@@ -164,6 +239,9 @@ defmodule OliWeb.Components.PaymentCodes do
   attr :limit, :integer, required: true
   attr :retry, :string, required: true, doc: "the event that loads the codes again"
   attr :empty_message, :string, default: "This batch has no codes."
+  attr :search, :string, default: nil, doc: "the active search text, if any"
+  attr :clear, :string, default: nil, doc: "the event that clears the search"
+  attr :announcement, :string, default: nil
 
   def code_table(assigns) do
     ~H"""
@@ -177,6 +255,10 @@ defmodule OliWeb.Components.PaymentCodes do
       loading_message="Loading codes…"
       failed_message="The codes could not be loaded."
       empty_message={@empty_message}
+      search={@search}
+      no_match_message={"No codes in this batch match “#{@search}”."}
+      clear={@clear}
+      announcement={@announcement}
     />
     """
   end
@@ -190,8 +272,26 @@ defmodule OliWeb.Components.PaymentCodes do
   attr :loading_message, :string, required: true
   attr :failed_message, :string, required: true
   attr :empty_message, :string, required: true
+  attr :search, :string, required: true
+  attr :no_match_message, :string, required: true
+  attr :clear, :string, required: true
+  attr :announcement, :string, required: true
 
+  @table_class "w-full !table-auto border-0 font-medium text-Text-text-high " <>
+                 "[&_th]:h-[50px] [&_th]:border-r-0 [&_th]:border-Table-table-border [&_th]:px-2.5 " <>
+                 "[&_td]:h-[63px] [&_td]:border-r-0 [&_td]:px-2.5 " <>
+                 "[&_tr]:border-Table-table-border [&_tbody_tr:last-child]:border-b-0"
+
+  # An empty result is described only once it is settled: AsyncResult.loading/1 and failed/2
+  # keep the previous result, which may be the empty result of another search.
   defp async_table(assigns) do
+    assigns =
+      assign(assigns,
+        table_class: @table_class,
+        settled?: is_nil(assigns.result.loading) and is_nil(assigns.result.failed),
+        searching?: assigns.search not in [nil, ""]
+      )
+
     ~H"""
     <section
       id={@id}
@@ -199,11 +299,18 @@ defmodule OliWeb.Components.PaymentCodes do
       aria-busy={to_string(@result.loading != nil)}
     >
       <h2 id={"#{@id}-heading"} class="sr-only">{@heading}</h2>
+      <p
+        id={"#{@id}-announcement"}
+        class="sr-only"
+        aria-live="polite"
+        aria-atomic="true"
+        phx-no-format
+      >{@announcement}</p>
       <div id={"#{@id}-state"}>
         <p
           :if={@result.loading}
           role="status"
-          class="flex items-center gap-2 py-3 text-Text-text-medium"
+          class="flex items-center gap-2 py-3 text-Text-text-high"
         >
           <i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>
           {@loading_message}
@@ -220,6 +327,19 @@ defmodule OliWeb.Components.PaymentCodes do
       <%= case @result do %>
         <% %AsyncResult{ok?: true, result: %{total_count: 0}} -> %>
           <div
+            :if={@settled? and @searching?}
+            id={"#{@id}-no-match"}
+            class="flex flex-wrap items-center gap-3 px-4 py-8 border border-Border-border-default bg-Background-bg-secondary"
+          >
+            <p class="min-w-0 text-Text-text-medium [overflow-wrap:anywhere]">
+              {@no_match_message}
+            </p>
+            <Button.button variant={:secondary} size={:sm} phx-click={@clear}>
+              Clear Search
+            </Button.button>
+          </div>
+          <div
+            :if={@settled? and not @searching?}
             id={"#{@id}-empty"}
             class="px-4 py-8 border border-Border-border-default bg-Background-bg-secondary"
           >
@@ -237,7 +357,8 @@ defmodule OliWeb.Components.PaymentCodes do
             table_id={"#{@id}-table"}
             table_container_class="relative"
             paging_container_class=""
-            additional_table_class="w-full !table-auto"
+            additional_table_class={@table_class}
+            header_bg_class="!bg-Table-table-top-row"
             overflow_class="block"
           />
         <% _ -> %>
