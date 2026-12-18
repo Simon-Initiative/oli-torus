@@ -54,7 +54,7 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
     patch_url_type = assigns[:patch_url_type]
     confidence_supported? = Map.get(assigns, :confidence_supported?, false)
 
-    scoped_objectives = scoped_objectives(objectives_tab.objectives, params, patch_url_type)
+    scoped_objectives = scoped_objectives(objectives_tab.objectives, params)
 
     params =
       maybe_adjust_params_for_navigation(
@@ -828,8 +828,9 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
   end
 
   # Unit/Module scope filter defines base set (unordered) of objectives/subobjectives for the view
-  defp scoped_objectives(objectives, %{filter_by: container_id}, :instructor_dashboard)
-       when is_integer(container_id) do
+  defp scoped_objectives(objectives, %{filter_by: "root"}), do: objectives
+
+  defp scoped_objectives(objectives, %{filter_by: container_id}) do
     # Shared children have the same container memberships under each parent, so resource
     # IDs can identify scoped rows while preserving their original order and parent links.
     scoped_ids =
@@ -846,11 +847,6 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
       end)
 
     Enum.filter(objectives, &MapSet.member?(scoped_ids, &1.resource_id))
-  end
-
-  defp scoped_objectives(objectives, params, _patch_url_type) do
-    objectives
-    |> maybe_filter_by_option(params.filter_by)
   end
 
   @proficiency_rank ["High", "Medium", "Low", "Not enough data"]
@@ -945,12 +941,6 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
     objective
     |> Map.get(:title, "")
     |> String.downcase()
-  end
-
-  defp maybe_filter_by_option(objectives, "root"), do: objectives
-
-  defp maybe_filter_by_option(objectives, container_id) do
-    Enum.filter(objectives, &(container_id in &1.container_ids))
   end
 
   defp maybe_filter_by_text(objectives, nil), do: objectives

@@ -349,12 +349,26 @@ defmodule OliWeb.Components.Delivery.LearningObjectives.ComponentTest do
                LearningObjectives.update(%{assigns | patch_url_type: :student_dashboard}, socket)
 
       assert Enum.sort(Enum.map(updated_socket.assigns.table_model.rows, & &1.resource_id)) ==
-               [2, 2, 5, 8]
+               [1, 2, 2, 3, 4, 5, 8]
 
       assert Enum.map(updated_socket.assigns.card_props, &{&1.value, &1.count}) == [
-               low_proficiency_outcomes: 1,
+               low_proficiency_outcomes: 2,
                low_proficiency_skills: 1
              ]
+
+      assert {:ok, updated_socket} =
+               LearningObjectives.update(
+                 %{
+                   assigns
+                   | patch_url_type: :student_dashboard,
+                     params:
+                       Map.put(assigns.params, "selected_card_value", "low_proficiency_outcomes")
+                 },
+                 socket
+               )
+
+      assert Enum.sort(Enum.map(updated_socket.assigns.table_model.rows, & &1.resource_id)) ==
+               [1, 2, 8]
 
       assert {:ok, updated_socket} =
                LearningObjectives.update(

@@ -2,11 +2,14 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.LearningObjectivesTabTest 
   use ExUnit.Case, async: true
   use OliWeb.ConnCase
 
+  import Ecto.Query
   import Oli.Factory
   import Phoenix.LiveViewTest
 
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Delivery.Sections
+  alias Oli.Delivery.Sections.ContainedObjective
+  alias Oli.Repo
 
   defp live_view_students_dashboard_route(
          section_slug,
@@ -508,6 +511,47 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.LearningObjectivesTabTest 
       refute has_element?(view, "#filter-disabled-tooltip")
       # Select is enabled
       refute has_element?(view, ".torus-select[disabled]")
+    end
+
+    test "module filter includes separate rows for a tagged child and its untagged parent", %{
+      conn: conn,
+      student: student,
+      section: section,
+      revisions: revisions
+    } do
+      parent_id = revisions.obj_revision_c.resource_id
+      child_id = revisions.obj_revision_c1.resource_id
+
+      {deleted, _} =
+        Repo.delete_all(
+          from(co in ContainedObjective,
+            where: co.section_id == ^section.id and co.objective_id == ^parent_id
+          )
+        )
+
+      assert deleted > 0
+
+      {:ok, view, _html} =
+        live(
+          conn,
+          live_view_students_dashboard_route(section.slug, student.id, :learning_objectives, %{
+            filter_by: revisions.module_revision_1.resource_id
+          })
+        )
+
+      assert has_element?(
+               view,
+               "#objectives-table tr[data-row-id='#{parent_id}']",
+               revisions.obj_revision_c.title
+             )
+
+      assert has_element?(
+               view,
+               "#objectives-table tr[data-row-id='#{child_id}']",
+               revisions.obj_revision_c1.title
+             )
+
+      refute has_element?(view, "#objectives-table", revisions.obj_revision_f.title)
     end
 
     test "does not allow filtering by module when section has the wrong migration status", %{
