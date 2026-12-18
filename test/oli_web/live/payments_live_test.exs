@@ -1379,14 +1379,31 @@ defmodule OliWeb.PaymentsLiveTest do
       |> Enum.sort()
     end
 
-    defp choose_status(view, status),
-      do: view |> form("#payment-codes-status", %{status: status}) |> render_change()
+    defp choose_status(view, status) do
+      option = if status == "", do: "none", else: status
+      view |> element("#payment-codes-status-options-#{option}") |> render_click()
+    end
+
+    defp status_text_id(view) do
+      view
+      |> render()
+      |> Floki.parse_document!()
+      |> Floki.attribute(
+        ~s(#payment-codes-status-trigger [id^="payment-codes-status-text-"]),
+        "id"
+      )
+      |> List.first()
+    end
 
     defp selected_status(view) do
       view
       |> render()
       |> Floki.parse_document!()
-      |> Floki.attribute("#payment-codes-status-select option[selected]", "value")
+      |> Floki.attribute(~s(#payment-codes-status-options [aria-current="true"]), "id")
+      |> Enum.map(fn
+        "payment-codes-status-options-none" -> ""
+        "payment-codes-status-options-" <> status -> status
+      end)
     end
 
     test "a status lists its codes on every page from the first one, and paging keeps it", %{
@@ -1418,6 +1435,7 @@ defmodule OliWeb.PaymentsLiveTest do
         })
       )
 
+      refute_push_event(view, "js-exec", %{to: "#payment-codes-status-trigger"})
       render_async(view, @async_timeout)
 
       assert selected_status(view) == ["unused"]
@@ -1449,6 +1467,26 @@ defmodule OliWeb.PaymentsLiveTest do
       render_async(view, @async_timeout)
 
       assert Enum.sort(first_page ++ listed_code_ids(view)) == unused_ids
+    end
+
+    test "each mount and each applied status render the Status filter's text in new elements", %{
+      conn: conn,
+      product: product,
+      batch: batch
+    } do
+      {:ok, view, _html} = live(conn, batch_path(product, batch.id))
+      {:ok, other_mount, _html} = live(conn, batch_path(product, batch.id))
+      render_async(view, @async_timeout)
+
+      before = status_text_id(view)
+      assert before =~ "payment-codes-status-text-"
+      assert status_text_id(other_mount) != before
+
+      choose_status(view, "unused")
+      render_async(view, @async_timeout)
+
+      assert selected_status(view) == ["unused"]
+      assert status_text_id(view) != before
     end
 
     test "a status and a search must both match, and All keeps the search", %{
@@ -1529,7 +1567,7 @@ defmodule OliWeb.PaymentsLiveTest do
                Enum.sort([deactivated.id, match_deactivated.id])
     end
 
-    test "a batch's status is a chip; removing it keeps the search and returns focus to the Status select",
+    test "a batch's status is a chip; removing it keeps the search and returns focus to the Status filter",
          %{conn: conn, product: product, batch: batch} do
       {:ok, view, _html} =
         live(
@@ -1557,7 +1595,7 @@ defmodule OliWeb.PaymentsLiveTest do
       )
 
       assert_push_event(view, "js-exec", %{
-        to: "#payment-codes-status-select",
+        to: "#payment-codes-status-trigger",
         attr: "data-focus"
       })
 
@@ -1593,7 +1631,7 @@ defmodule OliWeb.PaymentsLiveTest do
       )
 
       assert_push_event(view, "js-exec", %{
-        to: "#payment-codes-status-select",
+        to: "#payment-codes-status-trigger",
         attr: "data-focus"
       })
 
@@ -1671,7 +1709,7 @@ defmodule OliWeb.PaymentsLiveTest do
       view |> element("#payment-codes-no-match button", "Clear All Filters") |> render_click()
 
       assert_push_event(view, "js-exec", %{
-        to: "#payment-codes-status-select",
+        to: "#payment-codes-status-trigger",
         attr: "data-focus"
       })
 
@@ -1739,7 +1777,7 @@ defmodule OliWeb.PaymentsLiveTest do
       assert exported_codes(conn, download_href(view)) == readable_codes(unused_ids)
     end
 
-    test "replaying the same status keeps the page and announces nothing", %{
+    test "choosing the status already applied keeps the page and announces nothing", %{
       conn: conn,
       product: product,
       batch: batch
@@ -1751,6 +1789,7 @@ defmodule OliWeb.PaymentsLiveTest do
       assert length(listed_code_ids(view)) == 1
 
       choose_status(view, "unused")
+      refute_push_event(view, "js-exec", %{to: "#payment-codes-status-trigger"})
       render_async(view, @async_timeout)
 
       assert length(listed_code_ids(view)) == 1
@@ -1817,8 +1856,25 @@ defmodule OliWeb.PaymentsLiveTest do
 
     defp ids(batches), do: batches |> Enum.map(& &1.id) |> Enum.sort()
 
-    defp apply_filters(view, params),
-      do: view |> form("#payment-batches-filters-panel form", params) |> render_submit()
+    defp apply_filters(view, params) do
+      {chosen, typed} = Map.split(params, [:created_by])
+
+      for {_, creator} <- chosen, creator != "" do
+        assert has_element?(view, ~s(#payment-batches-filters-panel [id$="-options-#{creator}"]))
+      end
+
+      view |> form("#payment-batches-filters-panel form", typed) |> render_submit(chosen)
+    end
+
+    defp shown_creator(view) do
+      key = form_key_of(filter_form_id(view))
+
+      view
+      |> render()
+      |> Floki.parse_document!()
+      |> Floki.find("#payment-batches-filters-created_by-#{key}-text > span:not([hidden])")
+      |> Enum.map(&Floki.text/1)
+    end
 
     defp filter_form_id(view) do
       [id] =
@@ -1829,6 +1885,8 @@ defmodule OliWeb.PaymentsLiveTest do
 
       id
     end
+
+    defp form_key_of("payment-batches-filters-form-" <> key), do: key
 
     defp panel_open?(view),
       do: has_element?(view, ~s(#payment-batches-filters-button[aria-expanded="true"]))
@@ -1962,6 +2020,13 @@ defmodule OliWeb.PaymentsLiveTest do
       assert listed_batch_ids(view) == ids([c.hal_spring, c.mia_spring, c.api_spring])
     end
 
+    test "each mount renders its own filter form, so a reconnect does not bring back a draft", %{
+      conn: conn,
+      product: product
+    } do
+      assert filter_form_id(open_list(conn, product)) != filter_form_id(open_list(conn, product))
+    end
+
     test "a rejected range keeps the panel open with every typed value and changes nothing; Cancel shows the applied values in a new form",
          %{conn: conn, product: product, hal: hal, mia: mia} = c do
       view = open_list(conn, product, %{created_by: "author-#{hal.id}"})
@@ -2003,11 +2068,14 @@ defmodule OliWeb.PaymentsLiveTest do
 
       assert has_element?(
                view,
-               ~s(#payment-batches-filters-created_by option[selected][value="author-#{mia.id}"])
+               ~s(#payment-batches-filters-panel input[name="created_by"][value="author-#{mia.id}"])
              )
 
+      assert shown_creator(view) == ["Mia Bowen"]
       assert listed_batch_ids(view) == hal_ids
       assert has_element?(view, "#payment-batches-filters-button .sr-only", "1 filter applied")
+
+      assert has_element?(view, "#payment-batches-filters-created_by-#{form_key_of(form_before)}")
 
       view |> element("#payment-batches-filters-panel button", "Cancel") |> render_click()
 
@@ -2020,11 +2088,19 @@ defmodule OliWeb.PaymentsLiveTest do
       refute has_element?(view, ~s(#payment-batches-filters-panel [role="alert"]))
       refute filter_form_id(view) == form_before
 
+      refute has_element?(view, "#payment-batches-filters-created_by-#{form_key_of(form_before)}")
+
       assert has_element?(
                view,
-               ~s(#payment-batches-filters-created_by option[selected][value="author-#{hal.id}"])
+               "#payment-batches-filters-created_by-#{form_key_of(filter_form_id(view))}"
              )
 
+      assert has_element?(
+               view,
+               ~s(#payment-batches-filters-panel input[name="created_by"][value="author-#{hal.id}"])
+             )
+
+      assert shown_creator(view) == ["Hal Turner"]
       assert has_element?(view, ~s(#payment-batches-filters-created_after[value=""]))
     end
 
@@ -2449,7 +2525,7 @@ defmodule OliWeb.PaymentsLiveTest do
 
       refute has_element?(
                view,
-               ~s(#payment-batches-filters-created_by option[value="author-#{admin.id}"])
+               ~s(#payment-batches-filters-panel [id$="-options-author-#{admin.id}"])
              )
 
       open_modal(view)
@@ -2466,7 +2542,7 @@ defmodule OliWeb.PaymentsLiveTest do
 
       assert has_element?(
                view,
-               ~s(#payment-batches-filters-created_by option[value="author-#{admin.id}"])
+               ~s(#payment-batches-filters-panel [id$="-options-author-#{admin.id}"])
              )
     end
   end

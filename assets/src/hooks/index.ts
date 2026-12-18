@@ -40,6 +40,7 @@ import { HomeMobileTabs } from './home_mobile_tabs';
 import { IframeLoadState } from './iframe_load_state';
 import { InputAutoSelect } from './input_auto_select';
 import { InstructorPreviewCustomization } from './instructor_preview_customization';
+import { DropdownListFocus } from './dropdown_list_focus';
 import { KeepInViewport } from './keep_in_viewport';
 import { KeepScrollAtBottom } from './keep_scroll_at_bottom';
 import { ListNavigatorDropdown } from './list_navigator_dropdown';
@@ -150,6 +151,7 @@ export const Hooks = {
   HoverAway,
   BeforeUnloadListener,
   NavigationGuard,
+  DropdownListFocus,
   KeepInViewport,
   ScoringEnterGuard,
   ScoringScoreInput,

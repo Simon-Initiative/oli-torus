@@ -83,6 +83,7 @@ defmodule OliWeb.Products.PaymentsView do
            filter_panel_open: false,
            filter_draft: nil,
            filter_errors: %{},
+           filter_form_mount: System.unique_integer([:positive]),
            filter_form_key: 0,
            dropped_filters: false
          )}
@@ -556,7 +557,7 @@ defmodule OliWeb.Products.PaymentsView do
      push_event(socket, "js-exec", %{to: "##{search_input_id(socket)}", attr: "data-focus"})}
   end
 
-  # LiveView replays a form's value after a reconnect: an unchanged status must keep the page.
+  # Choosing the status already applied keeps the page.
   def handle_event("filter_status", params, socket) do
     with_admin(socket, fn socket ->
       status = status_value(params["status"])
@@ -607,7 +608,10 @@ defmodule OliWeb.Products.PaymentsView do
             |> patch_with(%{"status" => "", "offset" => "0"})
 
           {:noreply,
-           push_event(socket, "js-exec", %{to: "#payment-codes-status-select", attr: "data-focus"})}
+           push_event(socket, "js-exec", %{
+             to: "#payment-codes-status-trigger",
+             attr: "data-focus"
+           })}
 
         _ ->
           {:noreply, socket}
@@ -620,7 +624,7 @@ defmodule OliWeb.Products.PaymentsView do
       {chips, table, fallback} =
         case socket.assigns.live_action do
           :batch ->
-            {code_chips(socket.assigns.code_params), :detail, "#payment-codes-status-select"}
+            {code_chips(socket.assigns.code_params), :detail, "#payment-codes-status-trigger"}
 
           _list ->
             {list_chips(socket.assigns.list_params, socket.assigns.creator_options), :batches,
@@ -1137,7 +1141,7 @@ defmodule OliWeb.Products.PaymentsView do
           <PaymentCodes.filter_panel
             id="payment-batches-filters"
             open={@filter_panel_open}
-            form_key={@filter_form_key}
+            form_key={"#{@filter_form_mount}-#{@filter_form_key}"}
             values={@filter_draft || filter_values(@list_params)}
             errors={@filter_errors}
             creator_options={@creator_options || []}
@@ -1283,6 +1287,7 @@ defmodule OliWeb.Products.PaymentsView do
           <div class="flex min-w-0 max-w-full flex-wrap items-center gap-x-4 gap-y-2">
             <PaymentCodes.status_filter
               id="payment-codes-status"
+              key={Integer.to_string(@filter_form_mount)}
               value={@code_params.status}
               change="filter_status"
             />

@@ -190,55 +190,82 @@ defmodule OliWeb.Components.PaymentCodes do
   end
 
   @doc """
-  The status filter of a batch's codes: a select named by its visible "Status" label, offering
-  "All" (value `""`) and each status a code can be filtered by. It sends `change` with `status`
-  when the choice changes, and shows a chosen status in the active style. The select's
-  `data-focus` holds the command that focuses it, for the page to run once the filters clear.
+  The status filter of a batch's codes: a button showing its visible "Status" label and the
+  chosen status ("Status: All" when none), which opens the list of statuses a code can be filtered
+  by. Choosing one shows it on the button, sends `change` with `status` (`""` for All), closes the
+  list and returns focus to the button. A chosen status shows in the active style once `value`
+  holds it. The button's `data-focus` holds the command that focuses it, for the page to run once
+  the filters clear.
 
-  The select is as wide as its chosen option where the browser supports `field-sizing`, so the
-  box hugs its text as the design draws it; elsewhere it is as wide as its longest option. The
-  box never grows past its container: in a narrower one it clips the chosen option's text.
+  `key` must differ on every mount of the page: with `value`, it names the elements that show the
+  status, so a status shown before the page applied it never outlives a new `value` or a remount.
+
+  The button hugs its text and never grows past its container: in a narrower one it clips the
+  status.
   """
   attr :id, :string, required: true
+  attr :key, :string, required: true
   attr :value, :string, default: ""
   attr :change, :string, required: true
 
   def status_filter(assigns) do
+    options = [
+      {"", "All"}
+      | for(
+          status <- [:unused, :redeemed, :deactivated, :invalidated],
+          do: {Atom.to_string(status), PaymentCodeBatches.status_label(status)}
+        )
+    ]
+
     assigns =
       assign(assigns,
-        options:
-          for(
-            status <- [:unused, :redeemed, :deactivated, :invalidated],
-            do: {Atom.to_string(status), PaymentCodeBatches.status_label(status)}
-          )
+        options: options,
+        list_id: "#{assigns.id}-options",
+        trigger_id: "#{assigns.id}-trigger",
+        text_id: option_id("#{assigns.id}-text-#{assigns.key}", assigns.value)
+      )
+
+    assigns =
+      assign(assigns,
+        select: fn value ->
+          JS.set_attribute({"hidden", "hidden"}, to: "##{assigns.text_id} > span")
+          |> JS.remove_attribute("hidden", to: "##{option_id(assigns.text_id, value)}")
+          |> JS.push(assigns.change, value: %{status: value})
+          |> JS.hide(to: "##{assigns.list_id}")
+          |> JS.focus(to: "##{assigns.trigger_id}")
+        end
       )
 
     ~H"""
-    <.form for={%{}} id={@id} phx-change={@change} class="flex max-w-full">
-      <div class={[
-        "relative flex h-[35px] min-w-0 max-w-full items-center rounded-[3px] border bg-Background-bg-secondary pl-[9px] text-base font-semibold leading-6",
-        "focus-within:outline focus-within:outline-2 focus-within:outline-Text-text-link",
-        if(@value == "",
-          do:
-            "border-Border-border-default text-Text-text-high hover:border-Text-text-button hover:text-Text-text-button",
-          else: "border-Text-text-button text-Text-text-button"
-        )
-      ]}>
-        <label for={"#{@id}-select"} class="cursor-pointer">Status</label><span aria-hidden="true">:</span>
-        <select
-          id={"#{@id}-select"}
-          name="status"
-          data-focus={JS.focus()}
-          class="h-full min-w-0 cursor-pointer appearance-none border-0 bg-transparent bg-none py-0 pl-1 pr-[35px] text-base font-semibold leading-6 text-current [field-sizing:content] focus:outline-none focus:ring-0"
-        >
-          <option value="" selected={@value == ""}>All</option>
-          <option
-            :for={{value, label} <- @options}
-            value={value}
-            selected={@value == value}
-            phx-no-format
-          >{label}</option>
-        </select>
+    <div
+      id={@id}
+      phx-hook="AccessibleFilterDropdown"
+      phx-click-away={JS.hide(to: "##{@list_id}")}
+      class="relative flex min-w-0 max-w-full"
+    >
+      <button
+        id={@trigger_id}
+        type="button"
+        data-filter-trigger
+        data-focus={JS.focus()}
+        aria-expanded="false"
+        aria-controls={@list_id}
+        phx-click={JS.toggle(to: "##{@list_id}")}
+        class={[
+          "relative flex h-[35px] min-w-0 max-w-full cursor-pointer items-center rounded-[3px] border bg-Background-bg-secondary pl-[9px] pr-[35px] text-base font-semibold leading-6",
+          "focus-visible:outline focus-visible:outline-2 focus-visible:outline-Text-text-link",
+          if(@value == "",
+            do:
+              "border-Border-border-default text-Text-text-high hover:border-Text-text-button hover:text-Text-text-button",
+            else: "border-Text-text-button text-Text-text-button"
+          )
+        ]}
+      >
+        <span class="truncate" phx-no-format>Status: <span id={@text_id}><span
+              :for={{value, label} <- @options}
+              id={option_id(@text_id, value)}
+              hidden={value != @value}
+            >{label}</span></span></span>
         <Icons.chevron_down
           variant="stroke"
           view_box="0 0 16 16"
@@ -247,8 +274,132 @@ defmodule OliWeb.Components.PaymentCodes do
           height="16"
           class="pointer-events-none absolute right-[9px] top-1/2 -translate-y-1/2"
         />
-      </div>
-    </.form>
+      </button>
+      <.option_list
+        id={@list_id}
+        options={@options}
+        selected={@value}
+        select={@select}
+        class="left-[-2px] top-[37px] min-w-[113px] w-max"
+      />
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :options, :list, required: true, doc: "`{value, label}` pairs, in the order shown"
+  attr :selected, :string, required: true
+
+  attr :select, :any,
+    required: true,
+    doc: "a function from an option's value to its click's command"
+
+  attr :class, :any, default: nil
+
+  defp option_list(assigns) do
+    ~H"""
+    <div
+      id={@id}
+      data-filter-panel
+      phx-hook="DropdownListFocus"
+      class={[
+        "absolute z-50 hidden overflow-y-auto rounded-md border border-Specially-Tokens-Border-border-input bg-Specially-Tokens-Fill-fill-input px-2 py-1",
+        @class
+      ]}
+    >
+      <button
+        :for={{value, label} <- @options}
+        id={option_id(@id, value)}
+        type="button"
+        aria-current={value == @selected && "true"}
+        phx-click={@select.(value)}
+        class="group flex min-h-[24px] w-full cursor-pointer items-center justify-between gap-2 py-1 text-left text-sm font-normal leading-4 [overflow-wrap:anywhere] text-Text-text-low aria-[current=true]:text-Text-text-high focus-visible:outline focus-visible:outline-2 focus-visible:outline-Text-text-link"
+      >
+        {label}
+        <Icons.check_16 class="invisible shrink-0 stroke-current group-aria-[current=true]:visible" />
+      </button>
+    </div>
+    """
+  end
+
+  defp option_id(list_id, ""), do: "#{list_id}-none"
+  defp option_id(list_id, value), do: "#{list_id}-#{value}"
+
+  attr :id, :string, required: true
+  attr :value, :string, required: true
+  attr :options, :list, required: true, doc: "`{value, label}` pairs, \"Select option\" first"
+
+  # The choice stays on the client until Apply, so a date typed in the same form is kept; its id
+  # changes with the form key, so closing the panel renders the applied value afresh.
+  defp creator_select(assigns) do
+    assigns =
+      assign(assigns,
+        list_id: "#{assigns.id}-options",
+        trigger_id: "#{assigns.id}-trigger",
+        text_id: "#{assigns.id}-text",
+        input_id: "#{assigns.id}-value"
+      )
+
+    assigns =
+      assign(assigns,
+        select: fn value ->
+          JS.set_attribute({"value", value}, to: "##{assigns.input_id}")
+          |> JS.set_attribute({"hidden", "hidden"}, to: "##{assigns.text_id} > span")
+          |> JS.remove_attribute("hidden", to: "##{option_id(assigns.text_id, value)}")
+          |> JS.remove_attribute("aria-current", to: "##{assigns.list_id} [aria-current]")
+          |> JS.set_attribute({"aria-current", "true"},
+            to: "##{option_id(assigns.list_id, value)}"
+          )
+          |> JS.hide(to: "##{assigns.list_id}")
+          |> JS.focus(to: "##{assigns.trigger_id}")
+        end
+      )
+
+    ~H"""
+    <div
+      id={@id}
+      phx-hook="AccessibleFilterDropdown"
+      phx-click-away={JS.hide(to: "##{@list_id}")}
+      class="relative"
+    >
+      <input type="hidden" id={@input_id} name="created_by" value={@value} />
+      <button
+        id={@trigger_id}
+        type="button"
+        data-filter-trigger
+        aria-expanded="false"
+        aria-controls={@list_id}
+        aria-labelledby={"#{@id}-label #{@text_id}"}
+        phx-click={JS.toggle(to: "##{@list_id}")}
+        class="flex h-[34px] w-full cursor-pointer items-center rounded-md border border-Specially-Tokens-Border-border-input bg-Specially-Tokens-Fill-fill-input py-[3px] pl-[6px] pr-12 text-left text-base font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-Text-text-link"
+      >
+        <span id={@text_id} class="min-w-0 truncate">
+          <span
+            :for={{value, label} <- @options}
+            id={option_id(@text_id, value)}
+            hidden={value != @value}
+            class={if(value == "", do: "text-Text-text-low", else: "text-Text-text-high")}
+            phx-no-format
+          >{label}</span>
+        </span>
+        <Icons.chevron_down
+          variant="stroke"
+          view_box="0 0 24 24"
+          path="M6 9L12 15L18 9"
+          width="24"
+          height="24"
+          stroke_width="2"
+          class="pointer-events-none absolute right-[18px] top-[17px] -translate-y-1/2 text-Icon-icon-default"
+        />
+      </button>
+      <.option_list
+        id={@list_id}
+        options={@options}
+        selected={@value}
+        select={@select}
+        class="left-0 top-9 max-h-60 w-full"
+      />
+    </div>
     """
   end
 
@@ -263,12 +414,13 @@ defmodule OliWeb.Components.PaymentCodes do
 
   `values` are the values the form shows; `errors` maps `:created_after` / `:created_before` to
   the message shown under that field. A new `form_key` renders a new form, so a rejected draft
-  is not restored. `active_count` is the number of filters applied: the Filter button shows a dot
+  is not restored; the page makes it unique to each mount, so a reconnect does not restore one
+  either. `active_count` is the number of filters applied: the Filter button shows a dot
   and says the count inside its accessible name.
   """
   attr :id, :string, required: true
   attr :open, :boolean, required: true
-  attr :form_key, :integer, required: true
+  attr :form_key, :string, required: true
   attr :values, :map, required: true
   attr :errors, :map, default: %{}
   attr :creator_options, :list, required: true
@@ -356,41 +508,17 @@ defmodule OliWeb.Components.PaymentCodes do
           </fieldset>
           <div class="flex flex-col gap-2">
             <label
-              for={"#{@id}-created_by"}
+              id={"#{@id}-created_by-#{@form_key}-label"}
+              for={"#{@id}-created_by-#{@form_key}-trigger"}
               class="text-base font-medium leading-[11px] text-Text-text-high"
             >
               Created by
             </label>
-            <div class="relative">
-              <select
-                id={"#{@id}-created_by"}
-                name="created_by"
-                class={[
-                  "h-[34px] w-full cursor-pointer appearance-none rounded-md border border-Specially-Tokens-Border-border-input bg-Specially-Tokens-Fill-fill-input bg-none py-[3px] pl-[6px] pr-12 text-base font-medium",
-                  if(@values["created_by"] in [nil, ""],
-                    do: "text-Text-text-low",
-                    else: "text-Text-text-high"
-                  )
-                ]}
-              >
-                <option value="" selected={@values["created_by"] in [nil, ""]}>Select option</option>
-                <option
-                  :for={{label, value} <- @creator_options}
-                  value={value}
-                  selected={@values["created_by"] == value}
-                  phx-no-format
-                >{label}</option>
-              </select>
-              <Icons.chevron_down
-                variant="stroke"
-                view_box="0 0 24 24"
-                path="M6 9L12 15L18 9"
-                width="24"
-                height="24"
-                stroke_width="2"
-                class="pointer-events-none absolute right-[18px] top-1/2 -translate-y-1/2 text-Icon-icon-default"
-              />
-            </div>
+            <.creator_select
+              id={"#{@id}-created_by-#{@form_key}"}
+              value={@values["created_by"] || ""}
+              options={[{"", "Select option"} | Enum.map(@creator_options, fn {l, v} -> {v, l} end)]}
+            />
           </div>
           <div class="flex justify-end gap-[21px]">
             <Button.button
