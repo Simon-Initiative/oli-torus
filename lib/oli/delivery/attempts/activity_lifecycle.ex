@@ -17,6 +17,7 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle do
   alias Oli.Publishing.DeliveryResolver
   alias Oli.Delivery.Page.ModelPruner
   alias Oli.Delivery.Attempts.Core.ActivityAttempt
+  alias Oli.Delivery.Attempts.ActivityLifecycle.Utils
   alias Oli.Delivery.Evaluation.{Explanation, ExplanationContext}
   alias Oli.Conversation.Triggers
 
@@ -195,7 +196,12 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle do
                        resource_attempt_id: activity_attempt.resource_attempt_id,
                        survey_id: survey_id,
                        selection_id: activity_attempt.selection_id,
-                       out_of: activity_attempt.out_of,
+                       out_of:
+                         Utils.bank_average_points(
+                           activity_attempt.selection_id,
+                           revision.scoring_strategy_id,
+                           resource_attempt.revision.content
+                         ) || activity_attempt.out_of,
                        aggregate_score: activity_attempt.aggregate_score,
                        aggregate_out_of: activity_attempt.aggregate_out_of
                      }) do
