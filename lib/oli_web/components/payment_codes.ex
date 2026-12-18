@@ -426,18 +426,21 @@ defmodule OliWeb.Components.PaymentCodes do
     <div class="flex flex-col gap-1">
       <div class={["flex items-center", @gap]}>
         <label for={@input_id} class="text-sm text-Text-text-high">{@label}</label>
-        <input
-          id={@input_id}
-          type="datetime-local"
-          name={@field}
-          value={@values[@field]}
-          aria-invalid={@error && "true"}
-          data-focus={JS.focus()}
-          aria-describedby={
-            Enum.join(["#{@id}-hint" | List.wrap(@error && "#{@input_id}-error")], " ")
-          }
-          class="h-8 w-[188px] rounded-lg border border-Specially-Tokens-Border-border-input bg-Specially-Tokens-Fill-fill-input py-[7px] pl-[7px] pr-[5px] text-sm leading-4 text-Text-text-high"
-        />
+        <div class="relative">
+          <input
+            id={@input_id}
+            type="datetime-local"
+            name={@field}
+            value={@values[@field]}
+            aria-invalid={@error && "true"}
+            data-focus={JS.focus()}
+            aria-describedby={
+              Enum.join(["#{@id}-hint" | List.wrap(@error && "#{@input_id}-error")], " ")
+            }
+            class="h-8 w-[188px] rounded-lg border border-Specially-Tokens-Border-border-input !bg-Specially-Tokens-Fill-fill-input py-[7px] pl-[7px] pr-[5px] text-sm leading-4 text-Text-text-high [&::-webkit-calendar-picker-indicator]:m-0 [&::-webkit-calendar-picker-indicator]:h-4 [&::-webkit-calendar-picker-indicator]:w-4 [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:p-0 [&::-webkit-calendar-picker-indicator]:opacity-0"
+          />
+          <Icons.calendar class="pointer-events-none absolute right-1.5 top-2 hidden stroke-Icon-icon-default supports-[selector(::-webkit-calendar-picker-indicator)]:block" />
+        </div>
       </div>
       <p :if={@error} id={"#{@input_id}-error"} role="alert" class="text-sm text-Text-text-danger">
         {@error}
