@@ -200,16 +200,57 @@ stale job believes.
 
 Goal: when a single setting edit extends open attempts, the instructor confirms first.
 
-- [ ] Add a dry-run of the Phase 1 impact for the assessment settings table, computed when saving.
-- [ ] In `OliWeb.Sections.AssessmentSettings.SettingsTable`, show "There are N students currently
-  taking this exam. The new time will also apply to them. Continue?" only when `extended > 0`. Use the
+- [x] Add a dry-run of the Phase 1 impact for the assessment settings table, computed when saving.
+- [x] In `OliWeb.Sections.AssessmentSettings.SettingsTable`, show "This change will extend the time for
+  N students currently taking this exam. Continue?" only when `extended > 0`. Use the
   count from the save-time impact, and report the applied count after saving.
-- [ ] Follow `.agents/ui-workflow` only if a Figma design is provided. Otherwise reuse the existing
-  confirmation modal pattern of the table.
+- [x] Reuse `OliWeb.Components.Modal` to focus Cancel on entry and keep keyboard navigation
+  inside the dialog. Restore focus by selector because cancellation replaces the form.
 
-Verification:
-- LiveView tests: modal shown only with extended open attempts, cancel leaves settings unchanged,
-  confirm applies and reschedules.
+The single-edit command computes impact under the section resource lock before writing.
+When confirmation is needed, it releases the locks without saving or scheduling jobs.
+Confirming replays the proposed edit in a new transaction. The dialog counts open attempts
+whose cutoff would move later or disappear. The success message reports how many actually
+received the extension.
+
+For example, Ana, Bruno and Carla are taking an exam with a 30-minute limit, no due date
+and late submissions disabled. The instructor raises the limit to 45 minutes. Carla has
+a 60-minute individual override, so her cutoff stays the same. The dialog counts Ana and
+Bruno (2). Ana submits while the dialog is open. When the instructor confirms, only Bruno
+receives more time, so the success message reports 1.
+
+An instructor can edit a second field while waiting for the first change to reach the
+server and open the dialog. Moving focus into the dialog triggers `blur`, which can send
+the second field's pending change immediately. While confirmation is pending, the table
+keeps the first edit and remounts the form with saved values. The instructor must reapply
+the second edit after resolving the first.
+
+### Phase 3 verification
+
+The new time-limit regression test failed before the fix because the edit saved without
+prompting. It now verifies that a reduction saves directly, cancellation preserves the
+setting and scheduled job, and confirmation replaces the job. A second LiveView test
+covers a student submitting while the instructor considers a due date extension.
+It verifies that the preview writes no audit event and the final message reports zero
+extensions after the student submits.
+
+An isolated Chrome check used the rendered dialog and Phoenix LiveView's focus helpers.
+Focus started on Cancel, Tab and Shift+Tab cycled between the buttons, and focus returned
+to the replacement input on close. The LiveView suite also covers cancellation by Escape.
+
+With a simulated 400 ms server response, Chrome reproduced the second change firing as
+the dialog opened. A separate LiveView regression test replayed both events. Before the
+fix, confirming saved a 30-minute limit and 10 minutes of grace. After the fix, it saves
+the requested 45-minute limit and preserves the original 5 minutes of grace. The Chrome
+checks ran independently of the server tests and are outside the automated suite.
+
+The following three suites passed together (118 tests, 0 failures, 6.4 seconds).
+
+```sh
+mix test test/oli_web/live/sections/assessment_settings/settings_live_test.exs \
+  test/oli/delivery/sections/assessment_settings_test.exs \
+  test/oli/delivery/settings/audited_test.exs
+```
 
 ## Phase 4: Bulk apply reconciliation
 

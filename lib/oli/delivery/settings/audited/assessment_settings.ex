@@ -33,7 +33,8 @@ defmodule Oli.Delivery.Settings.Audited.AssessmentSettings do
     with {:ok, actor} <- Support.actor(context),
          {:ok, assessment, changes} <-
            AssessmentSettings.prepare_update(section, actor, resource_id, attrs, opts),
-         {:ok, {section_resource, summary}} <- write(context, section, assessment, changes) do
+         {:ok, {section_resource, summary}} <-
+           write(context, section, assessment, changes, Map.get(opts, :confirm_extensions, false)) do
       SectionResourceDepot.update_section_resource(section_resource)
       InProgressDeadlines.broadcast(summary)
 
@@ -47,17 +48,24 @@ defmodule Oli.Delivery.Settings.Audited.AssessmentSettings do
     end
   end
 
-  defp write(context, section, assessment, changes) do
+  defp write(context, section, assessment, changes, require_confirmation) do
     resource_id = assessment.resource_id
 
     Command.run(:result, fn multi ->
       multi
       |> Multi.run(:before, fn _repo, _changes -> lock(section.id, [resource_id]) end)
-      |> Multi.run(:section_resource, fn repo, %{before: [before]} ->
-        before |> SectionResource.changeset(changes) |> repo.update()
+      |> Multi.run(:plan, fn _repo, %{before: [before]} ->
+        changeset = SectionResource.changeset(before, changes)
+
+        with {:ok, proposed} <- Ecto.Changeset.apply_action(changeset, :update),
+             {:ok, impacts} <-
+               InProgressDeadlines.plan_changes(before, proposed, require_confirmation) do
+          {:ok, {changeset, impacts}}
+        end
       end)
-      |> Multi.run(:result, fn _repo, %{before: [before], section_resource: updated} ->
-        summary = InProgressDeadlines.reconcile(section, before, updated)
+      |> Multi.update(:section_resource, fn %{plan: {changeset, _}} -> changeset end)
+      |> Multi.run(:result, fn _repo, %{plan: {_, impacts}, section_resource: updated} ->
+        summary = InProgressDeadlines.reconcile(section, impacts)
         {:ok, {updated, summary}}
       end)
       |> Multi.run(:event, fn _repo, %{before: [before], result: {updated, summary}} ->

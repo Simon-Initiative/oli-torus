@@ -16,6 +16,7 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTable do
   alias OliWeb.Common.Params
   alias OliWeb.Common.Utils, as: CommonUtils
   alias OliWeb.Common.SearchInput
+  alias OliWeb.Components.Modal
   alias OliWeb.Router.Helpers, as: Routes
   alias OliWeb.Sections.AssessmentSettings.SettingsTableModel
   alias Phoenix.LiveView.JS
@@ -401,6 +402,31 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTable do
     """
   end
 
+  def modal(%{show: "confirm_extension"} = assigns) do
+    ~H"""
+    <%!-- The server opens this modal after a change. Cancel replaces the form, so
+    restore focus by selector on the new row instead of relying on the old DOM node. --%>
+    <span id="extension_focus_return" hidden phx-remove={JS.focus(to: @return_focus)}></span>
+    <Modal.modal
+      id="confirm_extension_modal"
+      show={true}
+      show_close={false}
+      disable_click_away={true}
+      class="max-w-lg"
+      header_level={2}
+      on_cancel={JS.push("cancel_extension", target: @myself)}
+      on_confirm={JS.push("confirm_extension", target: @myself)}
+    >
+      <:title>Extend exam time?</:title>
+      <p id="confirm_extension_modal-description">
+        This change will extend the time for {@count} {if @count == 1, do: "student", else: "students"} currently taking this exam. Continue?
+      </p>
+      <:cancel>Cancel</:cancel>
+      <:confirm>Confirm</:confirm>
+    </Modal.modal>
+    """
+  end
+
   def modal(%{show: false}), do: nil
 
   def handle_event("edit_date", %{"assessment_id" => assessment_id}, socket) do
@@ -417,6 +443,20 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTable do
 
   def handle_event("edit_date", %{"end_date" => end_date}, socket),
     do: on_edit_date(:end_date, end_date, socket)
+
+  def handle_event("cancel_extension", _, socket) do
+    {:noreply, assign(socket, modal_assigns: %{show: false}, form_id: UUID.uuid4())}
+  end
+
+  def handle_event("confirm_extension", _, socket) do
+    case socket.assigns.modal_assigns do
+      %{show: "confirm_extension", edit: edit} ->
+        save_edit(assign(socket, modal_assigns: %{show: false}), edit, false)
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
 
   def handle_event("hide_modal", _params, socket) do
     {:noreply,
@@ -568,6 +608,18 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTable do
      )}
   end
 
+  # In rare cases an instructor edits a second timing field after the first change
+  # is sent but before the server responds with the confirmation dialog. When the
+  # dialog takes focus, blur flushes the second field's debounced change. Keep the
+  # original edit pending and remount the form to discard the unsaved input.
+  def handle_event(
+        "update_setting",
+        _params,
+        %{assigns: %{modal_assigns: %{show: "confirm_extension"}}} = socket
+      ) do
+    {:noreply, assign(socket, form_id: UUID.uuid4())}
+  end
+
   def handle_event("update_setting", params, socket) do
     %{section: section, ctx: ctx, user: user, assessments: assessments} = socket.assigns
 
@@ -641,14 +693,7 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTable do
         end
 
       {key, assessment_setting_id, new_value} when new_value != "" ->
-        SettingsAudited.update_assessment_settings(
-          Context.for_actor(user, source: :ui),
-          section,
-          assessment_setting_id,
-          %{key => new_value},
-          %{assessments: assessments, ctx: ctx}
-        )
-        |> process_updated_result(socket)
+        save_edit(socket, {assessment_setting_id, key, new_value}, true)
 
       _ ->
         {:noreply, socket}
@@ -800,30 +845,70 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTable do
   defp scoring_mode_locked?(_), do: false
 
   defp on_edit_date(date_field, new_date, socket) do
-    assessment = socket.assigns.selected_assessment
+    save_edit(
+      socket,
+      {socket.assigns.selected_assessment.resource_id, date_field, new_date},
+      true
+    )
+  end
+
+  # Students can start or submit attempts while the instructor considers the edit.
+  # On confirmation, replay the edit with require_confirmation set to false so the
+  # server recalculates the impact without opening the same dialog again.
+  defp save_edit(socket, {id, key, value} = edit, require_confirmation) do
     %{section: section, ctx: ctx, user: user, assessments: assessments} = socket.assigns
 
     SettingsAudited.update_assessment_settings(
       Context.for_actor(user, source: :ui),
       section,
-      assessment.resource_id,
-      %{date_field => new_date},
-      %{assessments: assessments, ctx: ctx}
+      id,
+      %{key => value},
+      %{assessments: assessments, ctx: ctx, confirm_extensions: require_confirmation}
     )
     |> case do
-      {:ok, %{assessment: updated_assessment, applied_changes: applied_changes}} ->
+      {:error, {:confirm_extension, count}} ->
         {:noreply,
-         socket
-         |> refresh_assessment(updated_assessment, false)
-         |> flash_to_liveview(
-           :info,
-           "Setting updated.#{date_adjustment_message(date_field, applied_changes)}"
+         assign(socket,
+           modal_assigns: %{
+             show: "confirm_extension",
+             edit: edit,
+             return_focus: edit_selector(id, key),
+             count: count,
+             myself: socket.assigns.myself
+           }
          )}
 
-      _ ->
-        {:noreply, failed_update(socket, "ERROR: Setting could not be updated")}
+      {:ok, %{assessment: assessment, applied_changes: changes, deadline_impact: impact}} ->
+        message =
+          case key do
+            date when date in [:start_date, :end_date] ->
+              "Setting updated." <> date_adjustment_message(date, changes)
+
+            _ ->
+              "Setting updated!"
+          end
+
+        applied =
+          case {require_confirmation, impact.extended} do
+            {true, 0} -> ""
+            {_, 1} -> " Extended time for 1 student."
+            {_, n} -> " Extended time for #{n} students."
+          end
+
+        {:noreply,
+         socket
+         |> refresh_assessment(assessment, false)
+         |> flash_to_liveview(:info, message <> applied)}
+
+      error ->
+        process_updated_result(error, socket)
     end
   end
+
+  defp edit_selector(id, key) when key in [:start_date, :end_date],
+    do: "#settings_table button[data-setting='#{key}-#{id}']"
+
+  defp edit_selector(id, key), do: "#settings_table [name='#{key}-#{id}']"
 
   defp date_adjustment_message(:start_date, %{end_date: _}),
     do:

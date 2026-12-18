@@ -48,6 +48,10 @@ defmodule Oli.Delivery.Settings.Audited do
   The scheduled auto-submits are adjusted in the same transaction, and the cached section
   resource is refreshed after commit.
 
+  With `:confirm_extensions` set to true, an extension returns
+  `{:error, {:confirm_extension, count}}` without writing. After confirmation,
+  repeat the command without this option to apply the current impact.
+
   Returns the assessment as the settings page shows it and the fields written, plus the impact on open attempts
   (`%{assessment: map(), applied_changes: map(), deadline_impact: map()}`). A missing section resource returns
   `:not_found`.

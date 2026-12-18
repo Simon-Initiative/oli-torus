@@ -2635,6 +2635,177 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsLiveTest do
       assert assessment_2.due_date =~ "No due date"
     end
 
+    test "a debounced grace period edit cannot replace a pending time limit extension",
+         %{conn: conn, section: section, page_1: page, student_1: student} do
+      resource = Sections.get_section_resource(section.id, page.resource_id)
+
+      {:ok, _} =
+        put_section_resource_fields(resource, %{
+          time_limit: 30,
+          grace_period: 5,
+          late_submit: :disallow,
+          end_date: nil
+        })
+
+      access = insert(:resource_access, section: section, resource: page.resource, user: student)
+      insert(:resource_attempt, resource_access: access, revision: page, lifecycle_state: :active)
+
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+      limit = "time_limit-#{page.resource_id}"
+      grace = "grace_period-#{page.resource_id}"
+      selector = ~s{form[for="settings_table"]}
+
+      view |> form(selector) |> render_change(%{"_target" => [limit], limit => "45"})
+      assert has_element?(view, "#confirm_extension_modal")
+
+      view
+      |> form(selector)
+      |> render_change(%{"_target" => [grace], limit => "45", grace => "10"})
+
+      view |> element("#confirm_extension_modal button", "Confirm") |> render_click()
+
+      updated = Repo.reload!(resource)
+      assert {updated.time_limit, updated.grace_period} == {45, 5}
+      assert has_element?(view, ~s{input[name="#{grace}"][value="5"]})
+    end
+
+    test "only extending open attempts requires confirmation and cancellation leaves jobs alone",
+         %{
+           conn: conn,
+           section: section,
+           page_1: page,
+           student_1: student,
+           student_2: second_student
+         } do
+      resource = Sections.get_section_resource(section.id, page.resource_id)
+
+      {:ok, _} =
+        put_section_resource_fields(resource, %{
+          time_limit: 30,
+          late_submit: :disallow,
+          end_date: nil
+        })
+
+      access = insert(:resource_access, section: section, resource: page.resource, user: student)
+
+      attempt =
+        insert(:resource_attempt,
+          resource_access: access,
+          revision: page,
+          lifecycle_state: :active
+        )
+
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+      key = "time_limit-#{page.resource_id}"
+
+      change_limit = fn minutes ->
+        view
+        |> form(~s{form[for="settings_table"]})
+        |> render_change(%{"_target" => [key], key => minutes})
+      end
+
+      change_limit.("25")
+      refute has_element?(view, "#confirm_extension_modal")
+      assert Repo.reload!(resource).time_limit == 25
+      job_id = Repo.reload!(attempt).auto_submit_job_id
+      assert job_id
+
+      change_limit.("45")
+
+      assert has_element?(
+               view,
+               "#confirm_extension_modal",
+               "This change will extend the time for 1 student currently taking this exam. Continue?"
+             )
+
+      assert has_element?(
+               view,
+               "#confirm_extension_modal-container[phx-hook='Phoenix.FocusWrap'] #confirm_extension_modal-confirm"
+             )
+
+      view |> element("#confirm_extension_modal button", "Cancel") |> render_click()
+      refute has_element?(view, "#confirm_extension_modal")
+
+      change_limit.("45")
+
+      view
+      |> element("#confirm_extension_modal-container")
+      |> render_keydown(%{"key" => "Escape"})
+
+      refute has_element?(view, "#confirm_extension_modal")
+      assert Repo.reload!(resource).time_limit == 25
+      assert Repo.reload!(attempt).auto_submit_job_id == job_id
+      assert Repo.get!(Oban.Job, job_id).state == "scheduled"
+
+      second_access =
+        insert(:resource_access, section: section, resource: page.resource, user: second_student)
+
+      insert(:resource_attempt,
+        resource_access: second_access,
+        revision: page,
+        lifecycle_state: :active
+      )
+
+      change_limit.("45")
+
+      assert has_element?(
+               view,
+               "#confirm_extension_modal",
+               "This change will extend the time for 2 students currently taking this exam. Continue?"
+             )
+
+      view |> element("#confirm_extension_modal button", "Confirm") |> render_click()
+      refute has_element?(view, "#confirm_extension_modal")
+      assert Repo.reload!(resource).time_limit == 45
+      assert Repo.get!(Oban.Job, job_id).state == "cancelled"
+      assert Repo.get!(Oban.Job, Repo.reload!(attempt).auto_submit_job_id).state == "scheduled"
+      assert render(view) =~ "Extended time for 2 students."
+    end
+
+    test "confirming a due date extension reports only attempts still open at save time",
+         %{conn: conn, section: section, page_1: page, student_1: student} do
+      resource = Sections.get_section_resource(section.id, page.resource_id)
+      due = ~U[2030-10-10 16:00:00Z]
+
+      {:ok, _} =
+        put_section_resource_fields(resource, %{
+          time_limit: 0,
+          late_submit: :disallow,
+          scheduling_type: :due_by,
+          end_date: due
+        })
+
+      access = insert(:resource_access, section: section, resource: page.resource, user: student)
+
+      attempt =
+        insert(:resource_attempt,
+          resource_access: access,
+          revision: page,
+          lifecycle_state: :active
+        )
+
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+
+      view
+      |> with_target("#settings_table")
+      |> render_click("edit_date", %{assessment_id: to_string(page.resource_id)})
+
+      view |> with_target("#assessment_due_date_modal") |> render_click("open", %{})
+
+      view
+      |> element("#assessment-due-date-form")
+      |> render_submit(%{end_date: ~U[2030-10-11 16:00:00Z]})
+
+      assert has_element?(view, "#confirm_extension_modal", "1 student")
+      assert Repo.reload!(resource).end_date == due
+      assert audit_events(:assessment_settings_changed, section_id: section.id) == []
+
+      attempt |> Ecto.Changeset.change(lifecycle_state: :submitted) |> Repo.update!()
+      view |> element("#confirm_extension_modal button", "Confirm") |> render_click()
+      assert DateTime.after?(Repo.reload!(resource).end_date, due)
+      assert render(view) =~ "Extended time for 0 students."
+    end
+
     test "saving a prefilled suggested date as a due date audits only the type change and its impact",
          %{
            conn: conn,

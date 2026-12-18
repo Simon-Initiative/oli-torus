@@ -30,14 +30,23 @@ defmodule Oli.Delivery.Settings.InProgressDeadlines do
   def timing_changed?(before, updated),
     do: Map.take(before, @fields) != Map.take(updated, @fields)
 
-  @doc "Reconciles a locked section resource and returns counts and per-attempt deadlines."
-  def reconcile(section, before, updated) do
-    impacts =
-      case timing_changed?(before, updated) do
-        true -> impact(before, updated)
-        false -> []
-      end
+  @doc """
+  Computes the proposed changes under the settings lock, before any writes.
+  Returning a confirmation request ends the transaction. Confirming starts a fresh
+  calculation because attempts may have started or finished while the dialog was open.
+  """
+  def plan_changes(before, updated, require_confirmation) do
+    impacts = if timing_changed?(before, updated), do: impact(before, updated), else: []
 
+    extended = Enum.count(impacts, &(&1.change == :extended))
+
+    if require_confirmation and extended > 0,
+      do: {:error, {:confirm_extension, extended}},
+      else: {:ok, impacts}
+  end
+
+  @doc "Repairs jobs for the changes planned in the same transaction and returns their summary."
+  def reconcile(section, impacts) do
     impacts
     |> Enum.reject(&correct_job?/1)
     |> Enum.chunk_every(500)

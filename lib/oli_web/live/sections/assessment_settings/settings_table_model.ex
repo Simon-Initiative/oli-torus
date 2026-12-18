@@ -247,6 +247,7 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTableModel do
     <button
       class="hover:underline whitespace-nowrap"
       type="button"
+      data-setting={"start_date-#{@id}"}
       phx-click={edit_date_and_show_modal(@on_edit_date, "available_date")}
       phx-value-assessment_id={@id}
     >
@@ -271,6 +272,7 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTableModel do
     <button
       class="hover:underline whitespace-nowrap"
       type="button"
+      data-setting={"end_date-#{@id}"}
       phx-click={edit_date_and_show_modal(@on_edit_date, "due_date")}
       phx-value-assessment_id={@id}
     >
