@@ -283,6 +283,22 @@ defmodule Oli.Delivery do
   end
 
   @doc """
+  Returns whether a user has completed the required survey for the current page.
+
+  Pages other than the configured required survey, or calls without a user, return false.
+  """
+  def required_survey_completed?(
+        %{slug: section_slug, required_survey_resource_id: required_survey_resource_id},
+        page_resource_id,
+        user_id
+      )
+      when required_survey_resource_id == page_resource_id and not is_nil(user_id) do
+    has_completed_survey?(section_slug, user_id)
+  end
+
+  def required_survey_completed?(_section, _page_resource_id, _user_id), do: false
+
+  @doc """
   Returns the research consent form setting.
 
   This record is created during migration so a single record is always expected to exist.
