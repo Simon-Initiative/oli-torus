@@ -1125,7 +1125,7 @@ defmodule OliWeb.Products.PaymentsView do
       <div class="flex flex-wrap items-center justify-between gap-3">
         <Toolbar.toolbar
           id="payment-batches-toolbar"
-          class="w-full flex-wrap items-center gap-4 sm:w-auto"
+          class="w-full flex-wrap items-center gap-4 sm:w-auto sm:min-w-[min(587px,100%)]"
         >
           <PaymentCodes.search_form
             id="payment-batches-search"
@@ -1280,7 +1280,7 @@ defmodule OliWeb.Products.PaymentsView do
             change="search"
             clear="clear_search"
           />
-          <div class="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+          <div class="flex min-w-0 max-w-full flex-wrap items-center gap-x-4 gap-y-2">
             <PaymentCodes.status_filter
               id="payment-codes-status"
               value={@code_params.status}
