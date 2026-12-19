@@ -22,13 +22,7 @@ defmodule OliWeb.LiveSessionPlugs.InitPage do
       )
 
     prologue_state =
-      PrologueState.build(
-        page_context,
-        section,
-        current_user,
-        ctx: ctx,
-        is_admin?: Oli.Accounts.is_admin?(ctx.author)
-      )
+      PrologueState.build(page_context, section, current_user, ctx: ctx)
 
     {:cont, prologue_assigns(socket, prologue_state)}
   end
@@ -59,9 +53,7 @@ defmodule OliWeb.LiveSessionPlugs.InitPage do
           datashop_session_id
         )
 
-      is_admin? = Oli.Accounts.is_admin?(ctx.author)
-
-      blocking_gates = blocking_gates(section, current_user, page_context, is_admin?)
+      blocking_gates = blocking_gates(section, current_user, page_context)
 
       attempt_message =
         if blocking_gates != [],
@@ -326,22 +318,10 @@ defmodule OliWeb.LiveSessionPlugs.InitPage do
     )
   end
 
-  defp blocking_gates(_section, _user, _page_context, true = _is_admin), do: []
+  defp blocking_gates(section, user, %{page: %{resource_id: resource_id, graded: false}}),
+    do: Gating.blocked_by(section, user, resource_id)
 
-  defp blocking_gates(
-         section,
-         user,
-         %{page: %{resource_id: resource_id, graded: false}},
-         _is_admin
-       ),
-       do: Gating.blocked_by(section, user, resource_id)
-
-  defp blocking_gates(
-         section,
-         user,
-         %{page: %{resource_id: resource_id, graded: true}},
-         _is_admin
-       ) do
+  defp blocking_gates(section, user, %{page: %{resource_id: resource_id, graded: true}}) do
     blocking_gates = Gating.blocked_by(section, user, resource_id)
 
     if Enum.any?(blocking_gates, fn gc -> gc.graded_resource_policy == :allows_nothing end) or

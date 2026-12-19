@@ -192,6 +192,247 @@ defmodule Oli.Plugs.MaybeGatedResourceTest do
     end
   end
 
+  describe "maybe_gated_resource plug in Student Preview" do
+    setup [:create_elixir_project]
+
+    test "lets instructors resume an active attempt under an :allows_review gate like students",
+         %{
+           conn: conn,
+           graded_adaptive_page: graded_adaptive_page,
+           section: section
+         } do
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      create_attempt(user, section, graded_adaptive_page, %{lifecycle_state: :active})
+
+      gating_condition_fixture(%{
+        graded_resource_policy: :allows_review,
+        section_id: section.id,
+        resource_id: graded_adaptive_page.resource_id,
+        data: %{end_datetime: yesterday()}
+      })
+
+      {:ok, section} = update_resource_gating_index_fixture(section)
+
+      html =
+        conn
+        |> get(~p"/sections/#{section.slug}/adaptive_lesson/#{graded_adaptive_page.slug}")
+        |> html_response(200)
+
+      assert html =~ "Graded Adaptive Page"
+      refute html =~ "gating-preview-note"
+    end
+
+    test "blocks instructors like students", %{
+      conn: conn,
+      exploration_1: adaptive_page,
+      section: section
+    } do
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      section = gate_resource_fixture(section, adaptive_page)
+
+      conn = get(conn, ~p"/sections/#{section.slug}/adaptive_lesson/#{adaptive_page.slug}")
+
+      assert html_response(conn, 403) =~
+               "You are trying to access a resource that is gated by the following condition"
+    end
+
+    test "blocks admins like students", %{
+      conn: conn,
+      exploration_1: adaptive_page,
+      section: section
+    } do
+      {:ok, conn: conn, admin: _admin} = admin_conn(%{conn: conn})
+      section = gate_resource_fixture(section, adaptive_page)
+
+      conn = get(conn, ~p"/sections/#{section.slug}/adaptive_lesson/#{adaptive_page.slug}")
+
+      assert html_response(conn, 403) =~
+               "You are trying to access a resource that is gated by the following condition"
+    end
+
+    test "shows the restriction page with the gating preview note to instructors", %{
+      conn: conn,
+      exploration_1: adaptive_page,
+      section: section
+    } do
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      section = gate_resource_fixture(section, adaptive_page)
+      path = ~p"/sections/#{section.slug}/adaptive_lesson/#{adaptive_page.slug}"
+
+      html = conn |> get(path) |> html_response(403)
+      document = Floki.parse_document!(html)
+
+      assert html =~ "Page Access Conditions"
+
+      assert html =~
+               "There are gating conditions applied to this page. You can bypass them to preview the content."
+
+      assert [form] = Floki.find(document, "#gating-preview-note form[method='get']")
+      assert Floki.attribute(form, "action") == [path]
+
+      assert Floki.attribute(form, "input[name='preview_gating']", "value") == ["revealed"]
+      assert Floki.text(Floki.find(document, "button#gating-preview-toggle")) =~ "Preview Page"
+      assert Floki.attribute(document, "button#gating-preview-toggle", "autofocus") == []
+      assert Floki.text(Floki.find(document, "#gating-preview-status")) == ""
+    end
+
+    test "reveals the adaptive page to instructors with preview_gating=revealed", %{
+      conn: conn,
+      exploration_1: adaptive_page,
+      section: section
+    } do
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      section = gate_resource_fixture(section, adaptive_page)
+      path = ~p"/sections/#{section.slug}/adaptive_lesson/#{adaptive_page.slug}"
+
+      html = conn |> get(path, %{"preview_gating" => "revealed"}) |> html_response(200)
+      document = Floki.parse_document!(html)
+
+      refute html =~ "You are trying to access a resource that is gated"
+      assert html =~ "Access conditions bypassed for preview"
+      assert Floki.find(document, "#delivery_container.gating-preview-revealed") != []
+      assert Floki.attribute(document, "input[name='preview_gating']", "value") == ["restricted"]
+
+      assert Floki.text(Floki.find(document, "button#gating-preview-toggle")) =~
+               "Show restricted view"
+
+      assert Floki.attribute(document, "button#gating-preview-toggle", "autofocus") != []
+
+      assert Floki.attribute(document, "button#gating-preview-toggle", "aria-describedby") == [
+               "gating-preview-note-label gating-preview-note-message"
+             ]
+
+      assert Floki.text(Floki.find(document, "#gating-preview-status")) =~
+               "Page content shown for preview."
+    end
+
+    test "reveals the adaptive page to admins with preview_gating=revealed", %{
+      conn: conn,
+      exploration_1: adaptive_page,
+      section: section
+    } do
+      {:ok, conn: conn, admin: _admin} = admin_conn(%{conn: conn})
+      section = gate_resource_fixture(section, adaptive_page)
+      path = ~p"/sections/#{section.slug}/adaptive_lesson/#{adaptive_page.slug}"
+
+      assert conn |> get(path) |> html_response(403) =~ "gating-preview-toggle"
+
+      html = conn |> get(path, %{"preview_gating" => "revealed"}) |> html_response(200)
+
+      refute html =~ "You are trying to access a resource that is gated"
+      assert html =~ "Access conditions bypassed for preview"
+    end
+
+    test "announces the restored view to instructors with preview_gating=restricted", %{
+      conn: conn,
+      exploration_1: adaptive_page,
+      section: section
+    } do
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      section = gate_resource_fixture(section, adaptive_page)
+
+      html =
+        conn
+        |> get(~p"/sections/#{section.slug}/adaptive_lesson/#{adaptive_page.slug}", %{
+          "preview_gating" => "restricted"
+        })
+        |> html_response(403)
+
+      document = Floki.parse_document!(html)
+
+      assert Floki.attribute(document, "button#gating-preview-toggle", "autofocus") != []
+
+      assert Floki.text(Floki.find(document, "#gating-preview-status")) =~
+               "Restricted view restored."
+    end
+
+    test "keeps return_to in the gating preview toggle form", %{
+      conn: conn,
+      exploration_1: adaptive_page,
+      section: section
+    } do
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      section = gate_resource_fixture(section, adaptive_page)
+      path = ~p"/sections/#{section.slug}/adaptive_lesson/#{adaptive_page.slug}"
+      return_to = "/sections/#{section.slug}/instructor_dashboard/overview/course_content"
+
+      restricted_html =
+        conn |> get(path, %{"return_to" => return_to}) |> html_response(403)
+
+      revealed_html =
+        conn
+        |> get(path, %{"preview_gating" => "revealed", "return_to" => return_to})
+        |> html_response(200)
+
+      for html <- [restricted_html, revealed_html] do
+        assert html
+               |> Floki.parse_document!()
+               |> Floki.attribute("#gating-preview-note input[name='return_to']", "value") ==
+                 [return_to]
+      end
+    end
+
+    test "keeps the plain restriction for previewers in a secure assessment session", %{
+      conn: conn,
+      exploration_1: adaptive_page,
+      section: section
+    } do
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      section = gate_resource_fixture(section, adaptive_page)
+
+      token =
+        Oli.Accounts.generate_user_session_token(user,
+          scope: %Oli.Delivery.SecureAssessments.Scope{
+            section_id: section.id,
+            resource_id: adaptive_page.resource_id
+          }
+        )
+
+      html =
+        conn
+        |> recycle()
+        |> init_test_session(%{user_token: token})
+        |> get(~p"/sections/#{section.slug}/adaptive_lesson/#{adaptive_page.slug}", %{
+          "preview_gating" => "revealed"
+        })
+        |> html_response(403)
+
+      assert html =~ "You are trying to access a resource that is gated"
+      refute html =~ "gating-preview-toggle"
+    end
+
+    test "ignores preview_gating=revealed for learners", %{
+      conn: conn,
+      exploration_1: adaptive_page,
+      section: section
+    } do
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+      Sections.mark_section_visited_for_student(section, user)
+      section = gate_resource_fixture(section, adaptive_page)
+
+      html =
+        conn
+        |> get(~p"/sections/#{section.slug}/adaptive_lesson/#{adaptive_page.slug}", %{
+          "preview_gating" => "revealed"
+        })
+        |> html_response(403)
+
+      assert html =~
+               "You are trying to access a resource that is gated by the following condition"
+
+      refute html =~ "gating-preview-note"
+      refute html =~ "gating-preview-status"
+    end
+  end
+
   defp create_attempt(student, section, revision, resource_attempt_data) do
     resource_access = get_or_insert_resource_access(student, section, revision)
 

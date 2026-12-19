@@ -41,9 +41,18 @@ defmodule Oli.Delivery.Page.PrologueState do
     |> build(section, user, opts)
   end
 
+  @doc """
+  Builds the prologue state for `user` from a `PrologueContext`.
+
+  Blocking gates are evaluated for every user, admins included, so previews show the same
+  restriction a learner would see.
+
+  ## Options
+
+    * `:ctx` - session context used to format dates (defaults to UTC)
+  """
   def build(%PrologueContext{} = page_context, %Section{} = section, user, opts \\ []) do
     ctx = Keyword.get(opts, :ctx, @default_ctx)
-    is_admin? = Keyword.get(opts, :is_admin?, false)
 
     graded_resource_attempts =
       Enum.filter(page_context.resource_attempts, fn a -> a.revision.graded end)
@@ -52,7 +61,7 @@ defmodule Oli.Delivery.Page.PrologueState do
       feedback_texts_by_attempt_guid(graded_resource_attempts, adaptive_page?(page_context.page))
 
     attempts_taken = length(graded_resource_attempts)
-    blocking_gates = blocking_gates(section, user, page_context, is_admin?)
+    blocking_gates = blocking_gates(section, user, page_context)
 
     new_attempt_allowed =
       Settings.new_attempt_allowed(
@@ -101,22 +110,10 @@ defmodule Oli.Delivery.Page.PrologueState do
     }
   end
 
-  defp blocking_gates(_section, _user, _page_context, true = _is_admin), do: []
+  defp blocking_gates(section, user, %{page: %{resource_id: resource_id, graded: false}}),
+    do: Gating.blocked_by(section, user, resource_id)
 
-  defp blocking_gates(
-         section,
-         user,
-         %{page: %{resource_id: resource_id, graded: false}},
-         _is_admin
-       ),
-       do: Gating.blocked_by(section, user, resource_id)
-
-  defp blocking_gates(
-         section,
-         user,
-         %{page: %{resource_id: resource_id, graded: true}},
-         _is_admin
-       ) do
+  defp blocking_gates(section, user, %{page: %{resource_id: resource_id, graded: true}}) do
     blocking_gates = Gating.blocked_by(section, user, resource_id)
 
     if Enum.any?(blocking_gates, fn gc -> gc.graded_resource_policy == :allows_nothing end) or

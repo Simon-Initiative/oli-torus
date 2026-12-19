@@ -11,6 +11,8 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Delivery.Attempts.Core
   alias Oli.Delivery.Attempts.Core.ResourceAccess
+  alias Oli.Delivery.Gating
+  alias Oli.Delivery.Gating.GatingCondition
   alias Oli.Delivery.Page.PageContext
   alias Oli.Delivery.Sections
   alias Oli.Resources.Collaboration
@@ -2808,6 +2810,292 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       refute has_element?(view, "#instructor-preview-header")
       refute has_element?(view, "#preview-view-selector")
     end
+  end
+
+  describe "gating in Student Preview" do
+    setup [:create_elixir_project]
+
+    test "instructors see the restriction and the note, and can reveal and restore the page", %{
+      conn: conn,
+      section: section,
+      page_1: page_1
+    } do
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      section = gate_resource_fixture(section, page_1)
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, page_1.slug))
+      ensure_content_is_visible(view)
+
+      assert_restricted_view(view)
+
+      assert view
+             |> element("#gating-preview-status[role='status'][aria-live='polite']")
+             |> render() =~ "></p>"
+
+      view |> element("#gating-preview-toggle") |> render_click()
+
+      assert_revealed_view(view)
+      assert_push_event(view, "js-exec", %{to: "#gating-preview-toggle", attr: "data-focus"})
+      assert has_element?(view, "#gating-preview-status", "Page content shown for preview.")
+
+      view |> element("#gating-preview-toggle") |> render_click()
+
+      assert_restricted_view(view)
+      assert_push_event(view, "js-exec", %{to: "#gating-preview-toggle", attr: "data-focus"})
+      assert has_element?(view, "#gating-preview-status", "Restricted view restored.")
+    end
+
+    test "admins see the restriction and can reveal and restore the page", %{
+      conn: conn,
+      section: section,
+      page_1: page_1
+    } do
+      {:ok, conn: conn, admin: _admin} = admin_conn(%{conn: conn})
+      section = gate_resource_fixture(section, page_1)
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, page_1.slug))
+      ensure_content_is_visible(view)
+
+      assert_restricted_view(view)
+
+      view |> element("#gating-preview-toggle") |> render_click()
+
+      assert_revealed_view(view)
+      assert_push_event(view, "js-exec", %{to: "#gating-preview-toggle", attr: "data-focus"})
+      assert has_element?(view, "#gating-preview-status", "Page content shown for preview.")
+
+      view |> element("#gating-preview-toggle") |> render_click()
+
+      assert_restricted_view(view)
+      assert_push_event(view, "js-exec", %{to: "#gating-preview-toggle", attr: "data-focus"})
+      assert has_element?(view, "#gating-preview-status", "Restricted view restored.")
+    end
+
+    test "a gate on the page's unit restricts the page and can be bypassed", %{
+      conn: conn,
+      section: section,
+      unit_1: unit_1,
+      page_1: page_1
+    } do
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      section = gate_resource_fixture(section, unit_1)
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, page_1.slug))
+      ensure_content_is_visible(view)
+
+      assert_restricted_view(view)
+
+      view |> element("#gating-preview-toggle") |> render_click()
+
+      assert_revealed_view(view)
+    end
+
+    test "a gate on the page's module restricts the page and can be bypassed", %{
+      conn: conn,
+      section: section,
+      module_1: module_1,
+      page_1: page_1
+    } do
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      section = gate_resource_fixture(section, module_1)
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, page_1.slug))
+      ensure_content_is_visible(view)
+
+      assert_restricted_view(view)
+
+      view |> element("#gating-preview-toggle") |> render_click()
+
+      assert_revealed_view(view)
+    end
+
+    test "does not show the note on a page without gating conditions", %{
+      conn: conn,
+      section: section,
+      page_1: page_1
+    } do
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, page_1.slug))
+      ensure_content_is_visible(view)
+
+      assert has_element?(view, "div[role='region'][aria-label='Page content']")
+      refute has_element?(view, "#gating-preview-note")
+    end
+
+    test "learners see only the restriction and cannot reveal the page", %{
+      conn: conn,
+      section: section,
+      page_1: page_1
+    } do
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+      Sections.mark_section_visited_for_student(section, user)
+      section = gate_resource_fixture(section, page_1)
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, page_1.slug))
+      ensure_content_is_visible(view)
+
+      assert has_element?(view, "div[id='blocking_gates_warning']")
+      refute has_element?(view, "#gating-preview-note")
+      refute has_element?(view, "#gating-preview-status")
+
+      render_click(view, "toggle_gating_preview", %{})
+
+      refute_push_event(view, "js-exec", %{to: "#gating-preview-toggle"})
+      assert has_element?(view, "div[id='blocking_gates_warning']")
+      refute has_element?(view, "div[role='region'][aria-label='Page content']")
+    end
+
+    test "revealing changes no gating, exception or attempt data and students stay blocked", %{
+      conn: conn,
+      section: section,
+      page_1: page_1
+    } do
+      {:ok, conn: conn, user: instructor} = user_conn(%{conn: conn})
+      Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      student = insert(:user)
+      Sections.enroll(student.id, section.id, [ContextRoles.get_role(:context_learner)])
+      section = gate_resource_fixture(section, page_1)
+
+      exception_student = insert(:user)
+      Sections.enroll(exception_student.id, section.id, [ContextRoles.get_role(:context_learner)])
+
+      gating_condition_fixture(%{
+        section_id: section.id,
+        resource_id: page_1.resource_id,
+        user_id: exception_student.id,
+        data: %{end_datetime: yesterday()}
+      })
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, page_1.slug))
+      ensure_content_is_visible(view)
+
+      gates_before = blocked_gate_ids(section, [instructor, student], page_1)
+      counts_before = gating_and_attempt_counts()
+
+      view |> element("#gating-preview-toggle") |> render_click()
+      assert_revealed_view(view)
+      view |> element("#gating-preview-toggle") |> render_click()
+      view |> element("#gating-preview-toggle") |> render_click()
+
+      assert blocked_gate_ids(section, [instructor, student], page_1) == gates_before
+      assert Enum.all?(gates_before, &(&1 != []))
+      assert gating_and_attempt_counts() == counts_before
+    end
+
+    test "instructors can reveal a restricted adaptive page with chrome", %{conn: conn} do
+      %{section: section, adaptive_page: adaptive_page} = create_adaptive_with_chrome_section()
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      section = gate_resource_fixture(section, adaptive_page)
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, adaptive_page.slug))
+      ensure_content_is_visible(view)
+
+      assert has_element?(view, "div[id='blocking_gates_warning']")
+      assert has_element?(view, "button#gating-preview-toggle", "Preview Page")
+      refute has_element?(view, "#adaptive_with_chrome_container")
+
+      view |> element("#gating-preview-toggle") |> render_click()
+
+      refute has_element?(view, "div[id='blocking_gates_warning']")
+      assert has_element?(view, "button#gating-preview-toggle", "Show restricted view")
+
+      # The iframe loads the page through `page_fullscreen`, which is not gated, so the
+      # revealed page does not land on the restriction page inside the iframe.
+      assert has_element?(
+               view,
+               "#adaptive_content_iframe[src='/sections/#{section.slug}/page_fullscreen/#{adaptive_page.slug}']"
+             )
+
+      view |> element("#gating-preview-toggle") |> render_click()
+
+      assert has_element?(view, "div[id='blocking_gates_warning']")
+      assert has_element?(view, "button#gating-preview-toggle", "Preview Page")
+      refute has_element?(view, "#adaptive_with_chrome_container")
+    end
+
+    test "learners see the restriction on an adaptive page with chrome", %{conn: conn} do
+      %{section: section, adaptive_page: adaptive_page} = create_adaptive_with_chrome_section()
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+      Sections.mark_section_visited_for_student(section, user)
+      section = gate_resource_fixture(section, adaptive_page)
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, adaptive_page.slug))
+      ensure_content_is_visible(view)
+
+      assert has_element?(view, "div[id='blocking_gates_warning']")
+      refute has_element?(view, "#gating-preview-note")
+      refute has_element?(view, "#adaptive_with_chrome_container")
+    end
+  end
+
+  defp assert_restricted_view(view) do
+    assert has_element?(view, "div[id='blocking_gates_warning']")
+    refute has_element?(view, "div[role='region'][aria-label='Page content']")
+    assert has_element?(view, "#gating-preview-note[role='note']", "Page Access Conditions")
+
+    assert has_element?(
+             view,
+             "#gating-preview-note-message",
+             "There are gating conditions applied to this page. You can bypass them to preview the content."
+           )
+
+    assert has_element?(view, "button#gating-preview-toggle", "Preview Page")
+
+    assert has_element?(
+             view,
+             "button#gating-preview-toggle[aria-describedby='gating-preview-note-label gating-preview-note-message']"
+           )
+  end
+
+  defp assert_revealed_view(view) do
+    refute has_element?(view, "div[id='blocking_gates_warning']")
+    assert has_element?(view, "div[role='region'][aria-label='Page content']")
+
+    assert has_element?(
+             view,
+             "#gating-preview-note[role='note']",
+             "Access conditions bypassed for preview"
+           )
+
+    assert has_element?(view, "#gating-preview-note-message", "Student access is unchanged.")
+    assert has_element?(view, "button#gating-preview-toggle", "Show restricted view")
+
+    assert has_element?(
+             view,
+             "button#gating-preview-toggle[aria-describedby='gating-preview-note-label gating-preview-note-message']"
+           )
+  end
+
+  defp blocked_gate_ids(section, users, revision) do
+    section = Sections.get_section!(section.id)
+
+    Enum.map(users, fn user ->
+      section
+      |> Gating.blocked_by(user, revision.resource_id)
+      |> Enum.map(& &1.id)
+      |> Enum.sort()
+    end)
+  end
+
+  defp gating_and_attempt_counts do
+    Enum.map(
+      [
+        GatingCondition,
+        ResourceAccess,
+        Core.ResourceAttempt,
+        Core.ActivityAttempt,
+        Core.PartAttempt
+      ],
+      &Oli.Repo.aggregate(&1, :count)
+    )
   end
 
   describe "instructor preview notes" do

@@ -1970,6 +1970,130 @@ defmodule OliWeb.Delivery.Student.PrologueLiveTest do
     end
   end
 
+  describe "gating in Student Preview" do
+    setup [:create_elixir_project]
+
+    test "instructors see the restriction students see on a gated graded page", %{
+      conn: conn,
+      section: section,
+      page_1: page_1
+    } do
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      section = gate_resource_fixture(section, page_1)
+
+      {:ok, view, _html} = live(conn, Utils.prologue_live_path(section.slug, page_1.slug))
+
+      assert has_element?(view, "div[id='blocking_gates_warning']")
+      refute has_element?(view, "button[id='begin_attempt_button']")
+    end
+
+    test "admins see the restriction students see on a gated graded page", %{
+      conn: conn,
+      section: section,
+      page_1: page_1
+    } do
+      {:ok, conn: conn, admin: _admin} = admin_conn(%{conn: conn})
+      section = gate_resource_fixture(section, page_1)
+
+      {:ok, view, _html} = live(conn, Utils.prologue_live_path(section.slug, page_1.slug))
+
+      assert has_element?(view, "div[id='blocking_gates_warning']")
+      refute has_element?(view, "button[id='begin_attempt_button']")
+    end
+
+    test "a gate on the page's unit restricts the graded page for instructors", %{
+      conn: conn,
+      section: section,
+      unit_1: unit_1,
+      page_1: page_1
+    } do
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      section = gate_resource_fixture(section, unit_1)
+
+      {:ok, view, _html} = live(conn, Utils.prologue_live_path(section.slug, page_1.slug))
+
+      assert has_element?(view, "div[id='blocking_gates_warning']")
+    end
+
+    test "instructors can reveal and restore a gated graded page without enabling attempts", %{
+      conn: conn,
+      section: section,
+      page_1: page_1
+    } do
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      section = gate_resource_fixture(section, page_1)
+
+      {:ok, view, _html} = live(conn, Utils.prologue_live_path(section.slug, page_1.slug))
+
+      assert_restricted_prologue(view)
+
+      view |> element("#gating-preview-toggle") |> render_click()
+
+      refute has_element?(view, "div[id='blocking_gates_warning']")
+      assert has_element?(view, "#assignment_terms")
+      assert has_element?(view, "button[id='begin_attempt_button'][disabled]")
+      assert has_element?(view, "#gating-preview-note", "Access conditions bypassed for preview")
+      assert has_element?(view, "button#gating-preview-toggle", "Show restricted view")
+      assert has_element?(view, "#gating-preview-status", "Page content shown for preview.")
+      assert_push_event(view, "js-exec", %{to: "#gating-preview-toggle", attr: "data-focus"})
+
+      view |> element("#gating-preview-toggle") |> render_click()
+
+      assert_restricted_prologue(view)
+      assert has_element?(view, "#gating-preview-status", "Restricted view restored.")
+    end
+
+    test "admins can reveal a gated graded page", %{
+      conn: conn,
+      section: section,
+      page_1: page_1
+    } do
+      {:ok, conn: conn, admin: _admin} = admin_conn(%{conn: conn})
+      section = gate_resource_fixture(section, page_1)
+
+      {:ok, view, _html} = live(conn, Utils.prologue_live_path(section.slug, page_1.slug))
+
+      assert_restricted_prologue(view)
+
+      view |> element("#gating-preview-toggle") |> render_click()
+
+      refute has_element?(view, "div[id='blocking_gates_warning']")
+      assert has_element?(view, "#assignment_terms")
+    end
+
+    test "learners see only the restriction on a gated graded page and cannot reveal it", %{
+      conn: conn,
+      section: section,
+      page_1: page_1
+    } do
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+      Sections.mark_section_visited_for_student(section, user)
+      section = gate_resource_fixture(section, page_1)
+
+      {:ok, view, _html} = live(conn, Utils.prologue_live_path(section.slug, page_1.slug))
+
+      assert has_element?(view, "div[id='blocking_gates_warning']")
+      refute has_element?(view, "#gating-preview-note")
+
+      render_click(view, "toggle_gating_preview", %{})
+
+      refute_push_event(view, "js-exec", %{to: "#gating-preview-toggle"})
+      assert has_element?(view, "div[id='blocking_gates_warning']")
+      refute has_element?(view, "#assignment_terms")
+    end
+  end
+
+  defp assert_restricted_prologue(view) do
+    assert has_element?(view, "div[id='blocking_gates_warning']")
+    refute has_element?(view, "#assignment_terms")
+    assert has_element?(view, "#gating-preview-note[role='note']", "Page Access Conditions")
+    assert has_element?(view, "button#gating-preview-toggle", "Preview Page")
+  end
+
   describe "offline detector" do
     setup [:user_conn, :create_elixir_project]
 

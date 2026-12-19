@@ -10,6 +10,9 @@ defmodule Oli.Plugs.MaybeGatedResource do
   alias Oli.Delivery.Gating
   alias Oli.Delivery.Attempts.Core
   alias Oli.Delivery.Sections.SectionResourceDepot
+  alias OliWeb.Components.SecureAssessment
+  alias OliWeb.Delivery.Instructor.PreviewViewSwitch
+  alias OliWeb.Delivery.Student.GatingPreview
 
   def init(opts), do: opts
 
@@ -32,41 +35,56 @@ defmodule Oli.Plugs.MaybeGatedResource do
   end
 
   defp enforce_gating(conn, resource_id, revision) do
-    %{section: section, current_user: user, is_admin: is_admin} = conn.assigns
+    %{section: section, current_user: user} = conn.assigns
 
-    if is_admin do
-      conn
-    else
-      case Gating.blocked_by(section, user, resource_id) do
-        [] ->
-          conn
+    case Gating.blocked_by(section, user, resource_id) do
+      [] ->
+        conn
 
-        blocking_gates ->
-          # Graded resources are governed by the graded_resource_policy of gates. At this level
-          # if there is at least one gate that has the `allows_nothing` policy we block access
-          # to this graded resource
-          if revision.graded do
-            if Enum.any?(blocking_gates, fn gc -> gc.graded_resource_policy == :allows_nothing end) or
-                 !Core.has_any_attempts?(user, section, resource_id) do
-              gated_resource_unavailable(conn, section, revision, blocking_gates)
-            else
-              # These are the gates that apply at a more granular level that "allows_nothing"
-              blocking_gates =
-                Enum.filter(blocking_gates, fn gc ->
-                  gc.graded_resource_policy == :allows_review
-                end)
-
-              conn
-              |> Plug.Conn.assign(:blocking_gates, blocking_gates)
-            end
+      blocking_gates ->
+        # Graded resources are governed by the graded_resource_policy of gates. At this level
+        # if there is at least one gate that has the `allows_nothing` policy we block access
+        # to this graded resource
+        if revision.graded do
+          if Enum.any?(blocking_gates, fn gc -> gc.graded_resource_policy == :allows_nothing end) or
+               !Core.has_any_attempts?(user, section, resource_id) do
+            restrict(conn, section, revision, blocking_gates)
           else
-            gated_resource_unavailable(conn, section, revision, blocking_gates)
+            # These are the gates that apply at a more granular level that "allows_nothing"
+            blocking_gates =
+              Enum.filter(blocking_gates, fn gc ->
+                gc.graded_resource_policy == :allows_review
+              end)
+
+            conn
+            |> Plug.Conn.assign(:blocking_gates, blocking_gates)
           end
-      end
+        else
+          restrict(conn, section, revision, blocking_gates)
+        end
     end
   end
 
-  defp gated_resource_unavailable(conn, section, revision, blocking_gates) do
+  # Student Preview previewers can reveal the page with `preview_gating=revealed`; the request
+  # continues with `gating_preview: :revealed` so the page renders the note. Everyone else,
+  # previewers without the parameter and secure assessment sessions (whose page has no place for
+  # the note) get the restriction page.
+  defp restrict(conn, section, revision, blocking_gates) do
+    case {PreviewViewSwitch.preview_view(conn.assigns),
+          SecureAssessment.restrict_navigation?(conn.assigns[:user_session]),
+          GatingPreview.requested_state(conn.params)} do
+      {:student, false, :revealed} ->
+        assign(conn, :gating_preview, :revealed)
+
+      {:student, false, state} ->
+        gated_resource_unavailable(conn, section, revision, blocking_gates, state)
+
+      _ ->
+        gated_resource_unavailable(conn, section, revision, blocking_gates, nil)
+    end
+  end
+
+  defp gated_resource_unavailable(conn, section, revision, blocking_gates, gating_preview) do
     {:ok, {previous, next, current}, _} =
       Oli.Delivery.PreviousNextIndex.retrieve(section, revision.resource_id)
 
@@ -99,7 +117,8 @@ defmodule Oli.Plugs.MaybeGatedResource do
       bib_app_params: %{
         bibReferences: []
       },
-      has_scheduled_resources?: SectionResourceDepot.has_scheduled_resources?(section.id)
+      has_scheduled_resources?: SectionResourceDepot.has_scheduled_resources?(section.id),
+      gating_preview: gating_preview
     )
     |> halt()
   end
