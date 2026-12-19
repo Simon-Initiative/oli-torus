@@ -1,0 +1,238 @@
+work_item: gating-preview-bypass
+requirements:
+- id: FR-001
+  title: Student Preview shows a gated page in its restricted state with an Instructor preview note offering
+    Preview Page
+  acceptance_criteria:
+  - id: AC-001
+    title: An instructor or admin in Student Preview on a gated page sees the same restriction message
+      a student sees
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli_web/live/delivery/student/lesson_live_test.exs: instructors see the restriction and the
+      note, and can reveal and restore the page'
+    - 'test/oli_web/live/delivery/student/prologue_live_test.exs: instructors see the restriction students
+      see on a gated graded page'
+    - 'test/oli_web/plugs/maybe_gated_resource_test.exs: blocks instructors like students'
+  - id: AC-002
+    title: The restricted view shows an Instructor preview note "Page Access Conditions" explaining that
+      gating conditions restrict the page, with a Preview Page button
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli_web/live/delivery/student/lesson_live_test.exs: instructors see the restriction and the
+      note, and can reveal and restore the page'
+    - 'test/oli_web/plugs/maybe_gated_resource_test.exs: shows the restriction page with the gating preview
+      note to instructors'
+  - id: AC-003
+    title: Admins no longer bypass gating silently in Student Preview and start in the restricted view
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli_web/live/delivery/student/lesson_live_test.exs: admins see the restriction and can reveal
+      and restore the page'
+    - 'test/oli_web/live/delivery/student/prologue_live_test.exs: admins see the restriction students
+      see on a gated graded page'
+    - 'test/oli_web/plugs/maybe_gated_resource_test.exs: blocks admins like students'
+  status: verified
+- id: FR-002
+  title: The previewer can reveal the gated content and restore the restricted view
+  acceptance_criteria:
+  - id: AC-004
+    title: Selecting Preview Page displays the page content in place of the restriction message
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli_web/live/delivery/student/lesson_live_test.exs: instructors see the restriction and the
+      note, and can reveal and restore the page'
+  - id: AC-005
+    title: While revealed, the note reads "Access conditions bypassed for preview" and "Student access
+      is unchanged." and the button reads Show restricted view
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli_web/live/delivery/student/lesson_live_test.exs: instructors see the restriction and the
+      note, and can reveal and restore the page'
+    - 'test/oli_web/live/delivery/student/gating_preview_test.exs: toggle/1 reveals and restores the page
+      with matching announcements when eligible'
+  - id: AC-006
+    title: Selecting Show restricted view restores the restriction message and the original note with
+      Preview Page
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli_web/live/delivery/student/lesson_live_test.exs: instructors see the restriction and the
+      note, and can reveal and restore the page'
+    - 'test/oli_web/live/delivery/student/prologue_live_test.exs: instructors can reveal and restore a
+      gated graded page without enabling attempts'
+  status: verified
+- id: FR-003
+  title: Restriction and reveal work on every Student Preview page entry point and for inherited gates
+  acceptance_criteria:
+  - id: AC-007
+    title: The restricted to revealed to restricted cycle works on basic pages (LessonLive)
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli_web/live/delivery/student/lesson_live_test.exs: instructors see the restriction and the
+      note, and can reveal and restore the page'
+    - 'test/oli_web/live/delivery/student/lesson_live_test.exs: instructors can reveal a restricted adaptive
+      page with chrome'
+  - id: AC-008
+    title: The cycle works on graded pages (prologue) with existing graded gate policies applied
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli_web/live/delivery/student/prologue_live_test.exs: instructors can reveal and restore a
+      gated graded page without enabling attempts'
+    - 'test/oli_web/live/delivery/student/prologue_live_test.exs: admins can reveal a gated graded page'
+    - 'test/oli_web/plugs/maybe_gated_resource_test.exs: lets instructors resume an active attempt under
+      an :allows_review gate like students'
+  - id: AC-009
+    title: The cycle works on adaptive pages rendered by the controller
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli_web/plugs/maybe_gated_resource_test.exs: reveals the adaptive page to instructors with
+      preview_gating=revealed'
+    - 'test/oli_web/plugs/maybe_gated_resource_test.exs: reveals the adaptive page to admins with preview_gating=revealed'
+    - 'test/oli_web/plugs/maybe_gated_resource_test.exs: announces the restored view to instructors with
+      preview_gating=restricted'
+  - id: AC-010
+    title: A gate set on the page's Unit or Module ancestor triggers the restricted view and can be bypassed
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli_web/live/delivery/student/lesson_live_test.exs: a gate on the page''s unit restricts the
+      page and can be bypassed'
+    - 'test/oli_web/live/delivery/student/lesson_live_test.exs: a gate on the page''s module restricts
+      the page and can be bypassed'
+    - 'test/oli_web/live/delivery/student/prologue_live_test.exs: a gate on the page''s unit restricts
+      the graded page for instructors'
+    - 'test/oli_web/live/delivery/instructor/preview_lesson_live_test.exs: shows the banner on a page
+      under a gated container'
+  status: verified
+- id: FR-004
+  title: Instructor View identifies gated pages and links to their settings
+  acceptance_criteria:
+  - id: AC-011
+    title: In Instructor View a page with gating conditions shows an informational "Page Access Conditions"
+      banner with links to Assessment settings and the Advanced gating tool
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli_web/live/delivery/instructor/preview_lesson_live_test.exs: shows the banner with both
+      links on a gated page'
+    - 'test/oli_web/live/delivery/instructor/preview_lesson_live_test.exs: shows the banner above a gated
+      adaptive page'
+  - id: AC-012
+    title: A page without gating conditions shows no banner in Instructor View
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli_web/live/delivery/instructor/preview_lesson_live_test.exs: does not show the banner on
+      a page without gating conditions'
+    - 'test/oli_web/live/delivery/instructor/preview_lesson_live_test.exs: does not show the banner above
+      an adaptive page without gating conditions'
+  status: verified
+- id: FR-005
+  title: Preview bypass is restricted to previewers and never changes student access or progress
+  acceptance_criteria:
+  - id: AC-013
+    title: A learner sees only the restriction message with no note or reveal control on every entry point
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli_web/live/delivery/student/lesson_live_test.exs: learners see only the restriction and
+      cannot reveal the page'
+    - 'test/oli_web/live/delivery/student/lesson_live_test.exs: learners see the restriction on an adaptive
+      page with chrome'
+    - 'test/oli_web/live/delivery/student/prologue_live_test.exs: learners see only the restriction on
+      a gated graded page and cannot reveal it'
+    - 'test/oli_web/plugs/maybe_gated_resource_test.exs: ignores preview_gating=revealed for learners'
+  - id: AC-014
+    title: A learner who forges the reveal event or parameter receives no gated content (enforced server-side)
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli_web/live/delivery/student/lesson_live_test.exs: learners see only the restriction and
+      cannot reveal the page'
+    - 'test/oli_web/live/delivery/student/prologue_live_test.exs: learners see only the restriction on
+      a gated graded page and cannot reveal it'
+    - 'test/oli_web/plugs/maybe_gated_resource_test.exs: ignores preview_gating=revealed for learners'
+    - 'test/oli_web/live/delivery/student/gating_preview_test.exs: toggle/1 leaves the socket unchanged
+      when not eligible'
+  - id: AC-015
+    title: Revealing content does not change gating conditions, student exceptions, or prerequisite completion,
+      and students remain blocked
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli_web/live/delivery/student/lesson_live_test.exs: revealing changes no gating, exception
+      or attempt data and students stay blocked'
+  - id: AC-016
+    title: Revealing content adds no temporary attempt storage or automatic reset; normal preview persistence
+      is unchanged
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli_web/live/delivery/student/lesson_live_test.exs: revealing changes no gating, exception
+      or attempt data and students stay blocked'
+  status: verified
+- id: FR-006
+  title: Preview actions and settings links meet the ticket accessibility requirements
+  acceptance_criteria:
+  - id: AC-017
+    title: Preview actions are semantic buttons and settings links are links, all keyboard operable with
+      visible focus in logical order
+    status: verified
+    verification_method: hybrid
+    proofs:
+    - 'test/oli_web/plugs/maybe_gated_resource_test.exs: shows the restriction page with the gating preview
+      note to instructors'
+    - 'test/oli_web/live/delivery/instructor/preview_lesson_live_test.exs: shows the banner with both
+      links on a gated page'
+    - 'test/oli_web/components/delivery/instructor_preview_note_test.exs: note/1 static notes do not take
+      focus or announce themselves'
+    - 'manual: browser QA 2026-12-16 (Chrome, light/dark, keyboard) on basic, graded, adaptive-with-chrome,
+      full-screen adaptive and Instructor View pages'
+  - id: AC-018
+    title: Focus stays on the toggle control as its label changes between Preview Page and Show restricted
+      view
+    status: verified
+    verification_method: hybrid
+    proofs:
+    - 'test/oli_web/live/delivery/student/lesson_live_test.exs: instructors see the restriction and the
+      note, and can reveal and restore the page'
+    - 'test/oli_web/plugs/maybe_gated_resource_test.exs: reveals the adaptive page to instructors with
+      preview_gating=revealed'
+    - 'test/oli_web/plugs/maybe_gated_resource_test.exs: announces the restored view to instructors with
+      preview_gating=restricted'
+    - 'manual: browser QA 2026-12-16 (Chrome, light/dark, keyboard) on basic, graded, adaptive-with-chrome,
+      full-screen adaptive and Instructor View pages'
+  - id: AC-019
+    title: Content hidden by either state contains no focusable elements
+    status: verified
+    verification_method: hybrid
+    proofs:
+    - 'test/oli_web/live/delivery/student/lesson_live_test.exs: instructors see the restriction and the
+      note, and can reveal and restore the page'
+    - 'manual: browser QA 2026-12-16 (Chrome, light/dark, keyboard) on basic, graded, adaptive-with-chrome,
+      full-screen adaptive and Instructor View pages'
+  - id: AC-020
+    title: Revealing and restoring are announced through a polite status message without reading the page,
+      and the note and banner do not use an alert role
+    status: verified
+    verification_method: hybrid
+    proofs:
+    - 'test/oli_web/live/delivery/student/lesson_live_test.exs: instructors see the restriction and the
+      note, and can reveal and restore the page'
+    - 'test/oli_web/live/delivery/student/gating_preview_test.exs: status_text/1 announces only after
+      a toggle reload'
+    - 'test/oli_web/components/delivery/instructor_preview_note_test.exs: note/1 labels the note with
+      its visible label'
+    - 'manual: browser QA 2026-12-16 (Chrome, light/dark, keyboard) on basic, graded, adaptive-with-chrome,
+      full-screen adaptive and Instructor View pages'
+  status: verified
+acceptance_criteria: []
