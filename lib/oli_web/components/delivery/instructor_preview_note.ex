@@ -18,8 +18,20 @@ defmodule OliWeb.Components.Delivery.InstructorPreviewNote do
     required: true,
     doc: "What the note is about, e.g. \"Activity bank selection\"."
 
-  attr :message, :string, required: true, doc: "Explanation of the student-facing behavior."
+  attr :message, :string,
+    default: nil,
+    doc:
+      "Explanation of the student-facing behavior. Ignored when the `:message_content` slot is given; one of the two is required."
+
+  attr :preview_label, :boolean,
+    default: true,
+    doc: "Shows the \"· Instructor preview note\" suffix after the title."
+
   attr :class, :string, default: nil, doc: "Extra classes for placement, e.g. outer spacing."
+
+  slot :message_content,
+    doc: "Rich message content, e.g. text with links, used instead of the `message` attr."
+
   slot :actions, doc: "Optional keyboard-operable actions with descriptive accessible names."
 
   @doc """
@@ -39,11 +51,11 @@ defmodule OliWeb.Components.Delivery.InstructorPreviewNote do
     >
       <p id={"#{@id}-label"} class="m-0 flex flex-wrap items-center gap-1">
         <span class="text-sm font-bold leading-4">{@title}</span>
-        <span class="text-[12px] font-semibold leading-3">
+        <span :if={@preview_label} class="text-[12px] font-semibold leading-3">
           <span aria-hidden="true">·</span> Instructor preview note
         </span>
       </p>
-      <p id={"#{@id}-message"} class="m-0 text-sm font-normal leading-4">{@message}</p>
+      <p id={"#{@id}-message"} class="m-0 text-sm font-normal leading-4" phx-no-format><%= case @message_content do %><% [] -> %>{@message}<% message_content -> %>{render_slot(message_content)}<% end %></p>
       <div :if={@actions != []} class="mt-2 flex flex-wrap gap-2">
         {render_slot(@actions)}
       </div>
@@ -57,7 +69,16 @@ defmodule OliWeb.Components.Delivery.InstructorPreviewNote do
   It renders no actions; callers that need actions must use `note/1` from HEEx.
   """
   def note_html(id, title, message, class \\ nil) do
-    %{id: id, title: title, message: message, class: class, actions: [], __changed__: nil}
+    %{
+      id: id,
+      title: title,
+      message: message,
+      preview_label: true,
+      class: class,
+      message_content: [],
+      actions: [],
+      __changed__: nil
+    }
     |> note()
     |> Phoenix.HTML.Safe.to_iodata()
   end

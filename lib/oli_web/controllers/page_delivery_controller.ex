@@ -26,6 +26,7 @@ defmodule OliWeb.PageDeliveryController do
   alias Oli.Publishing.DeliveryResolver
   alias Oli.Delivery.Metrics
   alias OliWeb.Components.Delivery.AdaptiveIFrame
+  alias OliWeb.Components.Delivery.PageAccessConditionsBanner
   alias OliWeb.Delivery.Instructor.PreviewReturn
   alias OliWeb.Delivery.Instructor.PreviewRoutes
   alias OliWeb.Delivery.Instructor.PreviewViewSwitch
@@ -1271,6 +1272,7 @@ defmodule OliWeb.PageDeliveryController do
       title: revision.title,
       instructor_view: true,
       instructor_preview_shell?: true,
+      page_access_conditions?: PageAccessConditionsBanner.gated?(section, revision.resource_id),
       display_curriculum_item_numbering: section.display_curriculum_item_numbering,
       app_params: %{
         activityTypes: activity_types,

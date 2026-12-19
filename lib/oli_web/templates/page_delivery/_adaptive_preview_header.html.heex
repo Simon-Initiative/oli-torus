@@ -5,6 +5,27 @@
     --instructor-preview-offset: 80px;
   }
 
+  /* A fixed note strip below the header (24px + note height + 24px) moves the adaptive page UI
+     down by the strip: the revealed gating preview note in Student Preview and the Page Access
+     Conditions banner in Instructor View. */
+  .adaptive-preview-shell.gating-preview-revealed {
+    --adaptive-preview-note-strip: 152px;
+  }
+
+  .adaptive-preview-shell.page-access-conditions {
+    --adaptive-preview-note-strip: 130px;
+  }
+
+  .adaptive-preview-shell.gating-preview-revealed,
+  .adaptive-preview-shell.page-access-conditions {
+    --instructor-preview-offset: calc(80px + var(--adaptive-preview-note-strip));
+  }
+
+  .adaptive-preview-shell.gating-preview-revealed .mainView,
+  .adaptive-preview-shell.page-access-conditions .mainView {
+    top: var(--adaptive-preview-note-strip);
+  }
+
   .adaptive-preview-shell .headerContainer {
     top: var(--instructor-preview-offset);
     z-index: 1040;
