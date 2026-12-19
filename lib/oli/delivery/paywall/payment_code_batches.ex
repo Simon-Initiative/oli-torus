@@ -24,10 +24,16 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   A batch's total counts every code, so redeemed plus unused can be less than the total.
 
   Criteria (`criteria` arguments) are one map shared by the batch list, the code table and the
-  export, built by `search_criteria/1`: `%{}` matches everything, and `%{text_search: text}`
-  matches, in the batch list, batches whose name contains the text or that hold a code containing
-  it, and in a batch's codes, the codes containing it. Codes are compared as `code_query/1`
-  normalizes them.
+  export. `%{}` matches everything. Each key narrows the rows its entry names, and a row must
+  match every key that applies to it:
+
+    * `:text_search` (`search_criteria/1`) - in the batch list, batches whose name contains the
+      text or that hold a code containing it; in a batch's codes, the codes containing it. Codes
+      are compared as `code_query/1` normalizes them.
+    * `:created_after`, `:created_before` and `:created_by` (`batch_criteria/2`) - batches created
+      at or after an instant, batches created before an instant, and batches under one of
+      `creator_options/1`. A batch without a recorded creation time fails either bound.
+    * `:status` (`code_criteria/1`) - codes with that status.
   """
 
   import Ecto.Query, warn: false
@@ -44,6 +50,7 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   @export_rows_per_fetch 1_000
   @export_timeout :timer.minutes(5)
   @not_available "Not available"
+  @api "API"
   @maximum_search_length 255
 
   @batch_sort_fields [
@@ -63,6 +70,11 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
     "invalidated" => :invalidated,
     "inconsistent" => :inconsistent
   }
+
+  @filter_statuses Map.delete(@statuses, "inconsistent")
+  @status_names Map.new(@filter_statuses, fn {name, status} -> {status, name} end)
+  @invalid_minute "Enter a complete date and time."
+  @reversed_minutes "The before date must be later than the after date."
 
   defmacrop code_status(payment) do
     quote do
@@ -139,6 +151,53 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   def search_criteria(_text), do: %{}
 
   @doc """
+  Builds the criteria map of the batch list from request parameters (string keys):
+
+    * `"text_search"` - read by `search_criteria/1`
+    * `"created_after"` and `"created_before"` - a minute typed as `YYYY-MM-DDTHH:MM` in
+      `time_zone`, both inclusive: `:created_after` is the instant the minute starts and
+      `:created_before` the instant the minute ends, which the list excludes. A minute that
+      a daylight saving change skips or repeats is read so the range only widens. An unknown
+      time zone reads the minutes as UTC. A blank value is no bound.
+    * `"created_by"` - `"author-<id>"`, `"api"` or `"not_available"`, read as `{:author, id}`,
+      `:api` or `:not_available` (see `creator_options/1`); any other value is dropped.
+
+  A key is present only when its filter is active. Returns `{:ok, criteria}`, or
+  `{:error, errors}` with a message for each date field that cannot be read, or for
+  `:created_before` when it is earlier than `created_after` as typed.
+  """
+  @spec batch_criteria(map(), String.t()) :: {:ok, map()} | {:error, %{atom() => String.t()}}
+  def batch_criteria(params, time_zone) when is_map(params) and is_binary(time_zone) do
+    after_minute = parse_minute(params["created_after"])
+    before_minute = parse_minute(params["created_before"])
+
+    with :ok <- check_minutes(after_minute, before_minute) do
+      {:ok,
+       params["text_search"]
+       |> search_criteria()
+       |> put_bound(:created_after, after_minute, time_zone)
+       |> put_bound(:created_before, before_minute, time_zone)
+       |> put_creator(params["created_by"])}
+    end
+  end
+
+  @doc """
+  Builds the criteria map of a batch's codes from request parameters (string keys):
+  `"text_search"`, read by `search_criteria/1`, and `"status"`, one of `"unused"`, `"redeemed"`,
+  `"deactivated"` or `"invalidated"`, read as `:status`. Any other status is dropped, so an
+  inconsistent code is found only without a status.
+  """
+  @spec code_criteria(map()) :: map()
+  def code_criteria(params) when is_map(params) do
+    criteria = search_criteria(params["text_search"])
+
+    case Map.fetch(@filter_statuses, params["status"]) do
+      {:ok, status} -> Map.put(criteria, :status, status)
+      :error -> criteria
+    end
+  end
+
+  @doc """
   The text of a payment code search as codes are stored and shown, normalized the way a code is
   read before redemption: separators (`-`) removed, upper case, `O` read as `0` and `I` or `L`
   as `1`. Returns nil when the result is empty or holds a character that no code can contain
@@ -158,8 +217,8 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   end
 
   @doc """
-  Returns one page of the batches in `scope` that match `criteria` (see `search_criteria/1`), and
-  how many match.
+  Returns one page of the batches in `scope` that match `criteria` (see the module
+  documentation), and how many match.
 
   Each row is a batch summary as described in `get_batch/2`, plus `:matching_codes`: how many of
   the batch's codes contain the searched text (zero for a batch found only by its name, and
@@ -376,6 +435,44 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   end
 
   @doc """
+  The creators that the batches of `scope` can be filtered by, as `{label, value}` pairs:
+  each author whose name a batch row shows, ordered by that name, then `{"API", "api"}` and
+  `{"Not available", "not_available"}` when a batch row shows that label (see
+  `creator_label/1`). `batch_criteria/2` reads the values.
+  """
+  @spec creator_options(scope()) :: [{String.t(), String.t()}]
+  def creator_options(scope) do
+    # Batches without a named creator can span several rows (no author, a nil id, or authors with
+    # a blank name), so API and Not available are read across all of them.
+    {named, unnamed} =
+      from(b in PaymentCodeBatch, as: :batch)
+      |> scope_batches(scope)
+      |> join_creator()
+      |> group_by([creator: a], a.id)
+      |> order_by([creator: a], [
+        {:asc_nulls_last,
+         fragment("lower(?)", display_name(a.name, a.given_name, a.family_name))},
+        {:asc, a.id}
+      ])
+      |> select([batch: b, creator: a], %{
+        id: a.id,
+        name: display_name(a.name, a.given_name, a.family_name),
+        api?: filter(count(b.id), b.source == :api) > 0,
+        other?: filter(count(b.id), b.source != :api) > 0
+      })
+      |> Repo.all()
+      |> Enum.split_with(& &1.name)
+
+    Enum.map(named, &{&1.name, "author-#{&1.id}"}) ++
+      for {label, value, present?} <- [
+            {@api, "api", Enum.any?(unnamed, & &1.api?)},
+            {@not_available, "not_available", Enum.any?(unnamed, & &1.other?)}
+          ],
+          present?,
+          do: {label, value}
+  end
+
+  @doc """
   The readable label of a code status.
   """
   @spec status_label(atom()) :: String.t()
@@ -391,7 +488,7 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   """
   @spec creator_label(map()) :: String.t()
   def creator_label(%{created_by_name: name}) when is_binary(name) and name != "", do: name
-  def creator_label(%{source: :api}), do: "API"
+  def creator_label(%{source: :api}), do: @api
   def creator_label(_batch), do: @not_available
 
   @doc """
@@ -408,6 +505,99 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   def not_available, do: @not_available
 
   # ------------------------------------------------------------------
+  # Criteria
+
+  defp parse_minute(nil), do: nil
+
+  defp parse_minute(value) when is_binary(value) do
+    case String.trim(value) do
+      "" -> nil
+      _ -> read_minute(value)
+    end
+  end
+
+  defp parse_minute(_value), do: :error
+
+  # Year 0 is refused, as date inputs do: east of UTC its first hours fall before year 0, which
+  # the time zone conversion cannot represent.
+  defp read_minute(value) do
+    with true <- Regex.match?(~r/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}\z/, value),
+         {:ok, %NaiveDateTime{year: year} = minute} when year > 0 <-
+           NaiveDateTime.from_iso8601(value <> ":00") do
+      {:ok, minute}
+    else
+      _ -> :error
+    end
+  end
+
+  # Compared as typed: distinct minutes that a daylight saving change maps to one instant keep
+  # their order.
+  defp check_minutes({:ok, after_minute}, {:ok, before_minute}) do
+    case NaiveDateTime.compare(before_minute, after_minute) do
+      :lt -> {:error, %{created_before: @reversed_minutes}}
+      _ -> :ok
+    end
+  end
+
+  defp check_minutes(after_minute, before_minute) do
+    errors =
+      for {field, :error} <- [created_after: after_minute, created_before: before_minute],
+          into: %{},
+          do: {field, @invalid_minute}
+
+    case errors do
+      errors when map_size(errors) == 0 -> :ok
+      errors -> {:error, errors}
+    end
+  end
+
+  defp put_bound(criteria, _key, nil, _time_zone), do: criteria
+
+  defp put_bound(criteria, :created_after, {:ok, minute}, time_zone),
+    do: Map.put(criteria, :created_after, to_utc(minute, time_zone, :first))
+
+  defp put_bound(criteria, :created_before, {:ok, minute}, time_zone),
+    do: Map.put(criteria, :created_before, minute_end(minute, time_zone))
+
+  # A skipped minute lasts no time, so it ends where the gap does.
+  defp minute_end(minute, time_zone) do
+    case DateTime.from_naive(minute, time_zone) do
+      {:gap, _just_before, just_after} -> DateTime.shift_zone!(just_after, "Etc/UTC")
+      _ -> minute |> to_utc(time_zone, :second) |> DateTime.add(60)
+    end
+  end
+
+  # A minute skipped by a daylight saving change reads as the first instant after the gap, and a
+  # repeated one as its first occurrence for a lower bound and its second for an upper bound, so
+  # the range only widens.
+  defp to_utc(minute, time_zone, occurrence) do
+    datetime =
+      case DateTime.from_naive(minute, time_zone) do
+        {:ok, datetime} -> datetime
+        {:gap, _just_before, just_after} -> just_after
+        {:ambiguous, first, _second} when occurrence == :first -> first
+        {:ambiguous, _first, second} -> second
+        {:error, _reason} -> DateTime.from_naive!(minute, "Etc/UTC")
+      end
+
+    DateTime.shift_zone!(datetime, "Etc/UTC")
+  end
+
+  defp put_creator(criteria, "api"), do: Map.put(criteria, :created_by, :api)
+  defp put_creator(criteria, "not_available"), do: Map.put(criteria, :created_by, :not_available)
+
+  defp put_creator(criteria, "author-" <> id) do
+    with true <- Regex.match?(~r/\A[1-9][0-9]{0,18}\z/, id),
+         id when id <= @maximum_bigint <- String.to_integer(id) do
+      Map.put(criteria, :created_by, {:author, id})
+    else
+      _ -> criteria
+    end
+  end
+
+  defp put_creator(criteria, _value), do: criteria
+
+  # ------------------------------------------------------------------
   # Queries
 
   defp scope_batches(query, {:template, template_id}) when is_integer(template_id),
@@ -415,9 +605,11 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
 
   defp scope_batches(query, :global), do: query
 
+  defp filter_batches(query, criteria), do: Enum.reduce(criteria, query, &filter_batch/2)
+
   # EXISTS lists a batch once, however many of its codes match.
-  defp filter_batches(query, %{text_search: text} = criteria) do
-    matching_codes = batch_codes() |> filter_codes(criteria) |> select(1)
+  defp filter_batch({:text_search, text}, query) do
+    matching_codes = batch_codes() |> filter_codes(%{text_search: text}) |> select(1)
 
     where(
       query,
@@ -426,10 +618,62 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
     )
   end
 
-  defp filter_batches(query, _criteria), do: query
+  # A batch without a recorded creation time fails both comparisons.
+  defp filter_batch({:created_after, %DateTime{} = instant}, query),
+    do: where(query, [batch: b], b.created_at >= ^instant)
 
-  defp filter_codes(query, %{text_search: text}), do: where(query, ^code_match(text))
-  defp filter_codes(query, _criteria), do: query
+  defp filter_batch({:created_before, %DateTime{} = instant}, query),
+    do: where(query, [batch: b], b.created_at < ^instant)
+
+  defp filter_batch({:created_by, creator}, query),
+    do: query |> join_creator() |> where(^creator_match(creator))
+
+  defp filter_batch(_criterion, query), do: query
+
+  defp join_creator(query) do
+    case has_named_binding?(query, :creator) do
+      true ->
+        query
+
+      false ->
+        join(query, :left, [batch: b], a in Author,
+          as: :creator,
+          on: a.id == b.created_by_author_id
+        )
+    end
+  end
+
+  # The same rule as creator_label/1: a batch is under the option whose label its row shows.
+  defp creator_match({:author, author_id}) do
+    dynamic(
+      [batch: b, creator: a],
+      b.created_by_author_id == ^author_id and
+        not is_nil(display_name(a.name, a.given_name, a.family_name))
+    )
+  end
+
+  defp creator_match(:api) do
+    dynamic(
+      [batch: b, creator: a],
+      is_nil(display_name(a.name, a.given_name, a.family_name)) and b.source == :api
+    )
+  end
+
+  defp creator_match(:not_available) do
+    dynamic(
+      [batch: b, creator: a],
+      is_nil(display_name(a.name, a.given_name, a.family_name)) and b.source != :api
+    )
+  end
+
+  defp filter_codes(query, criteria), do: Enum.reduce(criteria, query, &filter_code/2)
+
+  defp filter_code({:text_search, text}, query), do: where(query, ^code_match(text))
+
+  defp filter_code({:status, status}, query) when is_map_key(@status_names, status),
+    do: where(query, [payment: p], code_status(p) == ^Map.fetch!(@status_names, status))
+
+  defp filter_code(_criterion, query), do: query
 
   defp code_match(text) do
     case code_query(text) do

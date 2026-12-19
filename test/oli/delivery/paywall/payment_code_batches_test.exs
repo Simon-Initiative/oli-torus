@@ -10,6 +10,7 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
 
   @paging %Paging{offset: 0, limit: 20}
   @newest %Sorting{field: :created_at, direction: :desc}
+  @new_york "America/New_York"
 
   defp insert_codes(batch, section_id, count, attrs \\ %{}) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
@@ -462,6 +463,176 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
     end
   end
 
+  describe "batch_criteria/2" do
+    defp batch_criteria(params, time_zone \\ @new_york),
+      do: PaymentCodeBatches.batch_criteria(params, time_zone)
+
+    test "reads the text, the creator and each bound as the minute typed in the time zone" do
+      assert batch_criteria(%{
+               "text_search" => "  zephyr ",
+               "created_after" => "2026-01-15T16:30",
+               "created_before" => "2026-01-20T09:05",
+               "created_by" => "author-42"
+             }) ==
+               {:ok,
+                %{
+                  text_search: "zephyr",
+                  created_after: ~U[2026-01-15 21:30:00Z],
+                  # Exclusive: the end of the typed minute.
+                  created_before: ~U[2026-01-20 14:06:00Z],
+                  created_by: {:author, 42}
+                }}
+
+      assert batch_criteria(%{"created_by" => "api"}) == {:ok, %{created_by: :api}}
+
+      assert batch_criteria(%{"created_by" => "not_available"}) ==
+               {:ok, %{created_by: :not_available}}
+    end
+
+    test "a blank field is no bound, so either bound alone is a range" do
+      assert batch_criteria(%{}) == {:ok, %{}}
+      assert batch_criteria(%{"created_after" => "", "created_before" => " "}) == {:ok, %{}}
+
+      assert batch_criteria(%{"created_after" => "2026-01-15T16:30", "created_before" => ""}) ==
+               {:ok, %{created_after: ~U[2026-01-15 21:30:00Z]}}
+
+      assert batch_criteria(%{"created_before" => "2026-01-15T16:30"}) ==
+               {:ok, %{created_before: ~U[2026-01-15 21:31:00Z]}}
+    end
+
+    test "rejects a value that is not a complete date and time, on its own field" do
+      for value <- [
+            "2026-02-30T09:00",
+            "2026-01-15",
+            "2026-01-15T09:00:00",
+            "2026-01-15 09:00",
+            "garbage",
+            ["2026-01-15T09:00"]
+          ] do
+        assert batch_criteria(%{"created_after" => value, "created_before" => "2026-01-20T09:00"}) ==
+                 {:error, %{created_after: "Enter a complete date and time."}}
+
+        assert batch_criteria(%{"created_before" => value}) ==
+                 {:error, %{created_before: "Enter a complete date and time."}}
+      end
+
+      # No date input submits year 0, and east of UTC its first hours fall before year 0.
+      assert {:ok, _} = batch_criteria(%{"created_after" => "0001-01-01T00:00"}, "Asia/Tokyo")
+
+      for zone <- ["Asia/Tokyo", @new_york] do
+        assert batch_criteria(%{"created_after" => "0000-01-01T00:00"}, zone) ==
+                 {:error, %{created_after: "Enter a complete date and time."}}
+      end
+
+      assert batch_criteria(%{
+               "created_after" => "garbage",
+               "created_before" => "2026-02-30T09:00"
+             }) ==
+               {:error,
+                %{
+                  created_after: "Enter a complete date and time.",
+                  created_before: "Enter a complete date and time."
+                }}
+    end
+
+    test "rejects a before date earlier than the After date as typed; equal minutes are a range" do
+      assert batch_criteria(%{
+               "created_after" => "2026-01-20T09:00",
+               "created_before" => "2026-01-15T09:00"
+             }) ==
+               {:error, %{created_before: "The before date must be later than the after date."}}
+
+      assert batch_criteria(%{
+               "created_after" => "2026-01-15T09:00",
+               "created_before" => "2026-01-15T09:00"
+             }) ==
+               {:ok,
+                %{
+                  created_after: ~U[2026-01-15 14:00:00Z],
+                  created_before: ~U[2026-01-15 14:01:00Z]
+                }}
+
+      # 02:20 and 02:40 do not exist on 2026-03-08 in New York and both become 03:00 EDT: the order
+      # that counts is the one typed.
+      assert {:ok, _} =
+               batch_criteria(%{
+                 "created_after" => "2026-03-08T02:20",
+                 "created_before" => "2026-03-08T02:40"
+               })
+
+      assert {:error, %{created_before: _}} =
+               batch_criteria(%{
+                 "created_after" => "2026-03-08T02:40",
+                 "created_before" => "2026-03-08T02:20"
+               })
+    end
+
+    test "widens the range at a daylight saving change instead of failing" do
+      # 02:00-02:59 does not exist on 2026-03-08 in New York: both bounds move to 03:00 EDT.
+      assert batch_criteria(%{"created_after" => "2026-03-08T02:30"}) ==
+               {:ok, %{created_after: ~U[2026-03-08 07:00:00Z]}}
+
+      assert batch_criteria(%{"created_before" => "2026-03-08T02:30"}) ==
+               {:ok, %{created_before: ~U[2026-03-08 07:00:00Z]}}
+
+      # 01:00-01:59 happens twice on 2026-11-01: After takes the first, before the second.
+      assert batch_criteria(%{"created_after" => "2026-11-01T01:30"}) ==
+               {:ok, %{created_after: ~U[2026-11-01 05:30:00Z]}}
+
+      assert batch_criteria(%{"created_before" => "2026-11-01T01:30"}) ==
+               {:ok, %{created_before: ~U[2026-11-01 06:31:00Z]}}
+    end
+
+    test "a before minute just ahead of a repeated hour ends with that minute" do
+      assert batch_criteria(%{"created_before" => "2026-11-01T00:59"}) ==
+               {:ok, %{created_before: ~U[2026-11-01 05:00:00Z]}}
+    end
+
+    test "reads the minutes as UTC when the time zone is unknown" do
+      assert batch_criteria(%{"created_after" => "2026-01-15T16:30"}, "Mars/Olympus_Mons") ==
+               {:ok, %{created_after: ~U[2026-01-15 16:30:00Z]}}
+    end
+
+    test "drops a creator it cannot read" do
+      for value <- [
+            "author-0",
+            "author-01",
+            "author-",
+            "author-x",
+            "author-9223372036854775808",
+            "Hal Turner",
+            "API",
+            "",
+            ["api"]
+          ] do
+        assert batch_criteria(%{"created_by" => value}) == {:ok, %{}}
+      end
+
+      assert batch_criteria(%{"created_by" => "author-9223372036854775807"}) ==
+               {:ok, %{created_by: {:author, 9_223_372_036_854_775_807}}}
+    end
+  end
+
+  describe "code_criteria/1" do
+    test "reads the text and the four statuses an admin can choose, and drops any other status" do
+      for {value, status} <- [
+            {"unused", :unused},
+            {"redeemed", :redeemed},
+            {"deactivated", :deactivated},
+            {"invalidated", :invalidated}
+          ] do
+        assert PaymentCodeBatches.code_criteria(%{"text_search" => " 92qt ", "status" => value}) ==
+                 %{text_search: "92qt", status: status}
+      end
+
+      for value <- ["inconsistent", "", "Unused", "all", nil, ["unused"]] do
+        assert PaymentCodeBatches.code_criteria(%{"status" => value}) == %{}
+      end
+
+      assert PaymentCodeBatches.code_criteria(%{}) == %{}
+    end
+  end
+
   describe "code_query/1" do
     test "normalizes like code redemption and gives nil when no code can match" do
       assert PaymentCodeBatches.code_query("h7k4-92qt") == "H7K492QT"
@@ -589,6 +760,258 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
     end
   end
 
+  describe "browse_batches/4 with filters" do
+    setup do
+      template = insert(:section, type: :blueprint, requires_payment: true)
+      hal = insert(:author, name: "Hal Turner", given_name: "Hal", family_name: "Turner")
+      mia = insert(:author, name: "Mia Bowen", given_name: "Mia", family_name: "Bowen")
+
+      %{filter_template: template, filter_scope: {:template, template.id}, hal: hal, mia: mia}
+    end
+
+    defp batch_at(template, name, created_at, attrs \\ []) do
+      insert(
+        :payment_code_batch,
+        [section: template, name: name, created_at: created_at] ++ attrs
+      )
+    end
+
+    # The count is a query of its own, so every filter must reach it as well as the rows.
+    defp filtered_ids(scope, params, time_zone \\ "Etc/UTC") do
+      {:ok, criteria} = PaymentCodeBatches.batch_criteria(params, time_zone)
+
+      %{rows: rows, total_count: total_count} =
+        PaymentCodeBatches.browse_batches(
+          scope,
+          criteria,
+          %Paging{offset: 0, limit: 100},
+          @newest
+        )
+
+      assert total_count == length(rows)
+      rows |> Enum.map(& &1.id) |> Enum.sort()
+    end
+
+    test "a batch must meet the search, the creator and the date range together", c do
+      in_march = ~U[2026-03-10 15:00:00Z]
+      match = batch_at(c.filter_template, "Zephyr Bookstore 2026", in_march, created_by: c.hal)
+
+      other_creator =
+        batch_at(c.filter_template, "Zephyr Bookstore Annex", in_march, created_by: c.mia)
+
+      other_month =
+        batch_at(c.filter_template, "Zephyr Bookstore April", ~U[2026-04-10 15:00:00Z],
+          created_by: c.hal
+        )
+
+      other_name = batch_at(c.filter_template, "Quokka Pilot", in_march, created_by: c.hal)
+
+      params = %{
+        "text_search" => "zephyr",
+        "created_by" => "author-#{c.hal.id}",
+        "created_after" => "2026-03-01T00:00",
+        "created_before" => "2026-03-31T23:59"
+      }
+
+      assert filtered_ids(c.filter_scope, params) == [match.id]
+
+      # Each of the others fails one criterion only.
+      for {batch, param} <- [
+            {other_creator, "created_by"},
+            {other_month, "created_before"},
+            {other_name, "text_search"}
+          ] do
+        assert batch.id in filtered_ids(c.filter_scope, Map.delete(params, param))
+      end
+    end
+
+    test "filters by the recorded creation time, and a batch without one only without bounds",
+         c do
+      created_inside =
+        batch_at(c.filter_template, "Created in March", ~U[2026-03-10 15:00:00Z],
+          inserted_at: ~U[2026-05-01 15:00:00Z]
+        )
+
+      inserted_inside =
+        batch_at(c.filter_template, "Inserted in March", ~U[2026-05-01 15:00:00Z],
+          inserted_at: ~U[2026-03-10 15:00:00Z]
+        )
+
+      unknown = batch_at(c.filter_template, "Legacy Codes", nil, source: :legacy)
+
+      assert filtered_ids(c.filter_scope, %{}) ==
+               Enum.sort([created_inside.id, inserted_inside.id, unknown.id])
+
+      assert filtered_ids(c.filter_scope, %{
+               "created_after" => "2026-03-01T00:00",
+               "created_before" => "2026-03-31T23:59"
+             }) == [created_inside.id]
+
+      assert filtered_ids(c.filter_scope, %{"created_after" => "2026-03-01T00:00"}) ==
+               Enum.sort([created_inside.id, inserted_inside.id])
+
+      assert filtered_ids(c.filter_scope, %{"created_before" => "2026-03-31T23:59"}) ==
+               [created_inside.id]
+    end
+
+    test "reads the bounds in the admin's time zone and keeps the whole typed minute", c do
+      [at_29_59, at_30_00, at_30_59, at_31_00] =
+        for at <- [
+              ~U[2026-01-15 21:29:59Z],
+              ~U[2026-01-15 21:30:00Z],
+              ~U[2026-01-15 21:30:59Z],
+              ~U[2026-01-15 21:31:00Z]
+            ] do
+          batch_at(c.filter_template, "Created #{at}", at)
+        end
+
+      # 16:30 in New York is 21:30 UTC in January.
+      assert filtered_ids(c.filter_scope, %{"created_before" => "2026-01-15T16:30"}, @new_york) ==
+               [at_29_59.id, at_30_00.id, at_30_59.id]
+
+      assert filtered_ids(c.filter_scope, %{"created_after" => "2026-01-15T16:30"}, @new_york) ==
+               [at_30_00.id, at_30_59.id, at_31_00.id]
+    end
+
+    test "lists each batch under the creator its row shows, within the template", c do
+      nameless = insert(:author, name: " ", given_name: nil, family_name: nil)
+      at = ~U[2026-03-10 15:00:00Z]
+      by_hal = batch_at(c.filter_template, "By Hal", at, created_by: c.hal)
+      api_by_hal = batch_at(c.filter_template, "API by Hal", at, created_by: c.hal, source: :api)
+      api = batch_at(c.filter_template, "Through the API", at, source: :api)
+      legacy = batch_at(c.filter_template, "Legacy Codes", nil, source: :legacy)
+      by_nameless = batch_at(c.filter_template, "By a nameless author", at, created_by: nameless)
+      batch_at(c.other_template, "Other template by Hal", at, created_by: c.hal)
+
+      expected = %{
+        "author-#{c.hal.id}" => [by_hal.id, api_by_hal.id],
+        "api" => [api.id],
+        "not_available" => [legacy.id, by_nameless.id],
+        "author-#{nameless.id}" => [],
+        "author-#{c.mia.id}" => []
+      }
+
+      for {created_by, ids} <- expected do
+        assert {created_by, filtered_ids(c.filter_scope, %{"created_by" => created_by})} ==
+                 {created_by, Enum.sort(ids)}
+      end
+
+      # Every batch is under exactly one option: the one labelled as its row.
+      options = PaymentCodeBatches.creator_options(c.filter_scope)
+
+      under =
+        for {label, value} <- options,
+            id <- filtered_ids(c.filter_scope, %{"created_by" => value}),
+            do: {id, label}
+
+      %{rows: rows} =
+        PaymentCodeBatches.browse_batches(c.filter_scope, %{}, @paging, @newest)
+
+      assert Enum.sort(under) ==
+               rows |> Enum.map(&{&1.id, PaymentCodeBatches.creator_label(&1)}) |> Enum.sort()
+
+      assert length(rows) == 5
+    end
+  end
+
+  describe "creator_options/1" do
+    test "lists the template's named creators by name, then API when a batch came from it", c do
+      template = insert(:section, type: :blueprint, requires_payment: true)
+      # Created in the order the result must overturn: by id, Mia comes first.
+      mia = insert(:author, name: "Mia Bowen", given_name: "Mia", family_name: "Bowen")
+      hal = insert(:author, name: "Hal Turner", given_name: "Hal", family_name: "Turner")
+      ada = insert(:author, name: "Ada Foreign", given_name: "Ada", family_name: "Foreign")
+
+      for {author, source} <- [{mia, :admin}, {hal, :admin}, {hal, :admin}, {nil, :api}] do
+        insert(:payment_code_batch, section: template, created_by: author, source: source)
+      end
+
+      insert(:payment_code_batch, section: c.other_template, created_by: ada)
+
+      assert PaymentCodeBatches.creator_options({:template, template.id}) == [
+               {"Hal Turner", "author-#{hal.id}"},
+               {"Mia Bowen", "author-#{mia.id}"},
+               {"API", "api"}
+             ]
+    end
+
+    test "a creator without a name is Not available, and a named creator wins over API", c do
+      template = insert(:section, type: :blueprint, requires_payment: true)
+      nameless = insert(:author, name: " ", given_name: nil, family_name: nil)
+      insert(:payment_code_batch, section: template, created_by: nameless, source: :admin)
+      insert(:payment_code_batch, section: template, created_by: c.admin, source: :api)
+
+      assert PaymentCodeBatches.creator_options({:template, template.id}) == [
+               {"Hal Turner", "author-#{c.admin.id}"},
+               {"Not available", "not_available"}
+             ]
+    end
+  end
+
+  describe "browse_codes/5 and stream_export/4 with a status" do
+    test "each status lists and exports exactly its codes; inconsistent ones only without one",
+         c do
+      expected = %{
+        "unused" => [c.codes.unused],
+        "redeemed" => [c.codes.redeemed, c.codes.transferred],
+        "deactivated" => [c.codes.deactivated],
+        "invalidated" => [c.codes.invalidated],
+        "" => Map.values(c.codes)
+      }
+
+      for {status, codes} <- expected do
+        criteria = PaymentCodeBatches.code_criteria(%{"status" => status})
+        ids = codes |> Enum.map(& &1.id) |> Enum.sort()
+
+        assert {:ok, %{batch: batch, rows: rows, total_count: total_count}} =
+                 PaymentCodeBatches.browse_codes(
+                   c.scope,
+                   c.legacy.id,
+                   criteria,
+                   @paging,
+                   %Sorting{
+                     field: :code,
+                     direction: :asc
+                   }
+                 )
+
+        assert {status, rows |> Enum.map(& &1.id) |> Enum.sort(), total_count} ==
+                 {status, ids, length(ids)}
+
+        # The batch's own counts stay whole.
+        assert batch.total_codes == 6
+
+        assert {:ok, exported} =
+                 PaymentCodeBatches.stream_export(c.scope, c.legacy.id, criteria, fn _, codes ->
+                   codes |> Enum.map(& &1.id) |> Enum.sort()
+                 end)
+
+        assert {status, exported} == {status, ids}
+      end
+    end
+
+    test "a status and a search must both match", c do
+      batch = legacy_batch(c.template)
+
+      [unused_match, redeemed_match, _unused_other] =
+        insert_code_values(batch, c.template.id, ["QS92QTAA", "QS92QTBB", "ZZ11MKAA"])
+
+      redeem!(
+        redeemed_match,
+        insert(:enrollment, section: c.course, user: insert(:user)),
+        c.redeemed_on
+      )
+
+      criteria =
+        PaymentCodeBatches.code_criteria(%{"text_search" => "qs92qt", "status" => "unused"})
+
+      assert {:ok, %{rows: [row], total_count: 1}} =
+               PaymentCodeBatches.browse_codes(c.scope, batch.id, criteria, @paging, @newest)
+
+      assert row.id == unused_match.id
+    end
+  end
+
   describe "browse_codes/5 with a text search" do
     setup c do
       batch = insert(:payment_code_batch, section: c.template, name: "Twenty five")
@@ -708,6 +1131,29 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
                end)
 
       assert exported == match_ids
+
+      {:ok, filters} =
+        PaymentCodeBatches.batch_criteria(
+          %{"text_search" => "qa77km", "created_by" => "not_available"},
+          "Etc/UTC"
+        )
+
+      assert %{rows: [%{matching_codes: 2}]} =
+               PaymentCodeBatches.browse_batches(c.scope, filters, @paging, @newest)
+
+      unused =
+        PaymentCodeBatches.code_criteria(%{"text_search" => "qa77km", "status" => "unused"})
+
+      assert {:ok, %{rows: unused_rows}} =
+               PaymentCodeBatches.browse_codes(c.scope, c.legacy.id, unused, @paging, @newest)
+
+      assert unused_rows |> Enum.map(& &1.id) |> Enum.sort() == match_ids
+
+      assert {:ok, ^match_ids} =
+               PaymentCodeBatches.stream_export(c.scope, c.legacy.id, unused, fn _, codes ->
+                 codes |> Enum.map(& &1.id) |> Enum.sort()
+               end)
+
       assert snapshot.() == before
       assert length(before) == 8
     end

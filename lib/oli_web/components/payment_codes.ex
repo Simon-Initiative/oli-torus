@@ -17,7 +17,7 @@ defmodule OliWeb.Components.PaymentCodes do
   alias Oli.Delivery.Paywall.PaymentCodeBatches
   alias OliWeb.Common.{FormatDateTime, SessionContext, StripedPagedTable}
   alias OliWeb.Components.DesignTokens.Primitives.{Button, SearchBar}
-  alias OliWeb.Components.Modal
+  alias OliWeb.Components.{Modal, RemovableChip}
   alias OliWeb.Icons
   alias Phoenix.LiveView.AsyncResult
 
@@ -190,11 +190,464 @@ defmodule OliWeb.Components.PaymentCodes do
   end
 
   @doc """
+  The status filter of a batch's codes: a button showing its visible "Status" label and the
+  chosen status ("Status: All" when none), which opens the list of statuses a code can be filtered
+  by. Choosing one shows it on the button, sends `change` with `status` (`""` for All), closes the
+  list and returns focus to the button. A chosen status shows in the active style once `value`
+  holds it. The button's `data-focus` holds the command that focuses it, for the page to run once
+  the filters clear.
+
+  `key` must differ on every mount of the page: with `value`, it names the elements that show the
+  status, so a status shown before the page applied it never outlives a new `value` or a remount.
+
+  The button hugs its text and never grows past its container: in a narrower one it clips the
+  status.
+  """
+  attr :id, :string, required: true
+  attr :key, :string, required: true
+  attr :value, :string, default: ""
+  attr :change, :string, required: true
+
+  def status_filter(assigns) do
+    options = [
+      {"", "All"}
+      | for(
+          status <- [:unused, :redeemed, :deactivated, :invalidated],
+          do: {Atom.to_string(status), PaymentCodeBatches.status_label(status)}
+        )
+    ]
+
+    assigns =
+      assign(assigns,
+        options: options,
+        list_id: "#{assigns.id}-options",
+        trigger_id: "#{assigns.id}-trigger",
+        text_id: option_id("#{assigns.id}-text-#{assigns.key}", assigns.value)
+      )
+
+    assigns =
+      assign(assigns,
+        select: fn value ->
+          JS.set_attribute({"hidden", "hidden"}, to: "##{assigns.text_id} > span")
+          |> JS.remove_attribute("hidden", to: "##{option_id(assigns.text_id, value)}")
+          |> JS.push(assigns.change, value: %{status: value})
+          |> JS.hide(to: "##{assigns.list_id}")
+          |> JS.focus(to: "##{assigns.trigger_id}")
+        end
+      )
+
+    ~H"""
+    <div
+      id={@id}
+      phx-hook="AccessibleFilterDropdown"
+      phx-click-away={JS.hide(to: "##{@list_id}")}
+      class="relative flex min-w-0 max-w-full"
+    >
+      <button
+        id={@trigger_id}
+        type="button"
+        data-filter-trigger
+        data-focus={JS.focus()}
+        aria-expanded="false"
+        aria-controls={@list_id}
+        phx-click={JS.toggle(to: "##{@list_id}")}
+        class={[
+          "relative flex h-[35px] min-w-0 max-w-full cursor-pointer items-center rounded-[3px] border bg-Background-bg-secondary pl-[9px] pr-[35px] text-base font-semibold leading-6",
+          "focus-visible:outline focus-visible:outline-2 focus-visible:outline-Text-text-link",
+          if(@value == "",
+            do:
+              "border-Border-border-default text-Text-text-high hover:border-Text-text-button hover:text-Text-text-button",
+            else: "border-Text-text-button text-Text-text-button"
+          )
+        ]}
+      >
+        <span class="truncate" phx-no-format>Status: <span id={@text_id}><span
+              :for={{value, label} <- @options}
+              id={option_id(@text_id, value)}
+              hidden={value != @value}
+            >{label}</span></span></span>
+        <Icons.chevron_down
+          variant="stroke"
+          view_box="0 0 16 16"
+          path="M4 7L8 11L12 7"
+          width="16"
+          height="16"
+          class="pointer-events-none absolute right-[9px] top-1/2 -translate-y-1/2"
+        />
+      </button>
+      <.option_list
+        id={@list_id}
+        options={@options}
+        selected={@value}
+        select={@select}
+        class="left-[-2px] top-[37px] min-w-[113px] w-max"
+      />
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :options, :list, required: true, doc: "`{value, label}` pairs, in the order shown"
+  attr :selected, :string, required: true
+
+  attr :select, :any,
+    required: true,
+    doc: "a function from an option's value to its click's command"
+
+  attr :class, :any, default: nil
+
+  defp option_list(assigns) do
+    ~H"""
+    <div
+      id={@id}
+      data-filter-panel
+      phx-hook="DropdownListFocus"
+      class={[
+        "absolute z-50 hidden overflow-y-auto rounded-md border border-Specially-Tokens-Border-border-input bg-Specially-Tokens-Fill-fill-input px-2 py-1",
+        @class
+      ]}
+    >
+      <button
+        :for={{value, label} <- @options}
+        id={option_id(@id, value)}
+        type="button"
+        aria-current={value == @selected && "true"}
+        phx-click={@select.(value)}
+        class="group flex min-h-[24px] w-full cursor-pointer items-center justify-between gap-2 py-1 text-left text-sm font-normal leading-4 [overflow-wrap:anywhere] text-Text-text-low aria-[current=true]:text-Text-text-high focus-visible:outline focus-visible:outline-2 focus-visible:outline-Text-text-link"
+      >
+        {label}
+        <Icons.check_16 class="invisible shrink-0 stroke-current group-aria-[current=true]:visible" />
+      </button>
+    </div>
+    """
+  end
+
+  defp option_id(list_id, ""), do: "#{list_id}-none"
+  defp option_id(list_id, value), do: "#{list_id}-#{value}"
+
+  attr :id, :string, required: true
+  attr :value, :string, required: true
+  attr :options, :list, required: true, doc: "`{value, label}` pairs, \"Select option\" first"
+
+  # The choice stays on the client until Apply, so a date typed in the same form is kept; its id
+  # changes with the form key, so closing the panel renders the applied value afresh.
+  defp creator_select(assigns) do
+    assigns =
+      assign(assigns,
+        list_id: "#{assigns.id}-options",
+        trigger_id: "#{assigns.id}-trigger",
+        text_id: "#{assigns.id}-text",
+        input_id: "#{assigns.id}-value"
+      )
+
+    assigns =
+      assign(assigns,
+        select: fn value ->
+          JS.set_attribute({"value", value}, to: "##{assigns.input_id}")
+          |> JS.set_attribute({"hidden", "hidden"}, to: "##{assigns.text_id} > span")
+          |> JS.remove_attribute("hidden", to: "##{option_id(assigns.text_id, value)}")
+          |> JS.remove_attribute("aria-current", to: "##{assigns.list_id} [aria-current]")
+          |> JS.set_attribute({"aria-current", "true"},
+            to: "##{option_id(assigns.list_id, value)}"
+          )
+          |> JS.hide(to: "##{assigns.list_id}")
+          |> JS.focus(to: "##{assigns.trigger_id}")
+        end
+      )
+
+    ~H"""
+    <div
+      id={@id}
+      phx-hook="AccessibleFilterDropdown"
+      phx-click-away={JS.hide(to: "##{@list_id}")}
+      class="relative"
+    >
+      <input type="hidden" id={@input_id} name="created_by" value={@value} />
+      <button
+        id={@trigger_id}
+        type="button"
+        data-filter-trigger
+        aria-expanded="false"
+        aria-controls={@list_id}
+        aria-labelledby={"#{@id}-label #{@text_id}"}
+        phx-click={JS.toggle(to: "##{@list_id}")}
+        class="flex h-[34px] w-full cursor-pointer items-center rounded-md border border-Specially-Tokens-Border-border-input bg-Specially-Tokens-Fill-fill-input py-[3px] pl-[6px] pr-12 text-left text-base font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-Text-text-link"
+      >
+        <span id={@text_id} class="min-w-0 truncate">
+          <span
+            :for={{value, label} <- @options}
+            id={option_id(@text_id, value)}
+            hidden={value != @value}
+            class={if(value == "", do: "text-Text-text-low", else: "text-Text-text-high")}
+            phx-no-format
+          >{label}</span>
+        </span>
+        <Icons.chevron_down
+          variant="stroke"
+          view_box="0 0 24 24"
+          path="M6 9L12 15L18 9"
+          width="24"
+          height="24"
+          stroke_width="2"
+          class="pointer-events-none absolute right-[18px] top-[17px] -translate-y-1/2 text-Icon-icon-default"
+        />
+      </button>
+      <.option_list
+        id={@list_id}
+        options={@options}
+        selected={@value}
+        select={@select}
+        class="left-0 top-9 max-h-60 w-full"
+      />
+    </div>
+    """
+  end
+
+  @doc """
+  The batch list's filters: a **Filter** button, the Clear All Filters button, and the dialog the
+  Filter button controls, with the creation date range and the creator. The page owns whether the
+  dialog is `open`: the Filter button sends `toggle`; Cancel and Escape send `cancel` with
+  `focus: "true"`, for the Filter button to take focus back, and a click outside sends it without,
+  leaving focus where the admin clicked. The form sends `apply` with `created_after`,
+  `created_before` and `created_by`. Each date field's `data-focus` holds the command that
+  focuses it.
+
+  `values` are the values the form shows; `errors` maps `:created_after` / `:created_before` to
+  the message shown under that field. A new `form_key` renders a new form with new fields, so
+  neither a rejected draft nor a value typed and then cancelled comes back; the page makes it
+  unique to each mount, so a reconnect does not restore one either. `active_count` is the number of filters applied: the Filter button shows a dot
+  and says the count inside its accessible name.
+  """
+  attr :id, :string, required: true
+  attr :open, :boolean, required: true
+  attr :form_key, :string, required: true
+  attr :values, :map, required: true
+  attr :errors, :map, default: %{}
+  attr :creator_options, :list, required: true
+  attr :active_count, :integer, required: true
+  attr :toggle, :string, required: true
+  attr :cancel, :string, required: true
+  attr :apply, :string, required: true
+  attr :clear, :string, required: true
+
+  def filter_panel(assigns) do
+    ~H"""
+    <div
+      id={@id}
+      class="relative flex flex-wrap items-center gap-2"
+      phx-click-away={@open && JS.push(@cancel)}
+    >
+      <button
+        id={"#{@id}-button"}
+        type="button"
+        aria-expanded={to_string(@open)}
+        aria-controls={"#{@id}-panel"}
+        phx-click={@toggle}
+        data-focus={JS.focus()}
+        class="flex h-[34px] min-w-[88px] items-center gap-1.5 whitespace-nowrap rounded-[3px] px-1.5 text-base font-medium leading-6 text-Text-text-high hover:text-Text-text-button"
+      >
+        <span aria-hidden="true"><Icons.filter class="stroke-current" /></span>
+        Filter
+        <span
+          :if={@active_count > 0}
+          data-filters-applied
+          aria-hidden="true"
+          class="h-2 w-2 shrink-0 rounded-full bg-Text-text-button"
+        >
+        </span>
+        <span :if={@active_count > 0} class="sr-only">{filters_applied(@active_count)}</span>
+      </button>
+      <.clear_filters_button id={"#{@id}-clear"} active={@active_count > 0} clear={@clear} />
+      <div
+        id={"#{@id}-panel"}
+        role={@open && "dialog"}
+        aria-label={@open && "Filters"}
+        phx-window-keydown={@open && JS.push(@cancel, value: %{focus: "true"})}
+        phx-key="Escape"
+        phx-hook="KeepInViewport"
+        class={[
+          "absolute left-0 top-full z-50 mt-2 w-[660px] rounded-md bg-Background-bg-secondary pb-9 pl-[23px] pr-[27px] pt-5 shadow-[0px_2px_6.1px_0px_rgba(0,0,0,0.25)]",
+          !@open && "hidden"
+        ]}
+      >
+        <.form
+          id={"#{@id}-form-#{@form_key}"}
+          for={%{}}
+          phx-submit={@apply}
+          class="flex flex-col gap-[21px]"
+        >
+          <fieldset class="flex flex-col gap-2.5">
+            <legend class="mb-2.5 text-base font-medium leading-[11px] text-Text-text-high">
+              Creation Date
+            </legend>
+            <div class="flex flex-col gap-1">
+              <p id={"#{@id}-hint"} class="text-sm leading-4 text-Text-text-high">
+                If both dates are specified, they will be interpreted as a range.
+              </p>
+              <div class="flex flex-wrap items-start gap-x-1.5 gap-y-2">
+                <.date_bound
+                  id={@id}
+                  form_key={@form_key}
+                  field="created_after"
+                  error_key={:created_after}
+                  label="After"
+                  gap="gap-[7px]"
+                  values={@values}
+                  errors={@errors}
+                />
+                <.date_bound
+                  id={@id}
+                  form_key={@form_key}
+                  field="created_before"
+                  error_key={:created_before}
+                  label="and/or before"
+                  gap="gap-2"
+                  values={@values}
+                  errors={@errors}
+                />
+              </div>
+            </div>
+          </fieldset>
+          <div class="flex flex-col gap-2">
+            <label
+              id={"#{@id}-created_by-#{@form_key}-label"}
+              for={"#{@id}-created_by-#{@form_key}-trigger"}
+              class="text-base font-medium leading-[11px] text-Text-text-high"
+            >
+              Created by
+            </label>
+            <.creator_select
+              id={"#{@id}-created_by-#{@form_key}"}
+              value={@values["created_by"] || ""}
+              options={[{"", "Select option"} | Enum.map(@creator_options, fn {l, v} -> {v, l} end)]}
+            />
+          </div>
+          <div class="flex justify-end gap-[21px]">
+            <Button.button
+              type="button"
+              variant={:secondary}
+              size={:sm}
+              phx-click={JS.push(@cancel, value: %{focus: "true"})}
+            >
+              Cancel
+            </Button.button>
+            <Button.button type="submit" variant={:primary} size={:sm}>Apply</Button.button>
+          </div>
+        </.form>
+      </div>
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :form_key, :string, required: true
+  attr :field, :string, required: true
+  attr :error_key, :atom, required: true
+  attr :label, :string, required: true
+  attr :gap, :string, required: true
+  attr :values, :map, required: true
+  attr :errors, :map, required: true
+
+  defp date_bound(assigns) do
+    assigns =
+      assign(assigns,
+        input_id: "#{assigns.id}-#{assigns.field}-#{assigns.form_key}",
+        error: Map.get(assigns.errors, assigns.error_key)
+      )
+
+    ~H"""
+    <div class="flex flex-col gap-1">
+      <div class={["flex items-center", @gap]}>
+        <label for={@input_id} class="text-sm text-Text-text-high">{@label}</label>
+        <div class="relative">
+          <input
+            id={@input_id}
+            type="datetime-local"
+            name={@field}
+            value={@values[@field]}
+            aria-invalid={@error && "true"}
+            data-focus={JS.focus()}
+            aria-describedby={
+              Enum.join(["#{@id}-hint" | List.wrap(@error && "#{@input_id}-error")], " ")
+            }
+            class="h-8 w-[188px] rounded-lg border border-Specially-Tokens-Border-border-input !bg-Specially-Tokens-Fill-fill-input py-[7px] pl-[7px] pr-[5px] text-sm leading-4 text-Text-text-high [&::-webkit-calendar-picker-indicator]:m-0 [&::-webkit-calendar-picker-indicator]:h-4 [&::-webkit-calendar-picker-indicator]:w-4 [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:p-0 [&::-webkit-calendar-picker-indicator]:opacity-0"
+          />
+          <Icons.calendar class="pointer-events-none absolute right-1.5 top-2 hidden stroke-Icon-icon-default supports-[selector(::-webkit-calendar-picker-indicator)]:block" />
+        </div>
+      </div>
+      <p :if={@error} id={"#{@input_id}-error"} role="alert" class="text-sm text-Text-text-danger">
+        {@error}
+      </p>
+    </div>
+    """
+  end
+
+  defp filters_applied(1), do: "1 filter applied"
+  defp filters_applied(count), do: "#{count} filters applied"
+
+  @doc """
+  The applied filters as removable chips, in the order given. Each chip's remove button is named
+  "Remove filter <label>" and sends `remove` with `filter` set to the chip's `key`. A chip's id is
+  `<id>-<key>` and its `data-focus` holds the command that focuses its remove button. Renders
+  nothing without chips.
+  """
+  attr :id, :string, required: true
+  attr :chips, :list, required: true, doc: "maps with a `key` and a `label`"
+  attr :remove, :string, required: true
+
+  def filter_chips(assigns) do
+    ~H"""
+    <div
+      :if={@chips != []}
+      id={@id}
+      class="flex flex-wrap items-center gap-x-1 gap-y-2 [&>*]:max-w-full [&_span]:whitespace-normal [&_span]:break-words sm:[&_span]:whitespace-nowrap"
+    >
+      <RemovableChip.removable_chip
+        :for={chip <- @chips}
+        id={"#{@id}-#{chip.key}"}
+        data-focus={JS.focus(to: "##{@id}-#{chip.key} button")}
+        label={chip.label}
+        remove_label={"Remove filter #{chip.label}"}
+        on_remove={@remove}
+        values={%{filter: chip.key}}
+      />
+    </div>
+    """
+  end
+
+  @doc """
+  The Clear All Filters button. It sends `clear`, and is disabled while no filter is `active`
+  (a search alone is not a filter).
+  """
+  attr :id, :string, required: true
+  attr :active, :boolean, required: true
+  attr :clear, :string, required: true
+
+  def clear_filters_button(assigns) do
+    ~H"""
+    <button
+      id={@id}
+      type="button"
+      phx-click={@clear}
+      disabled={!@active}
+      class="flex items-center gap-1.5 whitespace-nowrap text-base font-medium leading-6 text-Text-text-high enabled:hover:text-Text-text-button disabled:cursor-not-allowed disabled:text-Text-text-low"
+    >
+      <span aria-hidden="true">
+        <Icons.trash stroke_width="1.5" class="h-6 w-6" />
+      </span>
+      Clear All Filters
+    </button>
+    """
+  end
+
+  @doc """
   The table of batches, with its loading, failed and empty states.
 
   `batches` is an `AsyncResult` whose result is `%{model: table_model, total_count: count}`.
   While a page loads, the previous page stays visible. With a `search`, an empty result names it
-  and offers `clear`. `announcement` is the text of the table's polite live region.
+  and offers `clear`; while `filtered`, it says that the search or filters match no batch
+  instead, and also offers `clear_filters`. `announcement` is the text of the table's polite live
+  region.
   """
   attr :id, :string, default: "payment-code-batches"
   attr :batches, AsyncResult, required: true
@@ -204,6 +657,8 @@ defmodule OliWeb.Components.PaymentCodes do
   attr :empty_message, :string, default: "No batches have been created for this template yet."
   attr :search, :string, default: nil, doc: "the active search text, if any"
   attr :clear, :string, default: nil, doc: "the event that clears the search"
+  attr :filtered, :boolean, default: false, doc: "whether a filter is active"
+  attr :clear_filters, :string, default: nil, doc: "the event that clears the filters"
   attr :announcement, :string, default: nil
 
   def batch_table(assigns) do
@@ -220,7 +675,10 @@ defmodule OliWeb.Components.PaymentCodes do
       empty_message={@empty_message}
       search={@search}
       no_match_message={"No batches match “#{@search}”."}
+      filtered_no_match_message="No batches match the current search or filters."
       clear={@clear}
+      filtered={@filtered}
+      clear_filters={@clear_filters}
       announcement={@announcement}
     />
     """
@@ -230,8 +688,9 @@ defmodule OliWeb.Components.PaymentCodes do
   The table of the codes of one batch, with its loading, failed and empty states.
 
   `codes` is an `AsyncResult` whose result is `%{model: table_model, total_count: count}`. With a
-  `search`, an empty result names it and offers `clear`. `announcement` is the text of the table's
-  polite live region.
+  `search`, an empty result names it and offers `clear`; while `filtered`, it says that the search
+  or filters match no code instead, and also offers `clear_filters`. `announcement` is the text of
+  the table's polite live region.
   """
   attr :id, :string, default: "payment-codes"
   attr :codes, AsyncResult, required: true
@@ -241,6 +700,8 @@ defmodule OliWeb.Components.PaymentCodes do
   attr :empty_message, :string, default: "This batch has no codes."
   attr :search, :string, default: nil, doc: "the active search text, if any"
   attr :clear, :string, default: nil, doc: "the event that clears the search"
+  attr :filtered, :boolean, default: false, doc: "whether a filter is active"
+  attr :clear_filters, :string, default: nil, doc: "the event that clears the filters"
   attr :announcement, :string, default: nil
 
   def code_table(assigns) do
@@ -257,7 +718,10 @@ defmodule OliWeb.Components.PaymentCodes do
       empty_message={@empty_message}
       search={@search}
       no_match_message={"No codes in this batch match “#{@search}”."}
+      filtered_no_match_message="No codes match the current search or filters."
       clear={@clear}
+      filtered={@filtered}
+      clear_filters={@clear_filters}
       announcement={@announcement}
     />
     """
@@ -274,7 +738,10 @@ defmodule OliWeb.Components.PaymentCodes do
   attr :empty_message, :string, required: true
   attr :search, :string, required: true
   attr :no_match_message, :string, required: true
+  attr :filtered_no_match_message, :string, default: nil
   attr :clear, :string, required: true
+  attr :filtered, :boolean, default: false
+  attr :clear_filters, :string, default: nil
   attr :announcement, :string, required: true
 
   @table_class "w-full !table-auto border-0 font-medium text-Text-text-high " <>
@@ -291,6 +758,8 @@ defmodule OliWeb.Components.PaymentCodes do
         settled?: is_nil(assigns.result.loading) and is_nil(assigns.result.failed),
         searching?: assigns.search not in [nil, ""]
       )
+
+    assigns = assign(assigns, criteria?: assigns.searching? or assigns.filtered)
 
     ~H"""
     <section
@@ -327,19 +796,27 @@ defmodule OliWeb.Components.PaymentCodes do
       <%= case @result do %>
         <% %AsyncResult{ok?: true, result: %{total_count: 0}} -> %>
           <div
-            :if={@settled? and @searching?}
+            :if={@settled? and @criteria?}
             id={"#{@id}-no-match"}
             class="flex flex-wrap items-center gap-3 px-4 py-8 border border-Border-border-default bg-Background-bg-secondary"
           >
             <p class="min-w-0 text-Text-text-medium [overflow-wrap:anywhere]">
-              {@no_match_message}
+              {if @filtered, do: @filtered_no_match_message, else: @no_match_message}
             </p>
-            <Button.button variant={:secondary} size={:sm} phx-click={@clear}>
+            <Button.button
+              :if={@filtered}
+              variant={:secondary}
+              size={:sm}
+              phx-click={@clear_filters}
+            >
+              Clear All Filters
+            </Button.button>
+            <Button.button :if={@searching?} variant={:secondary} size={:sm} phx-click={@clear}>
               Clear Search
             </Button.button>
           </div>
           <div
-            :if={@settled? and not @searching?}
+            :if={@settled? and not @criteria?}
             id={"#{@id}-empty"}
             class="px-4 py-8 border border-Border-border-default bg-Background-bg-secondary"
           >

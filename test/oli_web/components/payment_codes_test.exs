@@ -314,4 +314,444 @@ defmodule OliWeb.Components.PaymentCodesTest do
       assert header |> Floki.find(".sr-only") |> Floki.text() == "Download"
     end
   end
+
+  describe "status_filter/1" do
+    test "a button named by its visible Status label and the chosen status opens a list of every status a code can be filtered by" do
+      for {value, key, current} <- [
+            {"deactivated", "deactivated", "Deactivated"},
+            {"", "none", "All"}
+          ] do
+        doc =
+          render_component(&PaymentCodes.status_filter/1,
+            id: "payment-codes-status",
+            key: "7",
+            value: value,
+            change: "filter_status"
+          )
+          |> Floki.parse_document!()
+
+        [root] = Floki.find(doc, "#payment-codes-status")
+        assert Floki.attribute(root, "phx-hook") == ["AccessibleFilterDropdown"]
+
+        assert root |> Floki.attribute("phx-click-away") |> hd() |> Jason.decode!() ==
+                 [["hide", %{"to" => "#payment-codes-status-options"}]]
+
+        [trigger] = Floki.find(root, "button#payment-codes-status-trigger[data-filter-trigger]")
+        assert Floki.attribute(trigger, "type") == ["button"]
+        assert trigger |> Floki.text() |> String.trim() |> String.starts_with?("Status:")
+
+        text = "payment-codes-status-text-7-#{key}"
+
+        shown =
+          for span <- Floki.find(trigger, "##{text} > span"),
+              Floki.attribute(span, "hidden") == [],
+              do: Floki.text(span)
+
+        assert shown == [current]
+        assert length(Floki.find(trigger, "##{text} > span")) == 5
+        assert Floki.attribute(trigger, "aria-expanded") == ["false"]
+        assert Floki.attribute(trigger, "aria-controls") == ["payment-codes-status-options"]
+
+        assert trigger |> Floki.attribute("data-focus") |> hd() |> Jason.decode!() ==
+                 [["focus", %{}]]
+
+        assert trigger |> Floki.attribute("phx-click") |> hd() |> Jason.decode!() ==
+                 [["toggle", %{"to" => "#payment-codes-status-options"}]]
+
+        [list] = Floki.find(root, "#payment-codes-status-options[data-filter-panel]")
+
+        options =
+          for option <- Floki.find(list, "button"),
+              do: {hd(Floki.attribute(option, "id")), String.trim(Floki.text(option))}
+
+        assert options == [
+                 {"payment-codes-status-options-none", "All"},
+                 {"payment-codes-status-options-unused", "Unused"},
+                 {"payment-codes-status-options-redeemed", "Redeemed"},
+                 {"payment-codes-status-options-deactivated", "Deactivated"},
+                 {"payment-codes-status-options-invalidated", "Invalidated"}
+               ]
+
+        for option <- Floki.find(list, "button"),
+            do: assert(Floki.attribute(option, "type") == ["button"])
+
+        assert list
+               |> Floki.find(~s(button[aria-current="true"]))
+               |> Floki.text()
+               |> String.trim() ==
+                 current
+
+        for {status, id} <- [
+              {"", "none"},
+              {"unused", "unused"},
+              {"redeemed", "redeemed"},
+              {"deactivated", "deactivated"},
+              {"invalidated", "invalidated"}
+            ] do
+          [click] = Floki.attribute(list, "#payment-codes-status-options-#{id}", "phx-click")
+
+          assert Jason.decode!(click) == [
+                   ["set_attr", %{"attr" => ["hidden", "hidden"], "to" => "##{text} > span"}],
+                   ["remove_attr", %{"attr" => "hidden", "to" => "##{text}-#{id}"}],
+                   ["push", %{"event" => "filter_status", "value" => %{"status" => status}}],
+                   ["hide", %{"to" => "#payment-codes-status-options"}],
+                   ["focus", %{"to" => "#payment-codes-status-trigger"}]
+                 ]
+        end
+
+        assert Floki.attribute(list, "phx-hook") == ["DropdownListFocus"]
+      end
+    end
+  end
+
+  describe "filter_chips/1" do
+    test "one chip per applied filter, each removed by a button named after it" do
+      doc =
+        render_component(&PaymentCodes.filter_chips/1,
+          id: "payment-batches-chips",
+          remove: "remove_filter",
+          chips: [
+            %{key: "created_after", label: "After: Mar 1, 2026 9:00 AM"},
+            %{key: "created_by", label: "Created by: Hal Turner"}
+          ]
+        )
+        |> Floki.parse_document!()
+
+      buttons = Floki.find(doc, "#payment-batches-chips button")
+
+      assert Floki.attribute(buttons, "aria-label") == [
+               "Remove filter After: Mar 1, 2026 9:00 AM",
+               "Remove filter Created by: Hal Turner"
+             ]
+
+      assert Floki.attribute(buttons, "phx-click") == ["remove_filter", "remove_filter"]
+      assert Floki.attribute(buttons, "phx-value-filter") == ["created_after", "created_by"]
+
+      assert doc |> Floki.find("#payment-batches-chips-created_by") |> Floki.text() =~
+               "Created by: Hal Turner"
+
+      [command] = Floki.attribute(doc, "#payment-batches-chips-created_by", "data-focus")
+
+      assert Jason.decode!(command) == [
+               ["focus", %{"to" => "#payment-batches-chips-created_by button"}]
+             ]
+
+      assert render_component(&PaymentCodes.filter_chips/1,
+               id: "payment-batches-chips",
+               remove: "remove_filter",
+               chips: []
+             ) =~ ~r/\A\s*\z/
+    end
+  end
+
+  describe "clear_filters_button/1" do
+    test "sends its event, and is disabled while no filter is active" do
+      for active? <- [true, false] do
+        html =
+          render_component(&PaymentCodes.clear_filters_button/1,
+            id: "payment-codes-clear-filters",
+            active: active?,
+            clear: "clear_filters"
+          )
+
+        [button] =
+          html |> Floki.parse_document!() |> Floki.find("button#payment-codes-clear-filters")
+
+        assert Floki.attribute(button, "type") == ["button"]
+        assert Floki.attribute(button, "phx-click") == ["clear_filters"]
+        assert button |> Floki.text() |> String.trim() == "Clear All Filters"
+        assert Floki.attribute(button, "[aria-hidden=true] svg", "class") != []
+        assert Floki.attribute(button, "disabled") == if(active?, do: [], else: ["disabled"])
+      end
+    end
+  end
+
+  describe "filter_panel/1" do
+    defp render_filter_panel(attrs) do
+      render_component(
+        &PaymentCodes.filter_panel/1,
+        Keyword.merge(
+          [
+            id: "payment-batches-filters",
+            open: false,
+            form_key: "3",
+            values: %{"created_after" => "", "created_before" => "", "created_by" => ""},
+            errors: %{},
+            creator_options: [{"Hal Turner", "author-7"}, {"API", "api"}],
+            active_count: 0,
+            toggle: "toggle_filters",
+            cancel: "cancel_filters",
+            apply: "apply_filters",
+            clear: "clear_filters"
+          ],
+          attrs
+        )
+      )
+      |> Floki.parse_document!()
+    end
+
+    test "a Filter button controlling a dialog with the creation date range and the creators" do
+      for open? <- [false, true] do
+        doc =
+          render_filter_panel(
+            open: open?,
+            values: %{
+              "created_after" => "2026-03-01T09:00",
+              "created_before" => "",
+              "created_by" => "api"
+            }
+          )
+
+        [button] = Floki.find(doc, "button#payment-batches-filters-button")
+        assert Floki.attribute(button, "aria-expanded") == [to_string(open?)]
+        assert Floki.attribute(button, "aria-controls") == ["payment-batches-filters-panel"]
+        assert Floki.attribute(button, "phx-click") == ["toggle_filters"]
+        assert Floki.attribute(button, "aria-label") == []
+        assert button |> Floki.text() |> String.trim() == "Filter"
+
+        [panel] = Floki.find(doc, "#payment-batches-filters-panel")
+        assert Floki.attribute(panel, "role") == if(open?, do: ["dialog"], else: [])
+
+        [wrapper] = Floki.find(doc, "#payment-batches-filters")
+        assert Floki.attribute(wrapper, "phx-click-away") != [] == open?
+        assert Floki.attribute(panel, "phx-window-keydown") != [] == open?
+        assert Floki.attribute(panel, "phx-key") == ["Escape"]
+        assert Floki.attribute(panel, "aria-label") == if(open?, do: ["Filters"], else: [])
+
+        assert "hidden" in (Floki.attribute(panel, "class") |> hd() |> String.split()) ==
+                 not open?
+
+        [form] = Floki.find(panel, "form#payment-batches-filters-form-3")
+        assert Floki.attribute(form, "phx-submit") == ["apply_filters"]
+
+        assert form |> Floki.find("fieldset legend") |> Floki.text() |> String.trim() ==
+                 "Creation Date"
+
+        [hint] = Floki.find(form, "#payment-batches-filters-hint")
+
+        assert hint |> Floki.text() |> String.trim() ==
+                 "If both dates are specified, they will be interpreted as a range."
+
+        for {name, label, value} <- [
+              {"created_after", "After", "2026-03-01T09:00"},
+              {"created_before", "and/or before", ""}
+            ] do
+          [input] = Floki.find(form, ~s(input[name="#{name}"]))
+          assert Floki.attribute(input, "type") == ["datetime-local"]
+          assert Floki.attribute(input, "value") == [value]
+          [id] = Floki.attribute(input, "id")
+          assert Floki.find(form, ~s(label[for="#{id}"])) |> Floki.text() == label
+
+          assert input |> Floki.attribute("aria-describedby") |> hd() |> String.split() ==
+                   ["payment-batches-filters-hint"]
+
+          assert Floki.attribute(input, "aria-invalid") == []
+        end
+
+        assert Floki.attribute(form, ~s(input[type="hidden"][name="created_by"]), "value") ==
+                 ["api"]
+
+        [creator] = Floki.find(form, "#payment-batches-filters-created_by-3")
+        assert Floki.attribute(creator, "phx-hook") == ["AccessibleFilterDropdown"]
+
+        assert creator |> Floki.attribute("phx-click-away") |> hd() |> Jason.decode!() ==
+                 [["hide", %{"to" => "#payment-batches-filters-created_by-3-options"}]]
+
+        [trigger] =
+          Floki.find(
+            creator,
+            "button#payment-batches-filters-created_by-3-trigger[data-filter-trigger]"
+          )
+
+        assert Floki.attribute(trigger, "type") == ["button"]
+        assert Floki.attribute(trigger, "aria-expanded") == ["false"]
+
+        assert Floki.attribute(trigger, "aria-controls") == [
+                 "payment-batches-filters-created_by-3-options"
+               ]
+
+        assert Floki.attribute(trigger, "aria-labelledby") == [
+                 "payment-batches-filters-created_by-3-label payment-batches-filters-created_by-3-text"
+               ]
+
+        assert form
+               |> Floki.find("#payment-batches-filters-created_by-3-label")
+               |> Floki.text()
+               |> String.trim() == "Created by"
+
+        shown =
+          for span <- Floki.find(trigger, "#payment-batches-filters-created_by-3-text span"),
+              Floki.attribute(span, "hidden") == [],
+              do: Floki.text(span)
+
+        assert shown == ["API"]
+
+        list =
+          Floki.find(creator, "#payment-batches-filters-created_by-3-options[data-filter-panel]")
+
+        assert for(o <- Floki.find(list, "button"), do: String.trim(Floki.text(o))) ==
+                 ["Select option", "Hal Turner", "API"]
+
+        for option <- Floki.find(list, "button"),
+            do: assert(Floki.attribute(option, "type") == ["button"])
+
+        assert list
+               |> Floki.find(~s(button[aria-current="true"]))
+               |> Floki.text()
+               |> String.trim() ==
+                 "API"
+
+        assert trigger |> Floki.attribute("phx-click") |> hd() |> Jason.decode!() ==
+                 [["toggle", %{"to" => "#payment-batches-filters-created_by-3-options"}]]
+
+        assert Floki.attribute(list, "phx-hook") == ["DropdownListFocus"]
+
+        assert [_input] =
+                 Floki.find(
+                   form,
+                   ~s(input#payment-batches-filters-created_by-3-value[name="created_by"])
+                 )
+
+        for key <- ["none", "author-7", "api"] do
+          assert [_span] =
+                   Floki.find(trigger, "#payment-batches-filters-created_by-3-text-#{key}")
+        end
+
+        for {value, key} <- [{"author-7", "author-7"}, {"api", "api"}, {"", "none"}] do
+          [click] =
+            Floki.attribute(
+              list,
+              "#payment-batches-filters-created_by-3-options-#{key}",
+              "phx-click"
+            )
+
+          assert Jason.decode!(click) == [
+                   [
+                     "set_attr",
+                     %{
+                       "attr" => ["value", value],
+                       "to" => "#payment-batches-filters-created_by-3-value"
+                     }
+                   ],
+                   [
+                     "set_attr",
+                     %{
+                       "attr" => ["hidden", "hidden"],
+                       "to" => "#payment-batches-filters-created_by-3-text > span"
+                     }
+                   ],
+                   [
+                     "remove_attr",
+                     %{
+                       "attr" => "hidden",
+                       "to" => "#payment-batches-filters-created_by-3-text-#{key}"
+                     }
+                   ],
+                   [
+                     "remove_attr",
+                     %{
+                       "attr" => "aria-current",
+                       "to" => "#payment-batches-filters-created_by-3-options [aria-current]"
+                     }
+                   ],
+                   [
+                     "set_attr",
+                     %{
+                       "attr" => ["aria-current", "true"],
+                       "to" => "#payment-batches-filters-created_by-3-options-#{key}"
+                     }
+                   ],
+                   ["hide", %{"to" => "#payment-batches-filters-created_by-3-options"}],
+                   ["focus", %{"to" => "#payment-batches-filters-created_by-3-trigger"}]
+                 ]
+        end
+
+        refute Floki.text(form) =~ "Template"
+
+        [cancel] =
+          form |> Floki.find("button") |> Enum.filter(&(String.trim(Floki.text(&1)) == "Cancel"))
+
+        assert Floki.attribute(cancel, "phx-click") != []
+        assert Floki.attribute(cancel, "type") == ["button"]
+        [apply] = Floki.find(form, ~s(button[type="submit"]))
+        assert apply |> Floki.text() |> String.trim() == "Apply"
+      end
+    end
+
+    test "the panel is kept inside a narrow or zoomed window" do
+      [panel] = Floki.find(render_filter_panel(open: true), "#payment-batches-filters-panel")
+      assert Floki.attribute(panel, "phx-hook") == ["KeepInViewport"]
+    end
+
+    test "the Filter button says inside its name how many filters are applied; a search is not one" do
+      for {count, text} <- [{2, "2 filters applied"}, {1, "1 filter applied"}, {0, nil}] do
+        doc = render_filter_panel(active_count: count)
+        [button] = Floki.find(doc, "button#payment-batches-filters-button")
+        assert Floki.attribute(button, "aria-label") == []
+
+        case text do
+          nil ->
+            assert Floki.find(button, ".sr-only") == []
+            assert Floki.find(button, "[data-filters-applied]") == []
+
+            assert Floki.attribute(doc, "#payment-batches-filters-clear", "disabled") == [
+                     "disabled"
+                   ]
+
+          text ->
+            assert button |> Floki.find(".sr-only") |> Floki.text() == text
+            assert [_dot] = Floki.find(button, "[data-filters-applied]")
+            assert Floki.attribute(doc, "#payment-batches-filters-clear", "disabled") == []
+        end
+      end
+    end
+
+    test "each rejected field shows its error under it, announced, and is marked invalid" do
+      message = "The before date must be later than the after date."
+      doc = render_filter_panel(open: true, errors: %{created_before: message})
+
+      [before] = Floki.find(doc, ~s(input[name="created_before"]))
+      assert Floki.attribute(before, "aria-invalid") == ["true"]
+      [described_by] = Floki.attribute(before, "aria-describedby")
+      [error_id] = String.split(described_by) -- ["payment-batches-filters-hint"]
+      assert doc |> Floki.find("##{error_id}") |> Floki.text() |> String.trim() == message
+      assert [alert] = Floki.find(doc, ~s(#payment-batches-filters-panel [role="alert"]))
+      assert Floki.text(alert) =~ message
+
+      [after_input] = Floki.find(doc, ~s(input[name="created_after"]))
+      assert Floki.attribute(after_input, "aria-invalid") == []
+    end
+  end
+
+  describe "the code table under a filter" do
+    test "a settled empty result names the criteria and offers to clear the filters, and the search when there is one" do
+      for {search, buttons} <- [
+            {"", [{"clear_filters", "Clear All Filters"}]},
+            {"zz", [{"clear_filters", "Clear All Filters"}, {"clear_search", "Clear Search"}]}
+          ] do
+        html =
+          render_component(&PaymentCodes.code_table/1,
+            codes: AsyncResult.ok(AsyncResult.loading(), %{model: nil, total_count: 0}),
+            offset: 0,
+            limit: 20,
+            retry: "retry_load",
+            search: search,
+            clear: "clear_search",
+            filtered: true,
+            clear_filters: "clear_filters"
+          )
+
+        [no_match] = html |> Floki.parse_document!() |> Floki.find("#payment-codes-no-match")
+        assert Floki.text(no_match) =~ "No codes match the current search or filters."
+        refute Floki.text(no_match) =~ "No codes in this batch match"
+
+        assert for(
+                 button <- Floki.find(no_match, "button"),
+                 do: {hd(Floki.attribute(button, "phx-click")), String.trim(Floki.text(button))}
+               ) == buttons
+
+        refute html =~ "This batch has no codes."
+      end
+    end
+  end
 end
