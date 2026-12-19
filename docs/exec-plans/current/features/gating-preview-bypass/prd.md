@@ -50,7 +50,7 @@ Requirements are found in requirements.yml
 Requirements are found in requirements.yml
 
 ## 8. Non-Functional Requirements
-- Security: eligibility for the note and the reveal is decided server-side from the Student Preview perspective (`OliWeb.Delivery.Instructor.PreviewViewSwitch.preview_view/1 == :student`). A learner request that tries to reveal content (event or request parameter) is ignored or rejected and returns no gated content.
+- Security: eligibility for the note and the reveal is decided server-side from the Student Preview perspective (`OliWeb.Delivery.Instructor.PreviewViewSwitch.preview_view/1 == :student`, outside a secure assessment session). A learner request that tries to reveal content (event or request parameter) is ignored or rejected and returns no gated content.
 - Integrity: revealing content changes display only. It does not create, update or delete gating conditions, student exceptions, or records that satisfy prerequisites. Normal preview visits and activity interactions keep their existing persistence.
 - Accessibility: semantic buttons for the reveal actions and links for settings; keyboard operable with logical focus order and visible focus indicators; the note label is programmatically associated with its content; restriction identified by text, not color or icon alone; focus stays on the toggle as its label changes; content hidden by either state contains no focusable elements; a polite status announcement when content is revealed or the restricted view restored, without reading the whole page; note and banner stay in normal reading order and do not use an alert role.
 - Performance: no additional gating queries for learners beyond today's; previewers compute the restriction once per page load as learners already do. A blocked request on the full-screen adaptive entry adds one instructor-role lookup to decide whether the requester is a previewer (non-admins only).
@@ -89,7 +89,7 @@ N/A
 - Eli's comment ("bypass Unit and Module level gating restrictions in order to reach the learn page"): does it mean reaching the lesson page, which ancestry-based gating already covers, or something in the Learn outline?
 
 ### Assumptions
-- "Student Preview" eligibility is exactly the MER-6211 rule: section instructor or admin on ordinary delivery routes, never in template preview.
+- "Student Preview" eligibility is the MER-6211 rule (section instructor or admin on ordinary delivery routes, never in template preview), excluding secure assessment sessions, whose chromeless views have no place for the note.
 - Gates inherited from Unit and Module ancestors trigger the restricted view and the reveal in Student Preview, because `blocked_by/3` already includes them.
 - Until open question 1 is answered, revealing a graded page shows its prologue but keeps the existing attempt rules; the reveal does not by itself allow starting an attempt.
 - Until open question 2 is answered, the Instructor View banner appears when the page or any ancestor has gating conditions, and shows both links on every gated page.
@@ -105,9 +105,9 @@ N/A
   - Instructor View banner renders on gated pages with correct links and does not render on ungated pages.
 - Manual validation:
   - `ui_workflow` comparison against Figma `484-15826`, `529-11932` and `484-15942`, light and dark mode.
-  - Keyboard-only pass and screen-reader check of announcements on basic, graded and adaptive pages.
+  - Keyboard-only pass and screen-reader check of announcements on basic, graded and adaptive pages (keyboard and ARIA inspection done; the screen-reader pass was not run).
 
 ## 16. Definition of Done
-- [ ] PRD sections complete
-- [ ] requirements.yml captured and valid
-- [ ] validation passes
+- [x] PRD sections complete
+- [x] requirements.yml captured and valid
+- [x] validation passes

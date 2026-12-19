@@ -4,6 +4,7 @@ defmodule Oli.Plugs.MaybeGatedResource do
   import OliWeb.Common.FormatDateTime
 
   alias OliWeb.Router.Helpers, as: Routes
+  alias Oli.Accounts.User
   alias Oli.Publishing.DeliveryResolver
   alias Oli.Delivery.Sections
   alias Oli.Resources.Revision
@@ -21,7 +22,10 @@ defmodule Oli.Plugs.MaybeGatedResource do
          revision <- DeliveryResolver.from_revision_slug(section_slug, revision_slug) do
       case revision do
         %Revision{resource_id: resource_id} ->
-          enforce_gating(conn, resource_id, revision)
+          case others_attempt_review?(conn.path_params, conn.assigns.current_user) do
+            true -> conn
+            false -> enforce_gating(conn, resource_id, revision)
+          end
 
         _ ->
           conn
@@ -33,6 +37,18 @@ defmodule Oli.Plugs.MaybeGatedResource do
         conn
     end
   end
+
+  # Gates apply to the attempt owner, so an instructor or admin reviewing someone else's attempt is
+  # not gated by their own progress; the review action authorizes the reviewer.
+  defp others_attempt_review?(%{"attempt_guid" => attempt_guid}, %User{id: user_id}) do
+    case Core.get_resource_access_from_guid(attempt_guid) do
+      %{user_id: ^user_id} -> false
+      nil -> false
+      _ -> true
+    end
+  end
+
+  defp others_attempt_review?(_path_params, _user), do: false
 
   defp enforce_gating(conn, resource_id, revision) do
     %{section: section, current_user: user} = conn.assigns

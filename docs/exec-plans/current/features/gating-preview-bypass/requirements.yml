@@ -110,8 +110,6 @@ requirements:
       the page and can be bypassed'
     - 'test/oli_web/live/delivery/student/prologue_live_test.exs: a gate on the page''s unit restricts
       the graded page for instructors'
-    - 'test/oli_web/live/delivery/instructor/preview_lesson_live_test.exs: shows the banner on a page
-      under a gated container'
   status: verified
 - id: FR-004
   title: Instructor View identifies gated pages and links to their settings
@@ -126,6 +124,10 @@ requirements:
       links on a gated page'
     - 'test/oli_web/live/delivery/instructor/preview_lesson_live_test.exs: shows the banner above a gated
       adaptive page'
+    - 'test/oli_web/live/delivery/instructor/preview_lesson_live_test.exs: shows the banner on a gated
+      practice page'
+    - 'test/oli_web/live/delivery/instructor/preview_lesson_live_test.exs: shows the banner on a page
+      under a gated container'
   - id: AC-012
     title: A page without gating conditions shows no banner in Instructor View
     status: verified
@@ -195,8 +197,9 @@ requirements:
       links on a gated page'
     - 'test/oli_web/components/delivery/instructor_preview_note_test.exs: note/1 static notes do not take
       focus or announce themselves'
-    - 'manual: browser QA 2026-12-16 (Chrome, light/dark, keyboard) on basic, graded, adaptive-with-chrome,
-      full-screen adaptive and Instructor View pages'
+    - 'manual: browser QA 2026-12-16 and 2026-12-18 (Chrome, light/dark, keyboard, ARIA inspection of the
+      status region and the toggle''s aria-describedby) on basic, graded, adaptive-with-chrome, full-screen
+      adaptive and Instructor View pages; no screen-reader pass was run'
   - id: AC-018
     title: Focus stays on the toggle control as its label changes between Preview Page and Show restricted
       view

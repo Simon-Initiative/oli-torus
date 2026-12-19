@@ -21,7 +21,7 @@ Guardrails:
 
 ## Clarifications & Default Assumptions
 - Product questions are parked (PRD section 14); the plan follows the PRD assumptions: graded reveal keeps attempt rules, banner shows for page or ancestor gates with both links, Eli's comment is covered by ancestor gates.
-- Eligibility is `PreviewViewSwitch.preview_view/1 == :student`, re-checked on every toggle event and controller request.
+- Eligibility is `PreviewViewSwitch.preview_view/1 == :student` outside a secure assessment session, re-checked on every toggle event and controller request.
 - Note placement on the revealed full-screen adaptive page has no Figma frame; decided in the Phase 2 brief (centered max-720 px strip below the Student Preview header).
 - Long suites (`mix test` full run) are run by the developer on request; phases list the targeted commands.
 - Commits follow `[MER-6213]` and are created only when requested.
@@ -70,7 +70,7 @@ Guardrails:
 - Tasks:
   - [x] Add `OliWeb.Delivery.Student.GatingPreview` with `@moduledoc`, `eligible?/1`, `note/1` (both copies, stable `gating-preview-toggle` id), `status/1` (`role="status"` region rendered in the layout) and `toggle/1` (AC-002, AC-005, AC-017, AC-018, AC-020).
   - [x] Assign `gating_preview_eligible?`, `gating_preview_revealed?: false` and `gating_preview_status: ""` in `GatingPreview.on_mount/4`, added to the lesson and prologue live_sessions after `SetInstructorPreviewReturn`.
-  - [x] `LessonLive`: restricted clause matches `show_blocking_gates?: true, gating_preview_revealed?: false` and falls back to `[]` objectives because the adaptive-with-chrome mount never assigns them (pre-existing crash for learners on a gated adaptive page with chrome); render the note in the restricted, practice, graded and adaptive-with-chrome clauses when eligible (AC-001, AC-002, AC-004, AC-005, AC-006, AC-019).
+  - [x] `LessonLive`: restricted clause matches `show_blocking_gates?: true` with a guard that fails closed (only `gating_preview_revealed?: true` skips it) and falls back to `[]` objectives because the adaptive-with-chrome mount never assigns them (pre-existing crash for learners on a gated adaptive page with chrome); render the note in the restricted, practice, graded and adaptive-with-chrome clauses when eligible (AC-001, AC-002, AC-004, AC-005, AC-006, AC-019).
   - [x] `handle_event("toggle_gating_preview", ...)` via `GatingPreview.toggle/1`; focus returns to the re-created toggle through the existing `js-exec` push event and a `data-focus={JS.focus()}` attribute (a `phx-mounted` focus lost to the outline panel's own `phx-mounted` focus when the panel was open); status region in `student_delivery_lesson.html.heex` (AC-004, AC-014, AC-018, AC-020). No `load_survey_scripts` re-push needed: the layout hook already loads activity scripts.
 - Testing Tasks:
   - [x] Instructor and admin cycle on a basic page: note copy, button label, same toggle id, status text, warning and content never together (AC-002, AC-004, AC-005, AC-006, AC-007, AC-018, AC-019, AC-020).
@@ -114,7 +114,7 @@ Guardrails:
   - [x] Confirm `template_preview_mode` is excluded at plug time (confirmed: `SetTemplatePreview` runs in `:require_section`).
 - Testing Tasks:
   - [x] Controller tests: previewer restricted page has the note and Preview Page form; `preview_gating=revealed` renders the adaptive app with Show restricted view; learner with the parameter gets the 403 restriction page (AC-009, AC-013, AC-014).
-  - Command(s): `mix test test/oli_web/controllers/page_delivery_controller_test.exs test/oli_web/plugs`
+  - Command(s): `mix test test/oli_web/plugs/maybe_gated_resource_test.exs`
 - Definition of Done:
   - Adaptive cycle works in the browser; tests green.
 - Gate:

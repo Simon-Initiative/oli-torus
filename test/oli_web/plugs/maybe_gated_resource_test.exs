@@ -195,6 +195,68 @@ defmodule Oli.Plugs.MaybeGatedResourceTest do
   describe "maybe_gated_resource plug in Student Preview" do
     setup [:create_elixir_project]
 
+    test "lets admins review a learner's attempt on a gated graded adaptive page", %{
+      conn: conn,
+      graded_adaptive_page: graded_adaptive_page,
+      section: section
+    } do
+      learner = insert(:user)
+      Sections.enroll(learner.id, section.id, [ContextRoles.get_role(:context_learner)])
+
+      attempt =
+        create_attempt(learner, section, graded_adaptive_page, %{lifecycle_state: :evaluated})
+
+      gating_condition_fixture(%{
+        graded_resource_policy: :allows_nothing,
+        section_id: section.id,
+        resource_id: graded_adaptive_page.resource_id,
+        data: %{end_datetime: yesterday()}
+      })
+
+      {:ok, section} = update_resource_gating_index_fixture(section)
+      {:ok, conn: conn, admin: _admin} = admin_conn(%{conn: conn})
+
+      conn =
+        get(
+          conn,
+          ~p"/sections/#{section.slug}/adaptive_lesson/#{graded_adaptive_page.slug}/attempt/#{attempt.attempt_guid}/review"
+        )
+
+      refute conn.status == 403
+      refute response(conn, conn.status) =~ "gating-preview-note"
+    end
+
+    test "keeps learners' own attempt reviews restricted by an :allows_nothing gate", %{
+      conn: conn,
+      graded_adaptive_page: graded_adaptive_page,
+      section: section
+    } do
+      {:ok, conn: conn, user: learner} = user_conn(%{conn: conn})
+      Sections.enroll(learner.id, section.id, [ContextRoles.get_role(:context_learner)])
+      Sections.mark_section_visited_for_student(section, learner)
+
+      attempt =
+        create_attempt(learner, section, graded_adaptive_page, %{lifecycle_state: :evaluated})
+
+      gating_condition_fixture(%{
+        graded_resource_policy: :allows_nothing,
+        section_id: section.id,
+        resource_id: graded_adaptive_page.resource_id,
+        data: %{end_datetime: yesterday()}
+      })
+
+      {:ok, section} = update_resource_gating_index_fixture(section)
+
+      html =
+        conn
+        |> get(
+          ~p"/sections/#{section.slug}/adaptive_lesson/#{graded_adaptive_page.slug}/attempt/#{attempt.attempt_guid}/review"
+        )
+        |> html_response(403)
+
+      assert html =~ "You are trying to access a resource that is gated"
+    end
+
     test "lets instructors resume an active attempt under an :allows_review gate like students",
          %{
            conn: conn,

@@ -1172,6 +1172,12 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
 
       assert has_element?(
                view,
+               "#page-access-conditions-banner-label",
+               "Page Access Conditions"
+             )
+
+      assert has_element?(
+               view,
                "#page-access-conditions-banner[role='note']",
                "There are gating conditions applied to this page."
              )
@@ -1188,6 +1194,23 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
                view,
                "#page-access-conditions-banner a[href='/sections/#{section.slug}/gating_and_scheduling']",
                "advanced gating tool"
+             )
+    end
+
+    test "shows the banner on a gated practice page", %{
+      conn: conn,
+      section: section,
+      next_page_revision: next_page_revision
+    } do
+      section = gate_resource_fixture(section, next_page_revision.resource_id)
+
+      {:ok, view, _html} =
+        live(conn, PreviewRoutes.lesson_path(section.slug, next_page_revision.slug))
+
+      assert has_element?(
+               view,
+               "#page-access-conditions-banner-label",
+               "Page Access Conditions"
              )
     end
 
