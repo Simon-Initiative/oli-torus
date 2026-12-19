@@ -287,6 +287,12 @@ defmodule OliWeb.Common.FormatDateTime do
     |> Timex.format!("{Zabbr}")
   end
 
+  def timezone_abbreviation_for_datetime(%Date{} = date, timezone) do
+    date
+    |> Timex.to_datetime(timezone)
+    |> Timex.format!("{Zabbr}")
+  end
+
   def timezone_abbreviation_for_datetime(datetime, timezone) when is_binary(datetime) do
     case DateTime.from_iso8601(datetime) do
       {:ok, datetime, _offset} -> timezone_abbreviation_for_datetime(datetime, timezone)

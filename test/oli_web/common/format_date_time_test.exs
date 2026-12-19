@@ -47,6 +47,13 @@ defmodule OliWeb.Common.FormatDateTimeTest do
            ) == "EDT"
   end
 
+  test "timezone abbreviation supports date-only values" do
+    assert FormatDateTime.timezone_abbreviation_for_datetime(
+             ~D[2026-07-01],
+             "America/New_York"
+           ) == "EDT"
+  end
+
   test "timezone helpers fall back to UTC without a timezone" do
     assert FormatDateTime.timezone_abbreviation(nil) == "UTC"
     assert FormatDateTime.timezone_label(nil) == "UTC (UTC)"
