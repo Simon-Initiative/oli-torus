@@ -5,7 +5,6 @@ defmodule OliWeb.Sections.ScheduleView do
   alias OliWeb.Router.Helpers, as: Routes
   alias OliWeb.Sections.Mount
   alias OliWeb.Common.{Breadcrumb, React}
-  alias OliWeb.Common.FormatDateTime
 
   on_mount OliWeb.LiveSessionPlugs.SetRouteName
 
