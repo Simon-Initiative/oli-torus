@@ -73,6 +73,7 @@ export interface SchedulerState {
   showRemoved: boolean;
   agenda: boolean;
   assessmentLayoutType: AssessmentLayoutType;
+  timezone?: string;
 }
 
 export const initSchedulerState = (): SchedulerState => ({
@@ -98,6 +99,7 @@ export const initSchedulerState = (): SchedulerState => ({
   showRemoved: false,
   agenda: false,
   assessmentLayoutType: AssessmentLayoutType.ContentSequence,
+  timezone: 'UTC',
 });
 
 const toDateTime = (str: string, preferredSchedulingTime: TimeParts) => {
@@ -541,6 +543,7 @@ const schedulerSlice = createSlice({
         schedule,
         section_slug,
         preferred_scheduling_time,
+        timezone,
       } = action.payload;
       state.appLoading = true;
       state.title = title;
@@ -557,6 +560,7 @@ const schedulerSlice = createSlice({
       state.endDate = new DateWithoutTime(end_date);
       state.schedule = buildHierarchyItems(schedule, state.preferredSchedulingTime);
       state.sectionSlug = section_slug;
+      state.timezone = timezone;
       state.agenda = action.payload.agenda;
       if (state.startDate && state.endDate && neverScheduled(state.schedule)) {
         const root = getScheduleRoot(state.schedule);

@@ -14,6 +14,7 @@ import {
   dateWithoutTimeLabel,
   stringToDateWithTime,
   stringToDateWithoutTime,
+  timezoneAbbreviation,
 } from './date-utils';
 import { getSelectedItem, hasUnsavedChanges, isSaving } from './schedule-selectors';
 import {
@@ -26,12 +27,12 @@ import {
 
 interface SaveIndicatorProps {
   onSave: () => void;
-  timezoneAbbreviation: string;
+  timezone: string;
 }
 
 interface PageDetailEditorProps {
   selectedItem: HierarchyItem | null;
-  timezoneAbbreviation: string;
+  timezone: string;
   dateInputValue: string;
   availableDateInputValue: string;
   onChangeTypeHandler: ChangeEventHandler<HTMLSelectElement>;
@@ -59,7 +60,7 @@ const DateRangeView: React.FC<{ selectedItem: HierarchyItem | undefined | null }
 
 const PageDetailEditor: React.FC<PageDetailEditorProps> = ({
   selectedItem,
-  timezoneAbbreviation,
+  timezone,
   dateInputValue,
   availableDateInputValue,
   onChangeTypeHandler,
@@ -68,6 +69,18 @@ const PageDetailEditor: React.FC<PageDetailEditorProps> = ({
 }) => {
   if (!selectedItem) return null;
 
+  const availableTimezoneAbbreviation = timezoneAbbreviation(selectedItem.startDateTime, timezone);
+  const endDate =
+    selectedItem.scheduling_type === 'due_by' ? selectedItem.endDateTime : selectedItem.endDate;
+  const endTimezoneAbbreviation = timezoneAbbreviation(
+    endDate instanceof Date
+      ? endDate
+      : endDate
+      ? new Date(Date.UTC(endDate.getFullYear(), endDate.getMonth(), endDate.getDate(), 12))
+      : null,
+    timezone,
+  );
+
   return (
     <FormRow>
       <ItemTitle>{selectedItem.title}:</ItemTitle>
@@ -75,7 +88,7 @@ const PageDetailEditor: React.FC<PageDetailEditorProps> = ({
       <InputColumn>
         {selectedItem.graded && (
           <InputRow>
-            <InputLabel>Available From ({timezoneAbbreviation}):</InputLabel>
+            <InputLabel>Available From ({availableTimezoneAbbreviation}):</InputLabel>
             <InputField>
               <input
                 className="form-control text-sm"
@@ -93,11 +106,11 @@ const PageDetailEditor: React.FC<PageDetailEditorProps> = ({
               value={selectedItem.scheduling_type}
               onChange={onChangeTypeHandler}
             >
-              <option value="read_by">Suggested by ({timezoneAbbreviation}):</option>
+              <option value="read_by">Suggested by ({endTimezoneAbbreviation}):</option>
               <option value="inclass_activity">
-                In-Class Activity On ({timezoneAbbreviation}):
+                In-Class Activity On ({endTimezoneAbbreviation}):
               </option>
-              <option value="due_by">Due By ({timezoneAbbreviation}):</option>
+              <option value="due_by">Due By ({endTimezoneAbbreviation}):</option>
             </select>
           </InputLabel>
           <InputField>
@@ -140,7 +153,7 @@ const InputField: React.FC<{ children: ReactNode }> = ({ children }) => (
   <div className="pt-0.5">{children}</div>
 );
 
-export const ScheduleSaveBar: React.FC<SaveIndicatorProps> = ({ onSave, timezoneAbbreviation }) => {
+export const ScheduleSaveBar: React.FC<SaveIndicatorProps> = ({ onSave, timezone }) => {
   const unsavedChanges = useSelector(hasUnsavedChanges);
   const selectedItem = useSelector(getSelectedItem);
   const saving = useSelector(isSaving);
@@ -151,18 +164,18 @@ export const ScheduleSaveBar: React.FC<SaveIndicatorProps> = ({ onSave, timezone
   useEffect(() => {
     const parsedValue = selectedItem
       ? selectedItem.scheduling_type === 'due_by'
-        ? dateWithTimeLabel(selectedItem.endDateTime) || ''
+        ? dateWithTimeLabel(selectedItem.endDateTime, timezone) || ''
         : dateWithoutTimeLabel(selectedItem.endDate) || ''
       : '';
 
     const parsedAvailableDate =
       selectedItem && selectedItem.graded
-        ? dateWithTimeLabel(selectedItem.startDateTime) || ''
+        ? dateWithTimeLabel(selectedItem.startDateTime, timezone) || ''
         : '';
 
     setDateInputValue(parsedValue);
     setAvailableDateInputValue(parsedAvailableDate);
-  }, [selectedItem]);
+  }, [selectedItem, timezone]);
 
   const debouncedDateUpdate = useRef(
     debounce((parsedNewValue, currentSelectedItem, dateType) => {
@@ -205,7 +218,7 @@ export const ScheduleSaveBar: React.FC<SaveIndicatorProps> = ({ onSave, timezone
     const currentSelectedItem = selectedItem;
 
     const parsedNewAvailableValue =
-      selectedItem && newValue ? stringToDateWithTime(newValue) : null;
+      selectedItem && newValue ? stringToDateWithTime(newValue, timezone) : null;
 
     debouncedDateUpdate(parsedNewAvailableValue, currentSelectedItem, 'startDate');
   };
@@ -219,7 +232,7 @@ export const ScheduleSaveBar: React.FC<SaveIndicatorProps> = ({ onSave, timezone
     const parsedNewValue =
       selectedItem && newValue
         ? selectedItem.scheduling_type === 'due_by'
-          ? stringToDateWithTime(newValue)
+          ? stringToDateWithTime(newValue, timezone)
           : stringToDateWithoutTime(newValue)
         : null;
 
@@ -251,7 +264,7 @@ export const ScheduleSaveBar: React.FC<SaveIndicatorProps> = ({ onSave, timezone
           onChangeTypeHandler={onChangeTypeHandler}
           onChangeAvailableFromHandler={onChangeAvailableFromHandler}
           selectedItem={selectedItem}
-          timezoneAbbreviation={timezoneAbbreviation}
+          timezone={timezone}
           dateInputValue={dateInputValue}
           availableDateInputValue={availableDateInputValue}
         />

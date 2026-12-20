@@ -2,7 +2,6 @@ defmodule OliWeb.Sections.Invites.Invitation do
   use OliWeb, :html
   alias OliWeb.Router.Helpers, as: Routes
   alias OliWeb.Common.FormatDateTime
-  alias OliWeb.Common.Utils
 
   attr(:invitation, :map, required: true)
   attr(:delete, :string, required: true)
@@ -63,6 +62,8 @@ defmodule OliWeb.Sections.Invites.Invitation do
   end
 
   defp render_expiration(invitation, ctx) do
-    "#{Utils.render_precise_date(invitation, :date_expires, ctx)} (#{FormatDateTime.timezone_abbreviation_for_datetime(invitation.date_expires, ctx)})"
+    localized_expiration = FormatDateTime.convert_datetime(invitation.date_expires, ctx)
+
+    "#{FormatDateTime.format_datetime(localized_expiration, precision: :minutes)} (#{Timex.format!(localized_expiration, "{Zabbr}")})"
   end
 end

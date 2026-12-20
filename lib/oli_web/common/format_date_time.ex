@@ -311,6 +311,7 @@ defmodule OliWeb.Common.FormatDateTime do
   def timezone_label(nil, datetime), do: timezone_label(@utc_timezone, datetime)
 
   def timezone_label(timezone, datetime) when is_binary(timezone) do
+    timezone = effective_timezone(timezone)
     datetime = localized_datetime(datetime, timezone)
     "#{timezone_location(timezone)} (#{utc_offset(datetime)})"
   end
@@ -319,15 +320,24 @@ defmodule OliWeb.Common.FormatDateTime do
   Returns a stable human-readable location for a timezone.
   """
   def timezone_name(nil), do: timezone_name(@utc_timezone)
-  def timezone_name(timezone) when is_binary(timezone), do: timezone_location(timezone)
+
+  def timezone_name(timezone) when is_binary(timezone) do
+    timezone
+    |> effective_timezone()
+    |> timezone_location()
+  end
 
   defp localized_now(timezone) do
     localized_datetime(DateTime.utc_now(), timezone)
   end
 
   defp localized_datetime(datetime, timezone) do
-    timezone = if Timex.Timezone.exists?(timezone), do: timezone, else: @utc_timezone
+    timezone = effective_timezone(timezone)
     Timex.Timezone.convert(datetime, Timex.Timezone.get(timezone, datetime))
+  end
+
+  defp effective_timezone(timezone) do
+    if is_binary(timezone) and Timex.Timezone.exists?(timezone), do: timezone, else: @utc_timezone
   end
 
   defp timezone_location(timezone) do
