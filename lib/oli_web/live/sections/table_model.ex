@@ -358,7 +358,13 @@ defmodule OliWeb.Sections.SectionsTableModel do
   defp format_date(_assigns, _section, nil), do: ""
 
   defp format_date(assigns, section, date) do
-    tz = section.timezone || assigns.ctx.browser_timezone || FormatDateTime.default_timezone()
+    tz =
+      FormatDateTime.tz_preference_or_default(
+        assigns.ctx.author,
+        assigns.ctx.user,
+        section,
+        assigns.ctx.browser_timezone
+      )
 
     datetime = FormatDateTime.convert_datetime(date, tz)
 

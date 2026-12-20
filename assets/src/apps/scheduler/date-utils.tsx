@@ -272,6 +272,17 @@ const dateInTimeZone = (value: string, timeZone: string) => {
 
   // Recalculate once in case the initial guess crossed a DST transition.
   instant = new Date(wallTime - timeZoneOffset(instant, timeZone));
+
+  const localizedParts = dateTimeParts(instant, timeZone);
+  const localizedValue = `${localizedParts.year}-${padLeft(localizedParts.month, 2)}-${padLeft(
+    localizedParts.day,
+    2,
+  )}T${padLeft(localizedParts.hour, 2)}:${padLeft(localizedParts.minute, 2)}`;
+
+  if (localizedValue !== value) {
+    throw new Error(`The local time ${value} does not exist in ${timeZone}`);
+  }
+
   return instant;
 };
 

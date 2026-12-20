@@ -38,6 +38,8 @@ interface PageDetailEditorProps {
   onChangeTypeHandler: ChangeEventHandler<HTMLSelectElement>;
   onChangeEndHandler: ChangeEventHandler<HTMLInputElement>;
   onChangeAvailableFromHandler: (event: ChangeEvent<HTMLInputElement> | null) => void;
+  dateInputError: string | null;
+  availableDateInputError: string | null;
 }
 
 const DateRangeView: React.FC<{ selectedItem: HierarchyItem | undefined | null }> = ({
@@ -66,6 +68,8 @@ const PageDetailEditor: React.FC<PageDetailEditorProps> = ({
   onChangeTypeHandler,
   onChangeEndHandler,
   onChangeAvailableFromHandler,
+  dateInputError,
+  availableDateInputError,
 }) => {
   if (!selectedItem) return null;
 
@@ -95,7 +99,13 @@ const PageDetailEditor: React.FC<PageDetailEditorProps> = ({
                 type="datetime-local"
                 onChange={onChangeAvailableFromHandler}
                 value={availableDateInputValue}
+                aria-invalid={availableDateInputError !== null}
               />
+              {availableDateInputError && (
+                <div className="text-red-600 text-xs" role="alert">
+                  {availableDateInputError}
+                </div>
+              )}
             </InputField>
           </InputRow>
         )}
@@ -119,7 +129,13 @@ const PageDetailEditor: React.FC<PageDetailEditorProps> = ({
               type={selectedItem.scheduling_type === 'due_by' ? 'datetime-local' : 'date'}
               onChange={onChangeEndHandler}
               value={dateInputValue}
+              aria-invalid={dateInputError !== null}
             />
+            {dateInputError && (
+              <div className="text-red-600 text-xs" role="alert">
+                {dateInputError}
+              </div>
+            )}
           </InputField>
         </InputRow>
       </InputColumn>
@@ -160,6 +176,8 @@ export const ScheduleSaveBar: React.FC<SaveIndicatorProps> = ({ onSave, timezone
   const dispatch = useDispatch();
   const [dateInputValue, setDateInputValue] = useState('');
   const [availableDateInputValue, setAvailableDateInputValue] = useState('');
+  const [dateInputError, setDateInputError] = useState<string | null>(null);
+  const [availableDateInputError, setAvailableDateInputError] = useState<string | null>(null);
 
   useEffect(() => {
     const parsedValue = selectedItem
@@ -175,6 +193,8 @@ export const ScheduleSaveBar: React.FC<SaveIndicatorProps> = ({ onSave, timezone
 
     setDateInputValue(parsedValue);
     setAvailableDateInputValue(parsedAvailableDate);
+    setDateInputError(null);
+    setAvailableDateInputError(null);
   }, [selectedItem, timezone]);
 
   const debouncedDateUpdate = useRef(
@@ -217,8 +237,16 @@ export const ScheduleSaveBar: React.FC<SaveIndicatorProps> = ({ onSave, timezone
 
     const currentSelectedItem = selectedItem;
 
-    const parsedNewAvailableValue =
-      selectedItem && newValue ? stringToDateWithTime(newValue, timezone) : null;
+    let parsedNewAvailableValue: Date | null = null;
+    try {
+      parsedNewAvailableValue =
+        selectedItem && newValue ? stringToDateWithTime(newValue, timezone) : null;
+      setAvailableDateInputError(null);
+    } catch (_error) {
+      debouncedDateUpdate.cancel();
+      setAvailableDateInputError('That time does not exist in the selected timezone.');
+      return;
+    }
 
     debouncedDateUpdate(parsedNewAvailableValue, currentSelectedItem, 'startDate');
   };
@@ -229,12 +257,20 @@ export const ScheduleSaveBar: React.FC<SaveIndicatorProps> = ({ onSave, timezone
 
     const currentSelectedItem = selectedItem;
 
-    const parsedNewValue =
-      selectedItem && newValue
-        ? selectedItem.scheduling_type === 'due_by'
-          ? stringToDateWithTime(newValue, timezone)
-          : stringToDateWithoutTime(newValue)
-        : null;
+    let parsedNewValue: Date | ReturnType<typeof stringToDateWithoutTime> | null = null;
+    try {
+      parsedNewValue =
+        selectedItem && newValue
+          ? selectedItem.scheduling_type === 'due_by'
+            ? stringToDateWithTime(newValue, timezone)
+            : stringToDateWithoutTime(newValue)
+          : null;
+      setDateInputError(null);
+    } catch (_error) {
+      debouncedDateUpdate.cancel();
+      setDateInputError('That time does not exist in the selected timezone.');
+      return;
+    }
 
     debouncedDateUpdate(parsedNewValue, currentSelectedItem, 'endDate');
   };
@@ -267,6 +303,8 @@ export const ScheduleSaveBar: React.FC<SaveIndicatorProps> = ({ onSave, timezone
           timezone={timezone}
           dateInputValue={dateInputValue}
           availableDateInputValue={availableDateInputValue}
+          dateInputError={dateInputError}
+          availableDateInputError={availableDateInputError}
         />
       )}
       <div className="flex-grow" />

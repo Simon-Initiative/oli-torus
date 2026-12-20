@@ -490,12 +490,12 @@ defmodule OliWeb.Sections.SectionsTableModelTest do
       start_rendered =
         SectionsTableModel.custom_render(assigns, section, %ColumnSpec{name: :start_date})
 
-      assert rendered_to_string(start_rendered) =~ "January 15, 2024 04:30 AM (CST)"
+      assert rendered_to_string(start_rendered) =~ "January 15, 2024 05:30 AM (EST)"
 
       end_rendered =
         SectionsTableModel.custom_render(assigns, section, %ColumnSpec{name: :end_date})
 
-      assert rendered_to_string(end_rendered) =~ "December 15, 2024 09:45 AM (CST)"
+      assert rendered_to_string(end_rendered) =~ "December 15, 2024 10:45 AM (EST)"
     end
   end
 
