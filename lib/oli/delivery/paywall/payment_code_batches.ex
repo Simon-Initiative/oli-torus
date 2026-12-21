@@ -195,7 +195,7 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
       |> offset(^offset)
       |> Repo.all(opts)
 
-    matching = count_matching_codes(rows, criteria, opts)
+    matching = count_matching_codes(scope, rows, criteria, opts)
 
     %{
       rows: Enum.map(rows, &finalize_batch(&1, Map.get(matching, &1.id, 0))),
@@ -277,6 +277,10 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   The summary and code cursor both enforce `scope` and use the same repeatable-read snapshot.
   A concurrent transfer therefore appears either before or after the entire export. The cursor
   fetches #{@export_rows_per_fetch} rows at a time. `consume` must enumerate it before returning.
+
+  The export sets the isolation level of its own transaction, so it must not run inside another
+  transaction that has already queried the database (PostgreSQL then refuses the change and the
+  call raises), unless that transaction is itself repeatable read.
 
   Each code is a map with `:id`, `:code` (the formatted payment code), `:status` (see the module
   documentation), `:amount` (the code's original value, a `Money`), `:redeemed_on` (the
@@ -506,22 +510,27 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   end
 
   # Counted for the listed page only, by one query that can use the code index. Counting inside
-  # the summary would match every code of every batch that matches, before the page is cut.
-  defp count_matching_codes([_ | _] = rows, %{text_search: text}, opts) do
+  # the summary would match every code of every batch that matches, before the page is cut. The
+  # scope is applied again: a batch transferred since the page was read counts no codes.
+  defp count_matching_codes(scope, [_ | _] = rows, %{text_search: text}, opts) do
     batch_ids = Enum.map(rows, & &1.id)
 
     from(p in Payment,
       as: :payment,
+      join: b in PaymentCodeBatch,
+      as: :batch,
+      on: b.id == p.payment_code_batch_id,
       where: p.payment_code_batch_id in ^batch_ids,
       group_by: p.payment_code_batch_id,
       select: {p.payment_code_batch_id, count(p.id)}
     )
+    |> scope_batches(scope)
     |> where(^code_match(text))
     |> Repo.all(opts)
     |> Map.new()
   end
 
-  defp count_matching_codes(_rows, _criteria, _opts), do: %{}
+  defp count_matching_codes(_scope, _rows, _criteria, _opts), do: %{}
 
   defp batch_codes do
     from(p in Payment, as: :payment, where: p.payment_code_batch_id == parent_as(:batch).id)

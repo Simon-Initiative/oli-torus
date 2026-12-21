@@ -1247,6 +1247,45 @@ defmodule OliWeb.PaymentsLiveTest do
       assert has_element?(detail, "#payment-codes-announcement", "1 code matches “qp92qtaa”.")
     end
 
+    test "a batch keeps its heading while its codes reload or fail, and loses it for another batch",
+         %{conn: conn, product: product, zephyr: zephyr, both: both} do
+      # Right after a new search, before its codes arrive.
+      socket = searching_codes(conn, product, zephyr, "qp92qtaa")
+      assert socket.assigns.batch_summary.id == zephyr.id
+      assert socket.assigns.detail.loading
+
+      {:ok, detail, _html} = live(conn, batch_path(product, zephyr.id))
+      render_async(detail, @async_timeout)
+      heading = "Batch: #{zephyr.name}"
+
+      without_code_encoder(fn ->
+        capture_log(fn ->
+          search(detail, "payment-codes-search", "qp92qtaa")
+          render_async(detail, @async_timeout)
+        end)
+
+        assert has_element?(detail, "#payment-codes-state", "could not be loaded")
+        assert has_element?(detail, "#batch-heading", heading)
+
+        capture_log(fn ->
+          detail |> element("#payment-codes-state button", "Retry") |> render_click()
+          render_async(detail, @async_timeout)
+        end)
+
+        assert has_element?(detail, "#batch-heading", heading)
+
+        # Another batch that fails to load shows no name rather than the previous batch's.
+        capture_log(fn ->
+          render_patch(detail, batch_path(product, both.id))
+          render_async(detail, @async_timeout)
+        end)
+
+        assert has_element?(detail, "#payment-codes-state", "could not be loaded")
+        assert has_element?(detail, "#batch-heading", "Payment Code Batch")
+        refute has_element?(detail, "#batch-heading", zephyr.name)
+      end)
+    end
+
     test "a list result or failure that arrives during a batch search leaves its announcement alone",
          %{conn: conn, product: product, zephyr: zephyr} do
       for list_result <- [{:ok, %{rows: [], total_count: 0}}, {:exit, :boom}] do

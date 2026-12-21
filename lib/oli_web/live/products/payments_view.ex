@@ -66,6 +66,7 @@ defmodule OliWeb.Products.PaymentsView do
            batch_id: nil,
            batches: AsyncResult.loading(),
            detail: AsyncResult.loading(),
+           batch_summary: nil,
            create: nil,
            notice: nil,
            announce: nil,
@@ -98,6 +99,7 @@ defmodule OliWeb.Products.PaymentsView do
       list_params: list_params,
       focus_batch_id: parse_id(params["focus_batch"]),
       batch_id: nil,
+      batch_summary: nil,
       batches: batches,
       announce: pending_announcement(socket, :batches),
       title: "#{socket.assigns.product.title} Payment Codes"
@@ -122,10 +124,18 @@ defmodule OliWeb.Products.PaymentsView do
             _ -> AsyncResult.loading()
           end
 
+        # A new search or a retry reloads the codes only: the batch keeps its heading meanwhile.
+        batch_summary =
+          case socket.assigns.batch_id do
+            ^batch_id -> socket.assigns.batch_summary
+            _ -> nil
+          end
+
         socket
         |> assign(
           batch_id: batch_id,
           detail: detail,
+          batch_summary: batch_summary,
           code_params: code_params,
           list_params:
             table_params(
@@ -276,6 +286,7 @@ defmodule OliWeb.Products.PaymentsView do
          socket
          |> assign(
            detail: AsyncResult.ok(socket.assigns.detail, detail),
+           batch_summary: batch,
            title: "Batch: #{batch.name}"
          )
          |> announce(
@@ -843,14 +854,7 @@ defmodule OliWeb.Products.PaymentsView do
   end
 
   defp render_batch(assigns) do
-    assigns =
-      assign(assigns,
-        batch:
-          case assigns.detail do
-            %AsyncResult{ok?: true, result: %{batch: batch}} -> batch
-            _ -> nil
-          end
-      )
+    assigns = assign(assigns, batch: assigns.batch_summary)
 
     ~H"""
     <div class="py-4">
