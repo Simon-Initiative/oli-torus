@@ -1,10 +1,13 @@
 import * as XAPI from 'data/persistence/xapi';
+import { track } from '../analytics/track';
 
 export const VideoPlayer = {
   mounted() {
     const cloudVideo = document.getElementById('cloud_video') as HTMLVideoElement;
     const youtubeIframe = document.getElementById('youtube_video') as HTMLIFrameElement;
     const videoWrapper = document.getElementById('student_video_wrapper') as HTMLDivElement;
+    this.eventListeners = new AbortController();
+    const { signal } = this.eventListeners;
 
     const metadata = {
       sectionId: null,
@@ -15,7 +18,16 @@ export const VideoPlayer = {
     const getSectionId = () => metadata.sectionId as any;
     const getResourceId = () => metadata.resourceId as any;
 
+    // Intro videos share one player; each video counts its first play once per page view.
+    const startedVideos = new Set<string>();
+    const trackStarted = (url: string, video_source: 'hosted' | 'youtube') => {
+      if (startedVideos.has(url)) return;
+      startedVideos.add(url);
+      track({ name: 'video_started', params: { video_source } });
+    };
+
     cloudVideo.onplaying = () => {
+      trackStarted(cloudVideo.src, 'hosted');
       const segment = { start: cloudVideo.currentTime, end: null };
       metadata.segments = [...metadata.segments, segment];
 
@@ -91,24 +103,34 @@ export const VideoPlayer = {
         section_id: getSectionId(),
       };
       XAPI.emit_delivery(key, event);
+      track({ name: 'video_completed', params: { video_source: 'hosted' } });
     };
 
-    window.addEventListener('phx:play_video', (e) => {
-      const videoUrl = (e as CustomEvent).detail.video_url;
+    window.addEventListener(
+      'phx:play_video',
+      (event) => {
+        const {
+          video_url: videoUrl,
+          section_id,
+          module_resource_id,
+        } = (event as CustomEvent).detail;
+        metadata.sectionId = section_id;
+        metadata.resourceId = module_resource_id;
 
-      metadata.sectionId = (e as CustomEvent).detail.section_id;
-      metadata.resourceId = (e as CustomEvent).detail.module_resource_id;
-
-      videoWrapper.classList.remove('hidden');
-      if (videoUrl.includes('youtube.com') || videoUrl.includes('youtu.be')) {
-        youtubeIframe.src = this.convertToEmbedURL(videoUrl);
-        youtubeIframe.requestFullscreen();
-      } else {
-        cloudVideo.requestFullscreen();
-        cloudVideo.setAttribute('src', videoUrl);
-        cloudVideo.play();
-      }
-    });
+        videoWrapper.classList.remove('hidden');
+        if (videoUrl.includes('youtube.com') || videoUrl.includes('youtu.be')) {
+          // The plain autoplay embed exposes no player events, so the start is the play request.
+          trackStarted(videoUrl, 'youtube');
+          youtubeIframe.src = this.convertToEmbedURL(videoUrl);
+          youtubeIframe.requestFullscreen();
+        } else {
+          cloudVideo.requestFullscreen();
+          cloudVideo.setAttribute('src', videoUrl);
+          cloudVideo.play();
+        }
+      },
+      { signal },
+    );
 
     /**
       The convertToEmbedURL function is designed to convert various YouTube URL formats into a standardized embeddable URL format. This is crucial for embedding YouTube videos within an iframe.
@@ -138,15 +160,22 @@ export const VideoPlayer = {
       }
     };
 
-    document.addEventListener('fullscreenchange', () => {
-      if (!document.fullscreenElement) {
-        cloudVideo.pause();
-        cloudVideo.currentTime = 0;
+    document.addEventListener(
+      'fullscreenchange',
+      () => {
+        if (!document.fullscreenElement) {
+          cloudVideo.pause();
+          cloudVideo.currentTime = 0;
 
-        youtubeIframe.src = '';
+          youtubeIframe.src = '';
 
-        videoWrapper.classList.add('hidden');
-      }
-    });
+          videoWrapper.classList.add('hidden');
+        }
+      },
+      { signal },
+    );
+  },
+  destroyed() {
+    this.eventListeners.abort();
   },
 };
