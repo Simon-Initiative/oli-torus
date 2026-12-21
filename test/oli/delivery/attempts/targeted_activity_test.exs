@@ -220,6 +220,19 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
       {resource_attempt, activity_attempt, part_attempts, datashop_session_id} =
         start_attempt(context)
 
+      page_revision = context.graded_page.revision
+      {:ok, model} = activity_attempt |> Core.select_model() |> Activities.Model.parse()
+
+      assert %{partScoringStrategyId: 1, bankAveragePoints: 2} =
+               Activities.State.ActivityState.from_attempt(
+                 activity_attempt,
+                 Map.values(part_attempts),
+                 model,
+                 resource_attempt,
+                 page_revision,
+                 %Oli.Delivery.Settings.Combined{}
+               )
+
       {:ok, _} =
         ActivityLifecycle.save_student_input([
           %{

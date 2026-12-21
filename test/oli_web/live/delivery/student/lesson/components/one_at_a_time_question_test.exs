@@ -469,6 +469,36 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestionTest do
       assert has_element?(lcd, "div[data-role='question-feedback']")
     end
 
+    test "a submitted Average bank question displays the averaged part percentages", %{
+      conn: conn,
+      component_params: component_params
+    } do
+      question = question_3_submitted()
+
+      state =
+        question.state
+        |> Map.merge(%{"partScoringStrategyId" => 1, "bankAveragePoints" => 2.0, "outOf" => 2.0})
+        |> Map.update!("parts", fn [correct, incorrect] ->
+          [
+            Map.merge(correct, %{"score" => 2.0, "outOf" => 2.0}),
+            Map.merge(incorrect, %{"score" => 0.0, "outOf" => 2.0})
+          ]
+        end)
+
+      {:ok, lcd, _html} =
+        live_component_isolated(
+          conn,
+          OneAtATimeQuestion,
+          update_question(component_params, 3, %{question | state: state})
+        )
+
+      lcd |> element("#question_3_button") |> render_click()
+
+      assert lcd
+             |> element("div[data-role='question-points-feedback']")
+             |> render() =~ "1.0 / 2.0"
+    end
+
     test "progress bar matches the amount of submitted questions", %{
       conn: conn,
       component_params: component_params

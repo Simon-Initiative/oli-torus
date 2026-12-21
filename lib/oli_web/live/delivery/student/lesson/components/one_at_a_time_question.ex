@@ -6,6 +6,9 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion do
 
   alias Oli.Delivery.Attempts.Core
   alias Oli.Delivery.Attempts.ActivityLifecycle.Evaluate
+  alias Oli.Delivery.Attempts.ActivityLifecycle.Utils
+  alias Oli.Delivery.Attempts.Scoring
+  alias Oli.Resources.ScoringStrategy
   alias OliWeb.Components.Common
   alias OliWeb.Components.Modal
   alias OliWeb.Icons
@@ -165,12 +168,13 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion do
                 :if={selected_question.submitted}
                 class="activity w-full min-w-0 p-2 sm:px-6 lg:px-10"
               >
+                <% result = question_score(selected_question) %>
                 <div data-role="question-points-feedback" class="flex justify-end mb-2.5">
                   <span class="text-[#8e8e8e] text-xs font-normal leading-[18px] dark:text-white/80">
                     Points:
                   </span>
                   <span class="ml-1 text-[#5e5e5e] text-xs font-semibold leading-[18px] dark:text-white">
-                    {question_points(selected_question)} / {total_question_points(selected_question)}
+                    {result.score} / {result.out_of}
                   </span>
                 </div>
                 <div data-role="question-feedback" class="activity-content">
@@ -409,6 +413,12 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion do
     {:ok, [attempt]} = Oli.Delivery.Attempts.Core.get_activity_attempts([attempt_guid])
     model = Oli.Delivery.Attempts.Core.select_model(attempt)
 
+    page_revision =
+      case Utils.bank_average_selection_id(attempt) do
+        nil -> nil
+        _ -> Core.get_resource_attempt_and_revision(attempt.resource_attempt_id).revision
+      end
+
     {:ok, parsed_model} = Oli.Activities.Model.parse(model)
 
     Oli.Activities.State.ActivityState.from_attempt(
@@ -416,7 +426,7 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion do
       Oli.Delivery.Attempts.Core.get_latest_part_attempts(attempt.attempt_guid),
       parsed_model,
       nil,
-      nil,
+      page_revision,
       effective_settings
     )
     # string keys are expected...
@@ -439,19 +449,19 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion do
   defp parse_points(points) when is_integer(points), do: "#{points} points"
   defp parse_points(points), do: "#{Float.round(points, 2)} points"
 
-  defp question_points(selected_question) do
-    Enum.reduce(selected_question.state["parts"], 0.0, fn part, acum ->
-      part["score"] + acum
-    end)
-  end
+  defp question_score(%{state: %{"score" => score, "outOf" => out_of}})
+       when is_number(score) and is_number(out_of),
+       do: %{score: score, out_of: out_of}
 
-  defp total_question_points(selected_question) do
-    Enum.reduce(
-      selected_question.part_points,
-      0.0,
-      fn {_id, points}, acum ->
-        points + acum
-      end
-    )
+  defp question_score(%{state: state}) do
+    strategy_id = state["partScoringStrategyId"] || ScoringStrategy.get_id_by_type("total")
+
+    parts =
+      Enum.map(state["parts"], fn part ->
+        %{score: part["score"], out_of: part["outOf"]}
+      end)
+
+    Scoring.calculate_score(strategy_id, parts)
+    |> Utils.rescale_score(state["bankAveragePoints"])
   end
 end

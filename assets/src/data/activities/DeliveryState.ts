@@ -53,21 +53,40 @@ export interface ActivityDeliveryState {
 // From the results of a potentially multi-part submission, calculate the overall
 // score and out of for the activity.  If at least one action is not a FeedbackAction,
 // the activity is not fully evaluated, thus the score and out of must be null
-function calculateNewScore(action: PayloadAction<EvaluationResponse>) {
-  if (!action.payload.actions.every((action) => action.type === 'FeedbackAction')) {
+function calculateNewScore(
+  action: PayloadAction<EvaluationResponse>,
+  parts: PartState[],
+  attemptState: ActivityState,
+) {
+  if (
+    !action.payload.actions.every((action) => action.type === 'FeedbackAction') ||
+    parts.some((part) => part.score === null || part.outOf === null)
+  ) {
     return { score: null, out_of: null };
   }
 
-  return action.payload.actions.reduce(
-    (acc, action: FeedbackAction | SubmissionAction) => {
-      if (action.type === 'FeedbackAction') {
-        return {
-          score: acc.score + action.score,
-          out_of: acc.out_of + action.out_of,
-        };
-      }
-      return acc;
-    },
+  const scores = parts.map((part) => ({ score: part.score ?? 0, out_of: part.outOf ?? 0 }));
+  const percentage = (part: { score: number; out_of: number }) =>
+    part.out_of === 0 ? 0 : part.score / part.out_of;
+
+  // Match Oli.Delivery.Attempts.Scoring: Average gives each part's percentage
+  // equal weight and reports the result out of the largest part maximum.
+  if (attemptState.partScoringStrategyId === 1 && scores.length > 0) {
+    const out_of =
+      attemptState.bankAveragePoints ?? Math.max(0, ...scores.map((part) => part.out_of));
+    const average = scores.reduce((sum, part) => sum + percentage(part), 0) / scores.length;
+    return { score: average * out_of, out_of };
+  }
+
+  if (attemptState.partScoringStrategyId === 2 && scores.length > 0) {
+    const best = scores.reduce((best, part) =>
+      percentage(part) >= percentage(best) ? part : best,
+    );
+    return { score: best.score, out_of: best.out_of };
+  }
+
+  return scores.reduce(
+    (acc, part) => ({ score: acc.score + part.score, out_of: acc.out_of + part.out_of }),
     {
       score: 0,
       out_of: 0,
@@ -151,7 +170,8 @@ export const activityDeliverySlice = createSlice({
   reducers: {
     activitySubmissionReceived(state, action: PayloadAction<EvaluationResponse>) {
       if (action.payload.actions.length > 0) {
-        const { score, out_of } = calculateNewScore(action);
+        const parts = updatePartsStates(state, action);
+        const { score, out_of } = calculateNewScore(action, parts, state.attemptState);
 
         handleAutomationInResponse(state, action);
 
@@ -161,7 +181,7 @@ export const activityDeliverySlice = createSlice({
           dateEvaluated: determineDateEvaluated(score),
           dateSubmitted: determineDateSubmitted(score, action),
           outOf: out_of,
-          parts: updatePartsStates(state, action),
+          parts,
         };
       }
     },

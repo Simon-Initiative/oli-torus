@@ -2,6 +2,7 @@ defmodule Oli.Activities.State.ActivityState do
   alias Oli.Activities.State.PartState
   alias Oli.Activities.Model
   alias Oli.Delivery.Attempts.Core.ActivityAttempt
+  alias Oli.Delivery.Attempts.ActivityLifecycle.Utils
   alias Oli.Delivery.Evaluation.{Explanation, ExplanationContext}
 
   @enforce_keys [
@@ -30,7 +31,9 @@ defmodule Oli.Activities.State.ActivityState do
     :outOf,
     :hasMoreAttempts,
     :parts,
-    :groupId
+    :groupId,
+    :partScoringStrategyId,
+    :bankAveragePoints
   ]
 
   @spec from_attempt(
@@ -93,7 +96,14 @@ defmodule Oli.Activities.State.ActivityState do
       outOf: attempt.out_of,
       hasMoreAttempts: has_more_attempts,
       parts: parts,
-      groupId: attempt.group_id
+      groupId: attempt.group_id,
+      partScoringStrategyId: attempt.revision.scoring_strategy_id,
+      bankAveragePoints:
+        Utils.bank_average_points(
+          Utils.bank_average_selection_id(attempt),
+          attempt.revision.scoring_strategy_id,
+          page_revision && page_revision.content
+        )
     }
   end
 

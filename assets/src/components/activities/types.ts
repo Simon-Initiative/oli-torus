@@ -379,6 +379,11 @@ export interface ActivityState {
    */
   parts: PartState[];
 
+  /** Scoring strategy of the activity revision, applied across its parts. */
+  partScoringStrategyId?: number | null;
+  /** Configured bank points when an Average-scored activity is selected from a bank. */
+  bankAveragePoints?: number | null;
+
   /**
    * Whether or not this attempt has additional attempts.
    */
