@@ -24,6 +24,7 @@ defmodule OliWeb.PreviewContext do
 
   @param "preview_ctx"
   @header "x-torus-preview-context"
+  @entry_param "preview_entry"
 
   @doc "The query and connect param that carries the token."
   def param, do: @param
@@ -70,8 +71,9 @@ defmodule OliWeb.PreviewContext do
       `remint: true` is given, a fresh context is established for the author (for example
       after a reset); otherwise the error is returned. It never falls back to another user.
     * Without a token: a context is established only for an admin author in a section when
-      there is no real user, or, on an Instructor View route (`instructor_view: true`), when
-      the real user is not an instructor of the section. Otherwise returns `:none`.
+      there is no real user, or, on an Instructor View route or a preview entry link (see
+      `entry_path/1`) (`instructor_view: true`), when the real user is not an instructor of
+      the section. Otherwise returns `:none`.
 
   Returns `{:ok, context, token, :existing | :new}`, `:none` or `{:error, reason}`.
   """
@@ -169,14 +171,28 @@ defmodule OliWeb.PreviewContext do
   """
   @spec with_token(String.t(), String.t() | nil) :: String.t()
   def with_token(path_or_uri, nil), do: path_or_uri
+  def with_token(path_or_uri, token), do: put_query_param(path_or_uri, @param, token)
 
-  def with_token(path_or_uri, token) do
+  @doc """
+  Returns the delivery `path` as a preview entry link, for links from the section's management
+  pages into its delivery. An admin following it enters the preview as their preview user even
+  when a real user is logged in to the browser, the same rule as Instructor View routes (see
+  `resolve/5`). For anyone else it is the ordinary link.
+  """
+  @spec entry_path(String.t()) :: String.t()
+  def entry_path(path), do: put_query_param(path, @entry_param, "true")
+
+  @doc "Whether the request or LiveView `params` come from a preview entry link (see `entry_path/1`)."
+  @spec entry_requested?(map()) :: boolean()
+  def entry_requested?(params), do: params[@entry_param] == "true"
+
+  defp put_query_param(path_or_uri, key, value) do
     uri = URI.parse(path_or_uri)
 
     query =
       (uri.query || "")
       |> URI.decode_query()
-      |> Map.put(@param, token)
+      |> Map.put(key, value)
       |> URI.encode_query()
 
     "#{uri.path}?#{query}"

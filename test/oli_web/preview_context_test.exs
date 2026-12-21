@@ -210,4 +210,18 @@ defmodule OliWeb.PreviewContextTest do
                "/sections/s/learn?preview_ctx=t"
     end
   end
+
+  describe "entry_path/1 and entry_requested?/1" do
+    test "marks a delivery path as a preview entry and keeps its query" do
+      path = PreviewContext.entry_path("/sections/s?return_to=%2Fsections%2Fs%2Fmanage")
+
+      assert path == "/sections/s?preview_entry=true&return_to=%2Fsections%2Fs%2Fmanage"
+      assert PreviewContext.entry_requested?(URI.decode_query(URI.parse(path).query))
+    end
+
+    test "ordinary params are not a preview entry" do
+      refute PreviewContext.entry_requested?(%{})
+      refute PreviewContext.entry_requested?(%{"preview_entry" => "false"})
+    end
+  end
 end

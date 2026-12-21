@@ -63,6 +63,78 @@ defmodule OliWeb.LiveSessionPlugs.SetPreviewContextTest do
     assert assigns(preview_tab).ctx.user.id == preview_user.id
   end
 
+  describe "an admin with a real learner logged in to the same browser" do
+    test "Preview Course as Student on the Manage page opens the admin's preview, not the learner",
+         %{conn: conn, admin: admin, section: section} do
+      learner = learner_in(section)
+      conn = log_in_user(conn, learner)
+
+      {:ok, manage, _html} = live(conn, ~p"/sections/#{section.slug}/manage")
+
+      # The Manage page keeps the logged-in identities; only its link enters the preview.
+      assert assigns(manage).current_user.id == learner.id
+
+      [href] =
+        manage
+        |> render()
+        |> Floki.parse_document!()
+        |> Floki.find("a")
+        |> Enum.filter(&(Floki.text(&1) =~ "Preview Course as Student"))
+        |> Floki.attribute("href")
+
+      # The course home reads the current date.
+      stub_real_current_time()
+      {:ok, preview_tab, _html} = live(conn, href)
+
+      {:ok, learner_tab, _html} = live(conn, ~p"/sections/#{section.slug}/learn")
+
+      {:ok, preview_user} = PreviewUsers.resolve_preview_user(admin)
+      assert assigns(preview_tab).current_user.id == preview_user.id
+      assert assigns(preview_tab).real_user.id == learner.id
+      assert has_element?(preview_tab, "#instructor-preview-header[data-preview-view='student']")
+
+      assert assigns(learner_tab).current_user.id == learner.id
+      refute has_element?(learner_tab, "#instructor-preview-header")
+    end
+
+    test "following the Manage page link through the course home keeps the preview", %{
+      conn: conn,
+      admin: admin,
+      section: section
+    } do
+      learner = learner_in(section)
+
+      href =
+        PreviewContext.entry_path(
+          ~p"/sections/#{section.slug}?#{%{return_to: ~p"/sections/#{section.slug}/manage"}}"
+        )
+
+      student_tab = conn |> log_in_user(learner) |> get(href)
+
+      {:ok, preview_user} = PreviewUsers.resolve_preview_user(admin)
+      assert student_tab.assigns.current_user.id == preview_user.id
+      assert student_tab.assigns.real_user.id == learner.id
+    end
+
+    test "the instructor dashboard and a student's report link to the course as preview entries",
+         %{conn: conn, section: section} do
+      learner = learner_in(section)
+      conn = log_in_user(conn, learner)
+      entry = PreviewContext.entry_path(~p"/sections/#{section.slug}")
+
+      {:ok, dashboard, _html} =
+        live(conn, ~p"/sections/#{section.slug}/instructor_dashboard/insights/content")
+
+      report_html =
+        conn
+        |> get(~p"/sections/#{section.slug}/student_dashboard/#{learner.id}/content")
+        |> html_response(200)
+
+      assert render(dashboard) =~ ~s|href="#{entry}"|
+      assert report_html =~ ~s|href="#{entry}"|
+    end
+  end
+
   test "an admin with a real learner gets the preview user in Instructor View", %{
     conn: conn,
     admin: admin,

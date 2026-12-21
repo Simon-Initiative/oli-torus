@@ -101,7 +101,7 @@ N/A
 - Does MER-6217/6235 change the same identity entry points, and what interface does MER-6241 need from the preview context? (Pending answer from Gastón.)
 
 ### Assumptions
-- Preview context is per browser tab: a tab that entered a preview (admin section entry, Instructor View, Student Preview switch, template launch) uses the preview user on every request, even when the same browser has a real learner logged in who is enrolled in the same section. A tab without a preview context keeps the real learner's identity. (Decided 2026-12-10, following the ticket literally.)
+- Preview context is per browser tab: a tab that entered a preview (admin section entry, including the links from the section's management pages such as "Preview Course as Student", Instructor View, Student Preview switch, template launch) uses the preview user on every request, even when the same browser has a real learner logged in who is enrolled in the same section. A tab without a preview context keeps the real learner's identity. (Decided 2026-12-10, following the ticket literally.)
 - Admins without a real learner login who open ordinary section delivery routes keep being served as a preview, now with their own preview user instead of the shared one.
 - MER-6276's API stays stable. MER-6277 only adds the account-settings button on top of `reset_preview_user/1`.
 - Existing sessions that still carry a shared hidden-user token are not forcibly logged out.

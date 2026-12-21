@@ -5,8 +5,9 @@ defmodule OliWeb.LiveSessionPlugs.SetPreviewContext do
   real login is authenticated as the preview user.
 
   The token comes from the URL params or, on a connected mount, from the connect params. The
-  same rules as the plug apply; use `{SetPreviewContext, :instructor_view}` on Instructor View
-  live sessions, and `{SetPreviewContext, :token_only}` on sessions whose routes never start a
+  same rules as the plug apply (including preview entry links, see
+  `OliWeb.PreviewContext.entry_path/1`); use `{SetPreviewContext, :instructor_view}` on
+  Instructor View live sessions, and `{SetPreviewContext, :token_only}` on sessions whose routes never start a
   preview (they only honor a token the tab already carries). An invalid token re-enters the
   preview with a fresh context when the author may still preview the section (never in
   `:token_only`), and halts otherwise. It never falls back.
@@ -51,7 +52,7 @@ defmodule OliWeb.LiveSessionPlugs.SetPreviewContext do
            author,
            socket.assigns.real_user,
            section(token, author, params, mode),
-           instructor_view: mode == :instructor_view,
+           instructor_view: mode == :instructor_view or PreviewContext.entry_requested?(params),
            remint: mode != :token_only
          ) do
       :none ->

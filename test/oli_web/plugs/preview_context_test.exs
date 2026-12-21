@@ -301,6 +301,57 @@ defmodule OliWeb.Plugs.PreviewContextTest do
       assert conn.assigns.real_user.id == learner.id
     end
 
+    test "uses the preview user on a preview entry link when the real user is a learner", %{
+      admin: admin,
+      section: section
+    } do
+      learner = insert(:user)
+      Sections.enroll(learner.id, section.id, [ContextRoles.get_role(:context_learner)])
+
+      conn =
+        request(PreviewContext.entry_path("/sections/#{section.slug}"), %{
+          current_author: admin,
+          current_user: learner,
+          section: section
+        })
+
+      assert %User{is_preview: true} = conn.assigns.current_user
+      assert conn.assigns.real_user.id == learner.id
+      assert is_binary(conn.assigns.preview_token)
+    end
+
+    test "keeps a real instructor on a preview entry link", %{admin: admin, section: section} do
+      instructor = insert(:user)
+      Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
+      conn =
+        request(PreviewContext.entry_path("/sections/#{section.slug}"), %{
+          current_author: admin,
+          current_user: instructor,
+          section: section
+        })
+
+      assert conn.assigns.current_user.id == instructor.id
+      refute Map.has_key?(conn.assigns, :preview_context)
+    end
+
+    test "a preview entry link changes nothing for someone who is not an admin", %{
+      section: section
+    } do
+      learner = insert(:user)
+      Sections.enroll(learner.id, section.id, [ContextRoles.get_role(:context_learner)])
+
+      conn =
+        request(PreviewContext.entry_path("/sections/#{section.slug}"), %{
+          current_author: insert(:author),
+          current_user: learner,
+          section: section
+        })
+
+      assert conn.assigns.current_user.id == learner.id
+      refute Map.has_key?(conn.assigns, :preview_context)
+    end
+
     test "keeps a real instructor on Instructor View routes", %{admin: admin, section: section} do
       instructor = insert(:user)
       Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])

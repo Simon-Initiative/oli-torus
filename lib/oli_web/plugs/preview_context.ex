@@ -8,7 +8,8 @@ defmodule OliWeb.Plugs.PreviewContext do
       (`:require_section`) re-enters the preview with a fresh context; on any other request it
       is rejected with 403. It never falls back.
     * Without a token, an admin entering a section with no real user, or an Instructor View
-      route as an admin who is not an instructor of the section, gets a new context. LiveViews
+      route or a preview entry link (`OliWeb.PreviewContext.entry_path/1`) as an admin who is
+      not an instructor of the section, gets a new context. LiveViews
       then put the token in the URL (see `OliWeb.LiveSessionPlugs.SetPreviewContext`).
     * Anything else is left unchanged.
   """
@@ -35,7 +36,8 @@ defmodule OliWeb.Plugs.PreviewContext do
            conn.assigns[:current_author],
            conn.assigns[:current_user],
            section(conn, token),
-           instructor_view: instructor_view?(conn),
+           instructor_view:
+             instructor_view?(conn) or PreviewContext.entry_requested?(conn.query_params),
            # A section loaded only from the path (see `section/2`) never starts a preview.
            remint: html_get? and not is_nil(conn.assigns[:section])
          ) do

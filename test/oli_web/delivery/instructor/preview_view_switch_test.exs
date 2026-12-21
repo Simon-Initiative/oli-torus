@@ -5,6 +5,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewViewSwitchTest do
 
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Accounts.SystemRole
+  alias Oli.Delivery.PreviewContext
   alias Oli.Delivery.Sections
   alias OliWeb.Delivery.Instructor.{PreviewReturn, PreviewViewSwitch}
 
@@ -29,16 +30,32 @@ defmodule OliWeb.Delivery.Instructor.PreviewViewSwitchTest do
                :instructor
     end
 
-    test "ordinary routes are Student Preview for section instructors and admins", %{
+    test "ordinary routes are Student Preview for section instructors and admins in a preview", %{
       section: section,
       instructor: instructor,
       admin: admin
     } do
+      {:ok, context} = PreviewContext.establish(admin, section)
+
       assert PreviewViewSwitch.preview_view(%{section: section, current_user: instructor}) ==
                :student
 
-      assert PreviewViewSwitch.preview_view(%{section: section, current_author: admin}) ==
-               :student
+      assert PreviewViewSwitch.preview_view(%{
+               section: section,
+               current_author: admin,
+               current_user: context.preview_user,
+               preview_context: context
+             }) == :student
+    end
+
+    test "an admin's tab without a preview context runs as the real learner and gets no preview perspective",
+         %{section: section, learner: learner, admin: admin} do
+      assert PreviewViewSwitch.preview_view(%{
+               section: section,
+               current_author: admin,
+               current_user: learner,
+               preview_context: nil
+             }) == nil
     end
 
     test "learners get no preview perspective", %{section: section, learner: learner} do
