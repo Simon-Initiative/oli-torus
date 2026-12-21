@@ -2599,6 +2599,40 @@ defmodule OliWeb.PageDeliveryControllerTest do
                "Instructor preview of adaptive activities by admin accounts is not supported"
     end
 
+    test "adaptive screen preview - does not show the Page Access Conditions banner", %{
+      conn: conn,
+      user: user
+    } do
+      %{section: section, page_revision: page_revision, revision: revision} =
+        section_with_adaptive_screen_revision()
+
+      enroll_as_instructor(%{section: section, user: user})
+      section = gate_resource_fixture(section, page_revision.resource_id)
+      conn = log_in_user(conn, user)
+
+      screen_html =
+        conn
+        |> get(
+          Routes.page_delivery_path(
+            conn,
+            :adaptive_screen_preview,
+            section.slug,
+            page_revision.slug,
+            revision.slug
+          )
+        )
+        |> html_response(200)
+
+      refute screen_html =~ "page-access-conditions-banner"
+
+      page_html =
+        conn
+        |> get(Routes.page_delivery_path(conn, :page_preview, section.slug, page_revision.slug))
+        |> html_response(200)
+
+      assert page_html =~ "page-access-conditions-banner"
+    end
+
     test "page preview - graded basic pages redirect to instructor preview lesson", %{
       conn: conn,
       section: section,

@@ -1111,7 +1111,8 @@ defmodule OliWeb.PageDeliveryController do
               revision.content,
               revision.graded,
               activity_types,
-              is_instructor: instructor_preview?
+              is_instructor: instructor_preview?,
+              page_access_conditions_banner: true
             )
         end
 
@@ -1272,7 +1273,11 @@ defmodule OliWeb.PageDeliveryController do
       title: revision.title,
       instructor_view: true,
       instructor_preview_shell?: true,
-      page_access_conditions?: PageAccessConditionsBanner.gated?(section, revision.resource_id),
+      # Only the Instructor View page shows the banner, not the screen previews embedded in
+      # dashboards or manual grading.
+      page_access_conditions?:
+        Keyword.get(opts, :page_access_conditions_banner, false) and
+          PageAccessConditionsBanner.gated?(section, revision.resource_id),
       display_curriculum_item_numbering: section.display_curriculum_item_numbering,
       app_params: %{
         activityTypes: activity_types,

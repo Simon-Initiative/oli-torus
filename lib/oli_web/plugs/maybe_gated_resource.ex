@@ -22,10 +22,7 @@ defmodule Oli.Plugs.MaybeGatedResource do
          revision <- DeliveryResolver.from_revision_slug(section_slug, revision_slug) do
       case revision do
         %Revision{resource_id: resource_id} ->
-          case others_attempt_review?(conn.path_params, conn.assigns.current_user) do
-            true -> conn
-            false -> enforce_gating(conn, resource_id, revision)
-          end
+          enforce_gating(conn, resource_id, revision)
 
         _ ->
           conn
@@ -38,17 +35,23 @@ defmodule Oli.Plugs.MaybeGatedResource do
     end
   end
 
-  # Gates apply to the attempt owner, so an instructor or admin reviewing someone else's attempt is
-  # not gated by their own progress; the review action authorizes the reviewer.
-  defp others_attempt_review?(%{"attempt_guid" => attempt_guid}, %User{id: user_id}) do
+  # Gates apply to the attempt owner, so an instructor or admin reviewing someone else's attempt
+  # on this section's page is not gated by their own progress; the review action authorizes the
+  # reviewer. An attempt from another section or page never skips the gates.
+  defp others_attempt_review?(
+         %{"attempt_guid" => attempt_guid},
+         %User{id: user_id},
+         %{id: section_id},
+         resource_id
+       ) do
     case Core.get_resource_access_from_guid(attempt_guid) do
       %{user_id: ^user_id} -> false
-      nil -> false
-      _ -> true
+      %{section_id: ^section_id, resource_id: ^resource_id} -> true
+      _ -> false
     end
   end
 
-  defp others_attempt_review?(_path_params, _user), do: false
+  defp others_attempt_review?(_path_params, _user, _section, _resource_id), do: false
 
   defp enforce_gating(conn, resource_id, revision) do
     %{section: section, current_user: user} = conn.assigns
@@ -58,26 +61,33 @@ defmodule Oli.Plugs.MaybeGatedResource do
         conn
 
       blocking_gates ->
-        # Graded resources are governed by the graded_resource_policy of gates. At this level
-        # if there is at least one gate that has the `allows_nothing` policy we block access
-        # to this graded resource
-        if revision.graded do
-          if Enum.any?(blocking_gates, fn gc -> gc.graded_resource_policy == :allows_nothing end) or
-               !Core.has_any_attempts?(user, section, resource_id) do
-            restrict(conn, section, revision, blocking_gates)
-          else
-            # These are the gates that apply at a more granular level that "allows_nothing"
-            blocking_gates =
-              Enum.filter(blocking_gates, fn gc ->
-                gc.graded_resource_policy == :allows_review
-              end)
-
-            conn
-            |> Plug.Conn.assign(:blocking_gates, blocking_gates)
-          end
-        else
-          restrict(conn, section, revision, blocking_gates)
+        case others_attempt_review?(conn.path_params, user, section, resource_id) do
+          true -> conn
+          false -> apply_gates(conn, section, user, resource_id, revision, blocking_gates)
         end
+    end
+  end
+
+  defp apply_gates(conn, section, user, resource_id, revision, blocking_gates) do
+    # Graded resources are governed by the graded_resource_policy of gates. At this level
+    # if there is at least one gate that has the `allows_nothing` policy we block access
+    # to this graded resource
+    if revision.graded do
+      if Enum.any?(blocking_gates, fn gc -> gc.graded_resource_policy == :allows_nothing end) or
+           !Core.has_any_attempts?(user, section, resource_id) do
+        restrict(conn, section, revision, blocking_gates)
+      else
+        # These are the gates that apply at a more granular level that "allows_nothing"
+        blocking_gates =
+          Enum.filter(blocking_gates, fn gc ->
+            gc.graded_resource_policy == :allows_review
+          end)
+
+        conn
+        |> Plug.Conn.assign(:blocking_gates, blocking_gates)
+      end
+    else
+      restrict(conn, section, revision, blocking_gates)
     end
   end
 

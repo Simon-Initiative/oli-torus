@@ -6,8 +6,8 @@ defmodule OliWeb.Delivery.Student.GatingPreview do
   The calculated restriction (`show_blocking_gates?`) is never changed. The revealed state
   (`gating_preview_revealed?`) only selects what the previewer's view renders and lives in the
   LiveView process, so it does not change gate configuration, student exceptions or prerequisite
-  completion. Eligibility is checked server-side on every toggle; learners can neither see the
-  note nor change the revealed state.
+  completion. Eligibility is decided server-side at mount and checked on every toggle; learners can
+  neither see the note nor change the revealed state.
   """
 
   use Phoenix.Component
@@ -108,7 +108,9 @@ defmodule OliWeb.Delivery.Student.GatingPreview do
   Renders the Instructor preview note with the Preview Page / Show Restricted View toggle.
 
   The toggle is described by the note's label and message, so focusing it (after a LiveView toggle
-  or the autofocus of a controller reload) also reads the current state.
+  or the autofocus of a controller reload) also reads the current state. After a controller reload
+  it is also described by the status text ("Page content shown for preview." or "Restricted view
+  restored.").
   """
   def note(assigns) do
     assigns = assign(assigns, :copy, copy(assigns.revealed))
@@ -147,7 +149,7 @@ defmodule OliWeb.Delivery.Student.GatingPreview do
                 variant={:secondary}
                 size={:sm}
                 autofocus={@autofocus}
-                aria-describedby="gating-preview-note-label gating-preview-note-message"
+                aria-describedby={form_toggle_description(@autofocus)}
               >
                 {@copy.action}
               </Button.button>
@@ -175,6 +177,13 @@ defmodule OliWeb.Delivery.Student.GatingPreview do
   def status_text(:revealed), do: @revealed_copy.status
   def status_text(:restored), do: @restricted_copy.status
   def status_text(:restricted), do: ""
+
+  # After a toggle reload the focused toggle is also described by the status text, because a status
+  # region that is already filled when the page loads is usually not announced.
+  defp form_toggle_description(true),
+    do: "gating-preview-status gating-preview-note-label gating-preview-note-message"
+
+  defp form_toggle_description(false), do: "gating-preview-note-label gating-preview-note-message"
 
   defp preview_gating_param(true), do: "revealed"
   defp preview_gating_param(false), do: "restricted"

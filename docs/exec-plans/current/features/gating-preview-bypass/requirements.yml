@@ -35,6 +35,12 @@ requirements:
     - 'test/oli_web/live/delivery/student/prologue_live_test.exs: admins see the restriction students
       see on a gated graded page'
     - 'test/oli_web/plugs/maybe_gated_resource_test.exs: blocks admins like students'
+    - 'test/oli_web/plugs/maybe_gated_resource_test.exs: lets admins review a learner''s attempt on a gated
+      graded adaptive page'
+    - 'test/oli_web/plugs/maybe_gated_resource_test.exs: keeps the gate when the reviewed attempt belongs
+      to another page'
+    - 'test/oli_web/plugs/maybe_gated_resource_test.exs: keeps the gate when the reviewed attempt belongs
+      to another section'
   status: verified
 - id: FR-002
   title: The previewer can reveal the gated content and restore the restricted view
@@ -201,8 +207,8 @@ requirements:
       status region and the toggle''s aria-describedby) on basic, graded, adaptive-with-chrome, full-screen
       adaptive and Instructor View pages; no screen-reader pass was run'
   - id: AC-018
-    title: Focus stays on the toggle control as its label changes between Preview Page and Show restricted
-      view
+    title: Focus stays on the toggle control as its label changes between Preview Page and Show Restricted
+      View
     status: verified
     verification_method: hybrid
     proofs:

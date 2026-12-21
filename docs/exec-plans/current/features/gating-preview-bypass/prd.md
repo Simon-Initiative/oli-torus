@@ -14,6 +14,8 @@ Gating is evaluated per user through `Oli.Delivery.Gating.blocked_by/3`, which a
 
 Instructors therefore cannot both verify the student-facing restriction and review the gated content, and cannot quickly reach the settings that define the restriction.
 
+Removing the admin bypass must not gate admins or instructors when they review another user's attempt: gates apply to the attempt owner, so reviewing an attempt that belongs to another user on the same section and page skips the reviewer's own gating (the review action keeps authorizing the reviewer).
+
 ## 3. Goals & Non-Goals
 ### Goals
 - Show instructors and admins in Student Preview the same restriction message a student sees on a gated page, plus an Instructor preview note explaining it.
@@ -53,7 +55,7 @@ Requirements are found in requirements.yml
 - Security: eligibility for the note and the reveal is decided server-side from the Student Preview perspective (`OliWeb.Delivery.Instructor.PreviewViewSwitch.preview_view/1 == :student`, outside a secure assessment session). A learner request that tries to reveal content (event or request parameter) is ignored or rejected and returns no gated content.
 - Integrity: revealing content changes display only. It does not create, update or delete gating conditions, student exceptions, or records that satisfy prerequisites. Normal preview visits and activity interactions keep their existing persistence.
 - Accessibility: semantic buttons for the reveal actions and links for settings; keyboard operable with logical focus order and visible focus indicators; the note label is programmatically associated with its content; restriction identified by text, not color or icon alone; focus stays on the toggle as its label changes; content hidden by either state contains no focusable elements; a polite status announcement when content is revealed or the restricted view restored, without reading the whole page; note and banner stay in normal reading order and do not use an alert role.
-- Performance: no additional gating queries for learners beyond today's; previewers compute the restriction once per page load as learners already do. A blocked request on the full-screen adaptive entry adds one instructor-role lookup to decide whether the requester is a previewer (non-admins only).
+- Performance: no additional gating queries for learners beyond today's; previewers compute the restriction once per page load as learners already do. A blocked request on the full-screen adaptive entry adds one instructor-role lookup to decide whether the requester is a previewer (non-admins only), and a blocked attempt-review request adds one lookup of the attempt's owner.
 
 ## 9. Data, Interfaces & Dependencies
 - Restriction source: `Oli.Delivery.Gating.blocked_by/3` and `Oli.Delivery.Gating.details/2`, including the existing graded-page policy filtering (`graded_resource_policy`, `Core.has_any_attempts?/3`).

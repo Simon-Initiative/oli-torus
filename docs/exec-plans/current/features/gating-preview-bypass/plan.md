@@ -21,7 +21,7 @@ Guardrails:
 
 ## Clarifications & Default Assumptions
 - Product questions are parked (PRD section 14); the plan follows the PRD assumptions: graded reveal keeps attempt rules, banner shows for page or ancestor gates with both links, Eli's comment is covered by ancestor gates.
-- Eligibility is `PreviewViewSwitch.preview_view/1 == :student` outside a secure assessment session, re-checked on every toggle event and controller request.
+- Eligibility is `PreviewViewSwitch.preview_view/1 == :student` on a page restricted by gating, outside a secure assessment session, decided at LiveView mount (each toggle checks that decision) and on every controller request.
 - Note placement on the revealed full-screen adaptive page has no Figma frame; decided in the Phase 2 brief (centered max-720 px strip below the Student Preview header).
 - Long suites (`mix test` full run) are run by the developer on request; phases list the targeted commands.
 - Commits follow `[MER-6213]` and are created only when requested.
@@ -112,8 +112,10 @@ Guardrails:
   - [x] `MaybeGatedResource`: previewer with `preview_gating=revealed` continues and gets `gating_preview` assigned; previewer without it gets the restriction page with the note; everyone else keeps today's 403 (AC-009, AC-013, AC-014).
   - [x] `gated_resource_unavailable.html` and the adaptive full-screen page render `GatingPreview.note/1` with the form toggle, `autofocus` after a toggle reload, and pre-filled status text (AC-009, AC-017, AC-018, AC-020).
   - [x] Confirm `template_preview_mode` is excluded at plug time (confirmed: `SetTemplatePreview` runs in `:require_section`).
+  - [x] `MaybeGatedResource`: reviewing an attempt that belongs to another user on the same section and page skips the reviewer's own gating, checked only after gates block; the review action keeps authorizing the reviewer (AC-003).
 - Testing Tasks:
   - [x] Controller tests: previewer restricted page has the note and Preview Page form; `preview_gating=revealed` renders the adaptive app with Show Restricted View; learner with the parameter gets the 403 restriction page (AC-009, AC-013, AC-014).
+  - [x] Attempt review tests: an admin reviews a learner's attempt on a gated graded adaptive page; attempts from another page or another section keep the gate; a learner's own review stays restricted (AC-003).
   - Command(s): `mix test test/oli_web/plugs/maybe_gated_resource_test.exs`
 - Definition of Done:
   - Adaptive cycle works in the browser; tests green.

@@ -222,8 +222,74 @@ defmodule Oli.Plugs.MaybeGatedResourceTest do
           ~p"/sections/#{section.slug}/adaptive_lesson/#{graded_adaptive_page.slug}/attempt/#{attempt.attempt_guid}/review"
         )
 
-      refute conn.status == 403
-      refute response(conn, conn.status) =~ "gating-preview-note"
+      html = html_response(conn, 200)
+
+      assert html =~ attempt.attempt_guid
+      assert html =~ "&quot;reviewMode&quot;:true"
+      refute html =~ "gating-preview-note"
+    end
+
+    test "keeps the gate when the reviewed attempt belongs to another page", %{
+      conn: conn,
+      graded_adaptive_page: graded_adaptive_page,
+      exploration_1: other_page,
+      section: section
+    } do
+      learner = insert(:user)
+      Sections.enroll(learner.id, section.id, [ContextRoles.get_role(:context_learner)])
+      attempt = create_attempt(learner, section, other_page, %{lifecycle_state: :evaluated})
+
+      gating_condition_fixture(%{
+        graded_resource_policy: :allows_nothing,
+        section_id: section.id,
+        resource_id: graded_adaptive_page.resource_id,
+        data: %{end_datetime: yesterday()}
+      })
+
+      {:ok, section} = update_resource_gating_index_fixture(section)
+      {:ok, conn: conn, admin: _admin} = admin_conn(%{conn: conn})
+
+      html =
+        conn
+        |> get(
+          ~p"/sections/#{section.slug}/adaptive_lesson/#{graded_adaptive_page.slug}/attempt/#{attempt.attempt_guid}/review"
+        )
+        |> html_response(403)
+
+      assert html =~ "You are trying to access a resource that is gated"
+    end
+
+    test "keeps the gate when the reviewed attempt belongs to another section", %{
+      conn: conn,
+      graded_adaptive_page: graded_adaptive_page,
+      section: section
+    } do
+      learner = insert(:user)
+      other_section = insert(:section)
+
+      attempt =
+        create_attempt(learner, other_section, graded_adaptive_page, %{
+          lifecycle_state: :evaluated
+        })
+
+      gating_condition_fixture(%{
+        graded_resource_policy: :allows_nothing,
+        section_id: section.id,
+        resource_id: graded_adaptive_page.resource_id,
+        data: %{end_datetime: yesterday()}
+      })
+
+      {:ok, section} = update_resource_gating_index_fixture(section)
+      {:ok, conn: conn, admin: _admin} = admin_conn(%{conn: conn})
+
+      html =
+        conn
+        |> get(
+          ~p"/sections/#{section.slug}/adaptive_lesson/#{graded_adaptive_page.slug}/attempt/#{attempt.attempt_guid}/review"
+        )
+        |> html_response(403)
+
+      assert html =~ "You are trying to access a resource that is gated"
     end
 
     test "keeps learners' own attempt reviews restricted by an :allows_nothing gate", %{
@@ -338,6 +404,11 @@ defmodule Oli.Plugs.MaybeGatedResourceTest do
       assert Floki.attribute(form, "input[name='preview_gating']", "value") == ["revealed"]
       assert Floki.text(Floki.find(document, "button#gating-preview-toggle")) =~ "Preview Page"
       assert Floki.attribute(document, "button#gating-preview-toggle", "autofocus") == []
+
+      assert Floki.attribute(document, "button#gating-preview-toggle", "aria-describedby") == [
+               "gating-preview-note-label gating-preview-note-message"
+             ]
+
       assert Floki.text(Floki.find(document, "#gating-preview-status")) == ""
     end
 
@@ -365,7 +436,7 @@ defmodule Oli.Plugs.MaybeGatedResourceTest do
       assert Floki.attribute(document, "button#gating-preview-toggle", "autofocus") != []
 
       assert Floki.attribute(document, "button#gating-preview-toggle", "aria-describedby") == [
-               "gating-preview-note-label gating-preview-note-message"
+               "gating-preview-status gating-preview-note-label gating-preview-note-message"
              ]
 
       assert Floki.text(Floki.find(document, "#gating-preview-status")) =~
@@ -411,6 +482,10 @@ defmodule Oli.Plugs.MaybeGatedResourceTest do
 
       assert Floki.text(Floki.find(document, "#gating-preview-status")) =~
                "Restricted view restored."
+
+      assert Floki.attribute(document, "button#gating-preview-toggle", "aria-describedby") == [
+               "gating-preview-status gating-preview-note-label gating-preview-note-message"
+             ]
     end
 
     test "keeps return_to in the gating preview toggle form", %{
