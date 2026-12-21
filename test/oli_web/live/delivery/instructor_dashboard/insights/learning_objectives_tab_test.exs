@@ -653,6 +653,62 @@ defmodule OliWeb.Delivery.InstructorDashboard.LearningObjectivesTabTest do
       assert has_element?(view, "span", "#{revisions.obj_revision_c.title}")
     end
 
+    test "unit and module filters show an untagged parent of a contained subobjective", %{
+      conn: conn,
+      instructor: instructor,
+      section: section,
+      revisions: revisions
+    } do
+      Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      Sections.rebuild_contained_objectives(section)
+
+      parent_id = revisions.obj_revision_c.resource_id
+
+      {deleted, _} =
+        Repo.delete_all(
+          from(co in ContainedObjective,
+            where: co.section_id == ^section.id and co.objective_id == ^parent_id
+          )
+        )
+
+      assert deleted > 0
+
+      {:ok, view, _html} =
+        live(
+          conn,
+          live_view_learning_objectives_route(section.slug, %{
+            filter_by: revisions.unit_revision.resource_id
+          })
+        )
+
+      assert has_element?(
+               view,
+               "tr[data-row-id='row_#{parent_id}']",
+               revisions.obj_revision_c.title
+             )
+
+      render_patch(
+        view,
+        live_view_learning_objectives_route(section.slug, %{
+          filter_by: revisions.module_revision_1.resource_id
+        })
+      )
+
+      assert has_element?(
+               view,
+               "tr[data-row-id='row_#{parent_id}']",
+               revisions.obj_revision_c.title
+             )
+
+      refute has_element?(view, "#objectives-table", revisions.obj_revision_f.title)
+
+      render_click(element(view, "[aria-controls='details-row_#{parent_id}']"))
+
+      wait_until(fn ->
+        has_element?(view, "#details-row_#{parent_id}", revisions.obj_revision_c1.title)
+      end)
+    end
+
     test "searching for a subobjective shows and expands its parent objective", %{
       conn: conn,
       instructor: instructor,
@@ -770,6 +826,90 @@ defmodule OliWeb.Delivery.InstructorDashboard.LearningObjectivesTabTest do
       wait_until(fn ->
         has_element?(view, ".search-highlight", revisions.obj_revision_c1.title)
       end)
+    end
+  end
+
+  describe "shared sub-objectives" do
+    setup [:instructor_conn]
+
+    test "expands both untagged parents of the same module-scoped subobjective", %{
+      conn: conn,
+      instructor: instructor
+    } do
+      author = insert(:author)
+      project = insert(:project, authors: [author])
+
+      {child, child_revision} =
+        create_objective("Shared Sub-objective", "shared_child", project)
+
+      {first_parent, first_parent_revision} =
+        create_objective("First Parent", "first_parent", project, [child.id])
+
+      {second_parent, second_parent_revision} =
+        create_objective("Second Parent", "second_parent", project, [child.id])
+
+      {page, page_revision} = create_page("Page", "page", project, [], [child.id])
+      {module, module_revision} = create_container("Module", "module", project, [page.id])
+      {unit, unit_revision} = create_container("Unit", "unit", project, [module.id])
+      {root, root_revision} = create_container("Root", "root", project, [unit.id])
+
+      publication =
+        insert(:publication, project: project, root_resource_id: root.id, published: nil)
+
+      [
+        {child, child_revision},
+        {first_parent, first_parent_revision},
+        {second_parent, second_parent_revision},
+        {page, page_revision},
+        {module, module_revision},
+        {unit, unit_revision},
+        {root, root_revision}
+      ]
+      |> Enum.each(fn {resource, revision} ->
+        insert(:published_resource,
+          publication: publication,
+          resource: resource,
+          revision: revision,
+          author: author
+        )
+      end)
+
+      section =
+        insert(:section,
+          base_project: project,
+          open_and_free: true,
+          registration_open: true,
+          type: :enrollable
+        )
+
+      {:ok, section} = Sections.create_section_resources(section, publication)
+      {:ok, _} = Sections.rebuild_contained_pages(section)
+      {:ok, _} = Sections.rebuild_contained_objectives(section)
+      Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
+      {:ok, view, _html} =
+        live(
+          conn,
+          live_view_learning_objectives_route(section.slug, %{filter_by: module.id})
+        )
+
+      for parent <- [first_parent_revision, second_parent_revision] do
+        parent_id = parent.resource_id
+
+        assert has_element?(view, "tr[data-row-id='row_#{parent_id}']", parent.title)
+
+        render_click(element(view, "[aria-controls='details-row_#{parent_id}']"))
+      end
+
+      refute has_element?(view, "tr[data-row-id='row_#{child.id}']")
+
+      for parent <- [first_parent_revision, second_parent_revision] do
+        assert expanded?(view, parent.resource_id)
+
+        wait_until(fn ->
+          has_element?(view, "#details-row_#{parent.resource_id}", child_revision.title)
+        end)
+      end
     end
   end
 
@@ -968,13 +1108,19 @@ defmodule OliWeb.Delivery.InstructorDashboard.LearningObjectivesTabTest do
       }
 
       {:ok, view, _html} = live(conn, live_view_learning_objectives_route(section.slug, params))
-      expected_id = "subobj-#{revisions.obj_revision_c1.resource_id}"
+      parent_id = revisions.obj_revision_c.resource_id
+      child_id = revisions.obj_revision_c1.resource_id
+      expected_selector = "#details-row_#{parent_id} tr[id^='subobj-#{child_id}-']"
+      fallback_id = "row_#{parent_id}"
 
       assert_push_event(view, "learning-objectives-scroll", %{
-        id: ^expected_id
+        selector: ^expected_selector,
+        fallback_id: ^fallback_id
       })
 
-      assert expanded?(view, revisions.obj_revision_c.resource_id)
+      assert expanded?(view, parent_id)
+
+      wait_until(fn -> has_element?(view, expected_selector, revisions.obj_revision_c1.title) end)
     end
 
     test "invalid deep-link ids fall back without crashing or forcing expansion", %{
