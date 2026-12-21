@@ -32,8 +32,8 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle do
   If there is not a hint available to fulfill this request, this function returns:
   `{:error, {:no_more_hints}}`
 
-  If the part attempt can not be found this function returns:
-  `{:error, {:not_found}}`
+  If the part attempt can not be found, or it does not belong to the activity attempt,
+  this function returns: `{:error, {:not_found}}`
 
   If the attept record cannot be updated to track the new hint request, returns:
   `{:error, %Changeset{}}`
@@ -45,7 +45,10 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle do
              get_activity_attempt_by(attempt_guid: activity_attempt_guid)
              |> Oli.Utils.trap_nil(:not_found),
            {:ok, part_attempt} <-
-             get_part_attempt_by(attempt_guid: part_attempt_guid)
+             get_part_attempt_by(
+               attempt_guid: part_attempt_guid,
+               activity_attempt_id: activity_attempt.id
+             )
              |> Oli.Utils.trap_nil(:not_found),
            {:ok, model} <- select_model(activity_attempt) |> Model.parse(),
            {:ok, part} <-
@@ -410,7 +413,9 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle do
   @doc """
   Processes a list of part inputs and saves the response to the corresponding
   part attempt record. If the `only_active` option is set to `true`, the function
-  will only update part attempts with a lifecycle state of `active`.
+  will only update part attempts with a lifecycle state of `active`. If the
+  `activity_attempt_guid` option is given, the function will only update part attempts
+  that belong to that activity attempt.
 
   On success returns a tuple of the form `{:ok, %Postgrex.Result{}}` or
   `{:error, :already_submitted}` if `only_active` is set to `true` and no active part attempts
@@ -430,6 +435,16 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle do
 
     constrain_part_attempt_lifecycle_state_active? = Keyword.get(opts, :only_active, false)
 
+    {activity_attempt_condition, all_params} =
+      case Keyword.get(opts, :activity_attempt_guid) do
+        nil ->
+          {"", params}
+
+        activity_attempt_guid ->
+          {" AND part_attempts.activity_attempt_id = (SELECT id FROM activity_attempts WHERE attempt_guid = $#{length(params) + 1})",
+           params ++ [activity_attempt_guid]}
+      end
+
     sql = """
       UPDATE part_attempts
       SET
@@ -441,9 +456,10 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle do
       ) AS batch_values (attempt_guid, response)
       WHERE part_attempts.attempt_guid = batch_values.attempt_guid
       #{if constrain_part_attempt_lifecycle_state_active?, do: " AND lifecycle_state = 'active'", else: ""}
+      #{activity_attempt_condition}
     """
 
-    case Ecto.Adapters.SQL.query(Oli.Repo, sql, params) do
+    case Ecto.Adapters.SQL.query(Oli.Repo, sql, all_params) do
       {:ok, %Postgrex.Result{num_rows: 0}} when constrain_part_attempt_lifecycle_state_active? ->
         {:error, :already_submitted}
 

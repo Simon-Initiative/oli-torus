@@ -419,13 +419,16 @@ defmodule OliWeb.Api.AttemptController do
          200 => {"Update Response", "application/json", UserStateUpdateResponse}
        }
   def save_part(conn, %{
-        "activity_attempt_guid" => _attempt_guid,
+        "activity_attempt_guid" => activity_attempt_guid,
         "part_attempt_guid" => part_attempt_guid,
         "response" => response
       }) do
-    case Activity.save_student_input([
-           %{attempt_guid: part_attempt_guid, response: response}
-         ]) do
+    case Activity.save_student_input(
+           [
+             %{attempt_guid: part_attempt_guid, response: response}
+           ],
+           activity_attempt_guid: activity_attempt_guid
+         ) do
       {:ok, _} ->
         json(conn, %{"type" => "success"})
 
@@ -445,7 +448,7 @@ defmodule OliWeb.Api.AttemptController do
          200 => {"Update Response", "application/json", UserStateUpdateResponse}
        }
   def save_active_part(conn, %{
-        "activity_attempt_guid" => _attempt_guid,
+        "activity_attempt_guid" => activity_attempt_guid,
         "part_attempt_guid" => part_attempt_guid,
         "response" => response
       }) do
@@ -453,7 +456,8 @@ defmodule OliWeb.Api.AttemptController do
            [
              %{attempt_guid: part_attempt_guid, response: response}
            ],
-           only_active: true
+           only_active: true,
+           activity_attempt_guid: activity_attempt_guid
          ) do
       {:ok, _} ->
         json(conn, %{"type" => "success"})
@@ -657,13 +661,16 @@ defmodule OliWeb.Api.AttemptController do
        responses: %{
          200 => {"Update Response", "application/json", UserStateUpdateResponse}
        }
-  def save_activity(conn, %{"activity_attempt_guid" => _attempt_guid, "partInputs" => part_inputs}) do
+  def save_activity(conn, %{
+        "activity_attempt_guid" => activity_attempt_guid,
+        "partInputs" => part_inputs
+      }) do
     parsed =
       Enum.map(part_inputs, fn %{"attemptGuid" => attempt_guid, "response" => response} ->
         %{attempt_guid: attempt_guid, response: response}
       end)
 
-    case Activity.save_student_input(parsed) do
+    case Activity.save_student_input(parsed, activity_attempt_guid: activity_attempt_guid) do
       {:ok, _} ->
         json(conn, %{"type" => "success"})
 
@@ -683,7 +690,7 @@ defmodule OliWeb.Api.AttemptController do
          200 => {"Update Response", "application/json", UserStateUpdateResponse}
        }
   def save_active_activity(conn, %{
-        "activity_attempt_guid" => _attempt_guid,
+        "activity_attempt_guid" => activity_attempt_guid,
         "partInputs" => part_inputs
       }) do
     parsed =
@@ -691,7 +698,10 @@ defmodule OliWeb.Api.AttemptController do
         %{attempt_guid: attempt_guid, response: response}
       end)
 
-    case Activity.save_student_input(parsed, only_active: true) do
+    case Activity.save_student_input(parsed,
+           only_active: true,
+           activity_attempt_guid: activity_attempt_guid
+         ) do
       {:ok, _} ->
         json(conn, %{"type" => "success"})
 
