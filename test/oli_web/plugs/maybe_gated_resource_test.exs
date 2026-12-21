@@ -292,6 +292,131 @@ defmodule Oli.Plugs.MaybeGatedResourceTest do
       assert html =~ "You are trying to access a resource that is gated"
     end
 
+    for {label, conn_fun} <- [
+          {"instructors", :instructor},
+          {"admins", :admin}
+        ],
+        target <- [:other_section, :other_page] do
+      test "#{label} cannot reveal a review of an attempt from #{target} with preview_gating", %{
+        conn: conn,
+        graded_adaptive_page: graded_adaptive_page,
+        exploration_1: other_page,
+        section: section
+      } do
+        learner = insert(:user)
+
+        attempt =
+          case unquote(target) do
+            :other_section ->
+              create_attempt(learner, insert(:section), graded_adaptive_page, %{
+                lifecycle_state: :evaluated
+              })
+
+            :other_page ->
+              Sections.enroll(learner.id, section.id, [ContextRoles.get_role(:context_learner)])
+              create_attempt(learner, section, other_page, %{lifecycle_state: :evaluated})
+          end
+
+        gating_condition_fixture(%{
+          graded_resource_policy: :allows_nothing,
+          section_id: section.id,
+          resource_id: graded_adaptive_page.resource_id,
+          data: %{end_datetime: yesterday()}
+        })
+
+        {:ok, section} = update_resource_gating_index_fixture(section)
+
+        conn =
+          case unquote(conn_fun) do
+            :instructor ->
+              {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+              Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+              conn
+
+            :admin ->
+              {:ok, conn: conn, admin: _admin} = admin_conn(%{conn: conn})
+              conn
+          end
+
+        html =
+          conn
+          |> get(
+            ~p"/sections/#{section.slug}/adaptive_lesson/#{graded_adaptive_page.slug}/attempt/#{attempt.attempt_guid}/review",
+            %{"preview_gating" => "revealed"}
+          )
+          |> html_response(403)
+
+        assert html =~ "You are trying to access a resource that is gated"
+        refute html =~ "gating-preview-toggle"
+      end
+    end
+
+    test "keeps the gate on a mismatched attempt review under an :allows_review gate", %{
+      conn: conn,
+      graded_adaptive_page: graded_adaptive_page,
+      section: section
+    } do
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      create_attempt(user, section, graded_adaptive_page, %{lifecycle_state: :evaluated})
+
+      learner = insert(:user)
+
+      attempt =
+        create_attempt(learner, insert(:section), graded_adaptive_page, %{
+          lifecycle_state: :evaluated
+        })
+
+      gating_condition_fixture(%{
+        graded_resource_policy: :allows_review,
+        section_id: section.id,
+        resource_id: graded_adaptive_page.resource_id,
+        data: %{end_datetime: yesterday()}
+      })
+
+      {:ok, section} = update_resource_gating_index_fixture(section)
+
+      html =
+        conn
+        |> get(
+          ~p"/sections/#{section.slug}/adaptive_lesson/#{graded_adaptive_page.slug}/attempt/#{attempt.attempt_guid}/review"
+        )
+        |> html_response(403)
+
+      assert html =~ "You are trying to access a resource that is gated"
+    end
+
+    test "previewers can reveal the review of their own attempt on a gated page", %{
+      conn: conn,
+      graded_adaptive_page: graded_adaptive_page,
+      section: section
+    } do
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
+      attempt =
+        create_attempt(user, section, graded_adaptive_page, %{lifecycle_state: :evaluated})
+
+      gating_condition_fixture(%{
+        graded_resource_policy: :allows_nothing,
+        section_id: section.id,
+        resource_id: graded_adaptive_page.resource_id,
+        data: %{end_datetime: yesterday()}
+      })
+
+      {:ok, section} = update_resource_gating_index_fixture(section)
+
+      path =
+        ~p"/sections/#{section.slug}/adaptive_lesson/#{graded_adaptive_page.slug}/attempt/#{attempt.attempt_guid}/review"
+
+      assert conn |> get(path) |> html_response(403) =~ "gating-preview-toggle"
+
+      html = conn |> get(path, %{"preview_gating" => "revealed"}) |> html_response(200)
+
+      assert html =~ attempt.attempt_guid
+      assert html =~ "Access conditions bypassed for preview"
+    end
+
     test "keeps learners' own attempt reviews restricted by an :allows_nothing gate", %{
       conn: conn,
       graded_adaptive_page: graded_adaptive_page,

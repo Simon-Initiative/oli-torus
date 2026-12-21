@@ -171,6 +171,10 @@ requirements:
     - 'test/oli_web/plugs/maybe_gated_resource_test.exs: ignores preview_gating=revealed for learners'
     - 'test/oli_web/live/delivery/student/gating_preview_test.exs: toggle/1 leaves the socket unchanged
       when not eligible'
+    - 'test/oli_web/plugs/maybe_gated_resource_test.exs: instructors cannot reveal a review of an attempt
+      from other_section with preview_gating'
+    - 'test/oli_web/plugs/maybe_gated_resource_test.exs: keeps the gate on a mismatched attempt review
+      under an :allows_review gate'
   - id: AC-015
     title: Revealing content does not change gating conditions, student exceptions, or prerequisite completion,
       and students remain blocked

@@ -35,23 +35,25 @@ defmodule Oli.Plugs.MaybeGatedResource do
     end
   end
 
-  # Gates apply to the attempt owner, so an instructor or admin reviewing someone else's attempt
-  # on this section's page is not gated by their own progress; the review action authorizes the
-  # reviewer. An attempt from another section or page never skips the gates.
-  defp others_attempt_review?(
+  # Classifies the request once: a page visit, or a review of an attempt that is the requester's
+  # own or another user's on this section's page, or that belongs to another section or page.
+  # Gates apply to the attempt owner, so reviewing another user's attempt on this page is not gated
+  # by the reviewer's progress (the review action authorizes the reviewer). A mismatched attempt
+  # always gets the restriction: no graded-resource policy, no reveal.
+  defp review_target(
          %{"attempt_guid" => attempt_guid},
          %User{id: user_id},
          %{id: section_id},
          resource_id
        ) do
     case Core.get_resource_access_from_guid(attempt_guid) do
-      %{user_id: ^user_id} -> false
-      %{section_id: ^section_id, resource_id: ^resource_id} -> true
-      _ -> false
+      %{user_id: ^user_id, section_id: ^section_id, resource_id: ^resource_id} -> :own_attempt
+      %{section_id: ^section_id, resource_id: ^resource_id} -> :others_attempt
+      _ -> :mismatched_attempt
     end
   end
 
-  defp others_attempt_review?(_path_params, _user, _section, _resource_id), do: false
+  defp review_target(_path_params, _user, _section, _resource_id), do: :page
 
   defp enforce_gating(conn, resource_id, revision) do
     %{section: section, current_user: user} = conn.assigns
@@ -61,21 +63,27 @@ defmodule Oli.Plugs.MaybeGatedResource do
         conn
 
       blocking_gates ->
-        case others_attempt_review?(conn.path_params, user, section, resource_id) do
-          true -> conn
-          false -> apply_gates(conn, section, user, resource_id, revision, blocking_gates)
+        case review_target(conn.path_params, user, section, resource_id) do
+          :others_attempt ->
+            conn
+
+          :mismatched_attempt ->
+            restrict(conn, section, revision, blocking_gates, :mismatched_attempt)
+
+          target ->
+            apply_gates(conn, section, user, resource_id, revision, blocking_gates, target)
         end
     end
   end
 
-  defp apply_gates(conn, section, user, resource_id, revision, blocking_gates) do
+  defp apply_gates(conn, section, user, resource_id, revision, blocking_gates, target) do
     # Graded resources are governed by the graded_resource_policy of gates. At this level
     # if there is at least one gate that has the `allows_nothing` policy we block access
     # to this graded resource
     if revision.graded do
       if Enum.any?(blocking_gates, fn gc -> gc.graded_resource_policy == :allows_nothing end) or
            !Core.has_any_attempts?(user, section, resource_id) do
-        restrict(conn, section, revision, blocking_gates)
+        restrict(conn, section, revision, blocking_gates, target)
       else
         # These are the gates that apply at a more granular level that "allows_nothing"
         blocking_gates =
@@ -87,22 +95,23 @@ defmodule Oli.Plugs.MaybeGatedResource do
         |> Plug.Conn.assign(:blocking_gates, blocking_gates)
       end
     else
-      restrict(conn, section, revision, blocking_gates)
+      restrict(conn, section, revision, blocking_gates, target)
     end
   end
 
-  # Student Preview previewers can reveal the page with `preview_gating=revealed`; the request
-  # continues with `gating_preview: :revealed` so the page renders the note. Everyone else,
-  # previewers without the parameter and secure assessment sessions (whose page has no place for
-  # the note) get the restriction page.
-  defp restrict(conn, section, revision, blocking_gates) do
-    case {PreviewViewSwitch.preview_view(conn.assigns),
+  # Student Preview previewers can reveal the page, or the review of their own attempt on it, with
+  # `preview_gating=revealed`; the request continues with `gating_preview: :revealed` so the page
+  # renders the note. Everyone else, previewers without the parameter, reviews of an attempt from
+  # another section or page, and secure assessment sessions (whose page has no place for the note)
+  # get the restriction page.
+  defp restrict(conn, section, revision, blocking_gates, target) do
+    case {target, PreviewViewSwitch.preview_view(conn.assigns),
           SecureAssessment.restrict_navigation?(conn.assigns[:user_session]),
           GatingPreview.requested_state(conn.params)} do
-      {:student, false, :revealed} ->
+      {target, :student, false, :revealed} when target in [:page, :own_attempt] ->
         assign(conn, :gating_preview, :revealed)
 
-      {:student, false, state} ->
+      {target, :student, false, state} when target in [:page, :own_attempt] ->
         gated_resource_unavailable(conn, section, revision, blocking_gates, state)
 
       _ ->

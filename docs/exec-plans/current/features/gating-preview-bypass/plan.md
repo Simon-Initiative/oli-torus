@@ -112,10 +112,10 @@ Guardrails:
   - [x] `MaybeGatedResource`: previewer with `preview_gating=revealed` continues and gets `gating_preview` assigned; previewer without it gets the restriction page with the note; everyone else keeps today's 403 (AC-009, AC-013, AC-014).
   - [x] `gated_resource_unavailable.html` and the adaptive full-screen page render `GatingPreview.note/1` with the form toggle, `autofocus` after a toggle reload, and pre-filled status text (AC-009, AC-017, AC-018, AC-020).
   - [x] Confirm `template_preview_mode` is excluded at plug time (confirmed: `SetTemplatePreview` runs in `:require_section`).
-  - [x] `MaybeGatedResource`: reviewing an attempt that belongs to another user on the same section and page skips the reviewer's own gating, checked only after gates block; the review action keeps authorizing the reviewer (AC-003).
+  - [x] `MaybeGatedResource`: once gates block, attempt reviews are classified by the attempt's resource access: another user's attempt on the same section and page skips the reviewer's own gating; the requester's own attempt follows the graded policy and can be revealed; an attempt from another section or page always gets the plain restriction (no policy, no reveal) (AC-003, AC-014).
 - Testing Tasks:
   - [x] Controller tests: previewer restricted page has the note and Preview Page form; `preview_gating=revealed` renders the adaptive app with Show Restricted View; learner with the parameter gets the 403 restriction page (AC-009, AC-013, AC-014).
-  - [x] Attempt review tests: an admin reviews a learner's attempt on a gated graded adaptive page; attempts from another page or another section keep the gate; a learner's own review stays restricted (AC-003).
+  - [x] Attempt review tests: an admin reviews a learner's attempt on a gated graded adaptive page; attempts from another page or another section keep the gate, also with `preview_gating=revealed` (instructors and admins) and under an `allows_review` gate; a previewer can reveal the review of their own attempt; a learner's own review stays restricted (AC-003, AC-014).
   - Command(s): `mix test test/oli_web/plugs/maybe_gated_resource_test.exs`
 - Definition of Done:
   - Adaptive cycle works in the browser; tests green.
