@@ -4538,6 +4538,36 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       assert socket.assigns.view == :adaptive_chromeless
       assert %{screenIdleTimeOutInSeconds: 0, signoutUrl: nil} = socket.assigns.app_params
     end
+
+    test "keeps a preview tab's context in the overview URL", %{
+      section: section,
+      exploration_1: exploration_1
+    } do
+      admin = insert(:author, system_role_id: SystemRole.role_id().system_admin)
+      {:ok, context} = PreviewContext.establish(admin, section)
+      token = OliWeb.PreviewContext.sign(context)
+      preview_user = context.preview_user
+      create_attempt(preview_user, section, exploration_1, %{lifecycle_state: :active})
+
+      page_context =
+        PageContext.create_for_visit(section, exploration_1.slug, preview_user, UUID.uuid4())
+
+      socket = %Socket{
+        endpoint: @endpoint,
+        transport_pid: self(),
+        assigns: %{
+          __changed__: %{},
+          page_context: page_context,
+          section: section,
+          preview_token: token
+        }
+      }
+
+      assert {:cont, socket} = InitPage.on_mount(:init_context_state, %{}, %{}, socket)
+
+      assert socket.assigns.app_params.overviewURL ==
+               OliWeb.PreviewContext.with_token(~p"/sections/#{section.slug}", token)
+    end
   end
 
   describe "one at a time question selection" do
