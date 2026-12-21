@@ -35,7 +35,7 @@ defmodule Oli.Auditing.EventCatalogTest do
       ~w(authoring_settings_changed learning_objectives_changed curriculum_changed)a,
     section_lifecycle:
       ~w(section_created section_deleted section_archived section_settings_changed
-        product_created product_deleted product_archived product_settings_changed)a,
+        product_created product_deleted product_archived product_settings_changed roster_sync_requested roster_sync_applied roster_sync_approved)a,
     enrollment:
       ~w(invitation_created invitation_revoked invitation_accepted enrollment_changed instructor_access_changed)a,
     publication_application: ~w(publication_applied publication_update_policy_changed)a,
@@ -82,7 +82,7 @@ defmodule Oli.Auditing.EventCatalogTest do
       end)
 
     assert actual == @expected
-    assert length(EventCatalog.names()) == 112
+    assert length(EventCatalog.names()) == 115
     assert length(EventCatalog.families()) == 25
   end
 

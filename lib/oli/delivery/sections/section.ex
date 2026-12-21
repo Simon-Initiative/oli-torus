@@ -36,6 +36,7 @@ defmodule Oli.Delivery.Sections.Section do
     field(:description, :string)
     field(:context_id, :string)
     field(:slug, :string)
+    field(:uses_facilitator, :boolean, default: false)
     field(:open_and_free, :boolean, default: false)
     field(:requires_enrollment, :boolean, default: false)
     field(:analytics_version, Ecto.Enum, values: [:v1, :v2], default: :v2)
@@ -70,6 +71,8 @@ defmodule Oli.Delivery.Sections.Section do
 
     field(:grade_passback_enabled, :boolean, default: false)
     field(:line_items_service_url, :string)
+    field(:roster_authority, :map)
+    field(:roster_version, :integer, default: 0)
     field(:nrps_enabled, :boolean, default: false)
     field(:nrps_context_memberships_url, :string)
 

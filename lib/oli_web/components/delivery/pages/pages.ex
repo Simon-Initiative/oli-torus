@@ -66,10 +66,13 @@ defmodule OliWeb.Components.Delivery.Pages do
        |> maybe_schedule_repair_poll()}
     else
       params = decode_params(assigns.params)
+      read_only = assigns[:read_only] || false
+      params = if read_only, do: %{params | resource_id: nil}, else: params
 
       socket =
         assign(socket,
           params: params,
+          read_only: read_only,
           section: assigns.section,
           view: assigns.view,
           active_tab: assigns.active_tab,
@@ -359,7 +362,7 @@ defmodule OliWeb.Components.Delivery.Pages do
             <span class="self-stretch justify-center text-zinc-700 text-lg font-bold leading-normal dark:text-white">
               {page_type(@active_tab)} Pages
             </span>
-            <%= if path = pages_download_path(@section, @active_tab) do %>
+            <%= if path = !@read_only && pages_download_path(@section, @active_tab) do %>
               <a
                 role="button"
                 href={path}
@@ -529,6 +532,26 @@ defmodule OliWeb.Components.Delivery.Pages do
       </div>
     </div>
     """
+  end
+
+  def handle_event(
+        "paged_table_selection_change",
+        %{"id" => id},
+        %{assigns: %{read_only: true}} = socket
+      ) do
+    case Enum.find(socket.assigns.pages, &(to_string(&1.id) == to_string(id))) do
+      nil ->
+        {:noreply, socket}
+
+      page ->
+        path =
+          OliWeb.Components.Delivery.CourseContent.page_summary_path(
+            socket.assigns.section.slug,
+            page.revision_slug
+          )
+
+        {:noreply, push_patch(socket, to: path)}
+    end
   end
 
   def handle_event("clear_all_filters", _params, socket) do

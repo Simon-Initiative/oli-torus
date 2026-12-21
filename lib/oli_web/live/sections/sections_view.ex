@@ -65,7 +65,7 @@ defmodule OliWeb.Sections.SectionsView do
   def mount(_, _session, socket) do
     ctx = socket.assigns.ctx
     author = socket.assigns.current_author
-    is_admin = Oli.Accounts.at_least_content_admin?(author)
+    is_admin = Oli.Delivery.AuthorizationPolicy.access(author, :administer_section, :all)
 
     filters = BrowseFilters.default()
     institutions = Institutions.list_institutions()

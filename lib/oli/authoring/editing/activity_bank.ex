@@ -16,14 +16,12 @@ defmodule Oli.Authoring.Editing.ActivityBank do
   alias Oli.Activities.Realizer.Query.Paging
   alias Oli.Activities.Realizer.Query.Result
   alias Oli.Activities.Realizer.Query.Source
-  alias Oli.Accounts
   alias Oli.Authoring.Course
   alias Oli.Authoring.Editing.ActivityEditor
   alias Oli.Authoring.Editing.BankContext
   alias Oli.Authoring.Editing.PageEditor
   alias Oli.Authoring.Editing.ResourceEditor
   alias Oli.Authoring.LearningObjectives.ProjectClassifier
-  alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.Section
   alias Oli.Delivery.Sections.SectionsProjectsPublications
   alias Oli.Publishing
@@ -107,10 +105,11 @@ defmodule Oli.Authoring.Editing.ActivityBank do
         %Paging{} = paging,
         opts \\ []
       ) do
-    content_admin? = not is_nil(author) and Accounts.at_least_content_admin?(author)
-    instructor? = not is_nil(user) and Sections.is_instructor?(user, section_slug)
-
-    if (instructor? or content_admin?) and
+    if Oli.Delivery.AuthorizationPolicy.access(
+         %{current_user: user, current_author: author},
+         :preview_activity_bank,
+         section_slug
+       ) and
          publication_belongs_to_section?(publication_id, section_slug) do
       execute_publication_query(
         publication_id,

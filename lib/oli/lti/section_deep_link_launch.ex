@@ -212,8 +212,12 @@ defmodule Oli.Lti.SectionDeepLinkLaunch do
 
   # Applies the account-specific configuration policy: admin authors or users
   # enrolled as instructors in this section.
-  defp allowed?(%Author{} = author, _section_slug), do: Accounts.is_admin?(author)
-  defp allowed?(%User{} = user, section_slug), do: Sections.is_instructor?(user, section_slug)
+  defp allowed?(%Author{} = author, slug),
+    do: Oli.Delivery.AuthorizationPolicy.access(author, :configure_section_lti_tools, slug)
+
+  defp allowed?(%User{} = user, section_slug),
+    do: Oli.Delivery.AuthorizationPolicy.access(user, :configure_section_lti_tools, section_slug)
+
   defp allowed?(_, _section_slug), do: false
 
   # Verifies Torus's signed data claim separately from the tool JWT and binds it

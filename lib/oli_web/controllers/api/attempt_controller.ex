@@ -1,5 +1,6 @@
 defmodule OliWeb.Api.AttemptController do
   use OliWeb, :controller
+  plug OliWeb.Plugs.DeliveryAccess, :attempt
   use OpenApiSpex.Controller
 
   alias Oli.Delivery.Attempts.ActivityLifecycle, as: Activity

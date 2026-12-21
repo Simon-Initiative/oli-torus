@@ -45,16 +45,33 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
   defp do_handle_students_params(%{"active_tab" => active_tab} = params, _, socket) do
     view = String.to_existing_atom(params["view"])
     params = Students.decode_params(params)
+    params = if socket.assigns.read_only, do: %{params | filter_by: :enrolled}, else: params
+
+    roster_status =
+      case {active_tab, params.filter_by} do
+        _ when socket.assigns.read_only -> :enrolled
+        {"students", filter} when filter in [:all, :unenrolled] -> filter
+        _ -> :current_roster
+      end
+
+    roster_params = Map.put(params, :roster_status, roster_status)
+
+    users =
+      if socket.assigns.read_only do
+        Helpers.get_students(socket.assigns.section, roster_params, :context_learner)
+      else
+        Helpers.get_students(socket.assigns.section, roster_params)
+      end
 
     socket =
       socket
       |> assign(
         params: params,
         view: view,
-        active_tab: maybe_get_tab_from_params(active_tab, :content)
+        active_tab: maybe_get_tab_from_params(active_tab, :content),
+        users: users
       )
-      |> assign(users: Helpers.get_students(socket.assigns.section, params))
-      |> assign(dropdown_options: get_dropdown_options(socket.assigns.section))
+      |> assign(dropdown_options: get_dropdown_options(socket.assigns.section, active_tab))
       |> Helpers.maybe_assign_certificate_data()
 
     socket =
@@ -82,6 +99,7 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
         )
       else
         socket
+        |> assign(:selected_container, nil)
         |> assign(
           :navigator_items,
           SectionResourceDepot.containers(socket.assigns.section.id)
@@ -89,7 +107,22 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
         )
       end
 
-    {:noreply, socket}
+    case {active_tab, params.container_id, socket.assigns[:selected_container]} do
+      {"content", id, nil} when not is_nil(id) ->
+        {:noreply,
+         redirect(socket,
+           to:
+             path_for(
+               :insights,
+               :content,
+               socket.assigns.section_slug,
+               socket.assigns.preview_mode
+             )
+         )}
+
+      _ ->
+        {:noreply, socket}
+    end
   end
 
   @impl Phoenix.LiveView
@@ -148,11 +181,12 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
         active_tab: :scored_pages
       )
       |> assign_new(:students, fn ->
-        Sections.enrolled_students(socket.assigns.section.slug)
-        |> Enum.reject(fn s -> s.user_role_id != 4 end)
+        page_students(socket.assigns)
       end)
       |> assign_new(:scored_pages, fn %{students: students} ->
-        result = Helpers.get_assessments(socket.assigns.section, students)
+        result =
+          Helpers.get_assessments(socket.assigns.section, students)
+          |> visible_pages(socket.assigns.read_only)
 
         pid = self()
 
@@ -195,11 +229,12 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
         active_tab: :practice_pages
       )
       |> assign_new(:students, fn ->
-        Sections.enrolled_students(socket.assigns.section.slug)
-        |> Enum.reject(fn s -> s.user_role_id != 4 end)
+        page_students(socket.assigns)
       end)
       |> assign_new(:practice_pages, fn %{students: students} ->
-        result = Helpers.get_practice_pages(socket.assigns.section, students)
+        result =
+          Helpers.get_practice_pages(socket.assigns.section, students)
+          |> visible_pages(socket.assigns.read_only)
 
         pid = self()
 
@@ -245,11 +280,12 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
         active_tab: :surveys
       )
       |> assign_new(:students, fn ->
-        Sections.enrolled_students(socket.assigns.section.slug)
-        |> Enum.reject(fn s -> s.user_role_id != 4 end)
+        page_students(socket.assigns)
       end)
       |> assign_new(:surveys, fn %{students: students} ->
-        result = Helpers.get_assessments_with_surveys(socket.assigns.section, students)
+        result =
+          Helpers.get_assessments_with_surveys(socket.assigns.section, students)
+          |> visible_pages(socket.assigns.read_only)
 
         pid = self()
 
@@ -406,6 +442,11 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
             RecommendedActions.section_has_due_soon_activities?(section.id)
 
           assign(socket,
+            recommendation_messages:
+              if(socket.assigns.read_only,
+                do: Oli.InstructorDashboard.Recommendations.ready_messages(section.id),
+                else: []
+              ),
             has_scheduled_resources: has_scheduled_resources,
             scoring_pending_activities_count: scoring_pending_activities_count,
             approval_pending_posts_count: approval_pending_posts_count,
@@ -445,6 +486,15 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
           end)
           |> then(fn socket ->
             assign(socket,
+              page:
+                if(socket.assigns.read_only && params["page"] not in [nil, ""],
+                  do:
+                    Helpers.page_summary(
+                      socket.assigns.dashboard_permissions,
+                      socket.assigns.section,
+                      params["page"]
+                    )
+                ),
               current_position: 0,
               current_level: 0,
               breadcrumbs_tree: [{0, 0, "Curriculum"}],
@@ -572,7 +622,7 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
     ]
   end
 
-  defp insights_tabs(section, preview_mode, active_tab) do
+  defp insights_tabs(section, preview_mode, active_tab, read_only) do
     section_slug = section.slug
 
     base_tabs = [
@@ -614,18 +664,22 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
       }
     ]
 
-    if analytics_enabled?(section) do
-      base_tabs ++
-        [
-          %TabLink{
-            label: "Analytics",
-            path: path_for(:insights, :analytics, section_slug, preview_mode),
-            badge: nil,
-            active: is_active_tab?(:analytics, active_tab)
-          }
-        ]
+    if read_only do
+      tl(base_tabs)
     else
-      base_tabs
+      if analytics_enabled?(section) do
+        base_tabs ++
+          [
+            %TabLink{
+              label: "Analytics",
+              path: path_for(:insights, :analytics, section_slug, preview_mode),
+              badge: nil,
+              active: is_active_tab?(:analytics, active_tab)
+            }
+          ]
+      else
+        base_tabs
+      end
     end
   end
 
@@ -633,6 +687,15 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
     Features.enabled?("clickhouse-olap") and
       ScopedFeatureFlags.enabled?(:instructor_dashboard_analytics, section)
   end
+
+  defp page_students(%{read_only: true, section: section}),
+    do: Sections.enrolled_students(section.slug, [:context_learner], :enrolled)
+
+  defp page_students(%{section: section}),
+    do: Sections.enrolled_students(section.slug) |> Enum.filter(&(&1.user_role_id == 4))
+
+  defp visible_pages(pages, true), do: Enum.reject(pages, & &1.hidden)
+  defp visible_pages(pages, false), do: pages
 
   @impl Phoenix.LiveView
   def render(%{view: :overview, active_tab: :students} = assigns) do
@@ -645,13 +708,14 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
       <.live_component
         id="students_table"
         module={OliWeb.Components.Delivery.Students}
+        read_only={@read_only}
         params={@params}
         ctx={@ctx}
         section={@section}
         view={@view}
         active_tab={@active_tab}
         students={@users}
-        certificate={@certificate}
+        certificate={if !@read_only, do: @certificate}
         certificate_pending_email_notification_count={@certificate_pending_email_notification_count}
         dropdown_options={@dropdown_options}
         navigator_items={@navigator_items}
@@ -670,6 +734,7 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
       <.live_component
         id="quiz_scores_table"
         module={OliWeb.Components.Delivery.QuizScores}
+        read_only={@read_only}
         params={@params}
         section={@section}
         view={@view}
@@ -686,7 +751,9 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
     } />
 
     <div class="container mx-auto mb-10 p-6 bg-white dark:bg-gray-800 shadow-sm">
+      <p :for={message <- @recommendation_messages} class="mb-4">{message}</p>
       <OliWeb.Components.Delivery.RecommendedActions.render
+        read_only={@read_only}
         section_slug={@section_slug}
         has_scheduled_resources={@has_scheduled_resources}
         scoring_pending_activities_count={@scoring_pending_activities_count}
@@ -707,6 +774,8 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
     <div class="container mx-auto mb-10 bg-white dark:bg-gray-800 shadow-sm">
       <.live_component
         module={OliWeb.Components.Delivery.CourseContent}
+        read_only={@read_only}
+        page={@page}
         id="course_content_tab"
         ctx={assigns.ctx}
         hierarchy={assigns.hierarchy}
@@ -726,12 +795,15 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
         %{view: :insights, active_tab: :content, params: %{container_id: _container_id}} = assigns
       ) do
     ~H"""
-    <InstructorDashboardComponents.tabs tabs={insights_tabs(@section, @preview_mode, @active_tab)} />
+    <InstructorDashboardComponents.tabs tabs={
+      insights_tabs(@section, @preview_mode, @active_tab, @read_only)
+    } />
 
     <div class="container mx-auto">
       <.live_component
         id="container_details_table"
         module={OliWeb.Components.Delivery.Students}
+        read_only={@read_only}
         title={@selected_container.title}
         tab_name={@active_tab}
         show_progress_csv_download={true}
@@ -750,12 +822,15 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
 
   def render(%{view: :insights, active_tab: :content} = assigns) do
     ~H"""
-    <InstructorDashboardComponents.tabs tabs={insights_tabs(@section, @preview_mode, @active_tab)} />
+    <InstructorDashboardComponents.tabs tabs={
+      insights_tabs(@section, @preview_mode, @active_tab, @read_only)
+    } />
 
     <div class="container mx-auto">
       <.live_component
         id="content_table"
         module={OliWeb.Components.Delivery.Content}
+        read_only={@read_only}
         params={@params}
         section_slug={@section.slug}
         view={@view}
@@ -770,12 +845,16 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
 
   def render(%{view: :insights, active_tab: :learning_objectives} = assigns) do
     ~H"""
-    <InstructorDashboardComponents.tabs tabs={insights_tabs(@section, @preview_mode, @active_tab)} />
+    <InstructorDashboardComponents.tabs tabs={
+      insights_tabs(@section, @preview_mode, @active_tab, @read_only)
+    } />
 
     <div class="container mx-auto">
       <.live_component
         id={"objectives_table_#{@section_slug}"}
         module={OliWeb.Components.Delivery.LearningObjectives}
+        read_only={@read_only}
+        actor={Map.take(assigns, [:current_user, :current_author])}
         params={@params}
         view={@view}
         objectives_tab={@objectives_tab}
@@ -793,12 +872,15 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
 
   def render(%{view: :insights, active_tab: :scored_pages} = assigns) do
     ~H"""
-    <InstructorDashboardComponents.tabs tabs={insights_tabs(@section, @preview_mode, @active_tab)} />
+    <InstructorDashboardComponents.tabs tabs={
+      insights_tabs(@section, @preview_mode, @active_tab, @read_only)
+    } />
 
     <div class="container mx-auto mb-10">
       <.live_component
         id="scored_pages_tab"
         module={OliWeb.Components.Delivery.Pages}
+        read_only={@read_only}
         section={@section}
         params={@params}
         pages={@scored_pages}
@@ -816,12 +898,15 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
 
   def render(%{view: :insights, active_tab: :practice_pages} = assigns) do
     ~H"""
-    <InstructorDashboardComponents.tabs tabs={insights_tabs(@section, @preview_mode, @active_tab)} />
+    <InstructorDashboardComponents.tabs tabs={
+      insights_tabs(@section, @preview_mode, @active_tab, @read_only)
+    } />
 
     <div class="container mx-auto mb-10">
       <.live_component
         id="practice_pages_tab"
         module={OliWeb.Components.Delivery.Pages}
+        read_only={@read_only}
         section={@section}
         params={@params}
         pages={@practice_pages}
@@ -839,12 +924,15 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
 
   def render(%{view: :insights, active_tab: :surveys} = assigns) do
     ~H"""
-    <InstructorDashboardComponents.tabs tabs={insights_tabs(@section, @preview_mode, @active_tab)} />
+    <InstructorDashboardComponents.tabs tabs={
+      insights_tabs(@section, @preview_mode, @active_tab, @read_only)
+    } />
 
     <div class="container mx-auto mb-10">
       <.live_component
         id="surveys_tab"
         module={OliWeb.Components.Delivery.Surveys}
+        read_only={@read_only}
         section={@section}
         params={@params}
         assessments={@surveys}
@@ -860,7 +948,9 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
 
   def render(%{view: :insights, active_tab: :analytics} = assigns) do
     ~H"""
-    <InstructorDashboardComponents.tabs tabs={insights_tabs(@section, @preview_mode, @active_tab)} />
+    <InstructorDashboardComponents.tabs tabs={
+      insights_tabs(@section, @preview_mode, @active_tab, @read_only)
+    } />
 
     <.live_component
       id="section_analytics"
@@ -877,7 +967,9 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
 
   def render(%{view: :insights, active_tab: :dashboard} = assigns) do
     ~H"""
-    <InstructorDashboardComponents.tabs tabs={insights_tabs(@section, @preview_mode, @active_tab)} />
+    <InstructorDashboardComponents.tabs tabs={
+      insights_tabs(@section, @preview_mode, @active_tab, @read_only)
+    } />
 
     <.live_component
       module={Shell}
@@ -911,6 +1003,7 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
       <.live_component
         id="discussion_activity_table"
         module={OliWeb.Components.Delivery.DiscussionActivity}
+        read_only={@read_only}
         ctx={@ctx}
         params={@params}
         section={@section}
@@ -926,32 +1019,39 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLive do
     """
   end
 
-  defp get_dropdown_options(section) do
-    case section.requires_payment do
-      true ->
-        [
-          %{value: :enrolled, label: "Enrolled"},
-          %{value: :suspended, label: "Suspended"},
-          %{value: :paid, label: "Paid"},
-          %{value: :not_paid, label: "Not Paid"},
-          %{value: :grace_period, label: "Grace Period"},
-          %{value: :non_students, label: "Non-Students"},
-          %{value: :pending_confirmation, label: "Pending Confirmation"},
-          %{value: :rejected, label: "Invitation Rejected"}
-        ]
+  defp get_dropdown_options(section, active_tab) do
+    membership =
+      case active_tab do
+        "students" ->
+          [
+            %{value: :enrolled, label: gettext("Active")},
+            %{value: :unenrolled, label: gettext("Unenrolled")},
+            %{value: :all, label: gettext("All")}
+          ]
 
-      false ->
-        [
-          %{value: :enrolled, label: "Enrolled"},
-          %{value: :suspended, label: "Suspended"},
-          %{value: :non_students, label: "Non-Students"},
-          %{value: :pending_confirmation, label: "Pending Confirmation"},
-          %{value: :rejected, label: "Invitation Rejected"}
-        ]
+        _ ->
+          [%{value: :enrolled, label: gettext("Enrolled")}]
+      end
 
-      _ ->
+    payment =
+      if section.requires_payment do
+        [
+          %{value: :paid, label: gettext("Paid")},
+          %{value: :not_paid, label: gettext("Not Paid")},
+          %{value: :grace_period, label: gettext("Grace Period")}
+        ]
+      else
         []
-    end
+      end
+
+    membership ++
+      [%{value: :suspended, label: gettext("Suspended")}] ++
+      payment ++
+      [
+        %{value: :non_students, label: gettext("Non-Students")},
+        %{value: :pending_confirmation, label: gettext("Pending Confirmation")},
+        %{value: :rejected, label: gettext("Invitation Rejected")}
+      ]
   end
 
   defp async_calculate_proficiency(section) do

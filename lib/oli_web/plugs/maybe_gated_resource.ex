@@ -32,9 +32,13 @@ defmodule Oli.Plugs.MaybeGatedResource do
   end
 
   defp enforce_gating(conn, resource_id, revision) do
-    %{section: section, current_user: user, is_admin: is_admin} = conn.assigns
+    %{section: section, current_user: user} = conn.assigns
 
-    if is_admin do
+    if Oli.Delivery.AuthorizationPolicy.access(
+         conn.assigns[:current_author],
+         :bypass_gating,
+         section
+       ) do
       conn
     else
       case Gating.blocked_by(section, user, resource_id) do

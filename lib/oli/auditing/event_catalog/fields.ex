@@ -173,13 +173,13 @@ defmodule Oli.Auditing.EventCatalog.Fields do
       contains_deliberate_practice required_survey_resource_id class_modality class_days
       course_section_number preferred_scheduling_time apply_major_updates welcome_title
       encouraging_subtitle agenda timezone brand_id publisher_id customizations institution_id
-      unnumbered_unit_ids)a)
+      unnumbered_unit_ids uses_facilitator)a)
     |> Map.merge(secrets(~w(invite_token passcode)a))
   end
 
   @doc "Enrollment and instructor access state."
   @spec enrollment() :: policy()
-  def enrollment, do: values(~w(status context_roles date_expires)a)
+  def enrollment, do: values(~w(status context_roles date_expires role_overridden managed_by)a)
 
   @doc "Publication application and update policy."
   @spec publication() :: policy()
@@ -427,6 +427,8 @@ defmodule Oli.Auditing.EventCatalog.Fields do
           |> Map.merge(%{
             type: "section or blueprint, fixed at creation; recorded as the entity type",
             slug: "URL identity, not a setting",
+            roster_authority: "pinned LMS identity for roster reconciliation",
+            roster_version: "concurrency version for roster previews",
             context_id: "LMS course context, set when the section is linked",
             lti_1p3_deployment_id: "LMS deployment link, set when the section is linked",
             base_project_id: "origin project, fixed at creation; recorded by section_created",
@@ -570,6 +572,7 @@ defmodule Oli.Auditing.EventCatalog.Fields do
           row(:enrollment)
           |> Map.merge(scope([:section_id]))
           |> Map.merge(%{
+            lms_membership_status: "LMS membership tracked in enrollment history",
             user_id: "the enrolled learner; recorded in affected_user_id",
             most_recently_visited_resource_id: "navigation state, not access",
             state: "learner progress state maintained by the system"

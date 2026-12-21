@@ -29,6 +29,7 @@ defmodule Oli.Lti.SecureLaunch do
           {:ok, Admission.t() | nil} | {:error, atom()}
   def admission(user, %{section: section, resource: %{secure_delivery: true} = resource}, claims) do
     with true <- resource.graded == true,
+         true <- Oli.Delivery.AuthorizationPolicy.access(user, :start_attempt, section),
          true <- bound?(user, section, resource, claims),
          {:ok, :verified} <- validate(claims) do
       {:ok,

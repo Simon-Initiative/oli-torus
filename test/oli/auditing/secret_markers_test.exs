@@ -47,7 +47,7 @@ defmodule Oli.Auditing.SecretMarkersTest do
       end)
 
     refute log =~ @marker
-    assert Repo.aggregate(Oli.Auditing.LogEvent, :count) == 0
+    refute Repo.get_by(Oli.Auditing.LogEvent, operation_id: context.operation_id)
   end
 
   defp proposal(changes, details) do

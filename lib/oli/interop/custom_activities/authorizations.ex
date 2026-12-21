@@ -1,6 +1,4 @@
 defmodule Oli.Interop.CustomActivities.Authorizations do
-  alias Oli.Delivery.Sections
-
   import XmlBuilder
 
   def setup(%{
@@ -9,8 +7,8 @@ defmodule Oli.Interop.CustomActivities.Authorizations do
     element(
       :authorizations,
       %{
-        grade_responses: Sections.contains_instructor_role?(context.enrollment.context_roles),
-        instruct_material: Sections.contains_instructor_role?(context.enrollment.context_roles),
+        grade_responses: context.can_instruct,
+        instruct_material: context.can_instruct,
         view_material: "true",
         view_responses: "true"
       }

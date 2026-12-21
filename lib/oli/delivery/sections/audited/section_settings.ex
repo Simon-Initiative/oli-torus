@@ -71,13 +71,17 @@ defmodule Oli.Delivery.Sections.Audited.SectionSettings do
   def delete_survey(context, section),
     do: write(context, section, %{required_survey_resource_id: nil})
 
-  defp write(context, section, attrs) do
+  defp write(context, section, attrs),
+    do: write_details(context, section, attrs, &Sections.settings_changeset/2)
+
+  @doc "Applies the section details changeset to the locked section and audits the resulting changes."
+  def write_details(context, section, attrs, changeset) do
     result =
       Command.run(:section, fn multi ->
         multi
         |> Multi.run(:before, fn _repo, _changes -> Support.lock_section(section.id) end)
         |> Multi.run(:section, fn repo, %{before: before} ->
-          before |> Sections.settings_changeset(attrs) |> repo.update()
+          repo.update(changeset.(before, attrs))
         end)
         |> Multi.run(:events, fn _repo, %{before: before, section: updated} ->
           case Support.record_many(context, proposals(before, updated)) do

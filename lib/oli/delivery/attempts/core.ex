@@ -318,6 +318,8 @@ defmodule Oli.Delivery.Attempts.Core do
         resource_access in ResourceAccess,
         join: section in assoc(resource_access, :section),
         join: user in assoc(resource_access, :user),
+        join: enrollment in subquery(Oli.Delivery.Sections.grade_passback_enrollments()),
+        on: enrollment.user_id == user.id and enrollment.section_id == section.id,
         join: section_project_publication in assoc(section, :section_project_publications),
         join: published_resource in PublishedResource,
         on: section_project_publication.publication_id == published_resource.publication_id,

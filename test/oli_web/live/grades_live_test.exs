@@ -14,6 +14,9 @@ defmodule OliWeb.GradesLiveTest do
   alias Oli.Resources.ResourceType
   alias OliWeb.Delivery.Student.Utils, as: StudentUtils
 
+  defp csv_rows(csv),
+    do: [csv] |> CSV.decode!() |> Enum.to_list()
+
   defp live_view_grades_route(section_slug) do
     Routes.live_path(OliWeb.Endpoint, OliWeb.Grades.GradesLive, section_slug)
   end
@@ -556,12 +559,13 @@ defmodule OliWeb.GradesLiveTest do
       score_2 = resource_access_2.score
       out_of_2 = resource_access_2.out_of
 
-      assert response(conn, 200) =~
-               """
-               Status,Name,Email,LMS ID,Progress Test Revision - Points Earned,Progress Test Revision - Points Possible,Progress Test Revision - Percentage,Other Test Revision - Points Earned,Other Test Revision - Points Possible,Other Test Revision - Percentage\r
-               Enrolled,\"#{user_1_name}\",#{user_1.email},#{user_1.sub},#{StudentUtils.parse_score(score_1)},#{StudentUtils.parse_score(out_of_1)},#{StudentUtils.parse_percentage(score_1, out_of_1)},,,\r
-               Enrolled,\"#{user_2_name}\",#{user_2.email},#{user_2.sub},#{StudentUtils.parse_score(score_2)},#{StudentUtils.parse_score(out_of_2)},#{StudentUtils.parse_percentage(score_2, out_of_2)},,,\r
-               """
+      expected_csv = """
+      Status,Name,Email,LMS ID,Progress Test Revision - Points Earned,Progress Test Revision - Points Possible,Progress Test Revision - Percentage,Other Test Revision - Points Earned,Other Test Revision - Points Possible,Other Test Revision - Percentage\r
+      Enrolled,\"#{user_1_name}\",#{user_1.email},#{user_1.sub},#{StudentUtils.parse_score(score_1)},#{StudentUtils.parse_score(out_of_1)},#{StudentUtils.parse_percentage(score_1, out_of_1)},,,\r
+      Enrolled,\"#{user_2_name}\",#{user_2.email},#{user_2.sub},#{StudentUtils.parse_score(score_2)},#{StudentUtils.parse_score(out_of_2)},#{StudentUtils.parse_percentage(score_2, out_of_2)},,,\r
+      """
+
+      assert csv_rows(response(conn, 200)) == csv_rows(expected_csv)
     end
 
     test "download gradebook - download file without grades successfully", %{
@@ -591,12 +595,13 @@ defmodule OliWeb.GradesLiveTest do
       user_1_name = Utils.name(user_1.name, user_1.given_name, user_1.family_name)
       user_2_name = Utils.name(user_2.name, user_2.given_name, user_2.family_name)
 
-      assert response(conn, 200) =~
-               """
-               Status,Name,Email,LMS ID,Progress Test Revision - Points Earned,Progress Test Revision - Points Possible,Progress Test Revision - Percentage,Other Test Revision - Points Earned,Other Test Revision - Points Possible,Other Test Revision - Percentage\r
-               Enrolled,\"#{user_1_name}\",#{user_1.email},#{user_1.sub},,,,,,\r
-               Enrolled,\"#{user_2_name}\",#{user_2.email},#{user_2.sub},,,,,,\r
-               """
+      expected_csv = """
+      Status,Name,Email,LMS ID,Progress Test Revision - Points Earned,Progress Test Revision - Points Possible,Progress Test Revision - Percentage,Other Test Revision - Points Earned,Other Test Revision - Points Possible,Other Test Revision - Percentage\r
+      Enrolled,\"#{user_1_name}\",#{user_1.email},#{user_1.sub},,,,,,\r
+      Enrolled,\"#{user_2_name}\",#{user_2.email},#{user_2.sub},,,,,,\r
+      """
+
+      assert csv_rows(response(conn, 200)) == csv_rows(expected_csv)
     end
   end
 

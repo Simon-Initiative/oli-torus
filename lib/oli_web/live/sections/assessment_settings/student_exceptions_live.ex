@@ -10,7 +10,7 @@ defmodule OliWeb.Sections.AssessmentSettings.StudentExceptionsLive do
 
   @impl true
   def mount(%{"section_slug" => section_slug} = _params, _session, socket) do
-    case Mount.for(section_slug, socket) do
+    case Mount.for(section_slug, socket, :manage_student_exceptions) do
       {:error, error} ->
         {:ok, redirect(socket, to: Routes.static_page_path(OliWeb.Endpoint, error))}
 

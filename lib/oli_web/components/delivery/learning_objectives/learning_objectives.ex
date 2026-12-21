@@ -77,6 +77,20 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
     {:ok, objectives_table_model} =
       ObjectivesTableModel.new(indexed_rows, patch_url_type, confidence_supported?)
 
+    objectives_table_model =
+      if assigns[:read_only] do
+        %{
+          objectives_table_model
+          | column_specs:
+              Enum.reject(
+                objectives_table_model.column_specs,
+                &(&1.name in [nil, :related_activities_count])
+              )
+        }
+      else
+        objectives_table_model
+      end
+
     # A new search term resets the expansion state to whatever that term dictates. While the
     # term holds, rows the user collapsed by hand stay collapsed across sorting and paging.
     # socket.assigns[:params] still holds the previous params here: they are reassigned at the
@@ -175,6 +189,8 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
     {:ok,
      socket
      |> assign(
+       read_only: assigns[:read_only] || false,
+       actor: assigns[:actor],
        table_model: objectives_table_model,
        total_count: total_count,
        params: params,
@@ -258,6 +274,7 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
           </div>
 
           <a
+            :if={!@read_only}
             href={
               Routes.delivery_path(
                 OliWeb.Endpoint,
@@ -346,9 +363,11 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
               selection_change={JS.push("paged_table_selection_change", target: @myself)}
               show_limit_change={true}
               show_bottom_paging={false}
-              allow_selection={true}
+              allow_selection={!@read_only}
               additional_row_class="!h-20"
-              details_render_fn={&ObjectivesTableModel.render_objective_details/2}
+              details_render_fn={
+                unless @read_only, do: &ObjectivesTableModel.render_objective_details/2
+              }
               sticky_header_offset={if @patch_url_type == :instructor_dashboard, do: 56, else: 0}
             />
           </div>
@@ -358,9 +377,10 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
       </div>
 
       <.live_component
-        :if={@email_modal_payload}
+        :if={!@read_only && @email_modal_payload}
         id={"draft_email_modal_objectives_#{@section_slug}"}
         module={DraftEmailModal}
+        actor={@actor}
         modal_dom_id={"draft_email_modal_objectives_#{@section_slug}"}
         show_modal={true}
         email_handler_id={"objectives_table_#{@section_slug}"}
@@ -526,6 +546,9 @@ defmodule OliWeb.Components.Delivery.LearningObjectives do
   def handle_event("paged_table_selection_change", %{"id" => _selected_objective_id}, socket) do
     {:noreply, socket}
   end
+
+  def handle_event("toggle_objective_details", _, %{assigns: %{read_only: true}} = socket),
+    do: {:noreply, socket}
 
   def handle_event("toggle_objective_details", %{"objective_id" => objective_id}, socket) do
     collapsing? = MapSet.member?(socket.assigns.expanded_objectives, objective_id)

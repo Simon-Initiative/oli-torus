@@ -19,7 +19,7 @@ defmodule OliWeb.PaymentController do
     user = conn.assigns.current_user
     section = conn.assigns.section
 
-    if Sections.is_enrolled?(user.id, section_slug) do
+    if Oli.Delivery.AuthorizationPolicy.access(user, :make_payment, section_slug) do
       if user.guest do
         render(conn, "require_account.html", section_slug: section_slug)
       else

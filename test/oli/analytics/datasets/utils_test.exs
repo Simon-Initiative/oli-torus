@@ -49,6 +49,17 @@ defmodule Oli.Analytics.Datasets.UtilsTest do
       Map.put(map, :section, section)
     end
 
+    test "an eligible enrollment never cancels an exclusion in another selected section", %{
+      section: section
+    } do
+      other = Oli.Factory.insert(:section)
+      id = enroll(section, %{research_opt_out: false}, [ContextRoles.get_role(:context_learner)])
+      Sections.enroll(id, other.id, [ContextRoles.get_role(:context_instructor)])
+      refute id in Utils.determine_ignored_student_ids([section.id])
+      assert id in Utils.determine_ignored_student_ids([section.id, other.id])
+      assert id in Utils.determine_ignored_student_ids([section.id, other.id], DateTime.utc_now())
+    end
+
     test "with instructors and students", %{section: section} do
       # Enroll an instructor
       instructor_id =
@@ -73,6 +84,24 @@ defmodule Oli.Analytics.Datasets.UtilsTest do
       refute Enum.any?(results, fn id -> id == student_id end)
       refute pending_student_id in results
       assert Repo.get!(User, pending_student_id).research_opt_out == nil
+    end
+
+    test "as-of cohorts use recorded roles and always honor the current research opt-out", %{
+      section: section
+    } do
+      id = enroll(section, %{research_opt_out: false}, [ContextRoles.get_role(:context_learner)])
+      as_of = DateTime.utc_now()
+      Sections.enroll(id, section.id, [ContextRoles.get_role(:context_instructor)])
+      assert id in Utils.determine_ignored_student_ids([section.id])
+      refute id in Utils.determine_ignored_student_ids([section.id], as_of)
+
+      assert id in Utils.determine_ignored_student_ids(
+               [section.id],
+               DateTime.add(as_of, -1, :day)
+             )
+
+      Repo.get!(User, id) |> Ecto.Changeset.change(research_opt_out: true) |> Repo.update!()
+      assert id in Utils.determine_ignored_student_ids([section.id], as_of)
     end
 
     test "with students that have both learner and member roles assigned", %{section: section} do

@@ -19,15 +19,18 @@ defmodule Oli.Analytics.DataTables.DataTable do
     %{table | rows: rows}
   end
 
-  def to_csv_content(%__MODULE__{headers: [], rows: rows}) do
+  @doc "Encodes rows as CSV with optional encoder settings."
+  def to_csv_content(table, opts \\ [])
+
+  def to_csv_content(%__MODULE__{headers: [], rows: rows}, opts) do
     rows
-    |> CSV.encode()
+    |> CSV.encode(opts)
     |> Enum.join()
   end
 
-  def to_csv_content(%__MODULE__{headers: headers, rows: rows}) do
+  def to_csv_content(%__MODULE__{headers: headers, rows: rows}, opts) do
     rows
-    |> CSV.encode(headers: headers)
+    |> CSV.encode(Keyword.put(opts, :headers, headers))
     |> Enum.join()
   end
 end

@@ -1,4 +1,5 @@
 defmodule OliWeb.Delivery.Sections.EnrollmentsTableModel do
+  use Gettext, backend: OliWeb.Gettext
   use OliWeb, :verified_routes
   alias OliWeb.Common.Table.{ColumnSpec, SortableTableModel}
 
@@ -11,6 +12,7 @@ defmodule OliWeb.Delivery.Sections.EnrollmentsTableModel do
   alias OliWeb.Common.FormatDateTime
   alias OliWeb.Common.Chip
   alias Oli.Delivery.Metrics
+  alias OliWeb.Delivery.Student.Utils, as: StudentUtils
   alias OliWeb.Components.Delivery.ThresholdValue
   alias OliWeb.Delivery.InstructorDashboard.HTMLComponents
   alias Phoenix.LiveView.JS
@@ -123,7 +125,7 @@ defmodule OliWeb.Delivery.Sections.EnrollmentsTableModel do
   end
 
   def render_select_all_header(users, selected_students, target) do
-    all_user_ids = Enum.map(users, & &1.id)
+    all_user_ids = for user <- users, user.enrollment_status == :enrolled, do: user.id
 
     all_selected =
       length(selected_students) > 0 && Enum.all?(all_user_ids, &(&1 in selected_students))
@@ -131,13 +133,14 @@ defmodule OliWeb.Delivery.Sections.EnrollmentsTableModel do
     assigns = %{
       all_selected: all_selected,
       target: target,
-      has_users: length(users) > 0
+      has_users: all_user_ids != []
     }
 
     ~H"""
     <div class="flex items-center justify-center">
       <input
         :if={@has_users}
+        aria-label={gettext("Select all active students")}
         type="checkbox"
         checked={@all_selected}
         class="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500 dark:focus:ring-blue-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600"
@@ -150,14 +153,33 @@ defmodule OliWeb.Delivery.Sections.EnrollmentsTableModel do
 
   def render_selection_column(assigns, user, _) do
     selected_students = Map.get(assigns, :selected_students, [])
-    is_selected = user.id in selected_students
+    name = Utils.name(user.name, user.given_name, user.family_name)
+    active = user.enrollment_status == :enrolled
 
-    assigns = Map.merge(assigns, %{is_selected: is_selected, user_id: user.id})
+    label =
+      if active do
+        gettext("Select %{name}", name: name)
+      else
+        gettext("Select %{name} (%{status})",
+          name: name,
+          status: StudentUtils.parse_enrollment_status(user.enrollment_status)
+        )
+      end
+
+    assigns =
+      Map.merge(assigns, %{
+        is_selected: user.id in selected_students,
+        user_id: user.id,
+        active: active,
+        label: label
+      })
 
     ~H"""
     <div class="flex items-center justify-center">
       <input
         type="checkbox"
+        disabled={!@active}
+        aria-label={@label}
         checked={@is_selected}
         class="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500 dark:focus:ring-blue-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600"
         phx-click={JS.push("paged_table_selection_change", value: %{id: @user_id})}
@@ -167,31 +189,26 @@ defmodule OliWeb.Delivery.Sections.EnrollmentsTableModel do
     """
   end
 
-  def render_name_column(
-        assigns,
-        %{
-          id: id,
-          name: name,
-          given_name: given_name,
-          family_name: family_name
-        },
-        _
-      ) do
+  def render_name_column(assigns, user, _) do
     assigns =
       Map.merge(assigns, %{
-        name: name,
-        family_name: family_name,
-        given_name: given_name,
-        link: ~p"/sections/#{assigns.section.slug}/student_dashboard/#{id}/content"
+        name: Utils.name(user.name, user.given_name, user.family_name),
+        status: user.enrollment_status,
+        link: ~p"/sections/#{assigns.section.slug}/student_dashboard/#{user.id}/content"
       })
 
     ~H"""
+    <span :if={@status == :unenrolled}>{@name}</span>
     <.link
+      :if={@status != :unenrolled}
       navigate={@link}
       class="text-Text-text-link text-base font-medium leading-normal"
     >
-      {if @name, do: Utils.name(@name, @given_name, @family_name), else: "N/A"}
+      {@name}
     </.link>
+    <span :if={@status not in [nil, :enrolled]} class="text-sm">
+      ({StudentUtils.parse_enrollment_status(@status)})
+    </span>
     """
   end
 
@@ -299,6 +316,15 @@ defmodule OliWeb.Delivery.Sections.EnrollmentsTableModel do
         pending_approvals={@pending_approvals}
       />
     </div>
+    """
+  end
+
+  def render_certificate_status_column(assigns, %{enrollment_status: :unenrolled} = user, _) do
+    assigns =
+      Map.put(assigns, :state, get_in(user, [Access.key(:certificate), Access.key(:state)]))
+
+    ~H"""
+    <span>{if @state, do: Phoenix.Naming.humanize(@state), else: "—"}</span>
     """
   end
 

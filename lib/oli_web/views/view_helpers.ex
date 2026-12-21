@@ -5,8 +5,6 @@ defmodule OliWeb.ViewHelpers do
   import Oli.Branding
   import Oli.Utils, only: [value_or: 2]
 
-  alias Oli.Accounts
-  alias Oli.Delivery.Sections
   alias Oli.Branding.Brand
 
   def brand_logo(%{brand: %Brand{}} = assigns) do
@@ -57,22 +55,6 @@ defmodule OliWeb.ViewHelpers do
     link Keyword.merge([target: "_blank"], opts) do
       [text, content_tag("i", "", class: "fas fa-external-link-alt ml-1")]
     end
-  end
-
-  def is_section_instructor_or_admin?(section_slug, user_or_author) do
-    Sections.is_instructor?(user_or_author, section_slug) ||
-      Sections.is_admin?(user_or_author, section_slug) ||
-      Accounts.at_least_content_admin?(user_or_author)
-  end
-
-  def is_section_instructor?(section_slug, user) do
-    Sections.is_instructor?(user, section_slug)
-  end
-
-  def is_independent_instructor?(user), do: Sections.is_independent_instructor?(user)
-
-  def is_admin?(section_slug, user) do
-    Sections.is_admin?(user, section_slug)
   end
 
   @doc """

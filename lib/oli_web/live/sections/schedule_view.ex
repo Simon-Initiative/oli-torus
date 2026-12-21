@@ -45,7 +45,7 @@ defmodule OliWeb.Sections.ScheduleView do
   end
 
   def mount(%{"section_slug" => section_slug}, _session, socket) do
-    case Mount.for(section_slug, socket) do
+    case Mount.for(section_slug, socket, :manage_schedule) do
       {:error, e} ->
         Mount.handle_error(socket, {:error, e})
 

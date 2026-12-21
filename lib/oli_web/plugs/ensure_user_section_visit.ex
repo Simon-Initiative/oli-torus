@@ -4,7 +4,7 @@ defmodule OliWeb.Plugs.EnsureUserSectionVisit do
   import Plug.Conn
   import Phoenix.Controller
 
-  alias Oli.Delivery.Sections
+  alias Oli.Delivery.{AuthorizationPolicy, Sections}
   alias Oli.Delivery.SecureAssessments.Scope
 
   @visited_sections_key "visited_sections"
@@ -21,7 +21,13 @@ defmodule OliWeb.Plugs.EnsureUserSectionVisit do
   def call(conn, _opts) do
     user = conn.assigns[:current_user]
     section = conn.assigns[:section]
-    is_admin = conn.assigns[:is_admin]
+
+    is_admin =
+      Oli.Delivery.AuthorizationPolicy.access(
+        conn.assigns[:current_author],
+        :bypass_onboarding,
+        section
+      )
 
     cond do
       is_admin ->
@@ -29,7 +35,10 @@ defmodule OliWeb.Plugs.EnsureUserSectionVisit do
         conn
 
       !has_visited_section_key(conn) ->
-        if Sections.has_instructor_role?(user, section.slug) do
+        if AuthorizationPolicy.allowed?(
+             AuthorizationPolicy.user_permissions(conn.assigns, section),
+             :bypass_onboarding
+           ) do
           # Bypass the onboarding wizard for instructors by setting the section as visited
           visited_sections =
             Map.get(get_session(conn), @visited_sections_key, %{})

@@ -10,7 +10,7 @@ defmodule OliWeb.Api.ActivityReportDataController do
     user = conn.assigns.current_user
 
     with section <- Sections.get_section!(section_id),
-         true <- Sections.is_enrolled?(user.id, section.slug) do
+         true <- Oli.Delivery.AuthorizationPolicy.access(user, :read_activity, section) do
       revision =
         Sections.get_section_revision_for_resource(section.slug, resource_id)
         |> Oli.Repo.preload(:activity_type)

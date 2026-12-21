@@ -2,7 +2,7 @@ defmodule Oli.Plugs.ForceRequiredSurvey do
   import Plug.Conn
   import Phoenix.Controller
 
-  alias Oli.Delivery.Sections
+  alias Oli.Delivery.{AuthorizationPolicy, Sections}
   alias Oli.Delivery.SecureAssessments.Scope
   alias OliWeb.Router.Helpers, as: Routes
 
@@ -40,7 +40,10 @@ defmodule Oli.Plugs.ForceRequiredSurvey do
 
     has_completed_survey =
       Oli.Delivery.has_completed_survey?(section_slug, user.id) or
-        Sections.is_instructor?(user, section_slug)
+        AuthorizationPolicy.allowed?(
+          AuthorizationPolicy.user_permissions(conn.assigns, section_slug),
+          :bypass_required_survey
+        )
 
     if !has_completed_survey do
       %{slug: survey_slug} = Sections.get_survey(section_slug)

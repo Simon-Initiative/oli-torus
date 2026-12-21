@@ -1,5 +1,6 @@
 defmodule OliWeb.Components.Delivery.CourseContent do
   use Phoenix.LiveComponent
+  use Gettext, backend: OliWeb.Gettext
 
   import OliWeb.PageDeliveryView,
     only: [child_resource_title: 4, resource_label: 3, resource_title: 3]
@@ -45,6 +46,38 @@ defmodule OliWeb.Components.Delivery.CourseContent do
       _ ->
         hierarchy
     end
+  end
+
+  def render(%{read_only: true, page: %{}} = assigns) do
+    ~H"""
+    <section class="p-8">
+      <.link patch={instructor_dashboard_overview_path(@section.slug, false)}>
+        {gettext("Course Content")}
+      </.link>
+      <h2 class="py-4 text-xl font-semibold">{@page.title}</h2>
+      <section :if={@page.graded} class="space-y-2">
+        <h3 class="font-semibold">{gettext("Assessment overview")}</h3>
+        <p>
+          {gettext("Time limit")} · {if (@page.time_limit || 0) > 0,
+            do: gettext("%{minutes} minutes", minutes: @page.time_limit),
+            else: gettext("None")}
+        </p>
+        <p :if={@page.end_date}>
+          {gettext("Due")} · {Calendar.strftime(@page.end_date, "%Y-%m-%d %H:%M UTC")}
+        </p>
+        <p>{gettext("Facilitators cannot start scored assessments.")}</p>
+      </section>
+      <article :for={question <- Map.get(@page, :questions, [])} class="py-4">
+        <p class="font-semibold">{question_text(question.stem)}</p>
+        <ul class="list-disc pl-6">
+          <li :for={choice <- question.choices}>{question_text(choice)}</li>
+        </ul>
+        <p>
+          {gettext("Attempts")} · {question.attempts} · {gettext("Correct")} · {question.correct}
+        </p>
+      </article>
+    </section>
+    """
   end
 
   def render(assigns) do
@@ -137,40 +170,49 @@ defmodule OliWeb.Components.Delivery.CourseContent do
               )}
             </h4>
 
-            <%= if !assigns[:is_instructor] do %>
-              <span class="w-64 h-10 text-sm tracking-wide text-gray-800 dark:text-white bg-gray-100 dark:bg-gray-500 rounded-sm flex justify-center items-center ml-auto mr-3">
-                {DeliveryUtils.get_resource_scheduled_date(
-                  String.to_integer(resource["id"]),
-                  @scheduled_dates,
-                  @ctx
-                )}
-              </span>
-              <button
-                class="torus-button primary h-10"
-                phx-target={@myself}
-                phx-click="open_resource"
-                phx-value-resource_id={resource["id"]}
-                phx-value-resource_slug={resource["slug"]}
-                phx-value-resource_type={resource["type"]}
-                phx-value-preview={"#{@preview_mode}"}
-              >
-                Open
-              </button>
-            <% else %>
-              <Buttons.button_with_options
-                id={"open-resource-button-#{index}"}
-                href={instructor_resource_path(@section.slug, resource, @preview_mode)}
-                target="_blank"
-                options={[
-                  %{
-                    text: "Open as student",
-                    href: student_preview_resource_path(@section.slug, resource, @preview_mode),
-                    target: "_blank"
-                  }
-                ]}
-              >
-                Open as instructor
-              </Buttons.button_with_options>
+            <%= cond do %>
+              <% assigns[:read_only] -> %>
+                <.link
+                  :if={resource["type"] == "page"}
+                  patch={page_summary_path(@section.slug, resource["slug"])}
+                  class="underline"
+                >
+                  Open
+                </.link>
+              <% !assigns[:is_instructor] -> %>
+                <span class="w-64 h-10 text-sm tracking-wide text-gray-800 dark:text-white bg-gray-100 dark:bg-gray-500 rounded-sm flex justify-center items-center ml-auto mr-3">
+                  {DeliveryUtils.get_resource_scheduled_date(
+                    String.to_integer(resource["id"]),
+                    @scheduled_dates,
+                    @ctx
+                  )}
+                </span>
+                <button
+                  class="torus-button primary h-10"
+                  phx-target={@myself}
+                  phx-click="open_resource"
+                  phx-value-resource_id={resource["id"]}
+                  phx-value-resource_slug={resource["slug"]}
+                  phx-value-resource_type={resource["type"]}
+                  phx-value-preview={"#{@preview_mode}"}
+                >
+                  Open
+                </button>
+              <% true -> %>
+                <Buttons.button_with_options
+                  id={"open-resource-button-#{index}"}
+                  href={instructor_resource_path(@section.slug, resource, @preview_mode)}
+                  target="_blank"
+                  options={[
+                    %{
+                      text: "Open as student",
+                      href: student_preview_resource_path(@section.slug, resource, @preview_mode),
+                      target: "_blank"
+                    }
+                  ]}
+                >
+                  Open as instructor
+                </Buttons.button_with_options>
             <% end %>
           </section>
         <% end %>
@@ -208,6 +250,9 @@ defmodule OliWeb.Components.Delivery.CourseContent do
     </div>
     """
   end
+
+  def handle_event("open_resource", _, %{assigns: %{read_only: true}} = socket),
+    do: {:noreply, socket}
 
   def handle_event("next_node", _params, socket)
       when length(socket.assigns.current_level_nodes) == socket.assigns.current_position,
@@ -418,6 +463,12 @@ defmodule OliWeb.Components.Delivery.CourseContent do
     end
   end
 
+  @doc "Links to a page summary without entering the attempt workflow."
+  def page_summary_path(section_slug, revision_slug) do
+    instructor_dashboard_overview_path(section_slug, false) <>
+      "?" <> URI.encode_query(page: revision_slug)
+  end
+
   defp instructor_dashboard_overview_path(section_slug, true) do
     Routes.instructor_dashboard_path(
       OliWeb.Endpoint,
@@ -509,4 +560,11 @@ defmodule OliWeb.Components.Delivery.CourseContent do
 
     resource_title(current_node, display_curriculum_item_numbering, customizations)
   end
+
+  defp question_text(%{"text" => text}), do: text
+  defp question_text(%{"children" => children}), do: question_text(children)
+  defp question_text(%{"content" => content}), do: question_text(content)
+  defp question_text(items) when is_list(items), do: Enum.map_join(items, " ", &question_text/1)
+  defp question_text(text) when is_binary(text), do: text
+  defp question_text(_), do: ""
 end

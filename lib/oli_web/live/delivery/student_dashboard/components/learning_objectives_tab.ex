@@ -6,6 +6,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.LearningObjectivesTab do
     <div>
       <.live_component
         id="objectives_table"
+        read_only={assigns[:read_only] || false}
         module={OliWeb.Components.Delivery.LearningObjectives}
         params={@params}
         section_slug={@section.slug}

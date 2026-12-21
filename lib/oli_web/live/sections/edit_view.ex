@@ -6,6 +6,7 @@ defmodule OliWeb.Sections.EditView do
   alias Oli.Authoring.Course.Project
   alias OliWeb.Sections.StartEnd
   alias Oli.Delivery.Sections
+  alias Oli.Delivery.Sections.RoleDesignation
   alias Oli.Delivery.Sections.Audited, as: SectionsAudited
   alias Oli.Delivery.Sections.Section
   alias OliWeb.Common.{Breadcrumb, FormatDateTime, CustomLabelsForm}
@@ -91,10 +92,11 @@ defmodule OliWeb.Sections.EditView do
            brands: available_brands,
            institutions: available_institutions,
            changeset: Sections.change_section(section),
-           is_admin: user_type == :admin,
-           actor: actor,
+           is_admin: Oli.Delivery.AuthorizationPolicy.access(actor, :manage_payment, section),
            is_blueprint: section.type == :blueprint,
            user_type: user_type,
+           actor: actor,
+           can_edit_facilitator: RoleDesignation.can_manage?(actor, section),
            section: section,
            labels: labels,
            base_project: base_project
@@ -128,9 +130,11 @@ defmodule OliWeb.Sections.EditView do
       as={:section}
       for={@form}
       phx-change="validate"
+      phx-auto-recover="recover_details"
       phx-submit="save"
       autocomplete="off"
     >
+      <input type="hidden" name="original_facilitator" value={to_string(@section.uses_facilitator)} />
       <Groups.render>
         <Group.render
           label="Settings"
@@ -159,9 +163,19 @@ defmodule OliWeb.Sections.EditView do
         </Group.render>
         <%= if !@is_blueprint do %>
           <%= if @section.open_and_free do %>
-            <OpenFreeSettings.render is_admin={@is_admin} form={@form} disabled={false} ctx={@ctx} />
+            <OpenFreeSettings.render
+              is_admin={@is_admin}
+              form={@form}
+              disabled={false}
+              ctx={@ctx}
+              can_edit_facilitator={@can_edit_facilitator}
+            />
           <% else %>
-            <LtiSettings.render section={@section} />
+            <LtiSettings.render
+              section={@section}
+              form={@form}
+              can_edit_facilitator={@can_edit_facilitator}
+            />
           <% end %>
         <% end %>
         <PaywallSettings.render form={@form} disabled={!@is_admin} />
@@ -176,33 +190,72 @@ defmodule OliWeb.Sections.EditView do
     """
   end
 
+  def handle_event("recover_details", %{"section" => params} = form, socket) do
+    section = socket.assigns.section
+
+    cond do
+      not Map.has_key?(params, "uses_facilitator") ->
+        handle_event("validate", form, socket)
+
+      form["original_facilitator"] == to_string(section.uses_facilitator) and
+          RoleDesignation.can_manage?(socket.assigns.actor, section) ->
+        handle_event("validate", form, socket)
+
+      true ->
+        socket =
+          put_flash(
+            socket,
+            :info,
+            "The current Facilitator setting was restored. Review it before saving."
+          )
+
+        handle_event("validate", %{"section" => Map.delete(params, "uses_facilitator")}, socket)
+    end
+  end
+
   def handle_event("validate", %{"section" => params}, socket) do
     params =
       params
-      |> can_change_payment?(socket.assigns.is_admin)
+      |> can_change_payment?(
+        Oli.Delivery.AuthorizationPolicy.access(
+          socket.assigns.actor,
+          :manage_payment,
+          socket.assigns.section
+        )
+      )
       |> convert_dates(socket.assigns.ctx)
       |> decode_welcome_title()
 
-    {:noreply, assign(socket, changeset: Sections.change_section(socket.assigns.section, params))}
+    changeset = Sections.change_section_details(socket.assigns.section, params)
+
+    {:noreply, assign(socket, changeset: changeset)}
   end
 
   def handle_event("save", %{"section" => params}, socket) do
     params =
       params
-      |> can_change_payment?(socket.assigns.is_admin)
+      |> can_change_payment?(
+        Oli.Delivery.AuthorizationPolicy.access(
+          socket.assigns.actor,
+          :manage_payment,
+          socket.assigns.section
+        )
+      )
       |> convert_dates(socket.assigns.ctx)
       |> decode_welcome_title()
 
     save_message =
       if socket.assigns.is_blueprint, do: "Template changes saved", else: "Section changes saved"
 
-    case SectionsAudited.update_section_settings(
-           audit_context(socket),
+    fields = form_fields(socket.assigns.section, socket.assigns.is_admin)
+
+    case Sections.update_section_details(
            socket.assigns.section,
-           params,
-           form_fields(socket.assigns.section, socket.assigns.is_admin)
+           Oli.Delivery.Sections.SectionFields.take(params, fields),
+           socket.assigns.actor
          ) do
       {:ok, section} ->
+        section = Sections.get_section_by_slug(section.slug)
         socket = put_flash(socket, :info, save_message)
 
         {:noreply, assign(socket, section: section, changeset: Sections.change_section(section))}
@@ -283,6 +336,7 @@ defmodule OliWeb.Sections.EditView do
       :end_date,
       :preferred_scheduling_time,
       :timezone,
+      :uses_facilitator,
       :display_curriculum_item_numbering
     ] ++
       institution_fields(section) ++ open_and_free_fields(section) ++ payment_fields(is_admin)
@@ -311,8 +365,14 @@ defmodule OliWeb.Sections.EditView do
   # A user can make paywall edits only if they are logged in as an admin user
   defp can_change_payment?(params, is_admin?) do
     case is_admin? do
-      true -> params
-      false -> Map.delete(params, "requires_payment")
+      true ->
+        params
+
+      false ->
+        Map.drop(
+          params,
+          ~w(requires_payment amount payment_options pay_by_institution has_grace_period grace_period_days grace_period_strategy)
+        )
     end
   end
 

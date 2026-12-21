@@ -11,6 +11,8 @@ defmodule OliWeb.Components.Delivery.RecommendedActions do
   attr :has_pending_updates, :boolean, required: true
   attr :has_due_soon_activities, :boolean, required: true
 
+  attr :read_only, :boolean, default: false
+
   def render(
         %{
           has_scheduled_resources: true,
@@ -31,9 +33,10 @@ defmodule OliWeb.Components.Delivery.RecommendedActions do
     ~H"""
     <div id="recommended_actions" class="grid grid-cols-2 gap-2">
       <%= if !@has_scheduled_resources do %>
-        <.action_card to={
-          Routes.live_path(OliWeb.Endpoint, OliWeb.Sections.ScheduleView, @section_slug)
-        }>
+        <.action_card
+          read_only={@read_only}
+          to={Routes.live_path(OliWeb.Endpoint, OliWeb.Sections.ScheduleView, @section_slug)}
+        >
           <:icon><i class="fa-regular fa-calendar" /></:icon>
           <:title>Scheduling</:title>
           <:description>
@@ -42,9 +45,12 @@ defmodule OliWeb.Components.Delivery.RecommendedActions do
         </.action_card>
       <% end %>
       <%= if @scoring_pending_activities_count > 0 do %>
-        <.action_card to={
-          Routes.live_path(OliWeb.Endpoint, OliWeb.ManualGrading.ManualGradingView, @section_slug)
-        }>
+        <.action_card
+          read_only={@read_only}
+          to={
+            Routes.live_path(OliWeb.Endpoint, OliWeb.ManualGrading.ManualGradingView, @section_slug)
+          }
+        >
           <:icon><i class="fa-solid fa-circle-question" /></:icon>
           <:title>Score questions</:title>
           <:description>
@@ -56,7 +62,10 @@ defmodule OliWeb.Components.Delivery.RecommendedActions do
         </.action_card>
       <% end %>
       <%= if @approval_pending_posts_count > 0 do %>
-        <.action_card to={~p"/sections/#{@section_slug}/instructor_dashboard/discussions"}>
+        <.action_card
+          read_only={@read_only}
+          to={~p"/sections/#{@section_slug}/instructor_dashboard/discussions"}
+        >
           <:icon><i class="fa-solid fa-circle-check" /></:icon>
           <:title>Approve Pending Posts</:title>
           <:description>
@@ -68,13 +77,16 @@ defmodule OliWeb.Components.Delivery.RecommendedActions do
         </.action_card>
       <% end %>
       <%= if @has_pending_updates do %>
-        <.action_card to={
-          Routes.source_materials_path(
-            OliWeb.Endpoint,
-            OliWeb.Delivery.ManageSourceMaterials,
-            @section_slug
-          )
-        }>
+        <.action_card
+          read_only={@read_only}
+          to={
+            Routes.source_materials_path(
+              OliWeb.Endpoint,
+              OliWeb.Delivery.ManageSourceMaterials,
+              @section_slug
+            )
+          }
+        >
           <:icon><i class="fa-solid fa-rotate" /></:icon>
           <:title>Pending course update</:title>
           <:description>
@@ -83,9 +95,10 @@ defmodule OliWeb.Components.Delivery.RecommendedActions do
         </.action_card>
       <% end %>
       <%= if @has_due_soon_activities do %>
-        <.action_card to={
-          ~p"/sections/#{@section_slug}/instructor_dashboard/insights/scored_activities"
-        }>
+        <.action_card
+          read_only={@read_only}
+          to={~p"/sections/#{@section_slug}/instructor_dashboard/insights/scored_activities"}
+        >
           <:icon><i class="fa-solid fa-hourglass-half" /></:icon>
           <:title>Remind Students of Deadlines</:title>
           <:description>
@@ -100,11 +113,17 @@ defmodule OliWeb.Components.Delivery.RecommendedActions do
   slot :title, required: true
   slot :description, required: true
   slot :icon, required: true
+  attr :read_only, :boolean, default: false
   attr :to, :string, required: true
 
   defp action_card(assigns) do
     ~H"""
+    <div :if={@read_only} class="rounded border p-3">
+      <h4>{render_slot(@title)}</h4>
+      {render_slot(@description)}
+    </div>
     <.link
+      :if={!@read_only}
       navigate={@to}
       class="group border border-gray-200 dark:border-gray-600 rounded p-3 pl-8 flex flex-col justify-center cursor-pointer text-Text-text-link hover:bg-delivery-primary-50 dark:hover:bg-gray-700 active:bg-delivery-primary active:text-white hover:no-underline"
     >

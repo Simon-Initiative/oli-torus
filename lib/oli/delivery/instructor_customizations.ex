@@ -8,7 +8,6 @@ defmodule Oli.Delivery.InstructorCustomizations do
 
   import Ecto.Query, warn: false
 
-  alias Oli.Accounts
   alias Oli.Accounts.Author
   alias Oli.Accounts.User
   alias Oli.Activities
@@ -16,7 +15,6 @@ defmodule Oli.Delivery.InstructorCustomizations do
   alias Oli.Delivery.InstructorCustomizations.ActivityExclusion
   alias Oli.Delivery.InstructorCustomizations.PageExclusions
   alias Oli.Delivery.InstructorCustomizations.TargetResolver
-  alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.Section
   alias Oli.Delivery.Sections.SectionResource
   alias Oli.Publishing.DeliveryResolver
@@ -1303,14 +1301,14 @@ defmodule Oli.Delivery.InstructorCustomizations do
       %User{} = user ->
         user = Repo.preload(user, :platform_roles)
 
-        if Sections.is_instructor?(user, section.slug) or Sections.is_admin?(user, section.slug) do
+        if Oli.Delivery.AuthorizationPolicy.access(user, :customize_content, section) do
           :ok
         else
           {:error, {:unauthorized, :customize_section}}
         end
 
       %Author{} = author ->
-        if Accounts.at_least_content_admin?(author) do
+        if Oli.Delivery.AuthorizationPolicy.access(author, :customize_content, section) do
           :ok
         else
           {:error, {:unauthorized, :customize_section}}

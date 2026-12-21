@@ -114,6 +114,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.ProgressTabTest do
       instructor: instructor
     } do
       student = insert(:user)
+      Sections.enroll(student.id, section.id, [ContextRoles.get_role(:context_learner)])
       Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
 
       {:ok, view, _html} =

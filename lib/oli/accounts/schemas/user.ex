@@ -654,7 +654,9 @@ defimpl Lti_1p3.Roles.Lti_1p3_User, for: Oli.Accounts.User do
         preload: [:context_roles],
         join: s in Section,
         on: e.section_id == s.id,
-        where: e.user_id == ^user_id and s.slug == ^section_slug,
+        where:
+          e.user_id == ^user_id and s.slug == ^section_slug and e.status == :enrolled and
+            s.status == :active,
         select: e
 
     case Repo.one(query) do

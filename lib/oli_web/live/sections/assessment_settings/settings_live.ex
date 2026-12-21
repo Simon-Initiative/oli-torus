@@ -18,7 +18,7 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsLive do
 
   @impl true
   def mount(%{"section_slug" => section_slug} = _params, _session, socket) do
-    case Mount.for(section_slug, socket) do
+    case Mount.for(section_slug, socket, :manage_assessment_settings) do
       {:error, error} ->
         {:ok, redirect(socket, to: Routes.static_page_path(OliWeb.Endpoint, error))}
 

@@ -34,7 +34,6 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   alias OliWeb.Icons
 
   require Logger
-  import OliWeb.ViewHelpers, only: [is_section_instructor_or_admin?: 2]
 
   on_mount {OliWeb.LiveSessionPlugs.InitPage, :init_context_state}
   on_mount {OliWeb.LiveSessionPlugs.InitPage, :previous_next_index}
@@ -2119,7 +2118,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
 
   defp authorized_to_delete?(post, %Oli.Accounts.User{} = current_user, section) do
     post.user_id == current_user.id ||
-      is_section_instructor_or_admin?(section.slug, current_user)
+      Oli.Delivery.AuthorizationPolicy.access(current_user, :moderate_discussions, section)
   end
 
   defp authorized_to_delete?(_, _, _), do: false

@@ -22,7 +22,7 @@ defmodule OliWeb.Components.Delivery.Progress do
           params: params,
           ctx: ctx,
           pages: pages
-        } = _assigns,
+        } = assigns,
         socket
       ) do
     params = decode_params(params)
@@ -49,7 +49,8 @@ defmodule OliWeb.Components.Delivery.Progress do
 
     {:ok,
      assign(socket,
-       table_model: table_model,
+       read_only: assigns[:read_only] || false,
+       table_model: put_in(table_model.data[:read_only], assigns[:read_only]),
        total_count: total_count,
        params: params,
        section_slug: section_slug,
@@ -74,6 +75,7 @@ defmodule OliWeb.Components.Delivery.Progress do
           </h4>
 
           <a
+            :if={!@read_only}
             href={
               Routes.delivery_path(
                 OliWeb.Endpoint,

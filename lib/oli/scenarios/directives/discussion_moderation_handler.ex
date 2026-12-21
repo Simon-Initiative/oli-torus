@@ -5,7 +5,7 @@ defmodule Oli.Scenarios.Directives.DiscussionModerationHandler do
 
   alias Oli.Auditing.Context
   alias Oli.Repo
-  alias Oli.Delivery.Sections
+  alias Oli.Delivery.AuthorizationPolicy
   alias Oli.Resources.Collaboration
   alias Oli.Scenarios.DirectiveTypes.{DiscussionModerationDirective, ExecutionState}
   alias Oli.Scenarios.Engine
@@ -39,7 +39,7 @@ defmodule Oli.Scenarios.Directives.DiscussionModerationHandler do
   defp authorize_moderation(instructor, post) do
     post = Repo.preload(post, :section)
 
-    if post.section && Sections.is_instructor?(instructor, post.section.slug) do
+    if post.section && AuthorizationPolicy.access(instructor, :moderate_discussions, post.section) do
       :ok
     else
       {:error, "User '#{instructor.email}' is not authorized to moderate this discussion post"}

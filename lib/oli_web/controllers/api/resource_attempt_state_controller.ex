@@ -3,6 +3,7 @@ defmodule OliWeb.Api.ResourceAttemptStateController do
   Provides user state service endpoints for extrinsic state.
   """
   use OliWeb, :controller
+  plug OliWeb.Plugs.DeliveryAccess, :attempt
   use OpenApiSpex.Controller
 
   alias Oli.Delivery.ExtrinsicState

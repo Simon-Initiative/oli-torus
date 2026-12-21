@@ -63,6 +63,7 @@ defmodule OliWeb.LegacySuperactivityController do
       :resource_access,
       :attempt_user_id,
       :save_files,
+      :can_instruct,
       :instructors,
       :enrollment,
       :web_content_url,
@@ -176,7 +177,7 @@ defmodule OliWeb.LegacySuperactivityController do
 
   defp authorize_command(%LegacySuperactivityContext{} = context, command_name, _mode)
        when command_name in @mutating_commands do
-    case preview_context?(context) || attempt_owner?(context) do
+    case can_participate?(context) do
       true -> :ok
       false -> {:error, :unauthorized}
     end
@@ -186,10 +187,16 @@ defmodule OliWeb.LegacySuperactivityController do
     do: authorize_read(context)
 
   defp authorize_read(%LegacySuperactivityContext{} = context) do
-    case preview_context?(context) || attempt_owner?(context) || section_instructor?(context) do
+    case can_participate?(context) || context.can_instruct do
       true -> :ok
       false -> {:error, :unauthorized}
     end
+  end
+
+  defp can_participate?(context) do
+    preview_context?(context) or
+      (attempt_owner?(context) and
+         Oli.Delivery.AuthorizationPolicy.access(context.user, :resume_attempt, context.section))
   end
 
   defp attempt_owner?(%LegacySuperactivityContext{
@@ -199,14 +206,6 @@ defmodule OliWeb.LegacySuperactivityController do
        do: true
 
   defp attempt_owner?(%LegacySuperactivityContext{}), do: false
-
-  defp section_instructor?(%LegacySuperactivityContext{
-         enrollment: %{context_roles: context_roles}
-       }) do
-    Sections.contains_instructor_role?(context_roles)
-  end
-
-  defp section_instructor?(%LegacySuperactivityContext{}), do: false
 
   def create_media(conn, %{"directory" => directory, "file" => file, "name" => name}) do
     case Base.decode64(file) do
@@ -689,6 +688,8 @@ defmodule OliWeb.LegacySuperactivityController do
       resource_access: resource_access,
       attempt_user_id: attempt_user_id,
       save_files: save_files,
+      can_instruct:
+        Oli.Delivery.AuthorizationPolicy.access(user, :review_student_attempt, section),
       instructors: instructors,
       enrollment: enrollment,
       web_content_url: web_content_url(host, resource_base),
@@ -876,6 +877,7 @@ defmodule OliWeb.LegacySuperactivityController do
       resource_access: session.resource_access,
       attempt_user_id: session.user.id,
       save_files: preview_save_files(session),
+      can_instruct: true,
       instructors: session.instructors,
       enrollment: session.enrollment,
       web_content_url: web_content_url(host, resource_base),

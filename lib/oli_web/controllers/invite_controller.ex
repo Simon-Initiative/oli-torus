@@ -1,5 +1,6 @@
 defmodule OliWeb.InviteController do
   use OliWeb, :controller
+  plug OliWeb.Plugs.DeliveryAccess, :invite when action == :create_bulk
 
   alias Oli.Accounts
   alias Oli.Accounts.AuthorToken
@@ -9,8 +10,6 @@ defmodule OliWeb.InviteController do
   alias Oli.{Email, Mailer}
   alias OliWeb.UserSessionController
   alias OliWeb.AuthorSessionController
-
-  plug(Oli.Plugs.AuthorizeSection when action in [:create_bulk])
 
   def index(conn, _params) do
     render_invite_page(conn, "index.html", title: "Invite")

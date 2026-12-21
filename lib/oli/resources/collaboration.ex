@@ -856,6 +856,15 @@ defmodule Oli.Resources.Collaboration do
     |> return_results_with_count()
   end
 
+  def list_posts_in_section_for_instructor(section_slug, :approved_course, opts) do
+    root = Oli.Publishing.DeliveryResolver.root_container(section_slug)
+
+    do_list_posts_in_section_for_instructor(section_slug, opts[:offset], opts[:limit])
+    |> where([_, p], p.status == :approved and p.resource_id == ^root.resource_id)
+    |> Repo.all()
+    |> return_results_with_count()
+  end
+
   def list_posts_in_section_for_instructor(section_slug, :all, opts) do
     do_list_posts_in_section_for_instructor(
       section_slug,
