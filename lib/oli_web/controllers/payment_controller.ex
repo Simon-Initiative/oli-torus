@@ -257,8 +257,7 @@ defmodule OliWeb.PaymentController do
       :error
   end
 
-  # The summary and the codes are two reads, so a code deleted in between leaves an unfiltered file
-  # short of the summary's count. A filtered file has no count to compare.
+  # For a whole-batch download, the snapshot's total is also the expected number of CSV rows.
   defp check_complete(criteria, %{total_codes: total}, rows)
        when criteria == %{} and rows != total,
        do: {:incomplete, rows, total}

@@ -175,11 +175,13 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
           total_count: non_neg_integer()
         }
   def browse_batches(scope, criteria, %Paging{limit: limit, offset: offset}, %Sorting{} = sorting) do
+    opts = search_query_options(criteria)
+
     total_count =
       from(b in PaymentCodeBatch, as: :batch)
       |> scope_batches(scope)
       |> filter_batches(criteria)
-      |> Repo.aggregate(:count)
+      |> Repo.aggregate(:count, opts)
 
     rows =
       batch_summary_query(scope, criteria)
@@ -187,7 +189,7 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
       |> sort_batches(sorting)
       |> limit(^limit)
       |> offset(^offset)
-      |> Repo.all()
+      |> Repo.all(opts)
       |> Enum.map(&finalize_batch/1)
 
     %{rows: rows, total_count: total_count}
@@ -241,17 +243,18 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
       ) do
     with {:ok, batch} <- get_batch(scope, batch_id) do
       query = codes_query(scope, batch.id, criteria)
+      opts = search_query_options(criteria)
 
       rows =
         query
         |> sort_codes(sorting)
         |> limit(^limit)
         |> offset(^offset)
-        |> Repo.all()
+        |> Repo.all(opts)
         |> Enum.map(&finalize_code/1)
 
       total_count =
-        if criteria == %{}, do: batch.total_codes, else: Repo.aggregate(query, :count)
+        if criteria == %{}, do: batch.total_codes, else: Repo.aggregate(query, :count, opts)
 
       {:ok, %{batch: batch, rows: rows, total_count: total_count}}
     end
@@ -263,11 +266,9 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   `consume` returns. Returns `{:error, :not_found}`, without calling `consume`, when the batch does
   not belong to `scope`. Database errors raise.
 
-  The batch is looked up within `scope`, and its codes are then read by batch alone, so a transfer
-  of the batch to another template that commits in between loses none of them. The codes come from
-  a single query read through a cursor, #{@export_rows_per_fetch} rows at a time, inside a
-  transaction: batches of any size are exported without holding them in memory. `consume` must
-  enumerate the stream before returning.
+  The summary and code cursor both enforce `scope` and use the same repeatable-read snapshot.
+  A concurrent transfer therefore appears either before or after the entire export. The cursor
+  fetches #{@export_rows_per_fetch} rows at a time. `consume` must enumerate it before returning.
 
   Each code is a map with `:id`, `:code` (the formatted payment code), `:status` (see the module
   documentation), `:amount` (the code's original value, a `Money`), `:redeemed_on` (the
@@ -281,12 +282,14 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   def stream_export(scope, batch_id, criteria, consume) do
     Repo.transaction(
       fn ->
+        Repo.query!("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+
         case get_batch(scope, batch_id) do
           {:ok, batch} ->
             codes =
-              codes_query(:global, batch.id, criteria)
+              codes_query(scope, batch.id, criteria)
               |> order_by([payment: p], asc: p.id)
-              |> Repo.stream(max_rows: @export_rows_per_fetch)
+              |> Repo.stream([max_rows: @export_rows_per_fetch] ++ search_query_options(criteria))
               |> Stream.map(&finalize_code/1)
 
             consume.(batch, codes)
@@ -409,6 +412,10 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
 
   # ------------------------------------------------------------------
   # Queries
+
+  # A SQL bind value can contain a complete redeemable payment code.
+  defp search_query_options(%{text_search: _}), do: [log: false]
+  defp search_query_options(_criteria), do: []
 
   defp scope_batches(query, {:template, template_id}) when is_integer(template_id),
     do: where(query, [batch: b], b.section_id == ^template_id)

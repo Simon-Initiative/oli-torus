@@ -133,7 +133,9 @@ defmodule OliWeb.Components.PaymentCodesTest do
       assert Floki.attribute(input, "value") == ["92QT"]
       assert Floki.attribute(input, "phx-debounce") == ["300"]
       assert Floki.attribute(input, "aria-label") == ["Search code or batch"]
-      assert Floki.attribute(input, "placeholder") == ["Search code or batch"]
+
+      assert Floki.text(Floki.find(form, ~s(label[for="payment-batches-search-input"]))) ==
+               "Search code or batch"
 
       [clear] = Floki.find(form, "button#payment-batches-search-input-clear")
       assert Floki.attribute(clear, "aria-label") == ["Clear search."]
@@ -142,9 +144,8 @@ defmodule OliWeb.Components.PaymentCodesTest do
       assert focus =~ ~s(["focus",{}])
 
       # Fluid below `sm` (the primitive's own w-56 would overflow a narrow column), 296 px above.
-      assert Floki.attribute(form, "class") == ["flex w-full sm:w-auto"]
       [bar] = Floki.find(form, "div.group")
-      assert bar |> Floki.attribute("class") |> hd() =~ "min-w-0 flex-1 sm:w-[296px] sm:flex-none"
+      assert bar |> Floki.attribute("class") |> hd() =~ "!w-full min-w-0 sm:!w-[296px]"
     end
   end
 
@@ -269,6 +270,12 @@ defmodule OliWeb.Components.PaymentCodesTest do
   end
 
   describe "the tables" do
+    test "format UTC dates when the session or its time zone is missing or unknown" do
+      for ctx <- [nil, SessionContext.init(), %{SessionContext.init() | local_tz: "Unknown/Zone"}] do
+        assert PaymentCodes.format_date(~U[2026-12-05 03:30:00Z], ctx) == "Dec 5, 2026"
+      end
+    end
+
     test "show dates with a short month, on the day of the session's time zone" do
       ctx = %{SessionContext.init() | local_tz: "America/New_York"}
       late_evening = ~U[2026-12-15 03:30:00Z]

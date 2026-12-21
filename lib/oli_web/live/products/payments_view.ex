@@ -84,17 +84,18 @@ defmodule OliWeb.Products.PaymentsView do
   end
 
   defp apply_params(socket, :index, params) do
+    list_params = table_params(params, "", PaymentCodeBatches.batch_sort_fields(), @list_defaults)
+    search = list_params.text_search
+
     batches =
-      case socket.assigns.batch_id do
-        # Coming back from a batch, render the list afresh so the batch's link can take focus.
-        nil -> AsyncResult.loading(socket.assigns.batches)
+      case {socket.assigns.batch_id, socket.assigns.list_params.text_search} do
+        {nil, ^search} -> AsyncResult.loading(socket.assigns.batches)
         _ -> AsyncResult.loading()
       end
 
     socket
     |> assign(
-      list_params:
-        table_params(params, "", PaymentCodeBatches.batch_sort_fields(), @list_defaults),
+      list_params: list_params,
       focus_batch_id: parse_id(params["focus_batch"]),
       batch_id: nil,
       batches: batches,
@@ -110,9 +111,14 @@ defmodule OliWeb.Products.PaymentsView do
         batch_not_found(socket)
 
       batch_id ->
+        code_params =
+          table_params(params, "", PaymentCodeBatches.code_sort_fields(), @code_defaults)
+
+        search = code_params.text_search
+
         detail =
-          case socket.assigns.batch_id do
-            ^batch_id -> AsyncResult.loading(socket.assigns.detail)
+          case {socket.assigns.batch_id, socket.assigns.code_params.text_search} do
+            {^batch_id, ^search} -> AsyncResult.loading(socket.assigns.detail)
             _ -> AsyncResult.loading()
           end
 
@@ -120,8 +126,7 @@ defmodule OliWeb.Products.PaymentsView do
         |> assign(
           batch_id: batch_id,
           detail: detail,
-          code_params:
-            table_params(params, "", PaymentCodeBatches.code_sort_fields(), @code_defaults),
+          code_params: code_params,
           list_params:
             table_params(
               params,
@@ -883,7 +888,7 @@ defmodule OliWeb.Products.PaymentsView do
           />
         </Toolbar.toolbar>
         <PaymentCodes.download_button
-          :if={@batch}
+          :if={@batch && is_nil(@detail.failed)}
           id="download-batch"
           label="Download Payment Codes"
           href={

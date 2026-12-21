@@ -9,6 +9,8 @@ defmodule OliWeb.PaymentCodeBatchDownloadTest do
   alias Oli.Repo
   alias NimbleCSV.RFC4180, as: CSVParser
 
+  setup [:setup_tags]
+
   setup do
     template =
       insert(:section,
@@ -43,6 +45,8 @@ defmodule OliWeb.PaymentCodeBatchDownloadTest do
     do: ~p"/authoring/products/#{template.slug}/payments/batches/#{batch_id}/download?#{params}"
 
   describe "an admin downloading a batch" do
+    @describetag isolation: "repeatable read"
+
     setup [:admin_conn]
 
     test "receives every code of the batch as CSV named after the template and batch", %{
@@ -254,5 +258,22 @@ defmodule OliWeb.PaymentCodeBatchDownloadTest do
     response = get(conn, download_path(template, batch.id))
 
     assert redirected_to(response) =~ "/authors/log_in"
+  end
+
+  test "request and LiveView logs redact payment searches, also inside a return path" do
+    code = "QP92-QTAA-ZA11"
+
+    assert Phoenix.Logger.filter_values(%{
+             "text_search" => code,
+             "batches_text_search" => code,
+             "return" => "/authoring/products/t/payments?batches_text_search=#{code}",
+             "url" =>
+               "https://torus.test/authoring/products/t/payments/batches/1?text_search=#{code}"
+           }) == %{
+             "text_search" => "[FILTERED]",
+             "batches_text_search" => "[FILTERED]",
+             "return" => "[FILTERED]",
+             "url" => "[FILTERED]"
+           }
   end
 end

@@ -15,7 +15,7 @@ defmodule OliWeb.Components.PaymentCodes do
   use OliWeb, :html
 
   alias Oli.Delivery.Paywall.PaymentCodeBatches
-  alias OliWeb.Common.{FormatDateTime, SessionContext, StripedPagedTable}
+  alias OliWeb.Common.{SessionContext, StripedPagedTable}
   alias OliWeb.Components.DesignTokens.Primitives.{Button, SearchBar}
   alias OliWeb.Components.Modal
   alias OliWeb.Icons
@@ -34,11 +34,18 @@ defmodule OliWeb.Components.PaymentCodes do
   end
 
   @doc """
-  The day of `datetime` in the time zone of the session `ctx`, with a short month: `Dec 14, 2026`.
+  Formats a UTC timestamp as `Dec 14, 2026` in the session's time zone.
+  Uses UTC when the session or its time zone is missing or unrecognized.
   """
-  @spec format_date(DateTime.t(), SessionContext.t()) :: String.t()
-  def format_date(datetime, ctx),
-    do: FormatDateTime.to_formatted_datetime(datetime, ctx, "{Mshort} {D}, {YYYY}")
+  @spec format_date(DateTime.t(), SessionContext.t() | nil) :: String.t()
+  def format_date(datetime, %SessionContext{local_tz: zone}) when is_binary(zone) do
+    case DateTime.shift_zone(datetime, zone) do
+      {:ok, local} -> Calendar.strftime(local, "%b %-d, %Y")
+      {:error, _reason} -> format_date(datetime, nil)
+    end
+  end
+
+  def format_date(datetime, _ctx), do: Calendar.strftime(datetime, "%b %-d, %Y")
 
   @doc """
   The current cost of the template that owns `batch`, or "Not available" when the template or
@@ -134,7 +141,7 @@ defmodule OliWeb.Components.PaymentCodes do
   @doc """
   A search field for batches or codes, in a form that sends `change` with its `text_search`
   value on every change (debounced) and on submission, and `clear` from its clear control. `label`
-  is both the visible placeholder and the field's accessible name. It renders only what it is
+  stays visible when the field contains a value. It renders only what it is
   given, so the template and global payment code pages can share it. The field's `data-focus`
   holds the command that focuses it, for the page to run once a clear has been applied.
   """
@@ -146,16 +153,22 @@ defmodule OliWeb.Components.PaymentCodes do
 
   def search_form(assigns) do
     ~H"""
-    <.form for={%{}} id={@id} phx-change={@change} phx-submit={@change} class="flex w-full sm:w-auto">
+    <.form
+      for={%{}}
+      id={@id}
+      phx-change={@change}
+      phx-submit={@change}
+      class="flex w-full flex-col gap-1 sm:w-auto"
+    >
+      <label for={"#{@id}-input"} class="text-sm font-semibold text-Text-text-high">{@label}</label>
       <SearchBar.search_bar
         id={"#{@id}-input"}
         name="text_search"
         value={@value}
-        placeholder={@label}
         aria_label={@label}
         autocomplete="off"
         on_clear={@clear}
-        class="min-w-0 flex-1 sm:w-[296px] sm:flex-none focus-within:outline focus-within:outline-2 focus-within:outline-Text-text-link"
+        class="!w-full min-w-0 sm:!w-[296px] focus-within:outline focus-within:outline-2 focus-within:outline-Text-text-link"
         phx-debounce="300"
         data-focus={JS.focus()}
       />
@@ -345,7 +358,7 @@ defmodule OliWeb.Components.PaymentCodes do
           >
             <p class="text-Text-text-medium">{@empty_message}</p>
           </div>
-        <% %AsyncResult{ok?: true, result: %{model: model, total_count: total_count}} -> %>
+        <% %AsyncResult{ok?: true, failed: nil, result: %{model: model, total_count: total_count}} -> %>
           <StripedPagedTable.render
             table_model={model}
             total_count={total_count}

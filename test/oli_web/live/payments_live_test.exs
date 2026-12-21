@@ -1204,8 +1204,11 @@ defmodule OliWeb.PaymentsLiveTest do
 
         assert has_element?(view, "#payment-code-batches-state", "could not be loaded")
         assert has_element?(view, ~s(#payment-batches-search-input[value="qp92qtc"]))
+        refute has_element?(view, "#payment-code-batches-table")
         assert has_element?(detail, "#payment-codes-state", "could not be loaded")
         assert has_element?(detail, ~s(#payment-codes-search-input[value="qp92qtaa"]))
+        refute has_element?(detail, "#payment-codes-table")
+        refute has_element?(detail, "#download-batch")
       end)
 
       view |> element("#payment-code-batches-state button", "Retry") |> render_click()

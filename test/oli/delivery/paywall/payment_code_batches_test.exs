@@ -11,6 +11,8 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
   @paging %Paging{offset: 0, limit: 20}
   @newest %Sorting{field: :created_at, direction: :desc}
 
+  setup [:setup_tags]
+
   defp insert_codes(batch, section_id, count, attrs \\ %{}) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
 
@@ -399,6 +401,8 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
   end
 
   describe "stream_export/4" do
+    @describetag isolation: "repeatable read"
+
     test "streams every code of a batch larger than the creation limit, page after page", c do
       big = legacy_batch(c.template)
       inserted = insert_codes(big, c.template.id, 2_600)
@@ -415,7 +419,7 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
       assert micros < 30_000_000
     end
 
-    test "exports every matching code of a batch transferred to another template meanwhile" do
+    test "the scoped cursor excludes a batch moved by the export transaction itself" do
       project = insert(:project, allow_transfer_payment_codes: true)
 
       [source, target] =
@@ -438,7 +442,19 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
                )
 
       assert Repo.get!(PaymentCodeBatch, batch.id).section_id == target.id
-      assert exported == [match.id]
+      assert exported == []
+
+      assert {:ok, [id]} =
+               PaymentCodeBatches.stream_export(
+                 {:template, target.id},
+                 batch.id,
+                 %{text_search: "qp92qt"},
+                 fn _, codes ->
+                   Enum.map(codes, & &1.id)
+                 end
+               )
+
+      assert id == match.id
     end
 
     test "does not export a batch of another template", c do
@@ -650,6 +666,8 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
   end
 
   describe "stream_export/4 with a text search" do
+    @describetag isolation: "repeatable read"
+
     test "exports exactly the codes the detail shows, on every page", c do
       batch = insert(:payment_code_batch, section: c.template, name: "Export")
       insert_codes(batch, c.template.id, 30)
@@ -751,6 +769,7 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
   end
 
   describe "csv_row/2" do
+    @tag isolation: "repeatable read"
     test "writes redemption details, unavailable metadata and code values", c do
       {:ok, rows} =
         PaymentCodeBatches.stream_export(c.scope, c.legacy.id, %{}, fn batch, codes ->
