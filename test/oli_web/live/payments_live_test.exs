@@ -69,11 +69,13 @@ defmodule OliWeb.PaymentsLiveTest do
     {:ok, view, _html} = live(conn, batch_path(product, batch.id))
     render_async(view, @async_timeout)
     socket = :sys.get_state(view.pid).socket
-    {:noreply, socket} = PaymentsView.handle_event("search", %{"text_search" => text}, socket)
+
+    {:noreply, socket} =
+      PaymentsView.handle_event("search", %{"payment_code_search" => text}, socket)
 
     {:noreply, socket} =
       PaymentsView.handle_params(
-        %{"batch_id" => "#{batch.id}", "text_search" => text},
+        %{"batch_id" => "#{batch.id}", "payment_code_search" => text},
         "",
         socket
       )
@@ -907,7 +909,7 @@ defmodule OliWeb.PaymentsLiveTest do
     end
 
     defp search(view, form, text),
-      do: view |> form("##{form}", %{text_search: text}) |> render_change()
+      do: view |> form("##{form}", %{payment_code_search: text}) |> render_change()
 
     defp announcement_text(html, region) do
       [element] = html |> Floki.parse_document!() |> Floki.find(region)
@@ -942,7 +944,7 @@ defmodule OliWeb.PaymentsLiveTest do
           "offset" => 0,
           "sort_by" => "name",
           "sort_order" => "asc",
-          "text_search" => "quokka"
+          "payment_code_search" => "quokka"
         })
       )
 
@@ -951,8 +953,8 @@ defmodule OliWeb.PaymentsLiveTest do
       assert has_element?(view, "#batch-#{quokka.id}")
       refute has_element?(view, "#batch-#{zephyr.id}")
       refute has_element?(view, "#batch-#{quokka.id}", "matching code")
-      refute Map.has_key?(link_query(view, quokka), "text_search")
-      assert link_query(view, quokka)["batches_text_search"] == "quokka"
+      refute Map.has_key?(link_query(view, quokka), "payment_code_search")
+      assert link_query(view, quokka)["batches_payment_code_search"] == "quokka"
     end
 
     test "only a batch found by one of its codes carries the search into its codes", %{
@@ -962,15 +964,15 @@ defmodule OliWeb.PaymentsLiveTest do
       name_only: name_only,
       both: both
     } do
-      view = open_list(conn, product, %{text_search: "qp92qt"})
+      view = open_list(conn, product, %{payment_code_search: "qp92qt"})
 
       assert has_element?(view, "#batch-#{zephyr.id}", "2 matching codes")
       assert has_element?(view, "#batch-#{both.id}", "1 matching code")
       refute has_element?(view, "#batch-#{name_only.id}", "matching code")
 
-      assert link_query(view, zephyr)["text_search"] == "qp92qt"
-      assert link_query(view, both)["text_search"] == "qp92qt"
-      refute Map.has_key?(link_query(view, name_only), "text_search")
+      assert link_query(view, zephyr)["payment_code_search"] == "qp92qt"
+      assert link_query(view, both)["payment_code_search"] == "qp92qt"
+      refute Map.has_key?(link_query(view, name_only), "payment_code_search")
     end
 
     test "opening a batch found by a code shows only its matching codes, highlighted", %{
@@ -981,7 +983,7 @@ defmodule OliWeb.PaymentsLiveTest do
       match_b: match_b,
       other_code: other_code
     } do
-      view = open_list(conn, product, %{text_search: "qp92qt"})
+      view = open_list(conn, product, %{payment_code_search: "qp92qt"})
       view |> element("#batch-link-#{zephyr.id}") |> render_click()
       render_async(view, @async_timeout)
 
@@ -1011,7 +1013,7 @@ defmodule OliWeb.PaymentsLiveTest do
           "offset" => 0,
           "sort_by" => "code",
           "sort_order" => "asc",
-          "text_search" => "qp92qtaa"
+          "payment_code_search" => "qp92qtaa"
         })
       )
 
@@ -1082,7 +1084,8 @@ defmodule OliWeb.PaymentsLiveTest do
       conn: conn,
       product: product
     } do
-      view = open_list(conn, product, %{text_search: "qp92qt", offset: 1, sort_by: "name"})
+      view =
+        open_list(conn, product, %{payment_code_search: "qp92qt", offset: 1, sort_by: "name"})
 
       assert [_, _] =
                view
@@ -1109,7 +1112,7 @@ defmodule OliWeb.PaymentsLiveTest do
       product: product
     } do
       kept = String.duplicate("q", 254)
-      view = open_list(conn, product, %{text_search: kept, offset: 20})
+      view = open_list(conn, product, %{payment_code_search: kept, offset: 20})
 
       search(view, "payment-batches-search", kept <> " and more words")
       render_async(view, @async_timeout)
@@ -1131,8 +1134,8 @@ defmodule OliWeb.PaymentsLiveTest do
             batches_offset: 0,
             batches_sort_by: "name",
             batches_sort_order: "asc",
-            batches_text_search: "qp92qt",
-            text_search: "qp92qt"
+            batches_payment_code_search: "qp92qt",
+            payment_code_search: "qp92qt"
           })
         )
 
@@ -1146,7 +1149,7 @@ defmodule OliWeb.PaymentsLiveTest do
           "offset" => 0,
           "sort_by" => "name",
           "sort_order" => "asc",
-          "text_search" => "qp92qt"
+          "payment_code_search" => "qp92qt"
         })
       )
 
@@ -1162,7 +1165,7 @@ defmodule OliWeb.PaymentsLiveTest do
       product: product,
       zephyr: zephyr
     } do
-      view = open_list(conn, product, %{text_search: "qp92qt"})
+      view = open_list(conn, product, %{payment_code_search: "qp92qt"})
 
       [row_href] =
         view
@@ -1171,13 +1174,16 @@ defmodule OliWeb.PaymentsLiveTest do
         |> Floki.attribute("#download-batch-#{zephyr.id}", "href")
 
       row_query = row_href |> URI.parse() |> Map.get(:query) |> URI.decode_query()
-      refute Map.has_key?(row_query, "text_search")
-      assert row_query["return"] =~ "text_search=qp92qt"
+      refute Map.has_key?(row_query, "payment_code_search")
+      assert row_query["return"] =~ "payment_code_search=qp92qt"
 
       {:ok, view, _html} =
         live(
           conn,
-          batch_path(product, zephyr.id, %{batches_text_search: "zep", text_search: "qp92qt"})
+          batch_path(product, zephyr.id, %{
+            batches_payment_code_search: "zep",
+            payment_code_search: "qp92qt"
+          })
         )
 
       render_async(view, @async_timeout)
@@ -1186,13 +1192,13 @@ defmodule OliWeb.PaymentsLiveTest do
         view |> render() |> Floki.parse_document!() |> Floki.attribute("#download-batch", "href")
 
       detail_query = detail_href |> URI.parse() |> Map.get(:query) |> URI.decode_query()
-      assert detail_query["text_search"] == "qp92qt"
+      assert detail_query["payment_code_search"] == "qp92qt"
 
       return_query =
         detail_query["return"] |> URI.parse() |> Map.get(:query) |> URI.decode_query()
 
-      assert return_query["text_search"] == "qp92qt"
-      assert return_query["batches_text_search"] == "zep"
+      assert return_query["payment_code_search"] == "qp92qt"
+      assert return_query["batches_payment_code_search"] == "zep"
     end
 
     test "a failed search keeps its text and Retry runs the same search again and announces it",
@@ -1312,9 +1318,11 @@ defmodule OliWeb.PaymentsLiveTest do
       socket = :sys.get_state(view.pid).socket
 
       {:noreply, socket} =
-        PaymentsView.handle_event("search", %{"text_search" => "quokka"}, socket)
+        PaymentsView.handle_event("search", %{"payment_code_search" => "quokka"}, socket)
 
-      {:noreply, socket} = PaymentsView.handle_params(%{"text_search" => "quokka"}, "", socket)
+      {:noreply, socket} =
+        PaymentsView.handle_params(%{"payment_code_search" => "quokka"}, "", socket)
+
       await_async_task()
 
       socket = Phoenix.Component.assign(socket, :live_action, :batch)
@@ -1341,7 +1349,7 @@ defmodule OliWeb.PaymentsLiveTest do
       conn: conn,
       product: product
     } do
-      view = open_list(conn, product, %{text_search: "quokka"})
+      view = open_list(conn, product, %{payment_code_search: "quokka"})
       open_modal(view)
       submit_batch(view, %{quantity: "1", name: "Brand New"})
       render_async(view, @async_timeout)

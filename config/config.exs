@@ -401,13 +401,14 @@ config :oli, :student_sign_in,
   background_color: System.get_env("STUDENT_SIGNIN_BACKGROUND_COLOR", "#FF82E4")
 
 # Phoenix also filters keys containing these strings and URL values containing "key=".
-# Payment searches can contain a redeemable code, including inside a download return URL.
+# A payment code search can hold a redeemable code, including inside a download return URL
+# (OliWeb.Components.PaymentCodes.search_param/0). Other pages' text_search stays logged.
 config :phoenix, :filter_parameters, [
   "password",
   "secret",
   "token",
   "g-recaptcha-response",
-  "text_search"
+  "payment_code_search"
 ]
 
 # Import environment specific config. This must remain at the bottom

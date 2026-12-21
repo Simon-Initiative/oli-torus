@@ -7,6 +7,7 @@ defmodule OliWeb.PaymentCodeBatchDownloadTest do
   alias Oli.Delivery.Paywall
   alias Oli.Delivery.Paywall.Payment
   alias Oli.Repo
+  alias OliWeb.Components.PaymentCodes
   alias NimbleCSV.RFC4180, as: CSVParser
 
   setup [:setup_tags]
@@ -214,7 +215,7 @@ defmodule OliWeb.PaymentCodeBatchDownloadTest do
           })
         end
 
-      response = get(conn, download_path(template, batch.id, %{text_search: " ef92-qt "}))
+      response = get(conn, download_path(template, batch.id, %{payment_code_search: " ef92-qt "}))
 
       assert response.status == 200
       [_headers | rows] = CSVParser.parse_string(response.resp_body, skip_headers: false)
@@ -222,7 +223,7 @@ defmodule OliWeb.PaymentCodeBatchDownloadTest do
       assert rows |> Enum.map(&hd/1) |> Enum.sort() ==
                matches |> Enum.map(&Payment.to_human_readable(&1.code)) |> Enum.sort()
 
-      unfiltered = get(conn, download_path(template, batch.id, %{text_search: "  "}))
+      unfiltered = get(conn, download_path(template, batch.id, %{payment_code_search: "  "}))
       assert length(CSVParser.parse_string(unfiltered.resp_body)) == 28
     end
 
@@ -260,20 +261,29 @@ defmodule OliWeb.PaymentCodeBatchDownloadTest do
     assert redirected_to(response) =~ "/authors/log_in"
   end
 
-  test "request and LiveView logs redact payment searches, also inside a return path" do
+  test "request and LiveView logs redact payment code searches only, also inside a return path" do
     code = "QP92-QTAA-ZA11"
+    search = PaymentCodes.search_param()
 
     assert Phoenix.Logger.filter_values(%{
-             "text_search" => code,
-             "batches_text_search" => code,
-             "return" => "/authoring/products/t/payments?batches_text_search=#{code}",
+             search => code,
+             ("batches_" <> search) => code,
+             "return" => "/authoring/products/t/payments?batches_#{search}=#{code}",
              "url" =>
-               "https://torus.test/authoring/products/t/payments/batches/1?text_search=#{code}"
+               "https://torus.test/authoring/products/t/payments/batches/1?#{search}=#{code}"
            }) == %{
-             "text_search" => "[FILTERED]",
-             "batches_text_search" => "[FILTERED]",
+             search => "[FILTERED]",
+             ("batches_" <> search) => "[FILTERED]",
              "return" => "[FILTERED]",
              "url" => "[FILTERED]"
            }
+
+    # Other pages' searches stay readable in the logs.
+    other = %{
+      "text_search" => "fall 2026",
+      "url" => "https://torus.test/sections?text_search=fall"
+    }
+
+    assert Phoenix.Logger.filter_values(other) == other
   end
 end

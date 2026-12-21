@@ -21,6 +21,18 @@ defmodule OliWeb.Components.PaymentCodes do
   alias OliWeb.Icons
   alias Phoenix.LiveView.AsyncResult
 
+  @search_param "payment_code_search"
+
+  @doc """
+  The name of the request parameter that carries a payment code search: the search form's field,
+  and the URL and download parameters of the payment code pages (the batch list's copy in a
+  batch URL adds a `batches_` prefix). A search can hold a complete redeemable code, so
+  `:phoenix, :filter_parameters` lists this name: request and LiveView logs redact it, and any
+  value that embeds it, such as a return URL. Other pages' `text_search` parameters stay logged.
+  """
+  @spec search_param() :: String.t()
+  def search_param, do: @search_param
+
   @doc """
   The text of a code count, with thousands separators: `1,000`.
   """
@@ -154,7 +166,7 @@ defmodule OliWeb.Components.PaymentCodes do
   def highlight_segments(code, _search), do: [{code, false}]
 
   @doc """
-  A search field for batches or codes, in a form that sends `change` with its `text_search`
+  A search field for batches or codes, in a form that sends `change` with its `search_param/0`
   value on every change (debounced) and on submission, and `clear` from its clear control. `label`
   stays visible when the field contains a value. It renders only what it is
   given, so the template and global payment code pages can share it. The field's `data-focus`
@@ -167,6 +179,8 @@ defmodule OliWeb.Components.PaymentCodes do
   attr :clear, :string, required: true
 
   def search_form(assigns) do
+    assigns = assign(assigns, :search_param, @search_param)
+
     ~H"""
     <.form
       for={%{}}
@@ -178,7 +192,7 @@ defmodule OliWeb.Components.PaymentCodes do
       <label for={"#{@id}-input"} class="text-sm font-semibold text-Text-text-high">{@label}</label>
       <SearchBar.search_bar
         id={"#{@id}-input"}
-        name="text_search"
+        name={@search_param}
         value={@value}
         aria_label={@label}
         autocomplete="off"

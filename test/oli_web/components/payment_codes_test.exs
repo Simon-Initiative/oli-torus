@@ -129,7 +129,7 @@ defmodule OliWeb.Components.PaymentCodesTest do
       assert Floki.attribute(form, "phx-submit") == ["search"]
 
       [input] = Floki.find(form, "input#payment-batches-search-input")
-      assert Floki.attribute(input, "name") == ["text_search"]
+      assert Floki.attribute(input, "name") == ["payment_code_search"]
       assert Floki.attribute(input, "value") == ["92QT"]
       assert Floki.attribute(input, "phx-debounce") == ["300"]
       assert Floki.attribute(input, "aria-label") == ["Search code or batch"]

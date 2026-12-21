@@ -9,6 +9,7 @@ defmodule OliWeb.PaymentController do
   alias Oli.Delivery.Sections.Section
   alias OliWeb.Common.SessionContext
   alias OliWeb.Common.FormatDateTime
+  alias OliWeb.Components.PaymentCodes
 
   @doc """
   Render the page to show a student that they do not have access because
@@ -189,7 +190,8 @@ defmodule OliWeb.PaymentController do
   @doc """
   Downloads the codes of payment code batch `batch_id` of the template `product_id` as a CSV
   attachment named after the template and the batch, whatever the batch's size: every code, or,
-  with a non-blank `text_search` parameter, every code that matches it (see
+  with a non-blank `payment_code_search` parameter
+  (`OliWeb.Components.PaymentCodes.search_param/0`), every code that matches it (see
   `Oli.Delivery.Paywall.PaymentCodeBatches.search_criteria/1`), on every page of the batch.
 
   Admins only (the route's pipeline). The batch is looked up within the template's scope, so an
@@ -206,7 +208,9 @@ defmodule OliWeb.PaymentController do
     case Plug.Upload.random_file("payment_codes") do
       {:ok, path} ->
         try do
-          case export_code_batch_file(product_slug, batch_id, params["text_search"], path) do
+          search = params[PaymentCodes.search_param()]
+
+          case export_code_batch_file(product_slug, batch_id, search, path) do
             {:ok, filename} -> send_code_batch_file(conn, path, filename)
             :error -> code_batch_download_failed(conn, return_path)
           end
@@ -220,7 +224,7 @@ defmodule OliWeb.PaymentController do
     end
   end
 
-  # Writes the CSV of the batch's codes that match `text_search` (every code when it is blank) to
+  # Writes the CSV of the batch's codes that match the search text (every code when blank) to
   # `path` and returns `{:ok, filename}` only when the file is complete; any failure returns
   # `:error`, before anything is sent.
   defp export_code_batch_file(product_slug, batch_id, text_search, path) do

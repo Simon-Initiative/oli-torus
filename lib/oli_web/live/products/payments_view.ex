@@ -12,10 +12,11 @@ defmodule OliWeb.Products.PaymentsView do
   `OliWeb.Components.PaymentCodes` components. Table pages load asynchronously, so the page shows
   loading and failed states, keeping the previous page visible while the next one loads.
 
-  Each table keeps its page, sort and search text (`text_search`) in the URL. A batch's URL
-  carries the list's as `batches_offset`, `batches_sort_by`, `batches_sort_order` and
-  `batches_text_search`, so returning to the list restores them and moves focus back to the
-  batch's link. A batch found by one of its codes opens with the list's search in its own search
+  Each table keeps its page, sort and search text (`payment_code_search`, see
+  `OliWeb.Components.PaymentCodes.search_param/0`) in the URL. A batch's URL carries the list's
+  as `batches_offset`, `batches_sort_by`, `batches_sort_order` and
+  `batches_payment_code_search`, so returning to the list restores them and moves focus back to
+  the batch's link. A batch found by one of its codes opens with the list's search in its own search
   field; a batch found only by its name opens with every code. A search applies only when its
   criteria change, and its result is announced to assistive technology once it has loaded, only
   on the table that was searched. Clearing a search moves focus to its field once the cleared
@@ -185,7 +186,7 @@ defmodule OliWeb.Products.PaymentsView do
       offset: offset,
       sort_by: sort_by,
       sort_order: sort_order,
-      text_search: search_text(params[prefix <> "text_search"])
+      text_search: search_text(params[prefix <> PaymentCodes.search_param()])
     }
   end
 
@@ -458,7 +459,8 @@ defmodule OliWeb.Products.PaymentsView do
 
   # A search applies only when its criteria change: LiveView replays a form's value after a
   # reconnect, and Enter or Clear on an unchanged field must keep the page.
-  def handle_event("search", params, socket), do: search(socket, params["text_search"])
+  def handle_event("search", params, socket),
+    do: search(socket, params[PaymentCodes.search_param()])
 
   # The cleared field is focused only after its empty value is rendered: LiveView keeps the value
   # of a focused field, so focusing it before the reply would keep the cleared text on screen.
@@ -481,7 +483,7 @@ defmodule OliWeb.Products.PaymentsView do
       _ ->
         socket
         |> assign(announce: shown_table(socket))
-        |> patch_with(%{"text_search" => text, "offset" => "0"})
+        |> patch_with(%{PaymentCodes.search_param() => text, "offset" => "0"})
     end
   end
 
@@ -686,13 +688,13 @@ defmodule OliWeb.Products.PaymentsView do
   defp return_path(product, list_params, batch_id),
     do: index_path(product, list_params, %{"focus_batch" => batch_id})
 
-  # `return` is where a failed download sends the admin back to; a `text_search` limits the
-  # download to the matching codes.
+  # `return` is where a failed download sends the admin back to; a search limits the download to
+  # the matching codes.
   defp download_path(product, batch_id, return, text_search \\ "") do
     query =
       case text_search do
-        "" -> %{return: return}
-        text -> %{return: return, text_search: text}
+        "" -> %{"return" => return}
+        text -> %{"return" => return, PaymentCodes.search_param() => text}
       end
 
     ~p"/authoring/products/#{product.slug}/payments/batches/#{batch_id}/download?#{query}"
@@ -707,7 +709,7 @@ defmodule OliWeb.Products.PaymentsView do
 
     case params.text_search do
       "" -> query
-      text -> Map.put(query, prefix <> "text_search", text)
+      text -> Map.put(query, prefix <> PaymentCodes.search_param(), text)
     end
   end
 
