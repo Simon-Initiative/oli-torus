@@ -360,7 +360,7 @@ defmodule Oli.Plugs.MaybeGatedResourceTest do
       assert Floki.attribute(document, "input[name='preview_gating']", "value") == ["restricted"]
 
       assert Floki.text(Floki.find(document, "button#gating-preview-toggle")) =~
-               "Show restricted view"
+               "Show Restricted View"
 
       assert Floki.attribute(document, "button#gating-preview-toggle", "autofocus") != []
 

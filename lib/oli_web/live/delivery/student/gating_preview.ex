@@ -30,7 +30,7 @@ defmodule OliWeb.Delivery.Student.GatingPreview do
   @revealed_copy %{
     title: "Access conditions bypassed for preview",
     message: "Student access is unchanged.",
-    action: "Show restricted view",
+    action: "Show Restricted View",
     status: "Page content shown for preview."
   }
 
@@ -105,7 +105,7 @@ defmodule OliWeb.Delivery.Student.GatingPreview do
     doc: "Focuses the toggle on load, used after a controller toggle reload."
 
   @doc """
-  Renders the Instructor preview note with the Preview Page / Show restricted view toggle.
+  Renders the Instructor preview note with the Preview Page / Show Restricted View toggle.
 
   The toggle is described by the note's label and message, so focusing it (after a LiveView toggle
   or the autofocus of a controller reload) also reads the current state.

@@ -48,7 +48,7 @@ requirements:
       note, and can reveal and restore the page'
   - id: AC-005
     title: While revealed, the note reads "Access conditions bypassed for preview" and "Student access
-      is unchanged." and the button reads Show restricted view
+      is unchanged." and the button reads Show Restricted View
     status: verified
     verification_method: automated
     proofs:
@@ -57,7 +57,7 @@ requirements:
     - 'test/oli_web/live/delivery/student/gating_preview_test.exs: toggle/1 reveals and restores the page
       with matching announcements when eligible'
   - id: AC-006
-    title: Selecting Show restricted view restores the restriction message and the original note with
+    title: Selecting Show Restricted View restores the restriction message and the original note with
       Preview Page
     status: verified
     verification_method: automated

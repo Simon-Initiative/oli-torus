@@ -9,7 +9,7 @@ Scope and reference artifacts:
 Deliver MER-6213 as a single PR from `feature/MER-6213-instructor-preview-actions` to `master` (MER-6212 is merged to master):
 
 - restriction calculated for admins too (silent admin bypass removed);
-- Student Preview note with Preview Page / Show restricted view on basic, graded and adaptive pages;
+- Student Preview note with Preview Page / Show Restricted View on basic, graded and adaptive pages;
 - Instructor View "Page Access Conditions" banner with links to Assessment settings and the Advanced gating tool.
 
 Guardrails:
@@ -113,7 +113,7 @@ Guardrails:
   - [x] `gated_resource_unavailable.html` and the adaptive full-screen page render `GatingPreview.note/1` with the form toggle, `autofocus` after a toggle reload, and pre-filled status text (AC-009, AC-017, AC-018, AC-020).
   - [x] Confirm `template_preview_mode` is excluded at plug time (confirmed: `SetTemplatePreview` runs in `:require_section`).
 - Testing Tasks:
-  - [x] Controller tests: previewer restricted page has the note and Preview Page form; `preview_gating=revealed` renders the adaptive app with Show restricted view; learner with the parameter gets the 403 restriction page (AC-009, AC-013, AC-014).
+  - [x] Controller tests: previewer restricted page has the note and Preview Page form; `preview_gating=revealed` renders the adaptive app with Show Restricted View; learner with the parameter gets the 403 restriction page (AC-009, AC-013, AC-014).
   - Command(s): `mix test test/oli_web/plugs/maybe_gated_resource_test.exs`
 - Definition of Done:
   - Adaptive cycle works in the browser; tests green.

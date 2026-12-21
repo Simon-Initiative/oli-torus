@@ -30,7 +30,7 @@ Instructors therefore cannot both verify the student-facing restriction and revi
 - Remembering the revealed state across page loads or pages (the full-screen adaptive entry keeps it only while `preview_gating=revealed` stays in its URL).
 
 ## 4. Users & Use Cases
-- Section instructor in Student Preview: opens a gated page, reads the restriction message students see, selects Preview Page to review the content, and selects Show restricted view to return to the restriction.
+- Section instructor in Student Preview: opens a gated page, reads the restriction message students see, selects Preview Page to review the content, and selects Show Restricted View to return to the restriction.
 - Admin in Student Preview: same as the instructor; the current silent admin bypass is replaced by the restricted view with the reveal control.
 - Section instructor or admin in Instructor View: sees that a page has access conditions and follows links to Assessment settings or the Advanced gating tool.
 - Learner: sees the existing restriction message only; never sees the note or the reveal control and cannot invoke the bypass.
@@ -38,7 +38,7 @@ Instructors therefore cannot both verify the student-facing restriction and revi
 
 ## 5. UX / UI Requirements
 - Restricted view (Figma `484-15826`): the page header and the student-facing restriction message as students see them, with an Instructor preview note above the page header titled "Page Access Conditions", message "There are gating conditions applied to this page. You can bypass them to preview the content.", and a secondary "Preview Page" button.
-- Revealed view (Figma `529-11932`): the page content as an unrestricted student would see it, with the note titled "Access conditions bypassed for preview", message "Student access is unchanged." and a "Show restricted view" button in place of "Preview Page".
+- Revealed view (Figma `529-11932`): the page content as an unrestricted student would see it, with the note titled "Access conditions bypassed for preview", message "Student access is unchanged." and a "Show Restricted View" button in place of "Preview Page".
 - The note reuses `InstructorPreviewNote.note/1` from MER-6212 and its `:actions` slot; no new note label or styling.
 - Instructor View banner (Figma `484-15942`): informational banner titled "Page Access Conditions" with "There are gating conditions applied to this page. View condition details in the assessment settings or advanced gating tool.", where both phrases link to the existing destinations. No reveal control.
 - Exact Figma fidelity in light and dark mode, following the repo `ui_workflow`.
@@ -91,7 +91,8 @@ N/A
 ### Assumptions
 - "Student Preview" eligibility is the MER-6211 rule (section instructor or admin on ordinary delivery routes, never in template preview), excluding secure assessment sessions, whose chromeless views have no place for the note.
 - Gates inherited from Unit and Module ancestors trigger the restricted view and the reveal in Student Preview, because `blocked_by/3` already includes them.
-- Until open question 1 is answered, revealing a graded page shows its prologue but keeps the existing attempt rules; the reveal does not by itself allow starting an attempt.
+- Until open question 1 is answered, revealing a graded page shows its prologue but keeps the existing attempt rules; the reveal does not by itself allow starting an attempt. Decided 2026-12-20 (Jess and Eli away): this follows the ticket text ("displays the page's content in place of the restriction message"); the handoff image that shows the questions of a revealed scored page is left as a possible follow-up.
+- Button copy uses Title Case ("Preview Page", "Show Restricted View") per the handoff's shared requirement and the ticket's technical guidance, although the Figma frames show "Show restricted view".
 - Until open question 2 is answered, the Instructor View banner appears when the page or any ancestor has gating conditions, and shows both links on every gated page.
 - Each page load starts in the restricted view; the revealed state is not remembered, except that a full-screen adaptive reload carrying `preview_gating=revealed` stays revealed.
 

@@ -3004,7 +3004,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       view |> element("#gating-preview-toggle") |> render_click()
 
       refute has_element?(view, "div[id='blocking_gates_warning']")
-      assert has_element?(view, "button#gating-preview-toggle", "Show restricted view")
+      assert has_element?(view, "button#gating-preview-toggle", "Show Restricted View")
 
       # The iframe loads the page through `page_fullscreen`, which is not gated, so the
       # revealed page does not land on the restriction page inside the iframe.
@@ -3066,7 +3066,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
            )
 
     assert has_element?(view, "#gating-preview-note-message", "Student access is unchanged.")
-    assert has_element?(view, "button#gating-preview-toggle", "Show restricted view")
+    assert has_element?(view, "button#gating-preview-toggle", "Show Restricted View")
 
     assert has_element?(
              view,

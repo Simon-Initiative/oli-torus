@@ -2036,7 +2036,7 @@ defmodule OliWeb.Delivery.Student.PrologueLiveTest do
       assert has_element?(view, "#assignment_terms")
       assert has_element?(view, "button[id='begin_attempt_button'][disabled]")
       assert has_element?(view, "#gating-preview-note", "Access conditions bypassed for preview")
-      assert has_element?(view, "button#gating-preview-toggle", "Show restricted view")
+      assert has_element?(view, "button#gating-preview-toggle", "Show Restricted View")
       assert has_element?(view, "#gating-preview-status", "Page content shown for preview.")
       assert_push_event(view, "js-exec", %{to: "#gating-preview-toggle", attr: "data-focus"})
 
