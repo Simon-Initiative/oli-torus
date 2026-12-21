@@ -2601,6 +2601,43 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       refute has_element?(view, "#countdown_timer_display")
     end
 
+    test "an extension reaches a secure exam without leaving the assessment", %{
+      conn: conn,
+      user: user,
+      section: section,
+      page_3: page
+    } do
+      %{view: view, deadline: deadline} = open_secure_timed_page(conn, user, section, page)
+
+      extended = DateTime.add(deadline, 30, :minute)
+
+      assert {:ok, _} =
+               Oli.Delivery.Settings.Audited.update_assessment_settings(
+                 Oli.Auditing.Context.for_actor(insert(:author), source: :ui),
+                 section,
+                 page.resource_id,
+                 %{end_date: extended}
+               )
+
+      expected = DateTime.to_unix(extended, :millisecond)
+      assert_push_event(view, "deadline_changed", %{deadline: ^expected})
+      assert render(view) =~ page.title
+    end
+
+    test "a secure exam still rejects a deadline change for another attempt", %{
+      conn: conn,
+      user: user,
+      section: section,
+      page_3: page
+    } do
+      %{view: view, attempt: attempt, deadline: deadline} =
+        open_secure_timed_page(conn, user, section, page)
+
+      send(view.pid, deadline_changed(%{attempt | attempt_guid: UUID.uuid4()}, deadline, 1))
+
+      assert_redirect(view, "/secure-assessment/restricted")
+    end
+
     test "no auto-submit when late disallowed, no time limit, and scheduling type is read_by", %{
       conn: conn,
       user: user,
@@ -4895,6 +4932,25 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
     {:ok, view, _} = live(conn, Utils.lesson_live_path(section.slug, page.slug))
     ensure_content_is_visible(view)
     %{view: view, attempt: attempt, deadline: deadline}
+  end
+
+  # Opens the page in a session scoped to this assessment, as a Moodle/SEB launch does.
+  defp open_secure_timed_page(conn, user, section, page) do
+    sr = Sections.get_section_resource(section.id, page.resource_id)
+    Oli.Repo.update!(Ecto.Changeset.change(sr, secure_delivery: true))
+
+    token =
+      Oli.Accounts.generate_user_session_token(user,
+        scope: %Oli.Delivery.SecureAssessments.Scope{
+          section_id: section.id,
+          resource_id: page.resource_id
+        }
+      )
+
+    conn
+    |> recycle()
+    |> init_test_session(%{user_token: token})
+    |> open_timed_page(user, section, page)
   end
 
   defp deadline_changed(attempt, deadline, version, opts \\ []) do
