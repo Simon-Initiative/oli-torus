@@ -19,7 +19,12 @@
   <%= render(OliWeb.PageDeliveryView, "_adaptive_preview_header.html", assigns) %>
 <% end %>
 
-<div id="delivery_container"<%= if student_preview_header?, do: raw(~s( class="adaptive-preview-shell pt-20")) %>>
+<% full_course_preview_banner? = assigns[:full_course_preview_mode] == true and not Map.get(@revision.content, "displayApplicationChrome", false) and not OliWeb.Components.SecureAssessment.restrict_navigation?(@conn.assigns[:user_session]) %>
+<%= if full_course_preview_banner? do %>
+  <%= OliWeb.Components.Delivery.Layouts.adaptive_full_course_preview_banner(%{}) %>
+<% end %>
+
+<div id="delivery_container"<%= cond do %><% student_preview_header? -> %><%= raw(~s( class="adaptive-preview-shell pt-20")) %><% full_course_preview_banner? -> %><%= raw(~s( class="adaptive-full-course-preview-shell")) %><% true -> %><% end %>>
   <%= if OliWeb.Components.SecureAssessment.restrict_navigation?(@conn.assigns[:user_session]) do %>
     <%= OliWeb.Components.SecureAssessment.shell(%{inner_block: [%{__slot__: :inner_block, inner_block: fn _, _ -> react_component("Components.Delivery", @app_params) end}]}) %>
   <% else %>

@@ -378,6 +378,12 @@ MER-6238 final review (2026-12-18), with separate security, performance, Elixir 
 - Rerun after the fixes: shell and layout tests, 33 tests, 0 failures.
 - Left for the browser pass at the end of MER-6238: dark-mode contrast of the badge and the banner text, the focus ring of the secondary button, `window.close()` with `noopener` in Firefox and Safari, and the badge and button wrapping at 320px.
 
+PR #7127 review follow-ups (2026-12-21):
+
+- Full-screen adaptive lessons and their attempt reviews render outside the delivery layouts, so `Layouts.adaptive_full_course_preview_banner/1` shows the banner fixed at the top and pushes the adaptive header, tools and stage down, like the instructor preview header does. `advanced_delivery.html.eex` and `LessonLive`'s chromeless view render it, except for pages with `displayApplicationChrome`, whose iframe sits inside a lesson layout that already shows the banner, and inside the secure assessment shell.
+- Both `AuthorizeSectionPreview` hooks (HTTP and LiveView) redirect a preview section to student delivery, so instructors and admins cannot open Instructor View in it.
+- Tests: the shell, page delivery controller and lesson tests cover both changes. Regression run (`requirements.yml` command for AC-029, now also with `test/oli_web/live/delivery/instructor`): 1436 tests, 0 failures (42 excluded), seed 173373.
+
 Before the MER-6238 PR, run format, `mix compile --warnings-as-errors` and the affected Publish, launch, delivery, template-preview and layout suites. Record evidence in `requirements.yml` for AC-028 to AC-030, plus the Publish entry-point part of AC-017, and validate the trace. Run one final review of the complete MER-6238 diff using the applicable `.review/` guidelines (security, performance, Elixir, UI) and record the results here.
 
 ## MER-6239: Review card (FR-011)

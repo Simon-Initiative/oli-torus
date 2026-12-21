@@ -242,6 +242,58 @@ defmodule OliWeb.Components.Delivery.Layouts do
     """
   end
 
+  @doc """
+  Renders the Full Course Preview banner above a full-screen adaptive lesson or attempt review.
+
+  Adaptive delivery positions its header, tools and stage with `position: fixed`, so the banner is
+  fixed to the top of the viewport and the adaptive UI inside `.adaptive-full-course-preview-shell`
+  is pushed down by the banner height, as `_adaptive_preview_header.html` does for the instructor
+  preview header. Callers wrap the adaptive content in that class and render this component only
+  for chromeless pages: an adaptive page with chrome runs in an iframe whose parent lesson layout
+  already shows the banner.
+  """
+  def adaptive_full_course_preview_banner(assigns) do
+    ~H"""
+    <style>
+      .adaptive-full-course-preview-shell {
+        --full-course-preview-offset: 109px;
+        padding-top: var(--full-course-preview-offset);
+      }
+
+      @media (min-width: 640px) {
+        .adaptive-full-course-preview-shell {
+          --full-course-preview-offset: 73px;
+        }
+      }
+
+      .adaptive-full-course-preview-shell .headerContainer {
+        top: var(--full-course-preview-offset);
+        z-index: 1040;
+      }
+
+      .adaptive-full-course-preview-shell .back-button {
+        top: var(--full-course-preview-offset) !important;
+        z-index: 1041;
+      }
+
+      .adaptive-full-course-preview-shell #PreviewTools,
+      .adaptive-full-course-preview-shell #PreviewTools.opened,
+      .adaptive-full-course-preview-shell .preview-tools,
+      .adaptive-full-course-preview-shell .preview-tools.opened {
+        top: calc(70px + var(--full-course-preview-offset)) !important;
+      }
+
+      .adaptive-full-course-preview-shell .stageContainer {
+        top: calc(80px + var(--full-course-preview-offset));
+      }
+    </style>
+
+    <div class="fixed inset-x-0 top-0 z-[1060]">
+      <.template_preview_banner full_course_preview_mode={true} />
+    </div>
+    """
+  end
+
   attr :container_class, :string, default: "absolute left-4 right-4 z-[45] md:left-6 md:right-6"
 
   attr :class, :string, default: nil

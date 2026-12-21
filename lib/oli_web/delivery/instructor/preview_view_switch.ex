@@ -17,7 +17,8 @@ defmodule OliWeb.Delivery.Instructor.PreviewViewSwitch do
   or `nil`.
 
   Instructor View routes (`instructor_view: true`) were already authorized by
-  `AuthorizeSectionPreview`. On ordinary routes, Student Preview requires a section instructor or
+  `AuthorizeSectionPreview`, which also redirects Full Course Preview sections to ordinary
+  delivery, so they never reach this function with `instructor_view: true`. On ordinary routes, Student Preview requires a section instructor or
   an admin and is never granted inside a template preview or a Full Course Preview, which
   stays student-only even for admins enrolled as instructors. Callers have already checked the
   enrollment (`RequireEnrollment` or the controller action), so only the instructor role is

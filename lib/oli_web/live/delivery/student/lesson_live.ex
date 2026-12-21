@@ -1285,10 +1285,16 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   def render(%{view: :adaptive_chromeless} = assigns) do
     ~H"""
     <div id="eventIntercept" phx-hook="LoadSurveyScripts">
-      <div :if={connected?(@socket) and assigns[:scripts_loaded]}>
+      <div
+        :if={connected?(@socket) and assigns[:scripts_loaded]}
+        class={full_course_preview_banner?(assigns) && "adaptive-full-course-preview-shell"}
+      >
         <script>
           window.userToken = "<%= @user_token %>";
         </script>
+        <OliWeb.Components.Delivery.Layouts.adaptive_full_course_preview_banner :if={
+          full_course_preview_banner?(assigns)
+        } />
         <%= if SecureAssessment.restrict_navigation?(@user_session) do %>
           <OliWeb.Components.SecureAssessment.shell>
             {OliWeb.Common.React.component(%{is_liveview: true}, "Components.Delivery", @app_params,
@@ -2333,6 +2339,13 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       fn node -> node["numbering"]["level"] <= 3 end
     )
   end
+
+  # A full-screen adaptive lesson has no lesson layout, so it renders the Full Course Preview banner
+  # itself, except inside the secure assessment shell, which hides all navigation.
+  defp full_course_preview_banner?(assigns),
+    do:
+      assigns[:full_course_preview_mode] == true and
+        not SecureAssessment.restrict_navigation?(assigns[:user_session])
 
   defp assign_assistant_available(socket) do
     section = socket.assigns[:section]

@@ -64,6 +64,52 @@ defmodule OliWeb.Delivery.Student.FullCoursePreviewShellTest do
       assert html =~ ~s(id="full-course-preview-banner")
       refute html =~ ~s(id="instructor-preview-header")
       refute html =~ ~s(id="preview-view-selector")
+
+      instructor_conn =
+        conn
+        |> recycle()
+        |> log_in_user(instructor)
+        |> get(~p"/sections/#{section.slug}/instructor/learn")
+
+      assert redirected_to(instructor_conn) == ~p"/sections/#{section.slug}/learn"
+    end
+
+    test "Instructor View redirects admins to student delivery", %{
+      section: section,
+      page: page,
+      student: student
+    } do
+      admin = author_fixture(%{system_role_id: Oli.Accounts.SystemRole.role_id().system_admin})
+
+      for {path, delivery_path} <- [
+            {~p"/sections/#{section.slug}/instructor/learn", ~p"/sections/#{section.slug}/learn"},
+            {~p"/sections/#{section.slug}/instructor/lesson/#{page.slug}",
+             ~p"/sections/#{section.slug}/lesson/#{page.slug}"},
+            {~p"/sections/#{section.slug}/preview/learn", ~p"/sections/#{section.slug}/learn"}
+          ] do
+        conn = build_conn() |> log_in_user(student) |> log_in_author(admin) |> get(path)
+        assert redirected_to(conn) == delivery_path, path
+      end
+
+      # LiveView navigation into the section skips the HTTP plug, so the mount hook also redirects.
+      socket = %Phoenix.LiveView.Socket{
+        assigns: %{
+          __changed__: %{},
+          section: section,
+          current_user: student,
+          current_author: admin
+        }
+      }
+
+      assert {:halt, %{redirected: {:redirect, %{to: to}}}} =
+               OliWeb.LiveSessionPlugs.AuthorizeSectionPreview.on_mount(
+                 :default,
+                 %{"section_slug" => section.slug},
+                 %{},
+                 socket
+               )
+
+      assert to == ~p"/sections/#{section.slug}"
     end
   end
 

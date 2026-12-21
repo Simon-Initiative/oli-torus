@@ -517,7 +517,12 @@ requirements:
         Course Preview banner with an Exit preview that closes the tab and no instructor preview
         header, also for an instructor-role enrollment. The component and the student-only rule are
         covered in repo:test/oli_web/components/delivery/layouts_test.exs and
-        repo:test/oli_web/delivery/instructor/preview_view_switch_test.exs. The section serves only
+        repo:test/oli_web/delivery/instructor/preview_view_switch_test.exs. Instructor View routes
+        redirect a preview section to student delivery, also for instructors and admins. Full-screen
+        adaptive lessons and their attempt reviews show the banner above the adaptive UI, and the
+        iframe of an adaptive page with chrome does not repeat it
+        (repo:test/oli_web/controllers/page_delivery_controller_test.exs and
+        repo:test/oli_web/live/delivery/student/lesson_live_test.exs). The section serves only
         published content (MER-6235). Keyboard, focus, zoom and dark mode are checked in the
         browser pass at the end of MER-6238.
       command: mix test test/oli_web/live/delivery/student test/oli_web/delivery test/oli_web/plugs
@@ -525,8 +530,8 @@ requirements:
         test/oli_web/controllers/products_controller_test.exs test/oli_web/controllers/page_delivery_controller_test.exs
         test/oli_web/components/delivery test/oli_web/live/workspaces/course_author/full_course_preview_live_test.exs
         test/oli_web/live/workspaces/course_author/publish_live_test.exs test/oli_web/live/publish_live_test.exs
-        test/oli/delivery/project_preview_test.exs
-      result: '2026-12-18: 1350 tests, 0 failures (42 excluded), seed 136346'
+        test/oli/delivery/project_preview_test.exs test/oli_web/live/delivery/instructor
+      result: '2026-12-21: 1436 tests, 0 failures (42 excluded), seed 173373'
   - id: AC-030
     title: Learner flows that do not apply to a project preview, such as surveys,
       onboarding and schedule-dependent views, are bypassed or handled gracefully
