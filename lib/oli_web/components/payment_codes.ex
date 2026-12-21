@@ -113,30 +113,45 @@ defmodule OliWeb.Components.PaymentCodes do
   defp status_class(_), do: "text-Text-text-accent-orange"
 
   @doc """
-  The parts of the shown payment code `code` (as `Oli.Delivery.Paywall.Payment.to_human_readable/1`
-  writes it) with every match of the search `text` marked: a list of `{part, matched?}` in order.
-  The text is compared as `Oli.Delivery.Paywall.PaymentCodeBatches.code_query/1` normalizes it,
-  ignoring the code's separators, so a match that spans a separator marks the separator too. A
-  text that cannot match a code marks nothing.
+  The pattern that `highlight_segments/2` marks in shown payment codes for the search `text`, or
+  nil when the text cannot match a code (or is nil). The text is compared as
+  `Oli.Delivery.Paywall.PaymentCodeBatches.code_query/1` normalizes it, ignoring the code's
+  separators. Build it once for a page of codes rather than once per code.
   """
-  @spec highlight_segments(String.t(), String.t() | nil) :: [{String.t(), boolean()}]
-  def highlight_segments(code, text) when is_binary(text) do
+  @spec highlight_pattern(String.t() | nil) :: Regex.t() | nil
+  def highlight_pattern(text) when is_binary(text) do
     case PaymentCodeBatches.code_query(text) do
-      nil -> [{code, false}]
-      query -> mark_matches(code, query)
+      nil -> nil
+      # "-?" lets a match span the code's separator.
+      query -> query |> String.graphemes() |> Enum.join("-?") |> Regex.compile!()
     end
   end
 
-  def highlight_segments(code, _text), do: [{code, false}]
+  def highlight_pattern(_text), do: nil
 
-  # "-?" lets a match span the code's separator.
-  defp mark_matches(code, query) do
-    pattern = query |> String.graphemes() |> Enum.join("-?") |> Regex.compile!()
-
+  @doc """
+  The parts of the shown payment code `code` (as `Oli.Delivery.Paywall.Payment.to_human_readable/1`
+  writes it) with every match of the search marked: a list of `{part, matched?}` in order.
+  `search` is a pattern from `highlight_pattern/1`, or the search text itself, from which that
+  pattern is built. A match that spans a separator marks the separator too. A search that cannot
+  match a code marks nothing.
+  """
+  @spec highlight_segments(String.t(), Regex.t() | String.t() | nil) ::
+          [{String.t(), boolean()}]
+  def highlight_segments(code, %Regex{} = pattern) do
     pattern
     |> Regex.split(code, include_captures: true, trim: true)
     |> Enum.map(&{&1, &1 =~ pattern})
   end
+
+  def highlight_segments(code, text) when is_binary(text) do
+    case highlight_pattern(text) do
+      nil -> [{code, false}]
+      pattern -> highlight_segments(code, pattern)
+    end
+  end
+
+  def highlight_segments(code, _search), do: [{code, false}]
 
   @doc """
   A search field for batches or codes, in a form that sends `change` with its `text_search`

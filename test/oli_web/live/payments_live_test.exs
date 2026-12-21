@@ -1104,6 +1104,20 @@ defmodule OliWeb.PaymentsLiveTest do
       assert view |> element("#payment-code-batches-announcement") |> render() =~ ~r/>\s*<\/p>/
     end
 
+    test "replaying a long search cut at a space keeps the page and announces nothing", %{
+      conn: conn,
+      product: product
+    } do
+      kept = String.duplicate("q", 254)
+      view = open_list(conn, product, %{text_search: kept, offset: 20})
+
+      search(view, "payment-batches-search", kept <> " and more words")
+      render_async(view, @async_timeout)
+
+      assert view |> element("#payment-code-batches-announcement") |> render() =~ ~r/>\s*<\/p>/
+      assert has_element?(view, ~s(#payment-batches-search-input[value="#{kept}"]))
+    end
+
     test "returning from a searched batch restores the list's search, page and sort", %{
       conn: conn,
       product: product,

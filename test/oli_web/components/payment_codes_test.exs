@@ -170,6 +170,19 @@ defmodule OliWeb.Components.PaymentCodesTest do
         assert PaymentCodes.highlight_segments("H7K4-92QT", text) == [{"H7K4-92QT", false}]
       end
     end
+
+    test "marks the same parts with a pattern built once from the text" do
+      for {code, text} <- [{"H7K4-92QT", "49"}, {"ABCD-ABEF", "ab"}, {"A01B-CDEF", "aolb"}] do
+        pattern = PaymentCodes.highlight_pattern(text)
+
+        assert %Regex{} = pattern
+
+        assert PaymentCodes.highlight_segments(code, pattern) ==
+                 PaymentCodes.highlight_segments(code, text)
+      end
+
+      for text <- [nil, "", "fall 2026"], do: assert(PaymentCodes.highlight_pattern(text) == nil)
+    end
   end
 
   describe "the tables during a search" do
@@ -266,6 +279,33 @@ defmodule OliWeb.Components.PaymentCodesTest do
 
       plain = CodeTableModel.render_code(%{highlight: nil}, %{code: "H7K4-92QT"}, nil)
       refute rendered_to_string(plain) =~ "<mark"
+    end
+
+    test "the code table builds the highlight pattern once, for all of its rows" do
+      new = fn highlight ->
+        {:ok, model} =
+          CodeTableModel.new([],
+            student_path: fn _ -> nil end,
+            section_path: fn _ -> nil end,
+            highlight: highlight
+          )
+
+        model.data.highlight
+      end
+
+      pattern = new.("92qt")
+      assert %Regex{} = pattern
+      assert Regex.source(pattern) == "9-?2-?Q-?T"
+
+      [mark] =
+        CodeTableModel.render_code(%{highlight: pattern}, %{code: "H7K4-92QT"}, nil)
+        |> rendered_to_string()
+        |> Floki.parse_document!()
+        |> Floki.find("mark")
+
+      assert Floki.text(mark) == "92QT"
+      assert new.(nil) == nil
+      assert new.("fall 2026") == nil
     end
   end
 

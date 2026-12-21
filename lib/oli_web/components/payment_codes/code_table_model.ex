@@ -69,7 +69,8 @@ defmodule OliWeb.Components.PaymentCodes.CodeTableModel do
           ctx: Keyword.get(opts, :ctx),
           student_path: Keyword.fetch!(opts, :student_path),
           section_path: Keyword.fetch!(opts, :section_path),
-          highlight: Keyword.get(opts, :highlight)
+          # Built once here; every row of the page shares it.
+          highlight: opts |> Keyword.get(:highlight) |> PaymentCodes.highlight_pattern()
         }
       )
 
