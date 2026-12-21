@@ -64,6 +64,47 @@ defmodule Oli.Auditing.PartitionsTest do
     assert bound == "FOR VALUES FROM ('#{from} 00:00:00+00') TO ('#{to} 00:00:00+00')"
   end
 
+  # Databases migrated before the guard moved to each partition keep it on the parent, and ATTACH
+  # clones it onto every new partition under the same name.
+  @tag :requires_postgres_13
+  test "ensure_through/1 provisions partitions when the parent carries the row guard" do
+    put_parent_row_guard("BEFORE UPDATE OR DELETE")
+
+    far = Date.shift(Date.utc_today(), year: 3)
+    name = Partitions.name_for(far)
+
+    assert {:ok, %{created: created}} = Partitions.ensure_through(far)
+    assert name in created
+    assert row_guards(name) == 1
+
+    event = insert_example(DateTime.new!(far, ~T[12:00:00.000000], "Etc/UTC"))
+
+    assert_raise Postgrex.Error, ~r/append-only/, fn ->
+      Repo.query!("DELETE FROM audit_log_events WHERE id = $1", [event.id])
+    end
+  end
+
+  @tag :requires_postgres_13
+  test "ensure_through/1 creates nothing when a partition would inherit a weaker row guard" do
+    # A guard that lets UPDATE through must not be mistaken for the real one.
+    put_parent_row_guard("BEFORE DELETE")
+
+    before = partition_names()
+
+    log =
+      capture_log(fn ->
+        assert {:error, %Error{code: :partition_missing}} =
+                 Partitions.ensure_through(Date.shift(Date.utc_today(), year: 3))
+      end)
+
+    assert [_, attempted] = Regex.run(~r/Audit partition (\w+) has/, log)
+    assert attempted not in before
+    assert partition_names() == before
+
+    %{rows: [[table]]} = Repo.query!("SELECT to_regclass($1)::text", [attempted])
+    assert table == nil
+  end
+
   test "ensure_through/1 provisions partitions while another session reads the table" do
     {:ok, conn} = Postgrex.start_link(Keyword.drop(Repo.config(), [:pool, :pool_size]))
     test = self()
@@ -160,6 +201,34 @@ defmodule Oli.Auditing.PartitionsTest do
     assert log =~ "correlation_id=#{correlation_id}"
     assert log =~ "partition=audit_log_events_y1990h1"
     refute log =~ "Intro Biology"
+  end
+
+  # Replaces the row guard, wherever it lives, with one on the parent using the given timing.
+  defp put_parent_row_guard(timing) do
+    Repo.query!("DROP TRIGGER IF EXISTS audit_log_events_append_only ON audit_log_events")
+
+    for name <- partition_names() do
+      Repo.query!("DROP TRIGGER IF EXISTS audit_log_events_append_only ON #{name}")
+    end
+
+    Repo.query!("""
+    CREATE TRIGGER audit_log_events_append_only
+      #{timing} ON audit_log_events
+      FOR EACH ROW EXECUTE FUNCTION audit_log_events_append_only()
+    """)
+  end
+
+  defp row_guards(name) do
+    %{rows: [[count]]} =
+      Repo.query!(
+        """
+        SELECT count(*) FROM pg_trigger
+        WHERE tgrelid = $1::text::regclass AND tgname = 'audit_log_events_append_only'
+        """,
+        [name]
+      )
+
+    count
   end
 
   defp partition_names do
