@@ -36,13 +36,18 @@ defmodule Oli.Activities.State.ActivityState do
     :bankAveragePoints
   ]
 
+  @doc """
+  Builds delivery state for an attempt. When `:bank_average_points` is supplied,
+  uses the selector points already resolved from the pinned page revision.
+  """
   @spec from_attempt(
           %Oli.Delivery.Attempts.Core.ActivityAttempt{},
           [%Oli.Delivery.Attempts.Core.PartAttempt{}],
           %Oli.Activities.Model{},
           %Oli.Delivery.Attempts.Core.ResourceAttempt{} | nil,
           %Oli.Resources.Revision{} | nil,
-          %Oli.Delivery.Settings.Combined{}
+          %Oli.Delivery.Settings.Combined{},
+          keyword()
         ) ::
           %Oli.Activities.State.ActivityState{}
   def from_attempt(
@@ -51,7 +56,8 @@ defmodule Oli.Activities.State.ActivityState do
         %Model{} = model,
         resource_attempt,
         page_revision,
-        effective_settings
+        effective_settings,
+        opts \\ []
       ) do
     # Create the part states, and where we encounter parts from the model
     # that do not have an attempt we create the default state
@@ -99,11 +105,13 @@ defmodule Oli.Activities.State.ActivityState do
       groupId: attempt.group_id,
       partScoringStrategyId: attempt.revision.scoring_strategy_id,
       bankAveragePoints:
-        Utils.bank_average_points(
-          Utils.bank_average_selection_id(attempt),
-          attempt.revision.scoring_strategy_id,
-          page_revision && page_revision.content
-        )
+        Keyword.get_lazy(opts, :bank_average_points, fn ->
+          Utils.bank_average_points(
+            Utils.bank_average_selection_id(attempt),
+            attempt.revision.scoring_strategy_id,
+            page_revision && page_revision.content
+          )
+        end)
     }
   end
 

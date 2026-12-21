@@ -2,7 +2,12 @@ import '@testing-library/jest-dom';
 import { Dispatch, Store } from 'redux';
 import { ActivityContext } from 'components/activities';
 import { defaultCATAModel } from 'components/activities/check_all_that_apply/utils';
-import { FeedbackAction, makeFeedback, makeHint } from 'components/activities/types';
+import {
+  FeedbackAction,
+  ScoringStrategy,
+  makeFeedback,
+  makeHint,
+} from 'components/activities/types';
 import { activityDeliverySlice, setSelection } from 'data/activities/DeliveryState';
 import { ActivityDeliveryState, initializeState } from 'data/activities/DeliveryState';
 import {
@@ -76,10 +81,45 @@ describe('activity delivery state management', () => {
   it.each([
     { strategy: 1, bankPoints: 2, maxima: [2, 2], score: 1, outOf: 2 },
     { strategy: 1, bankPoints: 2, maxima: [1, 2], score: 1, outOf: 2 },
-    { strategy: 4, bankPoints: null, maxima: [2, 2], score: 2, outOf: 4 },
+    {
+      strategy: 4,
+      bankPoints: null,
+      maxima: [2, 2],
+      score: 2,
+      outOf: 4,
+      customScoring: true,
+      modelStrategy: ScoringStrategy.average,
+    },
+    {
+      strategy: undefined,
+      bankPoints: null,
+      maxima: [2, 2],
+      score: 1,
+      outOf: 2,
+      customScoring: true,
+      modelStrategy: ScoringStrategy.average,
+    },
+    {
+      strategy: undefined,
+      bankPoints: null,
+      maxima: [1, 2],
+      score: 1,
+      outOf: 1,
+      customScoring: true,
+      modelStrategy: ScoringStrategy.best,
+    },
+    {
+      strategy: undefined,
+      bankPoints: null,
+      maxima: [2, 2],
+      score: 2,
+      outOf: 4,
+      customScoring: false,
+      modelStrategy: ScoringStrategy.average,
+    },
   ])(
     'rolls up multipart feedback using strategy $strategy',
-    ({ strategy, bankPoints, maxima, score, outOf }) => {
+    ({ strategy, bankPoints, maxima, score, outOf, customScoring, modelStrategy }) => {
       const parts = [props.state.parts[0], { ...props.state.parts[0], partId: '2' }];
       const state = {
         ...props.state,
@@ -88,7 +128,14 @@ describe('activity delivery state management', () => {
         bankAveragePoints: bankPoints,
       };
 
-      dispatch(initializeState(state, initialPartInputs(model, state), model, context));
+      dispatch(
+        initializeState(
+          state,
+          initialPartInputs(model, state),
+          { ...model, customScoring, scoringStrategy: modelStrategy },
+          context,
+        ),
+      );
 
       const actions: FeedbackAction[] = parts.map((part, index) => ({
         type: 'FeedbackAction',

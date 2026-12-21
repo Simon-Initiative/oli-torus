@@ -2,7 +2,7 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion do
   use OliWeb, :live_component
 
   import OliWeb.Delivery.Student.Utils,
-    only: [references: 1]
+    only: [references: 1, format_score: 1]
 
   alias Oli.Delivery.Attempts.Core
   alias Oli.Delivery.Attempts.ActivityLifecycle.Evaluate
@@ -174,7 +174,7 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion do
                     Points:
                   </span>
                   <span class="ml-1 text-[#5e5e5e] text-xs font-semibold leading-[18px] dark:text-white">
-                    {result.score} / {result.out_of}
+                    {format_score(result.score / 1)} / {format_score(result.out_of / 1)}
                   </span>
                 </div>
                 <div data-role="question-feedback" class="activity-content">
@@ -351,14 +351,19 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion do
 
     questions =
       Enum.map(socket.assigns.questions, fn
-        %{selected: true} = selected_question ->
-          Map.merge(selected_question, %{
-            state: get_updated_state(attempt_guid, socket.assigns.effective_settings),
+        %{state: %{"attemptGuid" => ^attempt_guid}} = question ->
+          Map.merge(question, %{
+            state:
+              get_updated_state(
+                attempt_guid,
+                socket.assigns.effective_settings,
+                question.state["bankAveragePoints"]
+              ),
             submitted: true
           })
 
-        not_selected_question ->
-          not_selected_question
+        question ->
+          question
       end)
 
     # Send a message to self to push the event after render
@@ -409,15 +414,10 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion do
     }
   end
 
-  def get_updated_state(attempt_guid, effective_settings) do
+  @doc "Refreshes the attempt state using the selector points from the initial page state."
+  def get_updated_state(attempt_guid, effective_settings, bank_average_points) do
     {:ok, [attempt]} = Oli.Delivery.Attempts.Core.get_activity_attempts([attempt_guid])
     model = Oli.Delivery.Attempts.Core.select_model(attempt)
-
-    page_revision =
-      case Utils.bank_average_selection_id(attempt) do
-        nil -> nil
-        _ -> Core.get_resource_attempt_and_revision(attempt.resource_attempt_id).revision
-      end
 
     {:ok, parsed_model} = Oli.Activities.Model.parse(model)
 
@@ -426,8 +426,9 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion do
       Oli.Delivery.Attempts.Core.get_latest_part_attempts(attempt.attempt_guid),
       parsed_model,
       nil,
-      page_revision,
-      effective_settings
+      nil,
+      effective_settings,
+      bank_average_points: bank_average_points
     )
     # string keys are expected...
     |> Jason.encode!()

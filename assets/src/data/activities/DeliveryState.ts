@@ -16,6 +16,7 @@ import {
   PartId,
   PartResponse,
   PartState,
+  ScoringStrategy,
   StudentResponse,
   SubmissionAction,
   Success,
@@ -57,6 +58,7 @@ function calculateNewScore(
   action: PayloadAction<EvaluationResponse>,
   parts: PartState[],
   attemptState: ActivityState,
+  model: ActivityModelSchema,
 ) {
   if (
     !action.payload.actions.every((action) => action.type === 'FeedbackAction') ||
@@ -69,16 +71,30 @@ function calculateNewScore(
   const percentage = (part: { score: number; out_of: number }) =>
     part.out_of === 0 ? 0 : part.score / part.out_of;
 
+  // Preview states have no pinned revision. Match the authoring rule that
+  // disabling custom scoring selects Total regardless of the model's strategy.
+  const modelStrategyIds = {
+    [ScoringStrategy.average]: 1,
+    [ScoringStrategy.best]: 2,
+    [ScoringStrategy.total]: 4,
+    [ScoringStrategy.most_recent]: 4,
+  };
+  const strategyId =
+    attemptState.partScoringStrategyId ??
+    (model.customScoring === false
+      ? 4
+      : modelStrategyIds[model.scoringStrategy ?? ScoringStrategy.total]);
+
   // Match Oli.Delivery.Attempts.Scoring: Average gives each part's percentage
   // equal weight and reports the result out of the largest part maximum.
-  if (attemptState.partScoringStrategyId === 1 && scores.length > 0) {
+  if (strategyId === 1 && scores.length > 0) {
     const out_of =
       attemptState.bankAveragePoints ?? Math.max(0, ...scores.map((part) => part.out_of));
     const average = scores.reduce((sum, part) => sum + percentage(part), 0) / scores.length;
     return { score: average * out_of, out_of };
   }
 
-  if (attemptState.partScoringStrategyId === 2 && scores.length > 0) {
+  if (strategyId === 2 && scores.length > 0) {
     const best = scores.reduce((best, part) =>
       percentage(part) >= percentage(best) ? part : best,
     );
@@ -171,7 +187,7 @@ export const activityDeliverySlice = createSlice({
     activitySubmissionReceived(state, action: PayloadAction<EvaluationResponse>) {
       if (action.payload.actions.length > 0) {
         const parts = updatePartsStates(state, action);
-        const { score, out_of } = calculateNewScore(action, parts, state.attemptState);
+        const { score, out_of } = calculateNewScore(action, parts, state.attemptState, state.model);
 
         handleAutomationInResponse(state, action);
 

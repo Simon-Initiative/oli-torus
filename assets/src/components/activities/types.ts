@@ -264,6 +264,8 @@ export interface ActivityModelSchema {
   learningLanguage?: string;
   content?: any;
   activityType?: any;
+  customScoring?: boolean;
+  scoringStrategy?: ScoringStrategy;
   id?: string; // maybe slug
   bibrefs?: string[];
   activity_id?: string;

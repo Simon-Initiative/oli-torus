@@ -233,6 +233,14 @@ defmodule Oli.Delivery.Attempts.TargetedActivityTest do
                  %Oli.Delivery.Settings.Combined{}
                )
 
+      assert %{partScoringStrategyId: 1, bankAveragePoints: 2} =
+               Activities.State.from_attempts(
+                 %{activity_attempt.resource_id => {activity_attempt, part_attempts}},
+                 resource_attempt,
+                 page_revision,
+                 %Oli.Delivery.Settings.Combined{}
+               )[activity_attempt.resource_id]
+
       {:ok, _} =
         ActivityLifecycle.save_student_input([
           %{

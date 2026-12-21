@@ -859,18 +859,19 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       _ ->
         questions =
           Enum.map(socket.assigns.questions, fn
-            %{selected: true} = selected_question ->
-              Map.merge(selected_question, %{
+            %{state: %{"attemptGuid" => ^attempt_guid}} = question ->
+              Map.merge(question, %{
                 state:
                   OneAtATimeQuestion.get_updated_state(
                     attempt_guid,
-                    socket.assigns.effective_settings
+                    socket.assigns.effective_settings,
+                    question.state["bankAveragePoints"]
                   ),
                 submitted: true
               })
 
-            not_selected_question ->
-              not_selected_question
+            question ->
+              question
           end)
 
         {:noreply,
