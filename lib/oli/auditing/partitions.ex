@@ -118,8 +118,9 @@ defmodule Oli.Auditing.Partitions do
   rehearsals and operators only; nothing calls it on a schedule.
 
   A plain `DETACH` needs ACCESS EXCLUSIVE on the parent, so it gives up after a five-second lock
-  timeout instead of queueing every read and write behind a long query. Production removal uses
-  `DETACH PARTITION ... CONCURRENTLY` (see `docs/runbooks/audit-log/partitioned-storage.md`).
+  timeout instead of queueing every read and write behind a long query. On PostgreSQL 14 or later,
+  production removal uses `DETACH PARTITION ... CONCURRENTLY` (see
+  `docs/runbooks/audit-log/partitioned-storage.md`).
 
   Returns `{:error, :invalid_name}` for a name that is not a partition name and
   `{:error, :not_found}` when no such partition is attached.
@@ -171,6 +172,8 @@ defmodule Oli.Auditing.Partitions do
       FOR VALUES FROM ('#{Date.to_iso8601(from)} 00:00:00+00') TO ('#{Date.to_iso8601(to)} 00:00:00+00')
     """)
 
+    ensure_row_guard!(name)
+
     # Statement triggers are not inherited from the parent, so each partition blocks TRUNCATE.
     Repo.query!("""
     CREATE TRIGGER audit_log_events_no_truncate
@@ -179,6 +182,46 @@ defmodule Oli.Auditing.Partitions do
     """)
 
     name
+  end
+
+  # PostgreSQL 12 rejects BEFORE row triggers on a partitioned table, so the migration puts the
+  # UPDATE/DELETE guard on each partition. Databases migrated before that change keep the guard on
+  # the parent, and ATTACH has already cloned it onto the new partition under the same name. A
+  # trigger of that name is accepted only if it is the guard: an enabled BEFORE UPDATE OR DELETE
+  # row trigger (tgtype 27) calling the guard function, with no WHEN condition or column list.
+  defp ensure_row_guard!(name) do
+    %{rows: rows} =
+      Repo.query!(
+        """
+        SELECT t.tgfoid = 'audit_log_events_append_only()'::regprocedure
+           AND t.tgtype = 27
+           AND t.tgenabled = 'O'
+           AND t.tgqual IS NULL
+           AND cardinality(t.tgattr::int2[]) = 0
+        FROM pg_trigger t
+        WHERE t.tgrelid = $1::text::regclass AND t.tgname = 'audit_log_events_append_only'
+        """,
+        [name]
+      )
+
+    case rows do
+      [] ->
+        Repo.query!("""
+        CREATE TRIGGER audit_log_events_append_only
+          BEFORE UPDATE OR DELETE ON #{name}
+          FOR EACH ROW EXECUTE FUNCTION audit_log_events_append_only()
+        """)
+
+      [[true]] ->
+        :ok
+
+      _ ->
+        Logger.error(
+          "Audit partition #{name} has an audit_log_events_append_only trigger that is not the append-only guard"
+        )
+
+        Repo.rollback(:unexpected_row_guard)
+    end
   end
 
   defp attached_partitions do

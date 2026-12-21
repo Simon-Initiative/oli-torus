@@ -134,8 +134,7 @@ defmodule AuditLogPartitionBenchmark do
   defp start_date,
     do: DateTime.utc_now() |> DateTime.shift(year: -5) |> DateTime.truncate(:second)
 
-  # Same parent, indexes, and checks; only the partition bounds differ. The per-partition
-  # truncate trigger is left out because nothing here truncates.
+  # Same parent, indexes, checks, and guard triggers; only the partition bounds differ.
   defp repartition_annually(start) do
     for name <- partition_names() do
       sql("ALTER TABLE audit_log_events DETACH PARTITION #{name}")
@@ -147,6 +146,8 @@ defmodule AuditLogPartitionBenchmark do
       CREATE TABLE audit_log_events_y#{year} PARTITION OF audit_log_events
         FOR VALUES FROM ('#{year}-01-01 00:00:00+00') TO ('#{year + 1}-01-01 00:00:00+00')
       """)
+
+      guard_triggers("audit_log_events_y#{year}")
     end
   end
 
@@ -361,7 +362,7 @@ defmodule AuditLogPartitionBenchmark do
           FOR VALUES FROM ('2040-01-01 00:00:00+00') TO ('2040-07-01 00:00:00+00')
         """)
 
-        truncate_trigger("audit_log_events_y2040h1")
+        guard_triggers("audit_log_events_y2040h1")
       end)
     end
 
@@ -377,7 +378,7 @@ defmodule AuditLogPartitionBenchmark do
           FOR VALUES FROM ('2040-07-01 00:00:00+00') TO ('2041-01-01 00:00:00+00')
         """)
 
-        truncate_trigger("audit_log_events_y2040h2")
+        guard_triggers("audit_log_events_y2040h2")
       end)
     end
 
@@ -417,7 +418,12 @@ defmodule AuditLogPartitionBenchmark do
       end)
   end
 
-  defp truncate_trigger(name) do
+  defp guard_triggers(name) do
+    sql("""
+    CREATE TRIGGER audit_log_events_append_only BEFORE UPDATE OR DELETE ON #{name}
+      FOR EACH ROW EXECUTE FUNCTION audit_log_events_append_only()
+    """)
+
     sql("""
     CREATE TRIGGER audit_log_events_no_truncate BEFORE TRUNCATE ON #{name}
       FOR EACH STATEMENT EXECUTE FUNCTION audit_log_events_append_only()
