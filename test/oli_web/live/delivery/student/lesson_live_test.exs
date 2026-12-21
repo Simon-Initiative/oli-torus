@@ -23,6 +23,9 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
   @sayg_banner_title "Score as you go Activity"
   @sayg_banner_explanation "Your score is updated as you complete questions on this page."
 
+  defp render_chromeless(assigns),
+    do: assigns |> OliWeb.Delivery.Student.LessonLive.render() |> rendered_to_string()
+
   defp pay_early_message_classes(html) do
     html
     |> Floki.parse_document!()
@@ -4462,6 +4465,29 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
 
       assert socket.assigns.view == :adaptive_chromeless
       assert %{screenIdleTimeOutInSeconds: 0, signoutUrl: nil} = socket.assigns.app_params
+    end
+
+    test "a Full Course Preview renders the banner above the adaptive content" do
+      assigns = %{
+        view: :adaptive_chromeless,
+        socket: %Socket{transport_pid: self()},
+        scripts_loaded: true,
+        user_token: "token",
+        user_session: nil,
+        app_params: %{},
+        additional_stylesheets: []
+      }
+
+      html = assigns |> Map.put(:full_course_preview_mode, true) |> render_chromeless()
+
+      assert html =~ ~s(id="full-course-preview-banner")
+      assert html =~ ~s(class="adaptive-full-course-preview-shell")
+      assert html =~ ~s(data-live-react-class="Components.Delivery")
+
+      html = assigns |> Map.put(:full_course_preview_mode, false) |> render_chromeless()
+
+      refute html =~ "full-course-preview-banner"
+      refute html =~ "adaptive-full-course-preview-shell"
     end
   end
 

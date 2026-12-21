@@ -429,6 +429,82 @@ defmodule OliWeb.PageDeliveryControllerTest do
       refute html =~ "adaptive-preview-shell"
     end
 
+    test "a full-screen adaptive lesson and its review show the Full Course Preview banner", %{
+      conn: conn
+    } do
+      %{section: section, page_revision: page_revision} = section_with_adaptive_screen_revision()
+      section = section |> Ecto.Changeset.change(type: :preview) |> Oli.Repo.update!()
+      user = user_fixture(%{independent_learner: false})
+
+      enroll_as_student(%{section: section, user: user})
+      create_attempt(user, section, page_revision, %{lifecycle_state: :active})
+
+      html =
+        conn
+        |> log_in_user(user)
+        |> get(~p"/sections/#{section.slug}/adaptive_lesson/#{page_revision.slug}")
+        |> html_response(200)
+
+      assert html =~ ~s(id="full-course-preview-banner")
+      assert html =~ ~s(onclick="window.close\(\)")
+      assert html =~ ~s(class="adaptive-full-course-preview-shell")
+      refute html =~ ~s(data-preview-view=)
+
+      attempt = create_attempt(user, section, page_revision, %{lifecycle_state: :evaluated})
+
+      html =
+        conn
+        |> log_in_user(user)
+        |> get(
+          ~p"/sections/#{section.slug}/adaptive_lesson/#{page_revision.slug}/attempt/#{attempt.attempt_guid}/review"
+        )
+        |> html_response(200)
+
+      assert html =~ ~s(id="full-course-preview-banner")
+      assert html =~ "reviewMode&quot;:true"
+    end
+
+    test "the adaptive iframe of a preview page with chrome does not repeat the banner", %{
+      conn: conn
+    } do
+      %{section: section, page_revision: page_revision} =
+        section_with_adaptive_screen_revision(display_application_chrome: true)
+
+      section = section |> Ecto.Changeset.change(type: :preview) |> Oli.Repo.update!()
+      user = user_fixture(%{independent_learner: false})
+
+      enroll_as_student(%{section: section, user: user})
+      create_attempt(user, section, page_revision, %{lifecycle_state: :active})
+
+      html =
+        conn
+        |> log_in_user(user)
+        |> get(~p"/sections/#{section.slug}/page_fullscreen/#{page_revision.slug}")
+        |> html_response(200)
+
+      assert html =~ "data-react-class=\"Components.Delivery\""
+      refute html =~ "full-course-preview-banner"
+      refute html =~ "adaptive-full-course-preview-shell"
+    end
+
+    test "an ordinary section's full-screen adaptive lesson shows no Full Course Preview banner",
+         %{conn: conn} do
+      %{section: section, page_revision: page_revision} = section_with_adaptive_screen_revision()
+      user = user_fixture(%{independent_learner: false})
+
+      enroll_as_student(%{section: section, user: user})
+      create_attempt(user, section, page_revision, %{lifecycle_state: :active})
+
+      html =
+        conn
+        |> log_in_user(user)
+        |> get(~p"/sections/#{section.slug}/adaptive_lesson/#{page_revision.slug}")
+        |> html_response(200)
+
+      refute html =~ "full-course-preview-banner"
+      refute html =~ "adaptive-full-course-preview-shell"
+    end
+
     test "adaptive fullscreen disables idle timeout", %{conn: conn} do
       %{section: section, page_revision: page_revision} = section_with_adaptive_screen_revision()
       user = user_fixture(%{independent_learner: false})

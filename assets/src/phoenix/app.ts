@@ -331,6 +331,9 @@ window.addEventListener('phx:js-exec', ({ detail }: any) => {
   });
 });
 
+// Opens a preview in a new tab. Pushed by the server for template previews, and dispatched
+// client-side (JS.dispatch) by Full Course Preview entry points so the tab is opened inside the
+// click and its Exit Preview can close it.
 window.addEventListener('phx:template-preview-open', ({ detail }: any) => {
   if (detail?.url) {
     window.open(detail.url, '_blank', 'noopener');

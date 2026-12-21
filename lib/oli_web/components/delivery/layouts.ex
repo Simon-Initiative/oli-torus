@@ -16,6 +16,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
   alias Oli.Branding
   alias OliWeb.Components.Delivery.UserAccount
   alias OliWeb.Delivery.Instructor.PreviewReturn
+  alias OliWeb.Components.DesignTokens.Primitives.Button
   alias OliWeb.Icons
   alias Oli.Resources.Collaboration.CollabSpaceConfig
   alias OliWeb.Delivery.Student.Utils
@@ -167,6 +168,51 @@ defmodule OliWeb.Components.Delivery.Layouts do
 
   attr(:template_preview_mode, :boolean, default: false)
   attr(:template_preview_exit_path, :string, default: nil)
+  attr(:full_course_preview_mode, :boolean, default: false)
+
+  @doc """
+  Renders the Preview Mode banner for template previews and, with `full_course_preview_mode`, for
+  a project's Full Course Preview.
+
+  The Full Course Preview variant follows the MER-6215 banner design. Its Exit Preview closes the
+  tab, which the Publish and Review entry points open from script; it tracks no return URL.
+  """
+  def template_preview_banner(%{full_course_preview_mode: true} = assigns) do
+    ~H"""
+    <div
+      id="full-course-preview-banner"
+      class="border-b border-Border-border-subtle bg-Fill-Accent-fill-accent-blue px-4 py-5 shadow-[0_2px_10px_rgba(0,50,99,0.10)] sm:px-12"
+      role="region"
+      aria-labelledby="full-course-preview-label"
+    >
+      <div class="flex flex-col items-center gap-3 sm:grid sm:grid-cols-[1fr_auto_1fr] sm:gap-4">
+        <div class="hidden sm:block" />
+        <p
+          id="full-course-preview-label"
+          class="m-0 text-center font-['Open_Sans'] text-lg font-bold leading-6 text-Text-text-high"
+        >
+          Preview Mode
+        </p>
+        <div class="sm:justify-self-end">
+          <Button.button
+            id="full-course-preview-exit"
+            variant={:primary}
+            size={:sm}
+            onclick="window.close()"
+            class="!bg-Fill-Buttons-fill-primary hover:!bg-Fill-Buttons-fill-primary-hover dark:border dark:border-white/50 dark:!bg-transparent dark:!text-Text-text-white dark:hover:border-white dark:hover:!bg-white/10 dark:focus-visible:!outline-white"
+          >
+            Exit preview
+            <:icon_right>
+              <span aria-hidden="true" class="inline-flex">
+                <Icons.exit class="h-4 w-4 -scale-x-100 stroke-current" />
+              </span>
+            </:icon_right>
+          </Button.button>
+        </div>
+      </div>
+    </div>
+    """
+  end
 
   def template_preview_banner(assigns) do
     ~H"""
@@ -192,6 +238,58 @@ defmodule OliWeb.Components.Delivery.Layouts do
           </.link>
         </div>
       </div>
+    </div>
+    """
+  end
+
+  @doc """
+  Renders the Full Course Preview banner above a full-screen adaptive lesson or attempt review.
+
+  Adaptive delivery positions its header, tools and stage with `position: fixed`, so the banner is
+  fixed to the top of the viewport and the adaptive UI inside `.adaptive-full-course-preview-shell`
+  is pushed down by the banner height, as `_adaptive_preview_header.html` does for the instructor
+  preview header. Callers wrap the adaptive content in that class and render this component only
+  for chromeless pages: an adaptive page with chrome runs in an iframe whose parent lesson layout
+  already shows the banner.
+  """
+  def adaptive_full_course_preview_banner(assigns) do
+    ~H"""
+    <style>
+      .adaptive-full-course-preview-shell {
+        --full-course-preview-offset: 109px;
+        padding-top: var(--full-course-preview-offset);
+      }
+
+      @media (min-width: 640px) {
+        .adaptive-full-course-preview-shell {
+          --full-course-preview-offset: 73px;
+        }
+      }
+
+      .adaptive-full-course-preview-shell .headerContainer {
+        top: var(--full-course-preview-offset);
+        z-index: 1040;
+      }
+
+      .adaptive-full-course-preview-shell .back-button {
+        top: var(--full-course-preview-offset) !important;
+        z-index: 1041;
+      }
+
+      .adaptive-full-course-preview-shell #PreviewTools,
+      .adaptive-full-course-preview-shell #PreviewTools.opened,
+      .adaptive-full-course-preview-shell .preview-tools,
+      .adaptive-full-course-preview-shell .preview-tools.opened {
+        top: calc(70px + var(--full-course-preview-offset)) !important;
+      }
+
+      .adaptive-full-course-preview-shell .stageContainer {
+        top: calc(80px + var(--full-course-preview-offset));
+      }
+    </style>
+
+    <div class="fixed inset-x-0 top-0 z-[1060]">
+      <.template_preview_banner full_course_preview_mode={true} />
     </div>
     """
   end

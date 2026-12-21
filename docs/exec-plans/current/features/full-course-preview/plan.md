@@ -9,7 +9,7 @@
 
 How to read this plan:
 
-- Phases 1 to 4 cover MER-6235, phases 5 and 6 cover MER-6236, and phases 7 and 8 cover MER-6237.
+- Phases 1 to 4 cover MER-6235, phases 5 and 6 cover MER-6236, phases 7 and 8 cover MER-6237, and phases 9 and 10 cover MER-6238.
 - The remaining sub-tasks are outlined below. Refine each in this file when it starts, keeping the AC mapping.
 
 Sub-task order and dependencies:
@@ -310,12 +310,81 @@ Final MER-6237 verification: 839 tests, 0 failures (43 excluded), seed 948423. T
 
 ## MER-6238: Publish entry point and preview shell (FR-010)
 
-- [ ] Run `ui_workflow` with the Figma screenshots and nodes the user shares.
-- [ ] Add Preview published course beside the latest version, opening in an announced new tab.
-- [ ] Full Course Preview banner with a primary Exit. Student-only shell with no draft content or instructor controls.
-- [ ] Bypass learner flows that don't apply, such as surveys, onboarding and schedule-dependent views (AC-030).
-- [ ] Decide the title shown in Learn (open decision in the FDD).
-- [ ] Verification: AC-028 to AC-030, and browser checks of banner, focus and tab close.
+Refined on 2026-12-18 from [MER-6238](https://eliterate.atlassian.net/browse/MER-6238), the MER-6217 description, FDD sections 7 and 8 and the design brief [design/publish-entry-and-preview-banner.md](design/publish-entry-and-preview-banner.md). Deliver one PR to the integration branch with one tested commit per phase.
+
+Decisions (2026-12-18):
+
+- **Design.** The brief is the visual contract. The Publish page keeps its tables, flash and LTI button. Only the Latest Publication badge is restyled, and the new button is added beside it. The banner says "Preview Mode", reuses MER-6215's visuals and scrolls with the page (non-sticky). Dark mode uses semantic tokens and MER-6215's dark Exit treatment. Template and product previews keep their current banner and `DELETE` exit.
+- **Mode detection.** Full course preview mode is derived on the server from `section.type == :preview`, not from a session key. The existing assign points are `OliWeb.Plugs.SetTemplatePreview` and `OliWeb.LiveSessionPlugs.SetPreviewMode`. Retired sections are already rejected by `RequireSection` and `SetSection`.
+- **Opening the tab.** The tab is opened by client-side script inside the click handler, so Exit can close it later. The existing `phx:template-preview-open` listener runs after a server round trip, which popup blockers may refuse; a client-side `JS.dispatch` with a small listener avoids that. Whether `noopener` still lets the opened tab close itself is checked in the browser before the choice is final.
+- **Identity stays in MER-6241.** Until MER-6241 lands, an author entering Learn is denied on the integration branch. Tests and browser checks of the shell use a learner enrolled directly in a preview section. The end-to-end check as an ordinary author is recorded as pending MER-6241 in the PR.
+- **Title shown in Learn (decided 2026-12-18).** The project title, which the preview section already gets at creation, as in Figma. The banner identifies the mode.
+
+### Phase 9: Publish entry point (AC-028)
+
+Goal: Publish shows the restyled badge and Preview published course, which opens the launch view in a new tab.
+
+- [x] In `OliWeb.Projects.PublicationDetails`, restyle the Latest Publication badge with tokens and add a `flex flex-wrap` row with the `Button` `:secondary` `:sm` "Preview published course" and a chevron. The button renders only when a latest publication exists. Both `PublishLive` and the legacy `Projects.PublishView` render the component, so both get the button.
+- [x] The button's accessible name announces the new tab (sr-only "(opens in a new tab)"). Activation opens `/workspaces/course_author/:project_id/full_course_preview` from script without changing the Publish tab.
+- [x] Add the client-side listener, or reuse an existing one if it already fits, with a short module comment on why the tab must be script-opened.
+
+Verification:
+
+- AC-028: extend `test/oli_web/live/workspaces/course_author/publish_live_test.exs` and `test/oli_web/live/publish_live_test.exs`. The button and badge show for a published project with and without pending changes, and nothing shows for a never-published project. The accessible name includes the new-tab text, and the button targets the launch route for that project. The existing changes table and active-sections table still render. Unauthorized and unpublished launches are already covered by the MER-6236 launch view tests; reference them in the evidence.
+- Browser on `localhost:4002`: keyboard activation, visible focus, a new tab opening while Publish stays intact, light and dark mode, 200% zoom.
+
+Phase 9 results (2026-12-18):
+
+- The button dispatches the existing `phx:template-preview-open` window event on the client (`JS.dispatch`), so `window.open(url, "_blank", "noopener")` runs inside the click. No new listener was needed. A comment on the listener in `assets/src/phoenix/app.ts` records both uses.
+- `noopener` check: in a standalone Chrome check, a tab opened this way, then redirected (history length 2), closed itself with `window.close()`. Firefox and Safari were not available to automate. They remain a residual risk until the browser pass.
+- Tests: two tests in each Publish test module, covering the badge, the button, its new-tab text and launch URL with the tables intact, and nothing shown before the first publication. Both modules pass (54 tests, 0 failures). `mix format --check-formatted` and `MIX_ENV=test mix compile --warnings-as-errors` are clean.
+- The browser pass (keyboard, focus, light and dark mode, 200% zoom, Firefox and Safari closing) runs once at the end of MER-6238, together with phase 10's (user decision, 2026-12-18).
+
+### Phase 10: preview shell (AC-029, AC-030)
+
+Goal: every student page of an active preview section shows the banner and the student-only shell, and learner flows that don't apply are skipped.
+
+- [x] Assign full course preview mode for `:preview` sections in `SetTemplatePreview` and `SetPreviewMode`. Extend `Layouts.template_preview_banner/1` with the full-course variant from the brief (`role="region"`, label as text, primary Exit with `onclick="window.close()"`). Pass the assign in `student_delivery.html.heex`, `student_delivery_lesson.html.heex` and `page.html.heex`.
+- [x] Student-only presentation: `PreviewViewSwitch.preview_view/1` returns `nil` for `:preview` sections, so admins (enrolled as instructors by the MER-6220 role rule) get no instructor header, view selector or Return link. Keep MER-6223's My Notes and learner Class Notes.
+- [x] Bypass learner flows that don't apply, by section type:
+  - the welcome or onboarding redirect in `EnsureUserSectionVisit`;
+  - the research consent redirect in `EnsureResearchConsent`;
+  - the paywall: confirm that preview sections never require payment, and bypass it like template preview if they can;
+  - the required survey: already skipped while `required_survey_resource_id` is nil; add a test to keep it that way.
+- [x] Schedule-dependent views must not fail without dates. Check `ScheduleLive`'s unscheduled-agenda fallback (`hd/1` on a possibly empty map) and the Home `section_start_date` attribute with a nil start date. Fix only what fails.
+- [x] Decide the Learn title with the user and apply it.
+
+Verification:
+
+- AC-029: extend `test/oli_web/components/delivery/layouts_test.exs` for the variant: label, Exit button with `type="button"` and the close handler, and the region label. Template preview output is unchanged. Delivery tests on Home, Learn, a lesson and a page of a preview section show the banner and no instructor header, including for an admin enrolled as instructor. Ordinary and template-preview sections are unchanged.
+- AC-030: a learner in a preview section reaches Learn without the welcome, consent, survey or paywall redirects. The Schedule and Home pages render without dates. Ordinary sections keep every gate.
+- Browser on `localhost:4002` with a learner enrolled directly in a preview section: banner on every page, keyboard focus on Exit, Exit closing a script-opened tab, light and dark mode, reflow at 200 to 400% zoom.
+
+Phase 10 results (2026-12-18):
+
+- Full course preview mode is assigned from `section.type == :preview` in `SetTemplatePreview` and `SetPreviewMode`, and the three delivery layouts pass it to `template_preview_banner/1`, which has a Full Course Preview clause (MER-6215 visuals, `role="region"`, Exit preview with `onclick="window.close()"`). The template banner is unchanged.
+- `PreviewViewSwitch.preview_view/1` returns `nil` for preview sections, so no instructor header or view selector appears, even for instructors and admins.
+- Bypasses by section type: the onboarding redirect (`EnsureUserSectionVisit`) and research consent (`Delivery.user_research_consent_pending?/2`, used by both the plug and the LiveView hook). The required survey and paywall need no change: the preview section is created without a survey or payment, and a test keeps it that way. Schedule, Assignments and Home render without section dates, so no fix was needed.
+- Tests: `test/oli_web/live/delivery/student/full_course_preview_shell_test.exs` (5 tests over a real preview section created by `ProjectPreview`), plus one test each in `layouts_test.exs` and `preview_view_switch_test.exs`. Without the bypasses and the switch rule, 4 of the 5 shell tests fail.
+- Regression run (`requirements.yml` command for AC-028 to AC-030): 1350 tests, 0 failures (42 excluded), seed 136346, with clean ExUnit output. An earlier run had one failure in `discussions_live_test.exs:749`, which passed three times in isolation and in the rerun; it is unrelated to this change. `mix format --check-formatted` and `MIX_ENV=test mix compile --warnings-as-errors` are clean.
+
+Publish header alignment (2026-12-18, after the manual pass): the whole header block now follows Figma node `546:55564` (see the brief). "Publication Details" was removed, the title, description, status sentence, Connect with LTI 1.3 and the button's background match the design, and the Publish tests were updated (`publish_live_test.exs` in both locations and `course_author_test.exs`: 81 tests, 0 failures).
+
+MER-6238 final review (2026-12-18), with separate security, performance, Elixir and UI reviewers following `.review/`:
+
+- Security and performance: no findings. The new checks only read the already-loaded `section.type`, and the bypasses grant no access.
+- Elixir: no blocking findings. Two shell test names promised more than they asserted; they were renamed or completed, and the helper moved to the end of the module. The consent test does exercise the bypass: it fails when the bypass is removed.
+- UI: the banner region is now labelled by its visible "Preview Mode" text (`aria-labelledby`). Not taken: a fallback when `window.close()` is refused (a tab not opened by the button), because the PRD and Jira require Exit to close the tab "assuming success" with no fallback redirect.
+- Rerun after the fixes: shell and layout tests, 33 tests, 0 failures.
+- Left for the browser pass at the end of MER-6238: dark-mode contrast of the badge and the banner text, the focus ring of the secondary button, `window.close()` with `noopener` in Firefox and Safari, and the badge and button wrapping at 320px.
+
+PR #7127 review follow-ups (2026-12-21):
+
+- Full-screen adaptive lessons and their attempt reviews render outside the delivery layouts, so `Layouts.adaptive_full_course_preview_banner/1` shows the banner fixed at the top and pushes the adaptive header, tools and stage down, like the instructor preview header does. `advanced_delivery.html.eex` and `LessonLive`'s chromeless view render it, except for pages with `displayApplicationChrome`, whose iframe sits inside a lesson layout that already shows the banner, and inside the secure assessment shell.
+- Both `AuthorizeSectionPreview` hooks (HTTP and LiveView) redirect a preview section to student delivery, so instructors and admins cannot open Instructor View in it.
+- Tests: the shell, page delivery controller and lesson tests cover both changes. Regression run (`requirements.yml` command for AC-029, now also with `test/oli_web/live/delivery/instructor`): 1436 tests, 0 failures (42 excluded), seed 173373.
+
+Before the MER-6238 PR, run format, `mix compile --warnings-as-errors` and the affected Publish, launch, delivery, template-preview and layout suites. Record evidence in `requirements.yml` for AC-028 to AC-030, plus the Publish entry-point part of AC-017, and validate the trace. Run one final review of the complete MER-6238 diff using the applicable `.review/` guidelines (security, performance, Elixir, UI) and record the results here.
 
 ## MER-6239: Review card (FR-011)
 
