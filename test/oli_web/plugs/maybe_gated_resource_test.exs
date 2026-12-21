@@ -351,6 +351,42 @@ defmodule Oli.Plugs.MaybeGatedResourceTest do
       end
     end
 
+    test "gives learners the same restriction for a classmate's attempt and an unknown attempt",
+         %{
+           conn: conn,
+           graded_adaptive_page: graded_adaptive_page,
+           section: section
+         } do
+      {:ok, conn: conn, user: learner} = user_conn(%{conn: conn})
+      Sections.enroll(learner.id, section.id, [ContextRoles.get_role(:context_learner)])
+      Sections.mark_section_visited_for_student(section, learner)
+
+      classmate = insert(:user)
+      Sections.enroll(classmate.id, section.id, [ContextRoles.get_role(:context_learner)])
+
+      classmate_attempt =
+        create_attempt(classmate, section, graded_adaptive_page, %{lifecycle_state: :evaluated})
+
+      gating_condition_fixture(%{
+        graded_resource_policy: :allows_nothing,
+        section_id: section.id,
+        resource_id: graded_adaptive_page.resource_id,
+        data: %{end_datetime: yesterday()}
+      })
+
+      {:ok, section} = update_resource_gating_index_fixture(section)
+
+      review_path = fn guid ->
+        ~p"/sections/#{section.slug}/adaptive_lesson/#{graded_adaptive_page.slug}/attempt/#{guid}/review"
+      end
+
+      for guid <- [classmate_attempt.attempt_guid, Ecto.UUID.generate()] do
+        html = conn |> get(review_path.(guid)) |> html_response(403)
+
+        assert html =~ "You are trying to access a resource that is gated"
+      end
+    end
+
     test "keeps the gate on a mismatched attempt review under an :allows_review gate", %{
       conn: conn,
       graded_adaptive_page: graded_adaptive_page,

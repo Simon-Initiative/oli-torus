@@ -175,6 +175,8 @@ requirements:
       from other_section with preview_gating'
     - 'test/oli_web/plugs/maybe_gated_resource_test.exs: keeps the gate on a mismatched attempt review
       under an :allows_review gate'
+    - 'test/oli_web/plugs/maybe_gated_resource_test.exs: gives learners the same restriction for a classmate''s
+      attempt and an unknown attempt'
   - id: AC-015
     title: Revealing content does not change gating conditions, student exceptions, or prerequisite completion,
       and students remain blocked

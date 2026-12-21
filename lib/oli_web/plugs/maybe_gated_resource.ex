@@ -4,6 +4,7 @@ defmodule Oli.Plugs.MaybeGatedResource do
   import OliWeb.Common.FormatDateTime
 
   alias OliWeb.Router.Helpers, as: Routes
+  alias Oli.Accounts
   alias Oli.Accounts.User
   alias Oli.Publishing.DeliveryResolver
   alias Oli.Delivery.Sections
@@ -37,9 +38,9 @@ defmodule Oli.Plugs.MaybeGatedResource do
 
   # Classifies the request once: a page visit, or a review of an attempt that is the requester's
   # own or another user's on this section's page, or that belongs to another section or page.
-  # Gates apply to the attempt owner, so reviewing another user's attempt on this page is not gated
-  # by the reviewer's progress (the review action authorizes the reviewer). A mismatched attempt
-  # always gets the restriction: no graded-resource policy, no reveal.
+  # Gates apply to the attempt owner, so an admin or section instructor reviewing another user's
+  # attempt on this page is not gated by their own progress. A mismatched attempt always gets the
+  # restriction: no graded-resource policy, no reveal.
   defp review_target(
          %{"attempt_guid" => attempt_guid},
          %User{id: user_id},
@@ -55,6 +56,13 @@ defmodule Oli.Plugs.MaybeGatedResource do
 
   defp review_target(_path_params, _user, _section, _resource_id), do: :page
 
+  # Same reviewer rule as the review action (admin or section instructor), checked before skipping
+  # the gate so a learner gets the same restriction for a classmate's attempt as for an unknown one.
+  defp reviews_others?(conn, user, section),
+    do:
+      Accounts.at_least_content_admin?(conn.assigns[:current_author]) or
+        Sections.has_instructor_role?(user, section.slug)
+
   defp enforce_gating(conn, resource_id, revision) do
     %{section: section, current_user: user} = conn.assigns
 
@@ -65,7 +73,10 @@ defmodule Oli.Plugs.MaybeGatedResource do
       blocking_gates ->
         case review_target(conn.path_params, user, section, resource_id) do
           :others_attempt ->
-            conn
+            case reviews_others?(conn, user, section) do
+              true -> conn
+              false -> restrict(conn, section, revision, blocking_gates, :mismatched_attempt)
+            end
 
           :mismatched_attempt ->
             restrict(conn, section, revision, blocking_gates, :mismatched_attempt)
