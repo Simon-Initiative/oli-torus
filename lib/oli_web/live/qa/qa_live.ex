@@ -4,9 +4,8 @@ defmodule OliWeb.Qa.QaLive do
   """
   use OliWeb, :live_view
 
-  import Phoenix.HTML.Link
-
   alias OliWeb.Common.{Utils}
+  alias OliWeb.Projects.ReviewCards
   alias Oli.Authoring.Course
   alias Oli.Qa
   alias OliWeb.Qa.WarningFilter
@@ -31,10 +30,9 @@ defmodule OliWeb.Qa.QaLive do
     subscribe(project.slug)
 
     {:ok,
-     assign(
-       socket,
-       State.initialize_state(ctx, project, read_current_review(project))
-     )}
+     socket
+     |> assign(State.initialize_state(ctx, project, read_current_review(project)))
+     |> assign(publication: ReviewCards.publication_state(project))}
   end
 
   # spin up subscriptions for running of reviews and dismissal of warnings
@@ -144,26 +142,11 @@ defmodule OliWeb.Qa.QaLive do
   def render(assigns) do
     ~H"""
     <div class="container review">
-      <div class="grid grid-cols-12">
-        <div class="col-span-12">
-          <p>
-            Run an automated review before publishing to check for broken links and other common issues that may be present in your course.
-          </p>
-
-          <button
-            class="btn btn-primary mt-3"
-            id="button-publish"
-            phx-click="review"
-            phx-disable-with="Reviewing..."
-          >
-            Run Review
-          </button>
-
-          <%= link to: Routes.resource_path(OliWeb.Endpoint, :preview, @project.slug), class: "btn btn-outline-primary mt-3 ml-2", target: "preview-#{@project.slug}" do %>
-            Preview Course <i class="fas fa-external-link-alt ml-1"></i>
-          <% end %>
-        </div>
-      </div>
+      <ReviewCards.render
+        project={@project}
+        publication={@publication}
+        publish_path={~p"/authoring/project/#{@project.slug}/publish"}
+      />
 
       <%= if !Enum.empty?(@qa_reviews) do %>
         <div class="grid grid-cols-12 mt-4">
@@ -185,6 +168,7 @@ defmodule OliWeb.Qa.QaLive do
                     active={MapSet.member?(@filters, type)}
                     type={type}
                     warnings={Map.get(@warnings_by_type, type)}
+                    id={"filter-#{type}"}
                   />
                 <% end %>
               </div>

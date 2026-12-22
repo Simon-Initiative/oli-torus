@@ -6,6 +6,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.ReviewLive do
   alias Oli.{Publishing, Qa, Repo}
   alias Oli.Resources.ResourceType
   alias OliWeb.Common.Utils
+  alias OliWeb.Projects.ReviewCards
   alias OliWeb.Workspaces.CourseAuthor.Qa.{State, WarningFilter, WarningSummary, WarningDetails}
 
   @impl Phoenix.LiveView
@@ -16,6 +17,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.ReviewLive do
 
     initial_state =
       Map.merge(State.initialize_state(ctx, project, read_current_review(project)), %{
+        publication: ReviewCards.publication_state(project),
         resource_slug: project.slug,
         resource_title: project.title
       })
@@ -35,32 +37,15 @@ defmodule OliWeb.Workspaces.CourseAuthor.ReviewLive do
   @impl Phoenix.LiveView
   def render(assigns) do
     ~H"""
-    <h2 id="header_id" class="pb-2">Review</h2>
+    <h2 id="header_id" class="mt-5 mb-3.5 text-2xl font-semibold leading-8 text-Text-text-high">
+      Review
+    </h2>
     <div class="review">
-      <div class="grid grid-cols-12">
-        <div class="col-span-12">
-          <p>
-            Run an automated review before publishing to check for broken links and other common issues that may be present in your course.
-          </p>
-
-          <button
-            class="btn btn-primary mt-3"
-            id="button-publish"
-            phx-click="review"
-            phx-disable-with="Reviewing..."
-          >
-            Run Review
-          </button>
-
-          <.link
-            class="btn btn-outline-primary mt-3 ml-2"
-            href={~p"/authoring/project/#{@project.slug}/preview"}
-            target={"preview-#{@project.slug}"}
-          >
-            Preview Course <i class="fas fa-external-link-alt ml-1"></i>
-          </.link>
-        </div>
-      </div>
+      <ReviewCards.render
+        project={@project}
+        publication={@publication}
+        publish_path={~p"/workspaces/course_author/#{@project.slug}/publish"}
+      />
 
       <%= if !Enum.empty?(@qa_reviews) do %>
         <div class="grid grid-cols-12 mt-4">

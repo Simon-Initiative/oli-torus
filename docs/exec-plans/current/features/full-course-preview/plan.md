@@ -412,10 +412,10 @@ Verification:
 
 Goal: both Review pages show the two cards in the three publication states, with the existing review intact.
 
-- [ ] Add the cards component next to `PublicationDetails`, following the brief: labelled sections with `h3` headings, badge, description, draft notice (singular and plural), supporting text and actions. It receives the project, the publication state and the Publish path of the page that renders it.
-- [ ] Resolve the publication state on mount from the latest published publication, the working publication and the phase 11 count. Skip the count when the project was never published.
-- [ ] Open full course preview reuses the client-side `phx:template-preview-open` dispatch from Publish, with the sr-only new-tab text. Go to Publish navigates in the same tab.
-- [ ] Render the component in `ReviewLive`, with the title styled as on Publish, and in `QaLive`. Keep the "Run review" event, id and `phx-disable-with`.
+- [x] Add the cards component next to `PublicationDetails`, following the brief: labelled sections with `h3` headings, badge, description, draft notice (singular and plural), supporting text and actions. It receives the project, the publication state and the Publish path of the page that renders it.
+- [x] Resolve the publication state on mount from the latest published publication, the working publication and the phase 11 count. Skip the count when the project was never published.
+- [x] Open full course preview reuses the client-side `phx:template-preview-open` dispatch from Publish, with the sr-only new-tab text. Go to Publish navigates in the same tab.
+- [x] Render the component in `ReviewLive`, with the title styled as on Publish, and in `QaLive`. Keep the "Run review" event, id and `phx-disable-with`.
 
 Verification:
 
