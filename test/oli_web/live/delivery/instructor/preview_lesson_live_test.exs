@@ -1273,7 +1273,9 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
       end
 
       visited_conn =
-        Plug.Test.init_test_session(other_conn, %{"visited_sections" => %{section.slug => true}})
+        Plug.Test.init_test_session(other_conn, %{
+          "visited_sections" => %{section.slug => other_instructor.id}
+        })
 
       for path <- [
             "/sections/#{section.slug}/instructor",
