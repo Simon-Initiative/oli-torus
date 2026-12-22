@@ -85,7 +85,7 @@ The shared hidden-instructor helpers and every branch that depends on them are t
     - enrollable section: `Accounts.is_admin?/1`.
   - Errors are atoms (`:unauthorized`, `:stale_preview_user`, `:author_mismatch`, `:provisioning_failed`) with no fallback.
 - **`OliWeb.PreviewContext` (new, transport).**
-  - Signs and verifies the token: `Phoenix.Token` with salt `"preview context"`, claims `%{"a" => author_id, "u" => preview_user_id}` and a `max_age` of 24 h.
+  - Signs and verifies the token: `Phoenix.Token` with salt `"preview context"`, claims `%{"a" => author_id, "u" => preview_user_id, "s" => section_id}` (the section the context was established for) and a `max_age` of 24 h.
   - Reads the token from the header, the `preview_ctx` query param or the LiveView connect params.
   - Applies the context to the conn or socket:
     - `current_user` becomes the preview user,
@@ -94,7 +94,7 @@ The shared hidden-instructor helpers and every branch that depends on them are t
     - `ctx` is rebuilt.
 - **`OliWeb.Plugs.PreviewContext` (new plug), replacing `auto_enroll_admin`.** It decides the request's identity:
   1. **Token present:** verify and `validate`. Valid → apply the context. Invalid, expired or stale → an HTML GET re-enters with a fresh context for the logged-in author (when still authorized for the section) and applies it; otherwise 403. APIs return 403. It never falls back.
-  2. **No token, no real user, admin author, section known:** `establish` and apply. There is no redirect: the rule is re-derived on every request, and LiveViews patch `preview_ctx` into the URL (so non-LiveView routes such as Manage downloads still answer directly).
+  2. **No token, no real user, admin author, section known:** `establish` and apply. A browser that the removed admin entry left logged in as a section's shared hidden instructor counts as having no real user, so it is never kept as that shared user. There is no redirect: the rule is re-derived on every request, and LiveViews patch `preview_ctx` into the URL (so non-LiveView routes such as Manage downloads still answer directly).
   3. **No token, Instructor View route or preview entry link, admin who is not a real instructor of the section:** same as 2. Links from the section's management pages into its delivery ("Preview Course as Student" on Manage, the lesson links of LTI External Tools, the course logo of the instructor dashboard and of a student's report) are preview entry links (`OliWeb.PreviewContext.entry_path/1`, the `preview_entry=true` param), so an admin with a real learner logged in enters their preview from them. The management pages themselves keep the logged-in identities.
   4. **No token, real user present:** unchanged (real learner or instructor tab).
   5. **API request carrying a guid (activity attempt, resource attempt, page lifecycle, superactivity) whose attempt belongs to a preview user, without a valid context for that same user:** reject (403). This enforces "reject missing or invalid preview context rather than using the session's learner identity".
@@ -109,20 +109,25 @@ The shared hidden-instructor helpers and every branch that depends on them are t
   - **Template exit:** `preview_exit/2` clears the template session keys and redirects to the return destination without a token, so the context ends. No `log_out_user`.
   - **View switch:** `PreviewViewSwitch.path/4` already keeps unknown query params, so `preview_ctx` survives. A test pins this.
 - **Client (small, generic):**
-  - `assets/src/phoenix/preview_context.ts` reads the token from `<meta name="preview-context">`, which the delivery root layouts render when `@preview_token` is set, with `location.search` as a fallback.
+  - `assets/src/phoenix/preview_context.ts` reads the token from `<meta name="preview-context">`, which the delivery and chromeless (full-screen adaptive) root layouts render when `@preview_token` is set, with `location.search` as a fallback. The meta tag wins, so a page re-entered after a reset or an expiry uses its new token even while the URL still holds the old one.
   - The token is added as a header by `makeRequest`, `activity_bridge.ts` and the raw delivery `fetch` calls (discussion, embedded activity, LTI platform).
   - The token is added as a connect param by `LiveSocket`. `UserSocket` already receives it as `token` (`window.userToken`) and only needs `_csrf_token` so the server gets the session.
   - A capture-phase `click`/`submit` listener in `app.ts` adds `preview_ctx` to same-origin `/sections/...` links and forms when the current page has a token.
   - `liveSocket.redirect` and `historyRedirect` are wrapped, so redirects and live navigation pushed by a connected LiveView keep the token too.
+  - Navigation the client builds itself goes through `withPreviewContextUrl`: the adaptive player's Restart, finish, deadline and idle dialogs, the basic page `finalize`, the preview view selector and internal course links of the CAPI iframe (`sourceResolver.ts`).
 - **Server redirects:** while a context is applied, a `before_send` hook adds the token to any redirect to a relative `/sections/...` path (for example a new learner sent to the welcome page).
 - **Server-built URLs** append the token in the context:
   - the adaptive iframe `src` (`lesson_live.ex`),
   - the page lifecycle `redirectTo` and `restartUrl`,
-  - the adaptive player's `previousPageURL`, `nextPageURL` and `overviewURL`,
+  - the adaptive player's `previousPageURL`, `nextPageURL` and `overviewURL` (controller and LiveView),
+  - the view selector's switch path on controller-rendered pages,
   - the legacy superactivity `command_server_url` (as it already does for review mode).
 - **Ownership readers fixed to the assign:**
   - `AttemptController` triggers and LLM feedback use `conn.assigns.current_user`.
-  - `Dialogue.WindowLive` receives `current_user_id` explicitly from the layouts' `live_render` session.
+  - `Dialogue.WindowLive` receives `current_user_id` explicitly from the layouts' `live_render` session, including the full-screen adaptive template (`advanced_delivery.html.eex`).
+  - A delivery LTI launch from a preview tab uses the login hint's user when it is the logged-in author's preview user for the section (`LtiController.authorize_redirect/2`), since the browser session never holds the preview user.
+  - `AuthorizeSectionPreview` (plug and hook) reads the instructor role from the real login, never from the preview user, whose instructor enrollment does not follow a later loss of the author's admin role (`OliWeb.PreviewContext.real_user/1`).
+  - The browser-session caches of the required survey and the onboarding visit record which user completed them, so a preview never skips them for a learner logged in to the same browser.
   - `RedirectByAttemptState` runs after the preview plug and stops falling back to `current_author.id`.
   - The `*_preview` actions in `PageDeliveryController` use `current_user` instead of `current_author || current_user`. The `page_preview` adaptive branch for an admin without a user ("not supported" message) is removed, with its template: an admin always has a preview user there.
 - **Downstream effects** (LMS grade passback, certificates and their emails, xAPI, GenAI) are not changed. They follow `current_user` like any learner, exactly as they already do for the shared hidden user, which has no guard either. The audit records them as pre-existing behavior; adding guards is outside the ticket.
@@ -154,13 +159,15 @@ The shared hidden-instructor helpers and every branch that depends on them are t
 ## 5. Interfaces
 - `Oli.Delivery.PreviewContext`:
   - `establish(Author.t(), Section.t()) :: {:ok, t()} | {:error, :unauthorized | :provisioning_failed | term()}`
-  - `validate(Author.t() | nil, pos_integer(), Section.t() | nil) :: {:ok, t()} | {:error, :unauthorized | :author_mismatch | :stale_preview_user | :provisioning_failed}`. With `section = nil` (section-less API routes) it validates ownership only; the attempt-guid check (rule 5) covers data access.
+  - `validate(Author.t() | nil, pos_integer(), Section.t() | nil) :: {:ok, t()} | {:error, :unauthorized | :author_mismatch | :stale_preview_user | :provisioning_failed}`. With `section = nil` it validates ownership only; the web layer always passes a section (see `OliWeb.PreviewContext.validate/3`).
   - `authorize(Author.t(), Section.t()) :: :ok | {:error, :unauthorized}`
   - `%PreviewContext{author: Author.t(), preview_user: User.t(), section: Section.t() | nil}`
 - `Oli.Accounts.PreviewUsers` is unchanged. `validate/3` loads the user by id and classifies it as current, superseded (`:stale_preview_user`) or not owned (`:author_mismatch`).
 - `OliWeb.PreviewContext`:
   - `sign(PreviewContext.t()) :: String.t()`
-  - `verify(String.t()) :: {:ok, %{author_id, preview_user_id}} | {:error, :invalid | :expired}`
+  - `verify(String.t()) :: {:ok, %{author_id, preview_user_id, section_id}} | {:error, :invalid | :expired}`
+  - `validate(token, Author.t() | nil, Section.t() | nil) :: {:ok, PreviewContext.t()} | {:error, atom()}`: validates against the request's section or, when the request names none, against the token's section
+  - `real_user(assigns) :: User.t() | nil`: the browser's login, whether or not a context is applied
   - `apply_to_conn/2`, `apply_to_socket/2`
   - `token_from_conn/1`: header `x-torus-preview-context`, then query `preview_ctx`
   - `token_from_socket/2`: params, then connect params
@@ -184,18 +191,19 @@ The shared hidden-instructor helpers and every branch that depends on them are t
 - N/A. No caching of the validation. Every request reads the preview user row and the authorization data, which are indexed lookups. If profiling shows a cost, the per-request result can be memoized in assigns. There is no cross-request cache, so a reset takes effect immediately.
 
 ## 9. Performance & Scalability Posture
-- Per preview request: one token verification (CPU only), one indexed `users` lookup (`id`, owner, superseded), an authorization check (for an admin, the author row is already loaded; for a blueprint, `is_author_of_blueprint?`) and an enrollment existence check. Non-preview requests pay only a missing-header/param check.
+- Per preview request: one token verification (CPU only), one indexed `users` lookup (`id`, owner, superseded), an authorization check (for an admin, the author row is already loaded; for a blueprint, `is_author_of_blueprint?`) and an enrollment existence check. A request that names no section adds one `sections` lookup by primary key. Non-preview requests pay only a missing-header/param check.
 - No new N+1 queries, because the check runs once per request or mount, not per item.
 
 ## 10. Failure Modes & Resilience
 - **Invalid, expired or forged token:** HTML GET redirects to re-entry or shows the existing unauthorized redirect; APIs and LiveView events return 403 or halt. Never a fallback.
 - **Stale preview user after a reset:** same as above. Re-entry mints a context for the new user (AC-012).
 - **Provisioning failure:** an error flash with the current redirect (template: `/authoring/products/:slug`; section: the existing unauthorized path). No shared, learner or foreign user (AC-016).
-- **Revoked access:** `authorize` fails on the next request that names a section (AC-015). Routes that do not load the section still check the token against the section in the path. Accepted exception: APIs with no section in the request (`page_lifecycle`, the `state` API, the user socket) check only that the author owns the preview user. A revoked author keeps writing to their own preview user's records until the token expires (24 h). This exposes no other user's data and avoids a section lookup on every API call.
+- **Revoked access:** `authorize` fails on the next request (AC-015). Requests that name a section are checked against it. Requests that name none (page lifecycle, the `state` API, xAPI, activity report, blob, legacy superactivity and the user socket) are checked against the section the token was issued for, at the cost of one section lookup by primary key.
+- **Revoked access with a LiveView already open:** the LiveView rechecks the context on its next mount, which includes every reconnect and live navigation. Events within an open LiveView are not rechecked; every HTTP and API request is.
 - **Token lost on some link the interceptor misses:** with no real user, rule 2 re-establishes the same user, so nothing breaks. With a real learner present, the page renders as the learner, and any attempt guid of the preview user is rejected by rule 5. Tests cover the main navigation surfaces. Such a tab shows no Student Preview header: an admin gets it only with a preview context (`PreviewViewSwitch.preview_view/1`), so the header never labels the learner's own page as a preview.
 - **Routes that never start a preview** (student dashboard, instructor dashboard preview): a token is checked against the section in the path, and an invalid one is rejected instead of re-entering.
 - **Leftover token without an author login:** a URL that still carries `preview_ctx` (history, a copied link) gives a 403 instead of the learner's page. This fails closed on purpose: the request never falls back to another user.
-- **Legacy sessions still holding a hidden-user token:** they keep working as ordinary sessions until they expire. New requests never select hidden users.
+- **Legacy sessions still holding a hidden-user token:** the hidden user is never treated as a real login in a section (rule 2), so an admin entering any delivery route gets their own preview user. Outside delivery the session keeps working until it expires.
 
 ## 11. Observability
 - `Logger.info` for context rejections, with the reason atom and ids only (author id, section id): no tokens, no PII.

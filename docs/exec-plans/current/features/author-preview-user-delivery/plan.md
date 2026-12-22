@@ -199,8 +199,8 @@ MER-6225 is delivered as one ticket and one PR to `master`, built in dependency-
 - Tasks:
   - [x] Manual QA following the PRD QA plan (admin, regular author, admin with a learner, two tabs, Reset), recorded in the PR or Jira. Done 2026-12-11 in the dev server: Gate C and Gate E covered admin entry, view switch, adaptive, a real learner with a preview tab, activity ownership and template launch/exit. This phase added two preview tabs of different sections (each kept its section through navigation and reload) and a reset (`PreviewUsers.reset_preview_user/1`, which has no UI yet): the open tab re-entered with the replacement user, its progress started empty, and the superseded user kept its enrollment and attempt. Views without `handle_params/3` keep the stale token in the URL after a reset; the meta tag, socket and links use the new one, and a reload re-enters.
   - [x] Confirm that no global admin permission, second user store or preview marker on real sections was added, and that Full Course Preview presentation is untouched (AC-024). No migrations, schema or section changes; the only presentation change is the preview-context meta tag.
-  - [ ] Copy `session-identity-audit.md` (final line numbers) into the PR description (AC-019).
-  - [x] Promote `requirements.yml` statuses with proofs. AC-019 stays at `verified_plan` until the PR description carries the audit.
+  - [x] Copy `session-identity-audit.md` (final line numbers) into the PR description (AC-019).
+  - [x] Promote `requirements.yml` statuses with proofs.
   - [x] Run `harness-review` over the full diff. Done 2026-12-11 (security, performance, Elixir, TypeScript, requirements). Fixed, as agreed with Santiago:
     - the student dashboard and instructor dashboard preview routes: the plug checks a token against the section in the path, and their live sessions run `{SetPreviewContext, :token_only}`. Without a token they behave as on `master`;
     - `SectionOps` gets `state.current_author`, which is set in ownership mode too;
@@ -209,7 +209,7 @@ MER-6225 is delivered as one ticket and one PR to `master`, built in dependency-
     - the first LiveView dead render reuses the plug's context;
     - the unused `Sections.ensure_student_enrollment/2` is removed, and `@doc` is added to the new plugs;
     - proofs added or corrected for AC-004, AC-008, AC-012, AC-014, AC-015, AC-016, AC-017 and AC-021.
-    - Accepted exception (AC-015): section-less APIs check only ownership (see `fdd.md`, Failure Modes).
+    - Accepted exception (AC-015): section-less APIs check only ownership. Superseded by the PR review fixes below.
   - [x] Second `harness-review` over the full diff (2026-12-11). Fixed, as agreed with Santiago:
     - `/api/v1/blob` (`:text_api`) now loads the author, so preview tabs can use the new blob API;
     - `:token_only` routes reject an invalid token instead of starting a new preview;
@@ -217,14 +217,25 @@ MER-6225 is delivered as one ticket and one PR to `master`, built in dependency-
     - the context menu also rewrites links;
     - new tests: LiveView rejection on connect, a hint trigger fired for the preview user, template exit with a legacy hidden login, blob API in a preview tab;
     - doc fixes (PRD §8 and §10, AC-020, AC-024, audit header, `validate/3` errors).
+  - [x] PR review (2026-12-21). Fixed, as agreed with Santiago:
+    - client-built delivery navigation keeps the token (`withPreviewContextUrl`): practice Restart, finish, deadline and idle dialogs, basic `finalize`, the view selector and CAPI iframe course links; the full-screen adaptive layout renders the meta tag, so a reload after a reset or an expiry uses the new token;
+    - the server-built view switch path carries the current token;
+    - a delivery LTI launch from a preview tab runs as the preview user;
+    - the full-screen adaptive assistant gets the preview user;
+    - the token carries its section, so requests that name no section are checked against it and a revoked access is rejected everywhere. This replaces the accepted exception recorded above;
+    - a legacy hidden-instructor session counts as no real login when an admin enters delivery;
+    - `AuthorizeSectionPreview` reads the instructor role from the real login, not from the preview user;
+    - the required-survey and onboarding-visit session caches record their user;
+    - the Manage instructor list filters hidden and preview users before paging;
+    - test and doc fixes (fragment kept by `with_token/2`, invite redirect match, scenario actor, adaptive screen preview assertion, stale comments).
   - Deferred by Santiago (low, recorded for follow-up):
     - performance: section loaded on LiveView mounts for admins who will not preview; a stale token in a controller page URL repeats the locking establish on reload; `establish/2` always takes the author lock; `Blueprint.is_author_of_blueprint?/2` counts instead of `exists?`;
     - `PreviewAttemptOwner` checks activity and resource guids but not part attempt guids (pre-existing lack of ownership checks on part endpoints);
     - a leftover token in a URL gives a learner without an author login a 403 (fail-closed, see `fdd.md`);
     - `any` types and the header cast in `preview_context.ts`.
 - Testing Tasks:
-  - [ ] Full backend suite with clean ExUnit output (only with Santiago's go-ahead).
-  - [ ] Frontend tests and type check.
+  - [x] Full backend suite with clean ExUnit output (run by Santiago, 2026-12-21).
+  - [x] Frontend tests and type check.
   - Command(s): `mix format --check-formatted`, `mix compile --warnings-as-errors`, `mix test`, `yarn --cwd assets test`, `yarn --cwd assets run check-types`
 - Definition of Done:
   - All ACs have proofs in `requirements.yml`, the review findings are resolved or explicitly deferred by Santiago, and the PR description is ready.

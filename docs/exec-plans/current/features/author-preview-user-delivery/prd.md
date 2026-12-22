@@ -50,7 +50,7 @@ Requirements are found in requirements.yml
 Requirements are found in requirements.yml
 
 ## 8. Non-Functional Requirements
-- Security: the preview user id is never trusted from the client. Every request revalidates that the real author owns the current preview user and can access the section or template. Accepted exception: APIs with no section in the request (page lifecycle, state API, user socket) check ownership only, so an author whose access is revoked keeps writing to their own preview user until the token expires (24 h). A generated enrollment alone is never authorization. No session token is generated for a preview user.
+- Security: the preview user id is never trusted from the client. Every request revalidates that the real author owns the current preview user and can access the section or template; requests that name no section are checked against the section the context was established for. A generated enrollment alone is never authorization. No session token is generated for a preview user.
 - Privacy: preview activity never writes to a real learner's records. Preview users keep `research_opt_out: true`.
 - Reliability: provisioning is idempotent and safe under concurrent entry, relying on MER-6276's per-author lock and partial unique index. Failures return errors with no fallback identity.
 - Performance: resolving and validating the preview context adds at most a small, bounded number of indexed queries per request, with no N+1 queries on navigation or activity APIs.
