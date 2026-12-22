@@ -183,6 +183,13 @@ defmodule Oli.Delivery.Settings.InProgressDeadlines do
     end
   end
 
+  @doc """
+  Returns the timing a page shows for an open attempt (deadline, auto-submit policy,
+  cutoff, time limit and grace), computed from the current settings and the
+  student's exception.
+  """
+  def current_timing(attempt), do: deadline(attempt, Settings.get_combined_settings(attempt))
+
   defp deadline(attempt, settings) do
     effective = Settings.determine_effective_deadline(attempt, settings)
     auto_submit = settings.late_submit == :disallow

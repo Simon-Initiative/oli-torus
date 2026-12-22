@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import useWindowSize from 'components/hooks/useWindowSize';
 import { getModeFromLocalStorage } from 'components/misc/DarkModeSelector';
@@ -23,6 +23,7 @@ import { selectCurrentActivityTreeAttemptState } from './store/features/groups/s
 import { LayoutType, selectCurrentGroup } from './store/features/groups/slice';
 import { loadInitialPageState } from './store/features/page/actions/loadInitialPageState';
 import { selectScreenIdleExpirationTime } from './store/features/page/slice';
+import { useLiveDeadline } from './useLiveDeadline';
 
 export interface DeliveryProps {
   restrictNavigation?: boolean;
@@ -285,15 +286,13 @@ const Delivery: React.FC<DeliveryProps> = ({
   const screenIdleTimeOutTriggered = useSelector(selectScreenIdleTimeOutTriggered);
 
   const [currentTheme, setCurrentTheme] = useState('auto');
-  // Anchor the server's remaining time to the device clock once per timing update.
-  // Recomputing it on every render would keep moving the deadline forward.
-  // DeadlineTimer treats MAX_SAFE_INTEGER as an assessment without a deadline.
-  const localDeadline = useMemo(() => {
-    if (!effectiveEndTime) {
-      return Number.MAX_SAFE_INTEGER;
-    }
-    return effectiveEndTime - currentServerTime + Date.now();
-  }, [currentServerTime, effectiveEndTime]);
+  const liveDeadline = useLiveDeadline({
+    attemptGuid: resourceAttemptGuid,
+    effectiveEndTime,
+    currentServerTime,
+    lateSubmit,
+    enabled: graded && !reviewMode && !previewMode && !!resourceAttemptGuid,
+  });
 
   let LayoutView: React.FC<LayoutProps> = () => <div>Unknown Layout</div>;
   if (currentGroup?.layout === LayoutType.DECK) {
@@ -527,7 +526,26 @@ const Delivery: React.FC<DeliveryProps> = ({
         />
       ) : null}
       {!reviewMode && (
-        <DeadlineTimer deadline={localDeadline} lateSubmit={lateSubmit} overviewURL={overviewURL} />
+        <DeadlineTimer
+          deadline={liveDeadline.deadline}
+          lateSubmit={liveDeadline.lateSubmit}
+          overviewURL={overviewURL}
+          onTiming={liveDeadline.apply}
+        />
+      )}
+      {!reviewMode && (
+        // Below the timer, and shown even while the timer hides with over an hour left.
+        <div
+          role="status"
+          aria-live="polite"
+          className={
+            liveDeadline.notice
+              ? 'fixed top-24 right-2 z-[2000] p-2 text-sm bg-body text-body-900 border-[#d9d9de] border-[1px]'
+              : 'sr-only'
+          }
+        >
+          {liveDeadline.notice}
+        </div>
       )}
       {screenIdleTimeOutTriggered ? (
         <ScreenIdleTimeOutDialog remainingTime={5} signoutUrl={signoutUrl} />

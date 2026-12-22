@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { useSelector } from 'react-redux';
+import type { DeadlineTiming } from '../../../../phoenix/deadline_channel';
 import { useToggle } from 'components/hooks/useToggle';
 import { finalizePageAttempt } from 'data/persistence/page_lifecycle';
 import {
@@ -82,7 +83,9 @@ export const DeadlineTimer: React.FC<{
   deadline: number;
   lateSubmit: 'allow' | 'disallow';
   overviewURL: string;
-}> = ({ deadline, lateSubmit, overviewURL }) => {
+  /** Receives the timing the server returns at zero, so the lesson can announce an extension. */
+  onTiming?: (timing: DeadlineTiming) => void;
+}> = ({ deadline, lateSubmit, overviewURL, onTiming }) => {
   const isPreviewMode = useSelector(selectPreviewMode);
   const graded = useSelector(selectIsGraded);
   const revisionSlug = useSelector(selectPageSlug);
@@ -166,12 +169,18 @@ export const DeadlineTimer: React.FC<{
       if (result === 'failed' || result.result === 'failure') return offerRetry();
       if ('deadline' in result) {
         setSubmission('idle');
-        if (result.deadline === null) return;
+        if (result.deadline === null) return onTiming?.(result);
         // The instructor can allow late work without moving the deadline.
         // Keeping 'disallow' would immediately trigger another submission.
+        const previousDue = due;
         due = Date.now() + (result.deadline - result.serverTime);
         policy = result.autoSubmit ? 'disallow' : 'allow';
-        return tick();
+        tick();
+        // Report only an extension, so the lesson can announce it. A policy-only
+        // change stays local: new props would restart this effect, and an overdue
+        // restart with late work allowed hides the warning tick() just opened.
+        if (due >= previousDue + 1000) onTiming?.(result);
+        return;
       }
       if (result.commandResult === 'failure' && result.reason !== 'already_submitted') {
         return offerRetry();
@@ -194,6 +203,7 @@ export const DeadlineTimer: React.FC<{
     attemptGuid,
     showLatePopup,
     hideLatePopup,
+    onTiming,
   ]);
 
   if (isPreviewMode) return null;

@@ -75,6 +75,66 @@ it('waits for confirmed expiry before showing the adaptive redirect dialog', asy
   expect(view.getByRole('dialog')).toBeTruthy();
 });
 
+it('reports the timing of an extension found at zero, so the lesson can announce it', async () => {
+  jest.useFakeTimers();
+  const reply = { serverTime: 5000, deadline: 65000, autoSubmit: true };
+  (makeRequest as jest.Mock).mockResolvedValueOnce({
+    result: 'success',
+    commandResult: 'failure',
+    reason: 'deadline_changed',
+    ...reply,
+  });
+  const onTiming = jest.fn();
+  render(
+    <DeadlineTimer
+      deadline={Date.now() + 1000}
+      lateSubmit="disallow"
+      overviewURL="/overview"
+      onTiming={onTiming}
+    />,
+  );
+
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  expect(onTiming).toHaveBeenCalledWith(expect.objectContaining(reply));
+});
+
+it('keeps the late warning when the instructor allowed late work without moving the deadline', async () => {
+  jest.useFakeTimers();
+  // Offline at zero: the reply keeps the same deadline but now allows late work.
+  (makeRequest as jest.Mock).mockResolvedValueOnce({
+    result: 'success',
+    commandResult: 'failure',
+    reason: 'deadline_changed',
+    serverTime: 5000,
+    deadline: 5000,
+    autoSubmit: false,
+  });
+  const deadline = Date.now() + 1000;
+  // Like the lesson, follow any timing the timer reports.
+  const Lesson = () => {
+    const [lateSubmit, setLateSubmit] = React.useState<'allow' | 'disallow'>('disallow');
+    return (
+      <DeadlineTimer
+        deadline={deadline}
+        lateSubmit={lateSubmit}
+        overviewURL="/overview"
+        onTiming={(timing) => setLateSubmit(timing.autoSubmit ? 'disallow' : 'allow')}
+      />
+    );
+  };
+  const view = render(<Lesson />);
+
+  await act(async () => {
+    jest.advanceTimersByTime(1000);
+  });
+
+  expect(view.getByRole('dialog').textContent).toContain('marked as late');
+  expect(makeRequest).toHaveBeenCalledTimes(1);
+});
+
 it('does not mark manual adaptive submissions as automatic', () => {
   finalizePageAttempt('section', 'page', 'attempt');
   expect(JSON.parse((makeRequest as jest.Mock).mock.calls[0][0].body)).not.toHaveProperty('auto');

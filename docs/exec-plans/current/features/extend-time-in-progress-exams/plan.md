@@ -7,7 +7,7 @@
   - Extensions apply to in-progress attempts from every writer that can move a deadline: assessment
     settings (single and bulk apply), the scheduler, and student exception create/delete.
   - The server checks the real deadline before any automatic submission.
-  - Open browsers are updated: live on basic pages, check-before-expiry (plus optional polling) on
+  - Open browsers are updated: live on basic pages and on
     adaptive pages. Students see a short "Your time has been extended by 30m" notice.
   - Bulk "Extend time" action for students currently taking an exam.
   - **Blocking time reductions** for in-progress attempts (pending reporter confirmation). It must
@@ -495,24 +495,61 @@ Verification:
 
 Goal: adaptive delivery never auto-submits on a stale deadline and shows the extension.
 
-- [ ] Move the adaptive deadline and `lateSubmit` (`Delivery.tsx`, `effectiveEndTime`) into state
+- [x] Move the adaptive deadline and `lateSubmit` (`Delivery.tsx`, `effectiveEndTime`) into state
   that can be updated, including a deadline that disappears or appears. `DeadlineTimer.tsx` already
   restarts when `deadline` changes.
-- [ ] Before showing `LessonDeadlineDialog` and auto-finalizing, ask the server for the current
-  cutoff (Phase 2 response or a light endpoint). If it was extended, update the deadline, show the
-  notice and continue.
-- [ ] Use the Phase 6 browser calculation for both pre-expiry checks and polling. Compare the
-  last applied deadline for this attempt with the server's absolute deadline so multiple edits
-  between checks produce one notice for the full extension.
-- [ ] Optional: poll the light endpoint every 1–2 minutes while the attempt is open, so the notice
-  shows soon after the extension.
-- [ ] Cover the "with chrome" (iframe) and chromeless variants.
+- [x] Before showing `LessonDeadlineDialog` and auto-finalizing, ask the server for the current
+  cutoff (the Phase 2 response). If it was extended, update the deadline, show the notice and
+  continue.
+- [x] Use the Phase 6 browser calculation for the notice. Compare the last applied deadline for this
+  attempt with the server's absolute deadline so multiple edits produce one notice for the full
+  extension.
+- [x] Push changes to open lessons instead of polling (see below).
+- [x] Cover the "with chrome" (iframe), chromeless and secure assessment variants.
+
+Implementation notes:
+- Graded adaptive lessons are controller pages (`PageDeliveryController.page_fullscreen`), including
+  secure assessments and the iframe inside the "with chrome" LiveView. Secure pages with course
+  chrome render the same React app inside LiveView. No LiveView process can push to the controller
+  pages, so the lesson joins `deadline:<guid>` on a new read-only socket
+  (`OliWeb.DeadlineSocket`, `/v1/deadline`). It forwards the Phase 6 broadcast in every variant.
+  The channel topic differs from the PubSub topic `attempt_deadline:<guid>`: Phoenix subscribes a
+  channel to its own topic, so a shared name would deliver each change twice.
+- The socket authenticates with the browser session, which Phoenix loads only with a valid CSRF
+  token. `OliWeb.UserSocket` cannot be used: secure assessment sessions deliberately get no client
+  token (MER-6005). The socket id is the session's live socket id, so signing out and
+  `POST /secure-assessment/exit` disconnect it.
+- `OliWeb.AttemptDeadlineChannel` joins only the session user's open graded attempt, through the same
+  `SecureAssessments.authorize/4` policy as the attempt's other requests: a secure session may only
+  watch the exam it was admitted to, and an ordinary session cannot watch a secure exam. It sends the
+  current deadline on join (correcting clock skew and catching up after a reconnect), forwards newer
+  versions only, and ignores browser input. Like the secure assessment LiveView hook, it reloads the
+  session by token id and re-authorizes the attempt on join and before every push; a revoked
+  session, a submitted attempt, or an exam made secure under an ordinary session closes the
+  channel, and the client then closes its socket.
+- `useLiveDeadline` (`assets/src/apps/delivery/useLiveDeadline.ts`) owns the deadline for
+  `DeadlineTimer`. It applies pushes, refreshed props and the timing `DeadlineTimer` gets at zero,
+  ignores a repeated deadline so a reconnect cannot cancel a submission in flight, and shows the
+  notice for 10 seconds below the timer, even while the timer hides with over an hour left. Review,
+  preview and attempts without a GUID do not connect. Student Preview attempts are real attempts and
+  connect.
+- The notice text, format and sessionStorage baseline moved to `assets/src/utils/deadline_notice.ts`,
+  shared with the basic page countdown.
+- Secure basic pages (Phase 6) redirected the student to `/secure-assessment/restricted` on a deadline
+  change, because the secure LiveView hook denies unlisted messages. The hook now allows
+  `deadline_changed` only for the attempt the session is taking.
+- Initial props stay in whole seconds: attempt start times and dates are stored as `:utc_datetime`,
+  so deadlines never carry milliseconds.
 
 Verification:
-- Jest tests for the deadline state, the check-before-expiry flow and the notice. Cover multiple
-  extensions between checks and a repeated response with the same deadline.
-- Controller or API tests for the cutoff endpoint, including authorization (the student's own attempt
-  only).
+- Channel tests: session connect and socket id, join of the student's own open graded attempt with
+  the current deadline, newer versions forwarded and older ignored, other students', submitted,
+  ungraded and unknown attempts rejected, secure scope enforced both ways, browser input ignored.
+- Jest tests for the deadline state, the notice, clock skew, a late-policy change, a removed
+  deadline, a reload after an extension, refreshed props, disabled modes, the channel client
+  (CSRF, refused join, cleanup) and the timing reported by `DeadlineTimer` at zero.
+- LiveView tests for the secure basic page: an extension reaches the timer without leaving the exam,
+  and a change for another attempt is still denied.
 
 ## Phase 8: Bulk "Extend time" action
 
@@ -592,5 +629,4 @@ Record concise verification results, material deviations and remaining blockers 
 - Reporter confirmation of the blocking (Phase 9). If declined, revert or drop the Phase 9 commit. Showing a
   "time reduced" notice to students would then be a follow-up.
 - Inline notice versus toast for students (Phase 6), decided on a live preview.
-- Whether adaptive polling (Phase 7, optional task) ships.
 - Whether Phase 8 (bulk "Extend time") stays in this ticket or becomes a follow-up.

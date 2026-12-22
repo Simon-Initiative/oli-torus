@@ -1,4 +1,10 @@
 import type { DeadlineReply } from 'data/persistence/page_lifecycle';
+import {
+  NOTICE_MS,
+  extensionNotice,
+  recallDeadline as recall,
+  rememberDeadline as remember,
+} from 'utils/deadline_notice';
 import { delaySubmission } from './delayed_submit';
 
 /** A pushed deadline change. Grace and the attempt are present when LessonLive pushes it. */
@@ -7,37 +13,7 @@ export type DeadlineUpdate = DeadlineReply & {
   attemptGuid?: string;
 };
 
-const NOTICE_MS = 10000;
 const MINUTE_MS = 60000;
-
-/*
- * The last deadline this tab applied, per attempt. LiveView replaces the timer
- * element when it rejoins after a disconnect or switches the timer mode, so the
- * new hook would otherwise compare against a deadline that already includes the
- * extension and miss the notice. "none" records a removed deadline, so one that
- * comes back is treated as new rather than as an extension.
- */
-const storageKey = (guid: string) => `torus-attempt-deadline:${guid}`;
-
-function recall(guid: string | undefined): number | null | undefined {
-  if (!guid) return undefined;
-  try {
-    const value = sessionStorage.getItem(storageKey(guid));
-    if (value === null) return undefined;
-    return value === 'none' ? null : Number(value);
-  } catch {
-    return undefined;
-  }
-}
-
-function remember(guid: string | undefined, deadline: number | null) {
-  if (!guid) return;
-  try {
-    sessionStorage.setItem(storageKey(guid), deadline === null ? 'none' : String(deadline));
-  } catch {
-    // Storage can be unavailable (private mode quotas); the notice is best effort.
-  }
-}
 
 // LiveView removes the timer element before dispatching the push that removed the
 // deadline, so only this window listener sees that change.
@@ -98,9 +74,10 @@ export const CountdownTimer = {
 
     // Minutes and seconds like the countdown, so the notice compares with it at a glance.
     const announceExtension = (from: number | null | undefined, to: number | null) => {
-      if (from == null || to === null || to - from < 1000) return;
+      const text = extensionNotice(from, to);
+      if (!text) return;
       clearTimeout(noticeTimeout);
-      notice.textContent = `Your time has been extended by ${formatExtension(to - from)}`;
+      notice.textContent = text;
       noticeTimeout = setTimeout(() => (notice.textContent = ''), NOTICE_MS);
     };
 
@@ -188,18 +165,6 @@ export const CountdownTimer = {
 
 export function formatTimerMessage(realDeadlineInMs: number, now: number) {
   return 'Time remaining: ' + formatDuration(realDeadlineInMs - now) + ' ';
-}
-
-/**
- * Formats an extension in the countdown's units, leaving out a zero part:
- * "30m", "10m 37s" or "30s". Like the countdown, it never switches to hours.
- */
-export function formatExtension(distance: number) {
-  const minutes = Math.floor(distance / (1000 * 60));
-  const seconds = Math.floor((distance % (1000 * 60)) / 1000);
-  if (minutes === 0) return seconds + 's';
-  if (seconds === 0) return minutes + 'm';
-  return minutes + 'm ' + seconds + 's';
 }
 
 /** Formats a duration as the countdown shows it, for example "28m 5s". */
