@@ -615,7 +615,7 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.DirectedDiscussionTest do
 
       # Create and then delete the post (simulating deletion)
       post = create_post(user, section, activity_revision.resource_id, "Test post")
-      Collaboration.delete_posts(post)
+      delete_post_fixture(post)
 
       assert {:ok, :new_attempt_created} =
                DirectedDiscussion.create_new_attempt_if_evaluated_and_requirements_not_met(
@@ -689,7 +689,7 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.DirectedDiscussionTest do
                )
 
       # Delete one post (now only 2 posts, but need 2, so should still be met)
-      Collaboration.delete_posts(post1)
+      delete_post_fixture(post1)
 
       assert {:ok, :requirements_met} =
                DirectedDiscussion.create_new_attempt_if_evaluated_and_requirements_not_met(
@@ -700,7 +700,7 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.DirectedDiscussionTest do
                )
 
       # Delete another post (now only 1 post, requirement not met)
-      Collaboration.delete_posts(post2)
+      delete_post_fixture(post2)
 
       assert {:ok, :new_attempt_created} =
                DirectedDiscussion.create_new_attempt_if_evaluated_and_requirements_not_met(
@@ -764,7 +764,7 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.DirectedDiscussionTest do
                )
 
       # Delete the reply (requirement no longer met)
-      Collaboration.delete_posts(reply)
+      delete_post_fixture(reply)
 
       assert {:ok, :new_attempt_created} =
                DirectedDiscussion.create_new_attempt_if_evaluated_and_requirements_not_met(

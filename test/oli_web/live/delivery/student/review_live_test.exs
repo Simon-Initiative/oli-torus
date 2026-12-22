@@ -7,6 +7,7 @@ defmodule OliWeb.Delivery.Student.ReviewLiveTest do
   import Ecto.Query, warn: false
 
   alias Lti_1p3.Roles.ContextRoles
+  alias Oli.Delivery.Page.PageContext
   alias Oli.Delivery.Sections
   alias Oli.Repo
   alias Oli.Resources.ResourceType
@@ -231,14 +232,14 @@ defmodule OliWeb.Delivery.Student.ReviewLiveTest do
 
     # schedule start and end date for unit 1 section resource
     Sections.get_section_resource(section.id, unit_1_revision.resource_id)
-    |> Sections.update_section_resource(%{
+    |> put_section_resource_fields(%{
       start_date: ~U[2023-10-31 20:00:00Z],
       end_date: ~U[2023-12-31 20:00:00Z]
     })
 
     # schedule start and end date for page 2 section resource
     Sections.get_section_resource(section.id, page_2_revision.resource_id)
-    |> Sections.update_section_resource(%{
+    |> put_section_resource_fields(%{
       start_date: ~U[2023-11-10 20:00:00Z],
       end_date: ~U[2023-11-14 20:00:00Z]
     })
@@ -399,7 +400,7 @@ defmodule OliWeb.Delivery.Student.ReviewLiveTest do
       page_1: page_1
     } do
       {:ok, section} =
-        Sections.update_section(section, %{
+        put_section_fields(section, %{
           requires_enrollment: true
         })
 
@@ -555,7 +556,7 @@ defmodule OliWeb.Delivery.Student.ReviewLiveTest do
       page_2: page_2
     } do
       {:ok, section} =
-        Sections.update_section(section, %{display_curriculum_item_numbering: false})
+        put_section_fields(section, %{display_curriculum_item_numbering: false})
 
       Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
       Sections.mark_section_visited_for_student(section, user)
@@ -579,7 +580,7 @@ defmodule OliWeb.Delivery.Student.ReviewLiveTest do
       unit_1: unit_1
     } do
       {:ok, section} =
-        Sections.update_section(section, %{unnumbered_unit_ids: [unit_1.resource_id]})
+        put_section_fields(section, %{unnumbered_unit_ids: [unit_1.resource_id]})
 
       Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
       Sections.mark_section_visited_for_student(section, user)
@@ -960,7 +961,7 @@ defmodule OliWeb.Delivery.Student.ReviewLiveTest do
 
       # Disallow review submission for this page
       section_resource = Sections.get_section_resource(section.id, page_1.resource_id)
-      Sections.update_section_resource(section_resource, %{review_submission: :disallow})
+      put_section_resource_fields(section_resource, %{review_submission: :disallow})
 
       # Create an attempt for the student
       attempt = create_attempt(student, section, page_1)
@@ -993,7 +994,7 @@ defmodule OliWeb.Delivery.Student.ReviewLiveTest do
 
       # Disallow review submission for this page
       section_resource = Sections.get_section_resource(section.id, page_1.resource_id)
-      Sections.update_section_resource(section_resource, %{review_submission: :disallow})
+      put_section_resource_fields(section_resource, %{review_submission: :disallow})
 
       # Create an attempt for the student
       attempt = create_attempt(student, section, page_1)
@@ -1074,6 +1075,64 @@ defmodule OliWeb.Delivery.Student.ReviewLiveTest do
 
       assert html =~ "/sections/#{section.slug}/debugger/#{attempt.attempt_guid}"
     end
+  end
+
+  describe "instructor preview notes" do
+    setup [:user_conn]
+
+    setup do
+      bank_selection_section_fixture()
+    end
+
+    test "shows a note before each bank-selected question when instructors review their own attempt",
+         %{conn: conn, user: user, section: section, bank_page: bank_page} do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      attempt = visit_bank_page(section, bank_page, user)
+
+      {:ok, view, _html} =
+        live(conn, Utils.review_live_path(section.slug, bank_page.slug, attempt.attempt_guid))
+
+      ensure_content_is_visible(view)
+
+      assert view
+             |> render()
+             |> Floki.parse_document!()
+             |> Floki.find("[data-instructor-preview-note]")
+             |> length() == 2
+
+      assert has_element?(
+               view,
+               "[data-instructor-preview-note]",
+               "This is one example of a question students may receive from the activity bank."
+             )
+    end
+
+    test "does not show notes when instructors review a student's attempt", %{
+      conn: conn,
+      user: user,
+      section: section,
+      bank_page: bank_page
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      student = insert(:user)
+      Sections.enroll(student.id, section.id, [ContextRoles.get_role(:context_learner)])
+      attempt = visit_bank_page(section, bank_page, student)
+
+      {:ok, view, _html} =
+        live(conn, Utils.review_live_path(section.slug, bank_page.slug, attempt.attempt_guid))
+
+      ensure_content_is_visible(view)
+
+      assert has_element?(view, ".activity-container")
+      refute has_element?(view, "[data-instructor-preview-note]")
+    end
+  end
+
+  defp visit_bank_page(section, bank_page, user) do
+    %PageContext{resource_attempts: [attempt | _]} =
+      PageContext.create_for_visit(section, bank_page.slug, user, UUID.uuid4())
+
+    attempt
   end
 
   defp ensure_content_is_visible(view) do

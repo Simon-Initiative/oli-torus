@@ -2,8 +2,9 @@ defmodule OliWeb.Certificates.CertificatesSettingsLive do
   use OliWeb, :live_view
 
   alias Oli.Accounts
+  alias Oli.Auditing.Context
   alias Oli.Delivery.Certificates
-  alias Oli.Delivery.Sections
+  alias Oli.Delivery.Sections.Audited, as: SectionsAudited
   alias Oli.Delivery.Sections.Section
   alias Oli.Repo.Paging
   alias Oli.Repo.Sorting
@@ -30,13 +31,15 @@ defmodule OliWeb.Certificates.CertificatesSettingsLive do
       {:error, e} ->
         Mount.handle_error(socket, {:error, e})
 
-      {_, _, section} ->
+      {_, actor, section} ->
         certificate = Certificates.get_certificate_by(%{section_id: section.id})
 
         {:ok,
          socket
+         |> assign(actor: actor)
          |> assign(section: section)
          |> assign(section_changeset: Section.changeset(section))
+         |> assign(toggle_version: 0)
          |> assign(certificate: certificate)}
     end
   end
@@ -158,8 +161,10 @@ defmodule OliWeb.Certificates.CertificatesSettingsLive do
         <div role="title" class="self-stretch text-2xl font-normal">
           Certificate Settings
         </div>
+        <%!-- A new id after a failed save replaces the form, so it shows the saved value --%>
         <.form
           :if={!@read_only}
+          id={"certificate_toggle_form_#{@toggle_version}"}
           for={@section_changeset}
           phx-change="toggle_certificate"
           class="self-stretch justify-start items-center gap-3 inline-flex"
@@ -213,6 +218,7 @@ defmodule OliWeb.Certificates.CertificatesSettingsLive do
     <.live_component
       module={DesignTab}
       id="design_component"
+      actor={@actor}
       section={@section}
       certificate={@certificate}
       active_tab={@active_tab}
@@ -226,6 +232,7 @@ defmodule OliWeb.Certificates.CertificatesSettingsLive do
     <.live_component
       module={ThresholdsTab}
       id="thresholds_component"
+      actor={@actor}
       section={@section}
       certificate={@certificate}
       active_tab={@active_tab}
@@ -294,17 +301,27 @@ defmodule OliWeb.Certificates.CertificatesSettingsLive do
   def handle_event("toggle_certificate", params, socket) do
     certificate_enabled = params["certificate_enabled"] == "on"
 
-    case Sections.update_section(socket.assigns.section, %{
-           certificate_enabled: certificate_enabled
-         }) do
+    case SectionsAudited.set_certificate_enabled(
+           audit_context(socket),
+           socket.assigns.section,
+           certificate_enabled
+         ) do
       {:ok, section} ->
         {:noreply,
          assign(socket, section: section, section_changeset: Section.changeset(section))}
 
-      {:error, changeset} ->
+      {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign(socket, section_changeset: changeset)}
+
+      {:error, _reason} ->
+        {:noreply,
+         socket
+         |> update(:toggle_version, &(&1 + 1))
+         |> put_flash(:error, "Could not update the certificate settings.")}
     end
   end
+
+  defp audit_context(socket), do: Context.for_actor(socket.assigns.actor, source: :ui)
 
   defp read_only?(:read_only, author), do: !Accounts.is_admin?(author)
   defp read_only?(_, _author), do: false

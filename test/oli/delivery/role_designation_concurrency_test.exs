@@ -7,6 +7,7 @@ defmodule Oli.Delivery.RoleDesignationConcurrencyTest do
   alias Ecto.Adapters.SQL.Sandbox
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Accounts.User
+  alias Oli.Auditing.LogEvent
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.{RoleDesignation, Section}
   alias Oli.Repo
@@ -26,6 +27,11 @@ defmodule Oli.Delivery.RoleDesignationConcurrencyTest do
 
     on_exit(fn ->
       Sandbox.unboxed_run(Repo, fn ->
+        Repo.transaction(fn ->
+          Repo.query!("SET LOCAL oli.audit_log_allow_mutation = 'on'")
+          Repo.delete_all(from e in LogEvent, where: e.section_id == ^section.id)
+        end)
+
         Repo.delete_all(
           from r in "enrollments_context_roles", where: r.enrollment_id == ^enrollment.id
         )

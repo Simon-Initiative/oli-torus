@@ -1,5 +1,6 @@
 defmodule OliWeb.Live.Components.Sections.NotesComponentTest do
-  use OliWeb.ConnCase, async: true
+  # `reject_audit_inserts/0` locks the audit table until the test ends
+  use OliWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest
   import LiveComponentTests
@@ -84,6 +85,7 @@ defmodule OliWeb.Live.Components.Sections.NotesComponentTest do
     } do
       {:ok, view, _html} =
         live_component_isolated(conn, NotesComponent, %{
+          actor: insert(:author),
           id: "notes-test",
           section: product,
           collab_space_pages_count: 0,
@@ -106,6 +108,7 @@ defmodule OliWeb.Live.Components.Sections.NotesComponentTest do
     } do
       {:ok, view, _html} =
         live_component_isolated(conn, NotesComponent, %{
+          actor: insert(:author),
           id: "notes-test",
           section: product,
           collab_space_pages_count: 1,
@@ -128,6 +131,7 @@ defmodule OliWeb.Live.Components.Sections.NotesComponentTest do
     } do
       {:ok, view, _html} =
         live_component_isolated(conn, NotesComponent, %{
+          actor: insert(:author),
           id: "notes-test",
           section: product,
           collab_space_pages_count: pages_count,
@@ -147,6 +151,7 @@ defmodule OliWeb.Live.Components.Sections.NotesComponentTest do
     } do
       {:ok, view, _html} =
         live_component_isolated(conn, NotesComponent, %{
+          actor: insert(:author),
           id: "notes-test",
           section: product,
           collab_space_pages_count: 0,
@@ -172,13 +177,16 @@ defmodule OliWeb.Live.Components.Sections.NotesComponentTest do
       pages_count: pages_count
     } do
       # First enable notes for all pages
-      Collaboration.enable_all_page_collab_spaces_for_section(
-        product.slug,
-        %Oli.Resources.Collaboration.CollabSpaceConfig{status: :enabled}
-      )
+      {:ok, _} =
+        Oli.Delivery.Sections.Audited.set_section_notes(
+          audit_context(),
+          product,
+          %Oli.Resources.Collaboration.CollabSpaceConfig{status: :enabled}
+        )
 
       {:ok, view, _html} =
         live_component_isolated(conn, NotesComponent, %{
+          actor: insert(:author),
           id: "notes-test",
           section: product,
           collab_space_pages_count: pages_count,
@@ -208,6 +216,7 @@ defmodule OliWeb.Live.Components.Sections.NotesComponentTest do
     } do
       {:ok, view, _html} =
         live_component_isolated(conn, NotesComponent, %{
+          actor: insert(:author),
           id: "notes-test",
           section: product,
           collab_space_pages_count: 0,
@@ -240,13 +249,16 @@ defmodule OliWeb.Live.Components.Sections.NotesComponentTest do
       pages_count: pages_count
     } do
       # Enable notes first
-      Collaboration.enable_all_page_collab_spaces_for_section(
-        product.slug,
-        %Oli.Resources.Collaboration.CollabSpaceConfig{status: :enabled}
-      )
+      {:ok, _} =
+        Oli.Delivery.Sections.Audited.set_section_notes(
+          audit_context(),
+          product,
+          %Oli.Resources.Collaboration.CollabSpaceConfig{status: :enabled}
+        )
 
       {:ok, view, _html} =
         live_component_isolated(conn, NotesComponent, %{
+          actor: insert(:author),
           id: "notes-test",
           section: product,
           collab_space_pages_count: pages_count,
@@ -270,6 +282,59 @@ defmodule OliWeb.Live.Components.Sections.NotesComponentTest do
       view |> form("#notes-test-toggle-notes", %{}) |> render_change()
 
       assert_received {:notes_count, 0}
+    end
+
+    test "records the notes toggle as the actor", %{
+      conn: conn,
+      product: product,
+      pages_count: pages_count
+    } do
+      actor = insert(:author)
+
+      {:ok, view, _html} =
+        live_component_isolated(conn, NotesComponent, %{
+          actor: actor,
+          id: "notes-test",
+          section: product,
+          collab_space_pages_count: 0,
+          pages_count: pages_count
+        })
+
+      view |> form("#notes-test-toggle-notes", %{}) |> render_change()
+
+      event =
+        assert_audited(:notes_settings_changed, section_id: product.id, actor: actor, source: :ui)
+
+      assert event.details["page_count"] == pages_count
+      assert event.changes["status"]["after"] == "enabled"
+    end
+
+    test "a failed save renders the toggle again from the saved setting", %{
+      conn: conn,
+      product: product,
+      pages_count: pages_count
+    } do
+      {:ok, view, _html} =
+        live_component_isolated(conn, NotesComponent, %{
+          actor: insert(:author),
+          id: "notes-test",
+          section: product,
+          collab_space_pages_count: 0,
+          pages_count: pages_count
+        })
+
+      reject_audit_inserts()
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        view |> form("#notes-test-toggle-notes", %{}) |> render_change()
+      end)
+
+      # The toggle is rendered again, unchecked, and nothing was saved
+      assert has_element?(view, "#notes-test-toggle-wrapper-1")
+      refute has_element?(view, "#notes-test-toggle-notes_checkbox[checked]")
+
+      assert {0, _total} =
+               Collaboration.count_collab_spaces_enabled_in_pages_for_section(product.slug)
     end
   end
 end

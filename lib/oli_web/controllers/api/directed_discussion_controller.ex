@@ -16,6 +16,7 @@ defmodule OliWeb.Api.DirectedDiscussionController do
   use OliWeb, :controller
   use OpenApiSpex.Controller
 
+  alias Oli.Auditing.Context
   alias Oli.Repo
   alias Oli.Delivery.Sections
 
@@ -171,39 +172,49 @@ defmodule OliWeb.Api.DirectedDiscussionController do
                      post.section_id == section.id and
                      post.resource_id == resource_id_int and
                      Sections.is_enrolled?(current_user.id, section_slug) do
-                  Collaboration.delete_posts(post)
+                  case Collaboration.Audited.delete_post(
+                         Context.for_actor(current_user, source: :api),
+                         section,
+                         post.id
+                       ) do
+                    {:ok, _count} ->
+                      PubSub.broadcast(
+                        Oli.PubSub,
+                        topic_name(section_slug, resource_id_int),
+                        {:post_deleted, post_id_int, current_user.id}
+                      )
 
-                  PubSub.broadcast(
-                    Oli.PubSub,
-                    topic_name(section_slug, resource_id_int),
-                    {:post_deleted, post_id_int, current_user.id}
-                  )
+                      # Check if participation requirements are still met after deletion
+                      # If not, create a new activity attempt (old evaluated attempt remains unchanged)
+                      Task.Supervisor.async_nolink(Oli.TaskSupervisor, fn ->
+                        case DirectedDiscussion.create_new_attempt_if_evaluated_and_requirements_not_met(
+                               section_slug,
+                               section.id,
+                               resource_id_int,
+                               current_user.id,
+                               datashop_session_id
+                             ) do
+                          {:ok, _} ->
+                            :ok
 
-                  # Check if participation requirements are still met after deletion
-                  # If not, create a new activity attempt (old evaluated attempt remains unchanged)
-                  Task.Supervisor.async_nolink(Oli.TaskSupervisor, fn ->
-                    case DirectedDiscussion.create_new_attempt_if_evaluated_and_requirements_not_met(
-                           section_slug,
-                           section.id,
-                           resource_id_int,
-                           current_user.id,
-                           datashop_session_id
-                         ) do
-                      {:ok, _} ->
-                        :ok
+                          {:error, reason} ->
+                            require Logger
 
-                      {:error, reason} ->
-                        require Logger
+                            Logger.warning(
+                              "Failed to check/create new attempt for Directed Discussion activity after post deletion: #{inspect(reason)}"
+                            )
+                        end
+                      end)
 
-                        Logger.warning(
-                          "Failed to check/create new attempt for Directed Discussion activity after post deletion: #{inspect(reason)}"
-                        )
-                    end
-                  end)
+                      json(conn, %{
+                        "result" => "success"
+                      })
 
-                  json(conn, %{
-                    "result" => "success"
-                  })
+                    {:error, _reason} ->
+                      conn
+                      |> put_status(500)
+                      |> json(%{"result" => "failure", "error" => "Post could not be deleted."})
+                  end
                 else
                   json(conn, %{
                     "result" => "failure",

@@ -3,12 +3,13 @@ defmodule OliWeb.OpenAndFreeController do
 
   alias Oli.{Repo, Publishing, Branding}
   alias Oli.Delivery.Sections
-  alias Oli.Delivery.Sections.PostProcessing
   alias Oli.Delivery.Sections.RoleDesignation
+
+  alias Oli.Auditing.Context
+  alias Oli.Delivery.Sections.Audited, as: SectionsAudited
   alias Oli.Delivery.Sections.Section
   alias Oli.Authoring.Course
   alias OliWeb.Common.{FormatDateTime}
-  alias Lti_1p3.Roles.ContextRoles
 
   alias OliWeb.Router.Helpers, as: Routes
 
@@ -196,7 +197,17 @@ defmodule OliWeb.OpenAndFreeController do
               )
           )
 
-        {:error, changeset} ->
+        {:error, error} ->
+          changeset =
+            case error do
+              %Ecto.Changeset{} = changeset ->
+                changeset
+
+              _ ->
+                Sections.change_independent_learner_section(%Section{})
+                |> Ecto.Changeset.add_error(:title, "invalid settings")
+            end
+
           source_id = section_params["source_id"]
           {source, source_label, source_param_name} = source_info(source_id)
 
@@ -252,6 +263,17 @@ defmodule OliWeb.OpenAndFreeController do
     )
   end
 
+  # The fields the edit form (`form.html.eex`) renders.
+  @edit_form_fields [
+    :title,
+    :start_date,
+    :end_date,
+    :brand_id,
+    :registration_open,
+    :requires_enrollment,
+    :skip_email_verification
+  ]
+
   def update(conn, %{
         "section" => %{"start_date" => start_date, "end_date" => end_date} = section_params
       }) do
@@ -266,7 +288,12 @@ defmodule OliWeb.OpenAndFreeController do
       |> Map.put("start_date", utc_start_date)
       |> Map.put("end_date", utc_end_date)
 
-    case Sections.update_section(section, section_params) do
+    case SectionsAudited.update_section_settings(
+           audit_context(conn),
+           section,
+           section_params,
+           @edit_form_fields
+         ) do
       {:ok, section} ->
         conn
         |> put_flash(:info, "Section updated successfully.")
@@ -276,6 +303,15 @@ defmodule OliWeb.OpenAndFreeController do
         render(conn, "edit.html",
           section: section,
           changeset: changeset,
+          available_brands: available_brands()
+        )
+
+      {:error, _reason} ->
+        conn
+        |> put_flash(:error, "The section could not be updated.")
+        |> render("edit.html",
+          section: section,
+          changeset: Sections.change_section(section),
           available_brands: available_brands()
         )
     end
@@ -293,49 +329,24 @@ defmodule OliWeb.OpenAndFreeController do
   end
 
   defp create_from_product(conn, blueprint, section_params) do
-    Repo.transaction(fn ->
-      with {:ok, section} <- Oli.Delivery.Sections.Blueprint.duplicate(blueprint, section_params),
-           {:ok, _} <- Sections.rebuild_contained_pages(section),
-           {:ok, _} <- Sections.rebuild_contained_objectives(section),
-           {:ok, _maybe_enrollment} <- enroll(conn, section) do
-        section
-      else
-        {:error, changeset} -> Repo.rollback(changeset)
-      end
-    end)
+    SectionsAudited.create_section_from_product(audit_context(conn), blueprint, section_params,
+      enroll: conn.assigns.current_user
+    )
   end
 
   defp create_from_publication(conn, publication, section_params) do
-    Repo.transaction(fn ->
-      with {:ok, section} <-
-             Sections.create_section_from_source(section_params, publication.project),
-           {:ok, section} <- Sections.create_section_resources(section, publication),
-           {:ok, _} <- Sections.rebuild_contained_pages(section),
-           {:ok, _} <- Sections.rebuild_contained_objectives(section),
-           {:ok, _enrollment} <- enroll(conn, section) do
-        PostProcessing.apply(section, :all)
-      else
-        {:error, changeset} -> Repo.rollback(changeset)
-      end
-    end)
+    SectionsAudited.create_section_from_publication(
+      audit_context(conn),
+      publication,
+      section_params,
+      rebuild: true,
+      enroll: conn.assigns.current_user,
+      post_processing: :all
+    )
   end
 
-  # Enroll a user as a section instructor ONLY if it is a delivery user.
-  # Router plugs handle user auth, so a user must be present here if in
-  # delivery (independent learner) mode.
-  defp enroll(conn, section) do
-    if is_nil(conn.assigns.current_user) do
-      {:ok, nil}
-    else
-      with :ok <-
-             Sections.ensure_enrollment_allowed(
-               conn.assigns.current_user,
-               section
-             ) do
-        Sections.enroll(conn.assigns.current_user.id, section.id, [
-          ContextRoles.get_role(:context_instructor)
-        ])
-      end
-    end
-  end
+  # Router plugs handle user auth: an independent instructor acts as the user; otherwise the
+  # signed-in author acts.
+  defp audit_context(conn),
+    do: Context.for_actor(conn.assigns.current_user || conn.assigns.current_author, source: :ui)
 end

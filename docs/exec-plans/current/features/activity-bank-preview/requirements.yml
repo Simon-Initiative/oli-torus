@@ -1,0 +1,278 @@
+version: 1
+feature: activity-bank-preview
+generated_from: prd.md
+work_item: activity-bank-preview
+requirements:
+- id: FR-001
+  title: Each activity bank question offers a secondary Preview control that opens that question's preview
+    without unmounting the bank
+  status: verified
+  acceptance_criteria:
+  - id: AC-001
+    title: Each bank question renders a secondary Preview control whose accessible name identifies the
+      question
+    status: verified
+    verification_method: hybrid
+    proofs:
+    - 'assets/test/apps/bank/preview_link_test.tsx: "opens the question preview in a new tab without
+      an opener"'
+    - 'manual (2026-12-08, admin, dev project, ui_workflow iterations 01-03): Preview link present on
+      the workspace bank and the legacy /authoring/project/:id/bank route'
+  - id: AC-002
+    title: Activating Preview opens the selected question's preview in a separate tab or window while
+      the bank remains mounted
+    status: verified
+    verification_method: hybrid
+    proofs:
+    - 'assets/test/apps/bank/preview_link_test.tsx: "opens the question preview in a new tab without
+      an opener"'
+    - 'manual (2026-12-08, admin, dev project, ui_workflow iterations 01-03): Preview opened a new tab
+      with the bank tab still mounted'
+- id: FR-002
+  title: A project-authorized entry point resolves one bank question from the project's working publication
+  status: verified
+  acceptance_criteria:
+  - id: AC-003
+    title: An author with access to the project receives the preview for a question that belongs to that
+      project, including a question not used by any course page
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli/authoring/editing/activity_bank_test.exs: "renders a banked activity that is not used
+      by any page"'
+    - 'test/oli/authoring/editing/activity_bank_test.exs: "accepts an integer activity id"'
+    - 'test/oli_web/controllers/activity_bank_controller_test.exs: "renders only the selected banked question
+      in a standalone preview"'
+  - id: AC-004
+    title: Unauthenticated users and authors without access to the project are denied using the existing
+      project authorization behavior
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli/authoring/editing/activity_bank_test.exs: "rejects authors without access to the project"'
+    - 'test/oli_web/controllers/activity_bank_controller_test.exs: "redirects authors without access to
+      the project"'
+    - 'test/oli_web/controllers/activity_bank_controller_test.exs: "redirects unauthenticated requests
+      to log in"'
+  - id: AC-005
+    title: A forged, missing, or deleted activity id, or a question from another project or not in the
+      bank, returns the safe not-found response without exposing content; an unknown project follows the
+      existing project-access redirect
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli/authoring/editing/activity_bank_test.exs: "returns not found for activities that are not
+      previewable banked questions"'
+    - 'test/oli/authoring/editing/activity_bank_test.exs: "returns not found for an unknown project"'
+    - 'test/oli_web/controllers/activity_bank_controller_test.exs: "renders not found without content
+      for forged, missing, or non-banked activities"'
+    - 'test/oli_web/controllers/activity_bank_controller_test.exs: "redirects when the project does not
+      exist"'
+- id: FR-003
+  title: The preview renders only the selected question with student styling and without persisting any
+    state
+  status: verified
+  acceptance_criteria:
+  - id: AC-006
+    title: The preview page contains only the selected question, rendered with current student delivery
+      styling, and no course navigation, instructor cards, or answer-key controls
+    status: verified
+    verification_method: hybrid
+    proofs:
+    - 'test/oli_web/controllers/activity_bank_controller_test.exs: "renders only the selected banked question
+      in a standalone preview"'
+    - 'manual (2026-12-08, admin, dev project, ui_workflow iterations 01-03): delivery layout, single
+      question, no navigation or instructor UI'
+  - id: AC-007
+    title: Opening, interacting with, and exiting preview create or modify no revisions, pages, sections,
+      enrollments, or attempts, and the question is unchanged
+    status: verified
+    verification_method: hybrid
+    proofs:
+    - 'test/oli_web/controllers/activity_bank_controller_test.exs: "does not persist any authoring or
+      delivery state"'
+    - 'manual (2026-12-08, admin, dev project, ui_workflow iterations 01-03): after answering and exiting,
+      0 activity_attempts and 0 resource_accesses for the previewed resource'
+    - 'manual (2026-12-09, admin, dev project): opening the preview, answering twice (re-evaluation) and
+      exiting left the counts of revisions, resources, published_resources, sections, section_resources,
+      enrollments, users, resource_accesses, resource_attempts, activity_attempts and part_attempts, and
+      the question''s latest revision, unchanged'
+  - id: AC-008
+    title: Supported author-preview interactions (submit and evaluation, hints, reset) work in preview,
+      and no unsupported activity capabilities are added
+    status: verified
+    verification_method: manual
+    proofs:
+    - 'manual (2026-12-08, admin, dev project, ui_workflow iterations 01-03): submit evaluates (Correct/Incorrect)
+      through the author preview bridge'
+    - 'manual (2026-12-08, admin, dev project, Phase 6 browser pass): an authored hint is shown on Request hint; choosing another
+      option in a multiple choice question resets and re-evaluates the attempt; Reset in a check all that
+      apply question clears the attempt; the previewed revision is unchanged'
+- id: FR-004
+  title: A sticky preview banner with an exit control returns the author to the bank with context and
+    focus restored
+  status: verified
+  acceptance_criteria:
+  - id: AC-009
+    title: The preview banner and exit control are displayed and remain visible while scrolling without
+      obscuring question content or focused elements
+    status: verified
+    verification_method: hybrid
+    proofs:
+    - 'assets/test/phoenix/bank_question_preview_test.ts: "reserves the banner height as scroll padding"'
+    - 'manual (2026-12-08, admin, dev project, ui_workflow iterations 01-03): banner stays at top while
+      scrolling; a focused element scrolled into view sits below the banner'
+    - 'manual (2026-12-09, admin, dev project): dark banner and Exit preview (transparent, 50% white
+      border, white text, white focus outline) match Figma 803-12386'
+  - id: AC-010
+    title: On entering preview, focus moves to a logical starting point that identifies the question-preview
+      context
+    status: verified
+    verification_method: hybrid
+    proofs:
+    - 'assets/test/phoenix/bank_question_preview_test.ts: "moves focus to the preview heading"'
+    - 'test/oli_web/controllers/activity_bank_controller_test.exs: "renders only the selected banked question
+      in a standalone preview" (heading tabindex -1 with question title)'
+    - 'manual (2026-12-08, admin, dev project, ui_workflow iterations 01-03): focus lands on the heading
+      on entry'
+  - id: AC-011
+    title: Exiting preview returns the author to the bank with search, filters, paging, and list position
+      preserved and focus restored to that question's Preview control
+    status: verified
+    verification_method: hybrid
+    proofs:
+    - 'assets/test/apps/bank/preview_link_test.tsx: "focuses the Preview link of the exited question"'
+    - 'assets/test/phoenix/bank_question_preview_test.ts: "notifies the bank and closes the preview tab
+      when the bank acknowledges"'
+    - 'assets/test/apps/bank/preview_link_test.tsx: "focuses the exited question and acknowledges the
+      preview tab"'
+    - 'assets/test/apps/bank/preview_link_test.tsx: "lets only the bank tab that opened the preview answer"'
+    - 'assets/test/phoenix/bank_question_preview_test.ts: "navigates to the bank when only another bank
+      tab lists the question"'
+    - 'manual (2026-12-09, admin, dev project): with the BroadcastChannel exit, the bank tab focused that
+      question''s Preview and acknowledged; a preview tab that could not close navigated to the bank'
+    - 'manual (2026-12-09, Chrome, real click): Preview opened a noopener tab; Exit closed it and Chrome
+      returned to the bank with focus on that question''s Preview'
+    - 'manual (2026-12-08, admin, dev project, ui_workflow iterations 01-03): with a text filter applied
+      and the page scrolled, Exit closed the tab and focus returned to that question''s Preview with filter
+      and scroll unchanged'
+    - 'manual (2026-12-08, admin, dev project, Phase 6 browser pass): from bank page 2 with the page scrolled, Exit closed the
+      tab and the bank stayed on page 2 at the same scroll position with focus on that question''s Preview'
+  - id: AC-012
+    title: When the originating bank tab is no longer available, exiting preview sends the author to the
+      project's activity bank
+    status: verified
+    verification_method: hybrid
+    proofs:
+    - 'assets/test/phoenix/bank_question_preview_test.ts: "navigates to the bank when no bank tab answers"'
+    - 'assets/test/phoenix/bank_question_preview_test.ts: "lets the Exit link navigate when BroadcastChannel
+      is unavailable"'
+    - 'assets/test/phoenix/bank_question_preview_test.ts: "navigates to the bank when the tab stays open
+      after close()"'
+    - 'assets/test/phoenix/bank_question_preview_test.ts: "navigates to the bank when the bank no longer
+      lists the question"'
+    - 'test/oli_web/controllers/activity_bank_controller_test.exs: "renders only the selected banked question
+      in a standalone preview" (Exit href)'
+    - 'manual (2026-12-08, admin, dev project, ui_workflow iterations 01-03): Exit without opener, and
+      with the opener moved to Curriculum, navigated to the workspace bank'
+- id: FR-005
+  title: Edit, Copy, View revision, Edit title, and Delete use design-system components while preserving their
+    behavior and permissions
+  status: verified
+  acceptance_criteria:
+  - id: AC-013
+    title: Edit, Copy, View revision, Edit title, and Delete render with design-system components, sentence
+      case labels as in Figma, and consistent hover, focus, active, and disabled states
+    status: verified
+    verification_method: hybrid
+    proofs:
+    - 'assets/test/apps/bank/bank_question_toolbar_test.tsx: "renders custom toolbar items between revision
+      history and Copy"'
+    - 'assets/test/apps/bank/bank_question_toolbar_test.tsx: "releases edit mode with Done" (green Done)'
+    - 'manual (2026-12-08, admin, dev project, ui_workflow iterations 01-03): order, sizes and colors
+      match Figma 534:14459 within 2px; Edit/Done, disabled and focus states checked'
+    - 'design (Jess, 2026-12-09): states confirmed; Done green, sentence case labels, Delete restyled
+      as an icon button like Copy, follow Figma over the dev design system'
+    - 'manual (2026-12-09, admin, dev project): Done renders green (#218358 border and text), labels
+      in sentence case, Exit preview fill #0073E5'
+  - id: AC-014
+    title: Edit lock acquire and release, Copy, title save and cancel, and Delete behave as before the
+      restyle
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'assets/test/apps/bank/bank_question_toolbar_test.tsx: "saves an edited title through onEdit"'
+    - 'assets/test/apps/bank/bank_question_toolbar_test.tsx: "discards an edited title on Cancel"'
+    - 'assets/test/apps/bank/bank_question_toolbar_test.tsx: "copies and deletes through the existing
+      handlers"'
+    - 'assets/test/apps/bank/bank_question_toolbar_test.tsx: "keeps Edit title and Delete disabled outside
+      edit mode"'
+    - 'assets/test/apps/bank/bank_question_toolbar_test.tsx: "toggles edit mode from the locked state"'
+    - 'assets/test/apps/bank/bank_question_toolbar_test.tsx: "releases edit mode with Done"'
+    - 'manual (2026-12-08, admin, dev project, ui_workflow iterations 01-03): Edit acquired and Done released
+      the lock; title edit cancel'
+  - id: AC-015
+    title: View revision is shown only to content admins, as before the restyle
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'assets/test/apps/bank/bank_question_toolbar_test.tsx: "shows the revision history link only when
+      allowed"'
+    - 'test/oli_web/controllers/activity_bank_controller_test.exs: "shows revision history link for admin
+      users"'
+    - 'test/oli_web/controllers/activity_bank_controller_test.exs: "does not show revision history link
+      for non-admin users"'
+  - id: AC-016
+    title: Activity toolbars outside the activity bank, such as in the page editor, are unchanged
+    status: verified
+    verification_method: hybrid
+    proofs:
+    - 'assets/test/apps/bank/bank_question_toolbar_test.tsx: "keeps the existing page editor markup"'
+    - 'manual (2026-12-08, admin, dev project, Phase 6 browser pass): a basic page editor activity toolbar keeps the btn-link Edit
+      Title, the existing duplicate and delete icons, and no Preview or orange Edit control'
+- id: FR-006
+  title: Preview and the updated bank controls meet the ticket's accessibility requirements
+  status: verified
+  acceptance_criteria:
+  - id: AC-017
+    title: Preview, the exit control, and all updated actions are keyboard operable with a logical focus
+      order and visible focus indicators
+    status: verified
+    verification_method: manual
+    proofs:
+    - 'manual (2026-12-08, admin, dev project, ui_workflow iterations 01-03): preview Tab order heading
+      -> Exit; bank Tab order Edit title -> View revision history -> Edit -> Preview -> Copy -> Delete
+      with visible focus ring'
+  - id: AC-018
+    title: Actions use semantic buttons and navigation uses links; repeated controls have question-specific
+      accessible names; icon-only controls are named and decorative icons are hidden from assistive technology
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'assets/test/apps/bank/bank_question_toolbar_test.tsx: "renders custom toolbar items between revision
+      history and Copy"'
+    - 'assets/test/apps/bank/bank_question_toolbar_test.tsx: "keeps Edit title and Delete disabled outside
+      edit mode"'
+    - 'assets/test/apps/bank/bank_question_toolbar_test.tsx: "toggles edit mode from the locked state"'
+    - 'assets/test/apps/bank/bank_question_toolbar_test.tsx: "releases edit mode with Done"'
+    - 'assets/test/apps/bank/preview_link_test.tsx: "opens the question preview in a new tab without
+      an opener"'
+    - 'test/oli_web/controllers/activity_bank_controller_test.exs: "renders only the selected banked question
+      in a standalone preview" (Exit is a link with an aria-hidden icon)'
+  - id: AC-019
+    title: Bank action controls and the preview exit control remain usable at increased zoom and narrow
+      viewport widths
+    status: verified
+    verification_method: manual
+    proofs:
+    - 'manual (2026-12-08, admin, dev project, ui_workflow iterations 01-03): preview banner reflows at
+      375px and 320px with no horizontal scroll; bank header wraps at 390px'
+    - 'manual (2026-12-08, admin, dev project, Phase 6 browser pass): at viewports equivalent to 200% and 400% zoom (960x451 and
+      480x225 CSS px) the preview has no horizontal scroll and the banner wraps to two rows with scroll
+      padding; the bank toolbar wraps within the question card. At 400% the card itself is wider than
+      the viewport because of the activity editor tabs and objective/tag inputs (pre-existing, out of
+      scope), so Copy and Delete need horizontal scroll there'
+    - 'manual (2026-12-09, admin, dev project): title and controls stay on one row at 800px card width,
+      also with a three-line title; at 640px and 560px the controls wrap to a right-aligned second row
+      with no horizontal overflow'
+acceptance_criteria: []

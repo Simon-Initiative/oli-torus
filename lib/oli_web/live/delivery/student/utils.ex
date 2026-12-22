@@ -891,7 +891,8 @@ defmodule OliWeb.Delivery.Student.Utils do
       resource_attempt: hd(page_context.resource_attempts),
       page_link_params: page_link_params,
       internal_link_url: &lesson_live_path(section.slug, &1, page_link_params),
-      is_liveview: opts[:is_liveview] || false
+      is_liveview: opts[:is_liveview] || false,
+      show_instructor_preview_notes: Map.get(assigns, :preview_view) == :student
     }
 
     attempt_content = get_attempt_content(page_context)

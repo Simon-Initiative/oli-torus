@@ -113,7 +113,8 @@ defmodule Oli.TestHelpers do
         name: "Example Institution"
       })
 
-    {:ok, institution} = Institutions.create_institution(params)
+    {:ok, institution} =
+      Institutions.Audited.create_institution(Oli.TestHelpers.audit_context(), params)
 
     institution
   end
@@ -153,7 +154,8 @@ defmodule Oli.TestHelpers do
         line_items_service_domain: "some line_items_service_domain"
       })
 
-    {:ok, registration} = Institutions.create_registration(params)
+    {:ok, registration} =
+      Institutions.Audited.create_registration(Oli.TestHelpers.audit_context(), params)
 
     registration
   end
@@ -165,7 +167,8 @@ defmodule Oli.TestHelpers do
         deployment_id: "1"
       })
 
-    {:ok, deployment} = Institutions.create_deployment(params)
+    {:ok, deployment} =
+      Institutions.Audited.create_deployment(Oli.TestHelpers.audit_context(), params)
 
     deployment
   end
@@ -191,10 +194,236 @@ defmodule Oli.TestHelpers do
     id
   end
 
+  @doc """
+  Creates an open-and-free section whose only page realizes a two-question activity bank
+  selection from two banked multiple choice activities.
+
+  Returns `%{section: section, bank_page: page_revision}`.
+  """
+  def bank_selection_section_fixture() do
+    author = insert(:author)
+    project = insert(:project, authors: [author])
+    activity_type = Activities.get_registration_by_slug("oli_multiple_choice")
+
+    banked_activities =
+      Enum.map(1..2, fn index ->
+        insert(:revision,
+          resource_type_id: ResourceType.get_id_by_type("activity"),
+          activity_type_id: activity_type.id,
+          title: "Banked activity #{index}",
+          scope: :banked,
+          content: %{
+            "stem" => %{"content" => [%{"type" => "p", "children" => [%{"text" => "Q#{index}"}]}]},
+            "choices" => [],
+            "authoring" => %{"parts" => [%{"id" => "1", "responses" => [], "hints" => []}]}
+          }
+        )
+      end)
+
+    bank_page =
+      insert(:revision,
+        resource_type_id: ResourceType.get_id_by_type("page"),
+        title: "Bank selection page",
+        graded: false,
+        content: %{
+          "model" => [
+            %{
+              "type" => "selection",
+              "id" => "bank_selection",
+              "logic" => %{"conditions" => nil},
+              "count" => 2,
+              "pointsPerActivity" => 1
+            }
+          ]
+        }
+      )
+
+    root =
+      insert(:revision,
+        resource_type_id: ResourceType.get_id_by_type("container"),
+        children: [bank_page.resource_id],
+        title: "Root Container"
+      )
+
+    revisions = [root, bank_page | banked_activities]
+
+    Enum.each(revisions, fn revision ->
+      insert(:project_resource, %{project_id: project.id, resource_id: revision.resource_id})
+    end)
+
+    publication = insert(:publication, %{project: project, root_resource_id: root.resource_id})
+
+    Enum.each(revisions, fn revision ->
+      insert(:published_resource, %{
+        publication: publication,
+        resource: revision.resource,
+        revision: revision,
+        author: author
+      })
+    end)
+
+    section =
+      insert(:section,
+        base_project: project,
+        open_and_free: true,
+        analytics_version: :v2,
+        lti_1p3_deployment: nil,
+        lti_1p3_deployment_id: nil
+      )
+
+    {:ok, section} = Sections.create_section_resources(section, publication)
+    {:ok, _} = Sections.rebuild_contained_pages(section)
+
+    %{section: section, bank_page: bank_page}
+  end
+
   def project_fixture(author, title \\ "test project") do
-    {:ok, project} = Course.create_project(title, author)
+    {:ok, project} = create_project_fixture(title, author)
     project
   end
+
+  @doc """
+  Test fixture: creates a project owned by `author` through `Oli.Authoring.Audited` with the
+  in-memory admin context, for tests that only need a project as setup.
+  """
+  def create_project_fixture(title, author, attrs \\ %{}),
+    do: Oli.Authoring.Audited.create_project(audit_context(), title, author, attrs)
+
+  @doc "Test fixture: publishes `project` through `Oli.Publishing.Audited`; `author_id` owns the locks."
+  def publish_project_fixture(project, description, author_id),
+    do: Oli.Publishing.Audited.publish_project(audit_context(), project, description, author_id)
+
+  @doc """
+  Creates a section from a course builder `request` through `Oli.Delivery.Sections.Audited`,
+  acting as the request's actor (or as the test admin when the actor cannot be loaded, which
+  the command refuses before using the context).
+  """
+  def create_section_from_request(%Oli.Delivery.SectionCreationRequest{} = request) do
+    context =
+      case Oli.Delivery.SectionCreation.load_actor(request.actor) do
+        {:ok, actor} -> Oli.Auditing.Context.for_actor(actor, source: :ui)
+        {:error, _} -> audit_context()
+      end
+
+    Oli.Delivery.Sections.Audited.create_section(context, request)
+  end
+
+  @doc """
+  Test fixture: writes any section fields directly, including settings that only the audited
+  commands write in the application, and records nothing. Returns `{:ok, section}` or
+  `{:error, changeset}`, like `Oli.Delivery.Sections.update_section/2` did before it was
+  restricted.
+  """
+  def put_section_fields(%Oli.Delivery.Sections.Section{} = section, attrs) do
+    section
+    |> Oli.Delivery.Sections.settings_changeset(attrs)
+    |> Oli.Repo.update()
+    |> tap(fn
+      {:ok, updated} ->
+        Oli.Delivery.Sections.SectionCache.clear(updated.slug, [:ordered_container_labels])
+
+      _error ->
+        :ok
+    end)
+  end
+
+  @doc "Same as `put_section_fields/2`, returning the section and raising on an invalid change."
+  def put_section_fields!(section, attrs) do
+    {:ok, section} = put_section_fields(section, attrs)
+    section
+  end
+
+  @doc """
+  Test fixture: writes any section resource fields directly, including the discussion
+  configuration that only the audited commands write in the application, and records nothing.
+  """
+  def put_section_resource_fields(
+        %Oli.Delivery.Sections.SectionResource{} = section_resource,
+        attrs
+      ) do
+    section_resource
+    |> Oli.Delivery.Sections.SectionResource.changeset(attrs)
+    |> Oli.Repo.update()
+  end
+
+  @doc """
+  Test fixture: removes `context_roles` from the enrollment of `user_id` in `section_id` and
+  suspends it when no role is left, as `Oli.Delivery.Sections.unenroll/3` did, and records
+  nothing. Product code changes enrollments only through `Oli.Delivery.Sections.Audited`.
+  Returns `{:ok, enrollment}` or `{:error, :not_found}`.
+  """
+  def unenroll_fixture(user_id, section_id, context_roles) do
+    role_ids = Enum.map(context_roles, & &1.id)
+
+    Oli.Delivery.Sections.Enrollment
+    |> Oli.Repo.get_by(user_id: user_id, section_id: section_id)
+    |> Oli.Repo.preload(:context_roles)
+    |> case do
+      nil ->
+        {:error, :not_found}
+
+      enrollment ->
+        case Enum.reject(enrollment.context_roles, &(&1.id in role_ids)) do
+          [] ->
+            enrollment
+            |> Oli.Delivery.Sections.Enrollment.changeset(%{status: :suspended})
+            |> Oli.Repo.update()
+
+          remaining ->
+            enrollment
+            |> Oli.Delivery.Sections.Enrollment.changeset(%{})
+            |> Ecto.Changeset.put_assoc(:context_roles, remaining)
+            |> Oli.Repo.update()
+        end
+    end
+  end
+
+  @doc """
+  Test fixture: sets the status of the enrollments of `user_ids` in `section_id`, and records
+  nothing.
+  """
+  def put_enrollment_status_fixture(section_id, user_ids, status) do
+    from(e in Oli.Delivery.Sections.Enrollment,
+      where: e.section_id == ^section_id and e.user_id in ^user_ids
+    )
+    |> Oli.Repo.update_all(set: [status: status])
+  end
+
+  @doc """
+  Test fixture: marks `post`, its replies, and, for a root post, its thread deleted, as an
+  instructor's deletion does, and records nothing.
+  """
+  def delete_post_fixture(%Oli.Resources.Collaboration.Post{id: id}) do
+    from(p in Oli.Resources.Collaboration.Post,
+      where: p.id == ^id or p.parent_post_id == ^id or p.thread_root_id == ^id
+    )
+    |> Oli.Repo.update_all(set: [status: :deleted])
+  end
+
+  @doc """
+  Test fixture: creates a student exception directly from `attrs` (with `section_id`,
+  `resource_id`, and `user_id`), and records nothing.
+  """
+  def create_student_exception_fixture(attrs) do
+    %Oli.Delivery.Settings.StudentException{}
+    |> Oli.Delivery.Settings.StudentException.changeset(attrs)
+    |> Oli.Repo.insert()
+  end
+
+  @doc "Test fixture: writes student exception fields directly, and records nothing."
+  def put_student_exception_fields(%Oli.Delivery.Settings.StudentException{} = exception, attrs) do
+    exception
+    |> Oli.Delivery.Settings.StudentException.changeset(attrs)
+    |> Oli.Repo.update()
+  end
+
+  @doc "Test fixture: copies the project with `project_slug` for `author`."
+  def duplicate_project_fixture(project_slug, author, opts \\ []),
+    do: Oli.Authoring.Audited.duplicate_project(audit_context(), project_slug, author, opts)
+
+  @doc "Test fixture: adds `author` to `project` as an accepted collaborator."
+  def add_collaborator_fixture(author, project),
+    do: Oli.Authoring.Audited.add_collaborator(audit_context(), author, project)
 
   def objective_fixture(project, author) do
     {:ok, %{resource: objective, revision: revision}} =
@@ -213,13 +442,48 @@ defmodule Oli.TestHelpers do
     %{objective: objective, objective_revision: revision}
   end
 
+  @doc """
+  Writes the gating index of `section` from its current gates, for test setup that inserted gates
+  with the fixtures. Product code rebuilds the index inside `Oli.Delivery.Gating.Audited`.
+  """
+  def update_resource_gating_index_fixture(%Oli.Delivery.Sections.Section{} = section) do
+    Oli.Delivery.Sections.update_section(section, %{
+      resource_gating_index: Oli.Delivery.Gating.generate_resource_gating_index(section)
+    })
+  end
+
+  @doc """
+  Inserts a gating condition for test setup (a schedule gate by default), without the section
+  lock, the gating index, or an audit event. Product code writes conditions through
+  `Oli.Delivery.Gating.Audited`.
+  """
   def gating_condition_fixture(attrs \\ %{}) do
     {:ok, gating_condition} =
       attrs
       |> Enum.into(%{type: :schedule, data: %{}})
-      |> Oli.Delivery.Gating.create_gating_condition()
+      |> create_gating_condition_fixture()
 
     gating_condition
+  end
+
+  @doc """
+  Inserts a gating condition from `attrs` for test setup, without the section lock, the gating
+  index, or an audit event. Returns `{:ok, gating_condition}` or `{:error, changeset}`.
+  """
+  def create_gating_condition_fixture(attrs) do
+    %Oli.Delivery.Gating.GatingCondition{}
+    |> Oli.Delivery.Gating.GatingCondition.changeset(attrs)
+    |> Oli.Repo.insert()
+  end
+
+  @doc """
+  Writes `attrs` to a gating condition for test setup, without the section lock, the gating
+  index, or an audit event.
+  """
+  def put_gating_condition_fields(gating_condition, attrs) do
+    gating_condition
+    |> Oli.Delivery.Gating.GatingCondition.changeset(attrs)
+    |> Oli.Repo.update()
   end
 
   def url_from_conn(conn) do
@@ -233,7 +497,7 @@ defmodule Oli.TestHelpers do
 
   def make_n_projects(n, author) do
     1..n
-    |> Enum.map(fn _ -> Course.create_project("test project", author) end)
+    |> Enum.map(fn _ -> create_project_fixture("test project", author) end)
     |> Enum.map(fn {:ok, %{project: project}} -> project end)
   end
 
@@ -313,6 +577,292 @@ defmodule Oli.TestHelpers do
     {:ok, conn: conn, user: user}
   end
 
+  alias Oli.Lti.PlatformExternalTools.LtiSectionResourceDeepLink
+
+  @doc "Test fixture: inserts a section deep link without audit events."
+  def create_deep_link_fixture(attrs) do
+    %LtiSectionResourceDeepLink{}
+    |> LtiSectionResourceDeepLink.changeset(attrs)
+    |> Repo.insert()
+  end
+
+  @doc "Test fixture: inserts or replaces the deep link of a section resource without audit events."
+  def upsert_deep_link_fixture(attrs) do
+    %LtiSectionResourceDeepLink{}
+    |> LtiSectionResourceDeepLink.changeset(attrs)
+    |> Repo.insert(
+      on_conflict: {:replace_all_except, [:id, :inserted_at]},
+      conflict_target: [:section_id, :resource_id]
+    )
+  end
+
+  @doc "Test fixture: updates a section deep link without audit events."
+  def update_deep_link_fixture(%LtiSectionResourceDeepLink{} = deep_link, attrs) do
+    deep_link
+    |> LtiSectionResourceDeepLink.changeset(attrs)
+    |> Repo.update()
+  end
+
+  @doc "Test fixture: deletes a section deep link without audit events."
+  def delete_deep_link_fixture(%LtiSectionResourceDeepLink{} = deep_link),
+    do: Repo.delete(deep_link)
+
+  @doc "Test fixture: updates an API key's fields directly, without audit events."
+  def update_api_key_fixture(%Oli.Interop.ApiKey{} = key, attrs) do
+    key
+    |> Oli.Interop.ApiKey.changeset(attrs)
+    |> Repo.update()
+  end
+
+  @doc "Test fixture: deletes a user session token without an audit event."
+  def delete_user_session_token_fixture(token) do
+    Repo.delete_all(Oli.Accounts.UserToken.token_and_context_query(token, "session"))
+    :ok
+  end
+
+  @doc "Test fixture: inserts an external tool platform instance without audit events."
+  def create_platform_instance_fixture(attrs \\ %{}) do
+    %Lti_1p3.DataProviders.EctoProvider.PlatformInstance{}
+    |> Lti_1p3.DataProviders.EctoProvider.PlatformInstance.changeset(attrs)
+    |> Repo.insert()
+  end
+
+  @doc "Test fixture: updates an external tool platform instance without audit events."
+  def update_platform_instance_fixture(platform_instance, attrs) do
+    platform_instance
+    |> Lti_1p3.DataProviders.EctoProvider.PlatformInstance.changeset(attrs)
+    |> Repo.update()
+  end
+
+  @doc "Test fixture: inserts an external tool deployment without audit events."
+  def create_tool_deployment_fixture(attrs) do
+    %Oli.Lti.PlatformExternalTools.LtiExternalToolActivityDeployment{}
+    |> Oli.Lti.PlatformExternalTools.LtiExternalToolActivityDeployment.changeset(attrs)
+    |> Repo.insert()
+  end
+
+  @doc """
+  Audit context of a test administrator, for audited commands whose actor does not matter to
+  the test. It is built in memory; audit events keep actor IDs without a foreign key.
+  """
+  def audit_context do
+    Oli.Auditing.Context.for_actor(
+      %Oli.Accounts.Author{id: 1, name: "Test Admin", email: "test.admin@example.edu"},
+      source: :ui
+    )
+  end
+
+  @doc """
+  Asserts that exactly one audit event of `event_type` matches `filters`, and returns it.
+  Filters are those of `audit_events/2`.
+  """
+  def assert_audited(event_type, filters \\ []) do
+    case audit_events(event_type, filters) do
+      [event] ->
+        event
+
+      events ->
+        ExUnit.Assertions.flunk("""
+        expected exactly one #{event_type} audit event matching #{inspect(filters)}, \
+        found #{length(events)}
+        """)
+    end
+  end
+
+  @doc """
+  Makes every audit insert in the current test's transaction fail, as a failed audit write in
+  production would. The trigger lives in the test connection's temporary schema and locks the
+  audit table until the test ends, so tests that use it run with `async: false`.
+  """
+  def reject_audit_inserts do
+    Oli.Repo.query!("""
+    CREATE FUNCTION pg_temp.reject_audit_insert() RETURNS trigger AS $$
+    BEGIN
+      RAISE EXCEPTION 'audit insert rejected by test';
+    END;
+    $$ LANGUAGE plpgsql
+    """)
+
+    Oli.Repo.query!("""
+    CREATE TRIGGER reject_audit_insert BEFORE INSERT ON audit_log_events
+      FOR EACH ROW EXECUTE FUNCTION pg_temp.reject_audit_insert()
+    """)
+  end
+
+  @doc """
+  Runs `fun` and returns `{result, locks}`: its result, and, in order, the resource IDs of each
+  statement that locked working-publication mappings
+  (`Oli.Authoring.Audited.Support.lock_working_mappings/2`), taken from the Repo's query
+  telemetry. Commands that lock the same rows in the same order cannot deadlock each other.
+  """
+  def capture_mapping_locks(fun) do
+    test_process = self()
+    handler_id = "mapping-locks-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach(
+      handler_id,
+      [:oli, :repo, :query],
+      fn _event, _measurements, %{query: query, params: params}, _config ->
+        if String.contains?(query, "FOR UPDATE OF p0") do
+          send(test_process, {:mapping_lock, List.last(params)})
+        end
+      end,
+      nil
+    )
+
+    result =
+      try do
+        fun.()
+      after
+        :telemetry.detach(handler_id)
+      end
+
+    {result, collect_mapping_locks([])}
+  end
+
+  defp collect_mapping_locks(acc) do
+    receive do
+      {:mapping_lock, resource_ids} -> collect_mapping_locks([resource_ids | acc])
+    after
+      0 -> Enum.reverse(acc)
+    end
+  end
+
+  @doc """
+  Returns `context` with an operation ID that is not a UUID, so every event built from it fails
+  validation in `Oli.Auditing.build/2`, before any SQL runs. Unlike `reject_audit_inserts/0`,
+  the database does not abort the transaction: only the command's check of the audit result
+  keeps the change from committing.
+  """
+  def invalid_audit_context(%Oli.Auditing.Context{} = context),
+    do: %{context | operation_id: "not-a-uuid"}
+
+  @doc """
+  Returns the fields stored in audit `events` (one event or a list) as plain maps, for asserting
+  that a value was not recorded. Inspecting an event itself hides its payload fields
+  (`redact: true`), so a text search over it can never find them.
+  """
+  def stored_audit_fields(events) when is_list(events),
+    do: Enum.map(events, &stored_audit_fields/1)
+
+  def stored_audit_fields(%Oli.Auditing.LogEvent{} = event), do: Map.from_struct(event)
+
+  @doc """
+  Returns an audit context for a new author, for tests of audited commands that do not check
+  who made the change.
+  """
+  def author_audit_context do
+    Oli.Auditing.Context.for_actor(insert(:author), source: :ui)
+  end
+
+  @doc """
+  Returns the number of stored audit events of every type, so that a test can check that a
+  routine action records none.
+  """
+  def audit_event_count, do: Repo.aggregate(Oli.Auditing.LogEvent, :count)
+
+  @doc """
+  Returns the audit events of `event_type` that match `filters`, oldest first.
+
+  Filters are audit event fields compared for equality, such as `project_id: 7` or
+  `source: :ui`. `actor:` takes an `Oli.Accounts.Author` or `Oli.Accounts.User` and matches the
+  actor type and ID, or `{:system, key}` and matches the system actor key.
+  """
+  def audit_events(event_type, filters \\ []) do
+    {actor, filters} = Keyword.pop(filters, :actor)
+    filters = actor_filters(actor) ++ filters
+
+    Repo.all(
+      from(e in Oli.Auditing.LogEvent,
+        where: e.event_type == ^event_type,
+        where: ^filters,
+        order_by: e.id
+      )
+    )
+  end
+
+  defp actor_filters(nil), do: []
+  defp actor_filters(%Oli.Accounts.Author{id: id}), do: [actor_type: :author, author_id: id]
+  defp actor_filters(%Oli.Accounts.User{id: id}), do: [actor_type: :user, user_id: id]
+
+  defp actor_filters({:system, key}),
+    do: [actor_type: :system, actor_key: Atom.to_string(key)]
+
+  @doc """
+  Test fixture: writes project fields directly with `Project.changeset/2`, without audit events.
+  Product code changes project settings only through `Oli.Authoring.Audited`.
+  """
+  def update_project_fixture(%Oli.Authoring.Course.Project{} = project, attrs) do
+    project
+    |> Oli.Authoring.Course.Project.changeset(attrs)
+    |> Repo.update()
+  end
+
+  @doc """
+  Test fixture: merges `attrs` into the project's embedded attributes, keeping omitted fields,
+  without audit events.
+  """
+  def update_project_attributes_fixture(%Oli.Authoring.Course.Project{} = project, attrs) do
+    attributes = project.attributes || %Oli.Authoring.Course.ProjectAttributes{}
+
+    project
+    |> Ecto.Changeset.change()
+    |> Ecto.Changeset.put_embed(
+      :attributes,
+      Oli.Authoring.Course.ProjectAttributes.changeset(attributes, attrs)
+    )
+    |> Repo.update()
+  end
+
+  @doc "Test fixture: creates the project's survey page as `author` and returns its revision."
+  def create_project_survey_fixture(%Oli.Authoring.Course.Project{} = project, author) do
+    {:ok, revision} =
+      Oli.Authoring.Audited.create_project_survey(
+        Oli.Auditing.Context.for_actor(author, source: :ui),
+        project.id
+      )
+
+    revision
+  end
+
+  @doc "Test fixture: grants an author or institution access to a restricted project."
+  def insert_visibility_fixture(attrs) do
+    %Oli.Authoring.Course.ProjectVisibility{}
+    |> Oli.Authoring.Course.ProjectVisibility.changeset(attrs)
+    |> Repo.insert()
+  end
+
+  @doc """
+  Test fixture: writes account fields directly with the account's `noauth_changeset/2`, without
+  audit events. Product code changes protected fields only through `Oli.Accounts.Audited`.
+  """
+  def update_account_fixture(%Oli.Accounts.User{} = user, attrs) do
+    user
+    |> Oli.Accounts.User.noauth_changeset(attrs)
+    |> Repo.update()
+  end
+
+  def update_account_fixture(%Oli.Accounts.Author{} = author, attrs) do
+    author
+    |> Oli.Accounts.Author.noauth_changeset(attrs)
+    |> Repo.update()
+  end
+
+  @doc """
+  Test fixture: replaces a user's platform roles (`Lti_1p3.Roles.PlatformRole` structs) without
+  audit events.
+  """
+  def put_platform_roles_fixture(%Oli.Accounts.User{} = user, roles) do
+    user
+    |> Repo.preload(:platform_roles, force: true)
+    |> Ecto.Changeset.change()
+    |> Ecto.Changeset.put_assoc(
+      :platform_roles,
+      Lti_1p3.DataProviders.EctoProvider.Marshaler.to(roles)
+    )
+    |> Repo.update()
+  end
+
   def guest_conn(%{conn: conn}) do
     guest = user_fixture(%{guest: true})
     conn = log_in_user(conn, guest)
@@ -324,7 +874,7 @@ defmodule Oli.TestHelpers do
     instructor = user_fixture(%{can_create_sections: true})
 
     {:ok, instructor} =
-      Accounts.update_user_platform_roles(
+      put_platform_roles_fixture(
         instructor,
         [Lti_1p3.Roles.PlatformRoles.get_role(:institution_instructor)]
       )
@@ -2638,22 +3188,22 @@ defmodule Oli.TestHelpers do
     sr3 = Sections.get_section_resource(section.id, unreachable_graded_page_1_resource.id)
     sr4 = Sections.get_section_resource(section.id, unreachable_graded_page_2_resource.id)
 
-    Sections.update_section_resource(sr1, %{
+    put_section_resource_fields(sr1, %{
       scheduling_type: :due_by,
       end_date: ~U[2023-01-12 13:30:00Z]
     })
 
-    Sections.update_section_resource(sr2, %{
+    put_section_resource_fields(sr2, %{
       scheduling_type: :due_by,
       end_date: ~U[2023-06-05 14:00:00Z]
     })
 
-    Sections.update_section_resource(sr3, %{
+    put_section_resource_fields(sr3, %{
       numbering_level: 1,
       numbering_index: 9
     })
 
-    Sections.update_section_resource(sr4, %{
+    put_section_resource_fields(sr4, %{
       numbering_level: 1,
       numbering_index: 8
     })

@@ -1,13 +1,12 @@
 defmodule Oli.Delivery.Sections.RoleDesignation do
   @moduledoc "Manual section role assignments and LMS enrollment role reconciliation."
 
-  import Ecto.Changeset
   import Ecto.Query
 
-  alias Lti_1p3.DataProviders.EctoProvider.Marshaler
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Accounts
   alias Oli.Accounts.{Author, User}
+  alias Oli.Auditing.Context
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.{Enrollment, Section}
   alias Oli.Repo
@@ -71,39 +70,7 @@ defmodule Oli.Delivery.Sections.RoleDesignation do
 
   @doc "Replaces all assigned roles with the chosen role, or clears only the LTI override."
   def change_role(actor, section_id, user_id, choice) do
-    Repo.transact(fn ->
-      with %Section{status: :active} = section <- lock_section(section_id),
-           true <- can_manage?(actor, section),
-           %Enrollment{status: :enrolled} = enrollment <- locked_enrollment(user_id, section_id) do
-        designate(enrollment, section, choice)
-      else
-        _ -> {:error, :not_allowed}
-      end
-    end)
-  end
-
-  defp designate(enrollment, section, :clear_override) do
-    case lti?(section) do
-      true -> enrollment |> change(role_overridden: false) |> Repo.update()
-      false -> {:error, :not_allowed}
-    end
-  end
-
-  defp designate(enrollment, section, role_id) do
-    case Enum.find(options(section), fn {_label, role} -> role.id == role_id end) do
-      nil ->
-        {:error, :invalid_role}
-
-      {_label, role} ->
-        changeset =
-          if lti?(section),
-            do: change(enrollment, role_overridden: true),
-            else: change(enrollment)
-
-        changeset
-        |> put_assoc(:context_roles, Marshaler.to([role]))
-        |> Repo.update()
-    end
+    Sections.Audited.designate_role(actor, section_id, user_id, choice)
   end
 
   @doc """
@@ -116,22 +83,12 @@ defmodule Oli.Delivery.Sections.RoleDesignation do
 
       with :ok <- Sections.ensure_enrollment_allowed(user, section),
            false <- section.open_and_free do
-        enrollment =
-          locked_enrollment(user.id, section.id) || insert_lms_enrollment(user.id, section.id)
-
-        case enrollment do
-          %{status: :suspended} ->
-            {:ok, enrollment}
-
-          %{role_overridden: true} ->
-            enrollment |> change(status: :enrolled) |> Repo.update()
-
-          _ ->
-            enrollment
-            |> change(status: :enrolled)
-            |> put_assoc(:context_roles, Marshaler.to(roles))
-            |> Repo.update()
-        end
+        Sections.Audited.provision_lti_enrollment(
+          Context.for_system(:provider_provisioning),
+          section,
+          user,
+          roles
+        )
       else
         true -> {:error, :not_lti_section}
         error -> error
@@ -140,24 +97,6 @@ defmodule Oli.Delivery.Sections.RoleDesignation do
   end
 
   defp lock_section(id), do: Repo.one!(from s in Section, where: s.id == ^id, lock: "FOR SHARE")
-
-  defp insert_lms_enrollment(user_id, section_id) do
-    Repo.insert!(%Enrollment{user_id: user_id, section_id: section_id},
-      on_conflict: :nothing,
-      conflict_target: [:user_id, :section_id]
-    )
-
-    locked_enrollment(user_id, section_id)
-  end
-
-  defp locked_enrollment(user_id, section_id) do
-    Repo.one(
-      from e in Enrollment,
-        where: e.user_id == ^user_id and e.section_id == ^section_id,
-        lock: "FOR UPDATE",
-        preload: :context_roles
-    )
-  end
 
   @doc "Checks for active enrollments whose entire section role set is Mentor."
   def mentor_only_enrollment?(section_id) do

@@ -10,13 +10,10 @@ defmodule Oli.Scenarios.LtiExternalTool.DeepLinkingHooks do
 
   import ExUnit.Assertions
 
-  alias Oli.Authoring.Editing.ActivityEditor
   alias Oli.Authoring.Locks
-  alias Oli.Delivery
   alias Oli.Delivery.SectionCreationRequest
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.SectionSpecification
-  alias Oli.Lti.PlatformExternalTools
   alias Oli.Publishing
   alias Oli.Publishing.AuthoringResolver
   alias Oli.Scenarios.DirectiveTypes.ExecutionState
@@ -27,7 +24,7 @@ defmodule Oli.Scenarios.LtiExternalTool.DeepLinkingHooks do
   @doc "Registers an enabled integration through the normal registration context."
   def register_tool(%ExecutionState{} = state) do
     assert {:ok, {platform, registration, deployment}} =
-             PlatformExternalTools.register_lti_external_tool_activity(%{
+             Oli.Lti.Audited.register_external_tool(Oli.TestHelpers.audit_context(), %{
                "name" => "Deep Linking Test Tool",
                "description" => "Protocol and persistence tests without a tool service",
                "client_id" => "deep-linking-test-client",
@@ -40,12 +37,20 @@ defmodule Oli.Scenarios.LtiExternalTool.DeepLinkingHooks do
     assert registration.slug == "deep_linking_test_tool"
 
     assert {:ok, deployment} =
-             PlatformExternalTools.update_lti_external_tool_activity_deployment(deployment, %{
-               deep_linking_enabled: true
-             })
+             Oli.Lti.Audited.update_external_tool_deployment(
+               Oli.TestHelpers.audit_context(),
+               deployment.deployment_id,
+               %{
+                 deep_linking_enabled: true
+               }
+             )
 
     assert {:ok, _} =
-             PlatformExternalTools.grant_project(deployment, state.projects[@project].project.id)
+             Oli.Lti.Audited.grant_project(
+               Oli.Auditing.Context.for_actor(state.current_author, source: :scenario),
+               deployment.deployment_id,
+               state.projects[@project].project.id
+             )
 
     %{state | params: Map.merge(state.params, %{platform: platform, deployment: deployment})}
   end
@@ -136,7 +141,7 @@ defmodule Oli.Scenarios.LtiExternalTool.DeepLinkingHooks do
   @doc "Creates a course with the same public command used by the creation wizard."
   def create_section(state, name, publication) do
     assert {:ok, request} = request(state, name, publication)
-    assert {:ok, id, _slug} = Delivery.create_section(request)
+    assert {:ok, id, _slug} = Oli.TestHelpers.create_section_from_request(request)
     Engine.put_section(state, name, Sections.get_section!(id))
   end
 
@@ -182,7 +187,8 @@ defmodule Oli.Scenarios.LtiExternalTool.DeepLinkingHooks do
     selection = content["deepLink"]
 
     with {:ok, revision} <-
-           ActivityEditor.edit(
+           Oli.Authoring.Audited.edit_activity(
+             Oli.Auditing.Context.for_actor(state.current_author, source: :scenario),
              project,
              page.resource_id,
              current.resource_id,
@@ -205,6 +211,7 @@ defmodule Oli.Scenarios.LtiExternalTool.DeepLinkingHooks do
               token = Oli.Lti.AuthoringLaunch.result_token(started.request, selection)
 
               Oli.Lti.AuthoringLaunch.save_result(
+                Oli.Auditing.Context.for_actor(state.current_author, source: :scenario),
                 state.current_author,
                 project,
                 current.resource_id,

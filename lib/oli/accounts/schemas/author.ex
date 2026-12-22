@@ -304,6 +304,18 @@ defmodule Oli.Accounts.Author do
   end
 
   @doc """
+  Changeset for the details section of the author account settings. Casts only the first and
+  last name, trims them and derives the display name from them; any other field in `attrs` is
+  ignored.
+  """
+  def settings_changeset(author, attrs \\ %{}) do
+    author
+    |> cast(attrs, [:given_name, :family_name])
+    |> common_name_validations()
+    |> maybe_name_from_given_and_family()
+  end
+
+  @doc """
   Creates a changeset that doesn't require a current password, used for any changes to user
   that are not authentication related.
   """

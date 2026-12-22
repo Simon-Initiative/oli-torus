@@ -5,6 +5,7 @@ defmodule Oli.Rendering.Report.Html do
   alias Oli.Rendering.Context
   alias Oli.Rendering.Error
   alias Oli.Activities.Reports.ProviderList
+  alias OliWeb.Components.Delivery.PreviewLimitation
 
   require Logger
 
@@ -35,7 +36,9 @@ defmodule Oli.Rendering.Report.Html do
       end
 
     [
-      ~s|<div id="#{id}" class="activity-report"><div class="activity-report-label">Report</div><div class="content-purpose-content content">|,
+      ~s|<div id="#{id}" class="activity-report">|,
+      report_label(mode, id),
+      ~s|<div class="content-purpose-content content">|,
       report,
       "</div></div>\n"
     ]
@@ -87,6 +90,20 @@ defmodule Oli.Rendering.Report.Html do
 
     [attempt_selector]
   end
+
+  defp report_label(:author_preview, id) do
+    [
+      ~s|<div class="activity-report-label flex items-center !pr-2"><span class="flex-1">Report</span>|,
+      PreviewLimitation.info_html(
+        "preview-limitation-report-#{id}",
+        "Activity report",
+        "This is sample data. Actual activity reports are not available in page preview."
+      ),
+      "</div>"
+    ]
+  end
+
+  defp report_label(_mode, _id), do: ~s|<div class="activity-report-label">Report</div>|
 
   def error(%Context{} = context, element, error) do
     Error.render(context, element, error, Error.Html)
