@@ -320,6 +320,33 @@ defmodule OliWeb.Plugs.PreviewContextTest do
       assert is_binary(conn.assigns.preview_token)
     end
 
+    test "never keeps a legacy session of the section's shared hidden instructor", %{
+      admin: admin,
+      section: section
+    } do
+      hidden_instructor = insert(:user, hidden: true)
+
+      Sections.enroll(hidden_instructor.id, section.id, [
+        ContextRoles.get_role(:context_instructor)
+      ])
+
+      for path <- [
+            "/sections/#{section.slug}/learn",
+            PreviewContext.entry_path("/sections/#{section.slug}"),
+            "/sections/#{section.slug}/instructor/learn"
+          ] do
+        conn =
+          request(path, %{
+            current_author: admin,
+            current_user: hidden_instructor,
+            section: section
+          })
+
+        assert %User{is_preview: true} = user = conn.assigns.current_user
+        assert user.preview_owner_author_id == admin.id
+      end
+    end
+
     test "keeps a real instructor on a preview entry link", %{admin: admin, section: section} do
       instructor = insert(:user)
       Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])

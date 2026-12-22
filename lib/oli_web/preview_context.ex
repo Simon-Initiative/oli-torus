@@ -33,26 +33,36 @@ defmodule OliWeb.PreviewContext do
   def header, do: @header
 
   @doc """
-  Signs a token for the context. It holds only the author and preview user ids.
+  Signs a token for the context. It holds only the author, preview user and section ids.
   """
   @spec sign(Context.t()) :: String.t()
-  def sign(%Context{author: %Author{id: author_id}, preview_user: %User{id: user_id}}) do
-    Phoenix.Token.sign(OliWeb.Endpoint, @salt, %{"a" => author_id, "u" => user_id})
+  def sign(%Context{
+        author: %Author{id: author_id},
+        preview_user: %User{id: user_id},
+        section: %Section{id: section_id}
+      }) do
+    Phoenix.Token.sign(OliWeb.Endpoint, @salt, %{
+      "a" => author_id,
+      "u" => user_id,
+      "s" => section_id
+    })
   end
 
   @doc """
   Verifies a token signed by `sign/1` and not older than 24 hours.
 
-  Returns `{:ok, %{author_id: id, preview_user_id: id}}` or `{:error, :invalid | :expired}`.
+  Returns `{:ok, %{author_id: id, preview_user_id: id, section_id: id}}` or
+  `{:error, :invalid | :expired}`.
   """
   @spec verify(String.t()) ::
-          {:ok, %{author_id: pos_integer(), preview_user_id: pos_integer()}}
+          {:ok,
+           %{author_id: pos_integer(), preview_user_id: pos_integer(), section_id: pos_integer()}}
           | {:error, :invalid | :expired}
   def verify(token) when is_binary(token) do
     case Phoenix.Token.verify(OliWeb.Endpoint, @salt, token, max_age: @max_age) do
-      {:ok, %{"a" => author_id, "u" => user_id}}
-      when is_integer(author_id) and is_integer(user_id) ->
-        {:ok, %{author_id: author_id, preview_user_id: user_id}}
+      {:ok, %{"a" => author_id, "u" => user_id, "s" => section_id}}
+      when is_integer(author_id) and is_integer(user_id) and is_integer(section_id) ->
+        {:ok, %{author_id: author_id, preview_user_id: user_id, section_id: section_id}}
 
       {:error, :expired} ->
         {:error, :expired}
@@ -71,7 +81,7 @@ defmodule OliWeb.PreviewContext do
       `remint: true` is given, a fresh context is established for the author (for example
       after a reset); otherwise the error is returned. It never falls back to another user.
     * Without a token: a context is established only for an admin author in a section when
-      there is no real user, or, on an Instructor View route or a preview entry link (see
+      there is no real user (a legacy session of a shared hidden instructor counts as none), or, on an Instructor View route or a preview entry link (see
       `entry_path/1`) (`instructor_view: true`), when the real user is not an instructor of
       the section. Otherwise returns `:none`.
 
@@ -89,7 +99,7 @@ defmodule OliWeb.PreviewContext do
   end
 
   def resolve(token, author, _real_user, section, opts) do
-    case validate_token(token, author, section) do
+    case validate(token, author, section) do
       {:ok, context} ->
         {:ok, context, token, :existing}
 
@@ -152,6 +162,16 @@ defmodule OliWeb.PreviewContext do
   end
 
   @doc """
+  Returns the user logged in to the browser from conn or socket `assigns`: `real_user` when a
+  preview context is applied (the preview user is `current_user` then), and `current_user`
+  otherwise. A section role that grants access is read from this user, never from a preview
+  user, whose enrollment role does not follow later changes to the author's admin role.
+  """
+  @spec real_user(map()) :: User.t() | nil
+  def real_user(%{preview_context: %Context{}} = assigns), do: assigns[:real_user]
+  def real_user(assigns), do: assigns[:current_user]
+
+  @doc """
   Applies the context to the socket, like `apply_to_conn/3`. `real_user` must already be
   assigned. The session context (`ctx`) is built later by `OliWeb.LiveSessionPlugs.SetCtx`.
   """
@@ -195,7 +215,7 @@ defmodule OliWeb.PreviewContext do
       |> Map.put(key, value)
       |> URI.encode_query()
 
-    "#{uri.path}?#{query}"
+    URI.to_string(%URI{path: uri.path, query: query, fragment: uri.fragment})
   end
 
   defp keep_token_in_redirect(%Plug.Conn{status: status} = conn, token)
@@ -213,11 +233,16 @@ defmodule OliWeb.PreviewContext do
 
   defp establish?(author, real_user, %Section{} = section, instructor_view?) do
     Accounts.is_admin?(author) and
-      (is_nil(real_user) or
+      (no_real_user?(real_user) or
          (instructor_view? and not Sections.is_instructor?(real_user, section.slug)))
   end
 
   defp establish?(_author, _real_user, _section, _instructor_view?), do: false
+
+  # A browser that the removed admin entry left logged in as a section's shared hidden
+  # instructor counts as having no real user, so it never keeps acting as that shared user.
+  defp no_real_user?(nil), do: true
+  defp no_real_user?(%User{hidden: hidden}), do: hidden
 
   defp establish(author, section) do
     case Context.establish(author, section) do
@@ -230,10 +255,31 @@ defmodule OliWeb.PreviewContext do
     end
   end
 
-  defp validate_token(token, author, section) do
-    with {:ok, %{author_id: author_id, preview_user_id: user_id}} <- verify(token),
-         :ok <- same_author(author, author_id) do
+  @doc """
+  Validates `token` for the logged-in `author`: the author must own the token's current preview
+  user and may still preview `section`. Requests that name no section (activity, state and
+  lifecycle APIs, the user socket) are checked against the section the token was issued for,
+  so a revoked access is rejected on them too.
+
+  Returns `{:ok, %Oli.Delivery.PreviewContext{}}` or `{:error, reason}`.
+  """
+  @spec validate(String.t() | nil, Author.t() | nil, Section.t() | nil) ::
+          {:ok, Context.t()} | {:error, atom()}
+  def validate(token, author, section \\ nil) do
+    with {:ok, %{author_id: author_id, preview_user_id: user_id, section_id: section_id}} <-
+           verify(token),
+         :ok <- same_author(author, author_id),
+         {:ok, section} <- token_section(section, section_id) do
       Context.validate(author, user_id, section)
+    end
+  end
+
+  defp token_section(%Section{} = section, _section_id), do: {:ok, section}
+
+  defp token_section(nil, section_id) do
+    case Sections.get_section_by(id: section_id) do
+      %Section{} = section -> {:ok, section}
+      nil -> {:error, :invalid}
     end
   end
 

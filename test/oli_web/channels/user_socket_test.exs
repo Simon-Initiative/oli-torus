@@ -53,6 +53,18 @@ defmodule OliWeb.UserSocketTest do
     assert :error = connect(UserSocket, %{"token" => token}, connect_info: session_of(admin))
   end
 
+  test "a preview token is rejected after the author loses access to its section", %{
+    admin: admin,
+    token: token
+  } do
+    demoted =
+      admin
+      |> Ecto.Changeset.change(system_role_id: SystemRole.role_id().author)
+      |> Repo.update!()
+
+    assert :error = connect(UserSocket, %{"token" => token}, connect_info: session_of(demoted))
+  end
+
   test "a user token still connects as that user" do
     user = insert(:user)
     token = Phoenix.Token.sign(OliWeb.Endpoint, "user socket", user.sub)

@@ -73,7 +73,12 @@ defmodule OliWeb.Api.PreviewAttemptOwnerTest do
     # A browser with the admin and a real learner logged in.
     conn = conn |> log_in_author(admin) |> log_in_user(learner)
 
-    token = PreviewContext.sign(%Context{author: admin, preview_user: preview_user})
+    token =
+      PreviewContext.sign(%Context{
+        author: admin,
+        preview_user: preview_user,
+        section: map.section
+      })
 
     {:ok, conn: conn, map: map, admin: admin, learner: learner, token: token}
   end
@@ -285,6 +290,54 @@ defmodule OliWeb.Api.PreviewAttemptOwnerTest do
 
       assert {:ok, %{"key" => "value"}} =
                Oli.Delivery.ExtrinsicState.read_section(map.preview_user.id, map.section.slug)
+    end
+  end
+
+  describe "after the author loses access to the section" do
+    setup %{admin: admin} do
+      admin
+      |> Ecto.Changeset.change(system_role_id: SystemRole.role_id().author)
+      |> Repo.update!()
+
+      :ok
+    end
+
+    test "page lifecycle rejects the token and leaves the attempt active", %{
+      conn: conn,
+      map: map,
+      token: token
+    } do
+      conn =
+        conn
+        |> with_context(token)
+        |> post(~p"/api/v1/page_lifecycle", %{
+          "action" => "finalize",
+          "section_slug" => map.section.slug,
+          "revision_slug" => map.page.revision.slug,
+          "attempt_guid" => map.attempt.attempt_guid
+        })
+
+      assert response(conn, 403)
+
+      assert %ResourceAttempt{lifecycle_state: :active} =
+               Repo.get!(ResourceAttempt, map.attempt.id)
+    end
+
+    test "global state rejects the token", %{conn: conn, token: token, map: map} do
+      conn = conn |> with_context(token) |> put(~p"/api/v1/state", %{"key" => "value"})
+
+      assert response(conn, 403)
+      assert {:ok, state} = Oli.Delivery.ExtrinsicState.read_global(map.preview_user.id)
+      refute Map.has_key?(state, "key")
+    end
+
+    test "legacy superactivity rejects the token", %{conn: conn, map: map, token: token} do
+      conn =
+        conn
+        |> with_context(token)
+        |> get(~p"/jcourse/superactivity/context/#{map.activity_attempt.attempt_guid}")
+
+      assert response(conn, 403)
     end
   end
 

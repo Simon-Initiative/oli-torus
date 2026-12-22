@@ -21,12 +21,23 @@ defmodule OliWeb.PreviewContextTest do
   end
 
   describe "sign/1 and verify/1" do
-    test "round trip the author and preview user ids", %{context: context, token: token} do
-      assert {:ok, %{author_id: author_id, preview_user_id: user_id}} =
+    test "round trip the author, preview user and section ids", %{context: context, token: token} do
+      assert {:ok, %{author_id: author_id, preview_user_id: user_id, section_id: section_id}} =
                PreviewContext.verify(token)
 
       assert author_id == context.author.id
       assert user_id == context.preview_user.id
+      assert section_id == context.section.id
+    end
+
+    test "reject a token without a section", %{context: context} do
+      token =
+        Phoenix.Token.sign(OliWeb.Endpoint, "preview context", %{
+          "a" => context.author.id,
+          "u" => context.preview_user.id
+        })
+
+      assert {:error, :invalid} = PreviewContext.verify(token)
     end
 
     test "reject a tampered token", %{token: token} do
@@ -38,7 +49,8 @@ defmodule OliWeb.PreviewContextTest do
       token =
         Phoenix.Token.sign(OliWeb.Endpoint, "user socket", %{
           "a" => context.author.id,
-          "u" => context.preview_user.id
+          "u" => context.preview_user.id,
+          "s" => context.section.id
         })
 
       assert {:error, :invalid} = PreviewContext.verify(token)
@@ -49,7 +61,7 @@ defmodule OliWeb.PreviewContextTest do
         Phoenix.Token.sign(
           OliWeb.Endpoint,
           "preview context",
-          %{"a" => context.author.id, "u" => context.preview_user.id},
+          %{"a" => context.author.id, "u" => context.preview_user.id, "s" => context.section.id},
           signed_at: System.system_time(:second) - 24 * 60 * 60 - 1
         )
 
@@ -146,9 +158,19 @@ defmodule OliWeb.PreviewContextTest do
                PreviewContext.resolve(token, author, nil, section, remint: true)
     end
 
-    test "checks only ownership without a section", %{author: author, token: token} do
-      assert {:ok, %Context{section: nil}, ^token, :existing} =
+    test "checks a request without a section against the token's section", %{
+      author: author,
+      section: section,
+      token: token
+    } do
+      assert {:ok, %Context{section: context_section}, ^token, :existing} =
                PreviewContext.resolve(token, author, nil, nil)
+
+      assert context_section.id == section.id
+
+      demoted = %{author | system_role_id: SystemRole.role_id().author}
+
+      assert {:error, :unauthorized} = PreviewContext.resolve(token, demoted, nil, nil)
     end
   end
 
@@ -208,6 +230,11 @@ defmodule OliWeb.PreviewContextTest do
 
       assert PreviewContext.with_token("/sections/s/learn", "t") ==
                "/sections/s/learn?preview_ctx=t"
+    end
+
+    test "keeps the fragment" do
+      assert PreviewContext.with_token("/sections/s/lesson/p?a=1#part-2", "t") ==
+               "/sections/s/lesson/p?a=1&preview_ctx=t#part-2"
     end
   end
 
