@@ -2557,10 +2557,22 @@ defmodule OliWeb.PageDeliveryControllerTest do
           )
         )
 
-      html = html_response(conn, 200)
+      [props] =
+        conn
+        |> html_response(200)
+        |> Floki.parse_document!()
+        |> Floki.attribute(~s([data-react-class="Components.Delivery"]), "data-react-props")
 
-      refute html =~
-               "Instructor preview of adaptive activities by admin accounts is not supported"
+      # Only the requested screen is delivered.
+      assert [
+               %{
+                 "type" => "group",
+                 "children" => [%{"activity_id" => activity_id, "custom" => custom}]
+               }
+             ] = Jason.decode!(props)["content"]["model"]
+
+      assert activity_id == revision.resource_id
+      assert custom["sequenceName"] == revision.title
     end
 
     test "page preview - graded basic pages redirect to instructor preview lesson", %{

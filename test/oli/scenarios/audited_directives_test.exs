@@ -364,10 +364,13 @@ defmodule Oli.Scenarios.AuditedDirectivesTest do
 
     assert enrollment.changes["context_roles"] == %{"operation" => "set", "after" => ["learner"]}
 
-    # The settings change acts as the section's hidden instructor, which passes the
-    # secure-delivery editor check.
+    # The represented author changes the settings
     settings =
-      assert_audited(:assessment_settings_changed, section_id: section.id, source: :scenario)
+      assert_audited(:assessment_settings_changed,
+        section_id: section.id,
+        actor: author,
+        source: :scenario
+      )
 
     assert settings.changes["max_attempts"]["after"] == 4
 
