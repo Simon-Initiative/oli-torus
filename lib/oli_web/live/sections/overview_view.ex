@@ -111,10 +111,10 @@ defmodule OliWeb.Sections.OverviewView do
       %EnrollmentBrowseOptions{
         is_student: false,
         is_instructor: true,
-        text_search: nil
+        text_search: nil,
+        exclude_hidden: true
       }
     )
-    |> Enum.reject(fn u -> u.hidden == true or u.is_preview end)
   end
 
   attr(:user, :any)

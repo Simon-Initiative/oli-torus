@@ -298,12 +298,19 @@ defmodule Oli.Delivery.Sections do
         )
       end
 
+    filter_hidden =
+      case options.exclude_hidden do
+        true -> dynamic([u, _], not u.hidden and not u.is_preview)
+        _ -> true
+      end
+
     query =
       User
       |> join(:left, [u], e in Enrollment, on: u.id == e.user_id)
       |> join(:left, [_, e], p in Payment, on: p.enrollment_id == e.id)
       |> where(^filter_by_text)
       |> where(^filter_by_role)
+      |> where(^filter_hidden)
       |> where([u, e], e.section_id == ^section_id)
       |> limit(^limit)
       |> offset(^offset)
