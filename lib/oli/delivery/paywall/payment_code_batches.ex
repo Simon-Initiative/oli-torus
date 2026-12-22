@@ -125,12 +125,16 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
 
   @doc """
   Builds the criteria map for a search typed by an admin: `%{text_search: text}` with the text
-  trimmed and cut to #{@maximum_search_length} characters, or `%{}` when nothing remains or the
-  value is not text.
+  trimmed, cut to #{@maximum_search_length} characters and trimmed again, or `%{}` when nothing
+  remains or the value is not text. The second trim keeps the result stable: building criteria
+  from the text of earlier criteria gives the same criteria.
   """
   @spec search_criteria(term()) :: map()
   def search_criteria(text) when is_binary(text) do
-    case text |> String.trim() |> String.slice(0, @maximum_search_length) do
+    case text
+         |> String.trim()
+         |> String.slice(0, @maximum_search_length)
+         |> String.trim_trailing() do
       "" -> %{}
       text -> %{text_search: text}
     end
@@ -175,22 +179,28 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
           total_count: non_neg_integer()
         }
   def browse_batches(scope, criteria, %Paging{limit: limit, offset: offset}, %Sorting{} = sorting) do
+    opts = search_query_options(criteria)
+
     total_count =
       from(b in PaymentCodeBatch, as: :batch)
       |> scope_batches(scope)
       |> filter_batches(criteria)
-      |> Repo.aggregate(:count)
+      |> Repo.aggregate(:count, opts)
 
     rows =
-      batch_summary_query(scope, criteria)
+      batch_summary_query(scope)
       |> filter_batches(criteria)
       |> sort_batches(sorting)
       |> limit(^limit)
       |> offset(^offset)
-      |> Repo.all()
-      |> Enum.map(&finalize_batch/1)
+      |> Repo.all(opts)
 
-    %{rows: rows, total_count: total_count}
+    matching = count_matching_codes(scope, rows, criteria, opts)
+
+    %{
+      rows: Enum.map(rows, &finalize_batch(&1, Map.get(matching, &1.id, 0))),
+      total_count: total_count
+    }
   end
 
   @doc """
@@ -208,12 +218,12 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   def get_batch(scope, batch_id)
       when is_integer(batch_id) and batch_id > 0 and
              batch_id <= @maximum_bigint do
-    batch_summary_query(scope, %{})
+    batch_summary_query(scope)
     |> where([batch: b], b.id == ^batch_id)
     |> Repo.one()
     |> case do
       nil -> {:error, :not_found}
-      batch -> {:ok, finalize_batch(batch)}
+      batch -> {:ok, finalize_batch(batch, 0)}
     end
   end
 
@@ -241,17 +251,18 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
       ) do
     with {:ok, batch} <- get_batch(scope, batch_id) do
       query = codes_query(scope, batch.id, criteria)
+      opts = search_query_options(criteria)
 
       rows =
         query
         |> sort_codes(sorting)
         |> limit(^limit)
         |> offset(^offset)
-        |> Repo.all()
+        |> Repo.all(opts)
         |> Enum.map(&finalize_code/1)
 
       total_count =
-        if criteria == %{}, do: batch.total_codes, else: Repo.aggregate(query, :count)
+        if criteria == %{}, do: batch.total_codes, else: Repo.aggregate(query, :count, opts)
 
       {:ok, %{batch: batch, rows: rows, total_count: total_count}}
     end
@@ -263,11 +274,13 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   `consume` returns. Returns `{:error, :not_found}`, without calling `consume`, when the batch does
   not belong to `scope`. Database errors raise.
 
-  The batch is looked up within `scope`, and its codes are then read by batch alone, so a transfer
-  of the batch to another template that commits in between loses none of them. The codes come from
-  a single query read through a cursor, #{@export_rows_per_fetch} rows at a time, inside a
-  transaction: batches of any size are exported without holding them in memory. `consume` must
-  enumerate the stream before returning.
+  The summary and code cursor both enforce `scope` and use the same repeatable-read snapshot.
+  A concurrent transfer therefore appears either before or after the entire export. The cursor
+  fetches #{@export_rows_per_fetch} rows at a time. `consume` must enumerate it before returning.
+
+  The export sets the isolation level of its own transaction, so it must not run inside another
+  transaction that has already queried the database (PostgreSQL then refuses the change and the
+  call raises), unless that transaction is itself repeatable read.
 
   Each code is a map with `:id`, `:code` (the formatted payment code), `:status` (see the module
   documentation), `:amount` (the code's original value, a `Money`), `:redeemed_on` (the
@@ -281,12 +294,14 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   def stream_export(scope, batch_id, criteria, consume) do
     Repo.transaction(
       fn ->
+        Repo.query!("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+
         case get_batch(scope, batch_id) do
           {:ok, batch} ->
             codes =
-              codes_query(:global, batch.id, criteria)
+              codes_query(scope, batch.id, criteria)
               |> order_by([payment: p], asc: p.id)
-              |> Repo.stream(max_rows: @export_rows_per_fetch)
+              |> Repo.stream([max_rows: @export_rows_per_fetch] ++ search_query_options(criteria))
               |> Stream.map(&finalize_code/1)
 
             consume.(batch, codes)
@@ -410,6 +425,10 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   # ------------------------------------------------------------------
   # Queries
 
+  # A SQL bind value can contain a complete redeemable payment code.
+  defp search_query_options(%{text_search: _}), do: [log: false]
+  defp search_query_options(_criteria), do: []
+
   defp scope_batches(query, {:template, template_id}) when is_integer(template_id),
     do: where(query, [batch: b], b.section_id == ^template_id)
 
@@ -431,28 +450,40 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   defp filter_codes(query, %{text_search: text}), do: where(query, ^code_match(text))
   defp filter_codes(query, _criteria), do: query
 
+  # Both forms find the query anywhere in the code's Crockford form. A query of three or more
+  # characters is a LIKE that payments_code_trgm_index serves, so only candidate codes are read.
+  # A shorter one has no trigram to look up: it is written with strpos, which that index cannot
+  # serve, so it is checked on the codes of the batches being searched, read through their batch.
   defp code_match(text) do
     case code_query(text) do
       nil ->
         dynamic(false)
 
-      # The query holds only Crockford characters, so it needs no escaping.
+      query when byte_size(query) < 3 ->
+        dynamic(
+          [payment: p],
+          fragment("strpos(crockford_base32_encode(?), ?) > 0", p.code, ^query)
+        )
+
+      # The query holds only Crockford characters, so it needs no escaping. The NULL test matches
+      # the index's predicate.
       query ->
         dynamic(
           [payment: p],
-          fragment("crockford_base32_encode(?) LIKE ?", p.code, ^"%#{query}%")
+          not is_nil(p.code) and
+            fragment("crockford_base32_encode(?) LIKE ?", p.code, ^"%#{query}%")
         )
     end
   end
 
   defp escape_like(text), do: String.replace(text, ["\\", "%", "_"], &("\\" <> &1))
 
-  defp batch_summary_query(scope, criteria) do
+  defp batch_summary_query(scope) do
     from(b in PaymentCodeBatch, as: :batch)
     |> scope_batches(scope)
     |> join(:left, [batch: b], s in Section, as: :template, on: s.id == b.section_id)
     |> join(:left, [batch: b], a in Author, as: :creator, on: a.id == b.created_by_author_id)
-    |> join(:inner_lateral, [], c in subquery(summary_counts(criteria)), as: :counts, on: true)
+    |> join(:inner_lateral, [], c in subquery(summary_counts()), as: :counts, on: true)
     |> select([batch: b, template: s, creator: a, counts: c], %{
       id: b.id,
       name: b.name,
@@ -465,27 +496,41 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
       template_amount: s.amount,
       total_codes: c.total,
       redeemed_count: c.redeemed,
-      unused_count: c.unused,
-      matching_codes: c.matching
+      unused_count: c.unused
     })
   end
 
-  defp summary_counts(criteria) do
+  defp summary_counts do
     batch_codes()
     |> select([payment: p], %{
       total: count(p.id),
       redeemed: filter(count(p.id), code_status(p) == "redeemed"),
       unused: filter(count(p.id), code_status(p) == "unused")
     })
-    |> count_matching(criteria)
   end
 
-  defp count_matching(query, %{text_search: text}) do
-    match = code_match(text)
-    select_merge(query, ^%{matching: dynamic([payment: p], filter(count(p.id), ^match))})
+  # Counted for the listed page only, by one query that can use the code index. Counting inside
+  # the summary would match every code of every batch that matches, before the page is cut. The
+  # scope is applied again: a batch transferred since the page was read counts no codes.
+  defp count_matching_codes(scope, [_ | _] = rows, %{text_search: text}, opts) do
+    batch_ids = Enum.map(rows, & &1.id)
+
+    from(p in Payment,
+      as: :payment,
+      join: b in PaymentCodeBatch,
+      as: :batch,
+      on: b.id == p.payment_code_batch_id,
+      where: p.payment_code_batch_id in ^batch_ids,
+      group_by: p.payment_code_batch_id,
+      select: {p.payment_code_batch_id, count(p.id)}
+    )
+    |> scope_batches(scope)
+    |> where(^code_match(text))
+    |> Repo.all(opts)
+    |> Map.new()
   end
 
-  defp count_matching(query, _criteria), do: select_merge(query, %{matching: 0})
+  defp count_matching_codes(_scope, _rows, _criteria, _opts), do: %{}
 
   defp batch_codes do
     from(p in Payment, as: :payment, where: p.payment_code_batch_id == parent_as(:batch).id)
@@ -608,7 +653,7 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
   # ------------------------------------------------------------------
   # Row shaping
 
-  defp finalize_batch(row) do
+  defp finalize_batch(row, matching_codes) do
     template =
       case row.template_id do
         nil ->
@@ -633,7 +678,7 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatches do
       total_codes: row.total_codes,
       redeemed_count: row.redeemed_count,
       unused_count: row.unused_count,
-      matching_codes: row.matching_codes
+      matching_codes: matching_codes
     }
   end
 

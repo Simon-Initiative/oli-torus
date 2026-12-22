@@ -129,11 +129,13 @@ defmodule OliWeb.Components.PaymentCodesTest do
       assert Floki.attribute(form, "phx-submit") == ["search"]
 
       [input] = Floki.find(form, "input#payment-batches-search-input")
-      assert Floki.attribute(input, "name") == ["text_search"]
+      assert Floki.attribute(input, "name") == ["payment_code_search"]
       assert Floki.attribute(input, "value") == ["92QT"]
       assert Floki.attribute(input, "phx-debounce") == ["300"]
       assert Floki.attribute(input, "aria-label") == ["Search code or batch"]
-      assert Floki.attribute(input, "placeholder") == ["Search code or batch"]
+
+      assert Floki.text(Floki.find(form, ~s(label[for="payment-batches-search-input"]))) ==
+               "Search code or batch"
 
       [clear] = Floki.find(form, "button#payment-batches-search-input-clear")
       assert Floki.attribute(clear, "aria-label") == ["Clear search."]
@@ -142,9 +144,8 @@ defmodule OliWeb.Components.PaymentCodesTest do
       assert focus =~ ~s(["focus",{}])
 
       # Fluid below `sm` (the primitive's own w-56 would overflow a narrow column), 296 px above.
-      assert Floki.attribute(form, "class") == ["flex w-full sm:w-auto"]
       [bar] = Floki.find(form, "div.group")
-      assert bar |> Floki.attribute("class") |> hd() =~ "min-w-0 flex-1 sm:w-[296px] sm:flex-none"
+      assert bar |> Floki.attribute("class") |> hd() =~ "!w-full min-w-0 sm:!w-[296px]"
     end
   end
 
@@ -168,6 +169,19 @@ defmodule OliWeb.Components.PaymentCodesTest do
       for text <- [nil, "", "fall 2026", "ZZZZ"] do
         assert PaymentCodes.highlight_segments("H7K4-92QT", text) == [{"H7K4-92QT", false}]
       end
+    end
+
+    test "marks the same parts with a pattern built once from the text" do
+      for {code, text} <- [{"H7K4-92QT", "49"}, {"ABCD-ABEF", "ab"}, {"A01B-CDEF", "aolb"}] do
+        pattern = PaymentCodes.highlight_pattern(text)
+
+        assert %Regex{} = pattern
+
+        assert PaymentCodes.highlight_segments(code, pattern) ==
+                 PaymentCodes.highlight_segments(code, text)
+      end
+
+      for text <- [nil, "", "fall 2026"], do: assert(PaymentCodes.highlight_pattern(text) == nil)
     end
   end
 
@@ -266,9 +280,42 @@ defmodule OliWeb.Components.PaymentCodesTest do
       plain = CodeTableModel.render_code(%{highlight: nil}, %{code: "H7K4-92QT"}, nil)
       refute rendered_to_string(plain) =~ "<mark"
     end
+
+    test "the code table builds the highlight pattern once, for all of its rows" do
+      new = fn highlight ->
+        {:ok, model} =
+          CodeTableModel.new([],
+            student_path: fn _ -> nil end,
+            section_path: fn _ -> nil end,
+            highlight: highlight
+          )
+
+        model.data.highlight
+      end
+
+      pattern = new.("92qt")
+      assert %Regex{} = pattern
+      assert Regex.source(pattern) == "9-?2-?Q-?T"
+
+      [mark] =
+        CodeTableModel.render_code(%{highlight: pattern}, %{code: "H7K4-92QT"}, nil)
+        |> rendered_to_string()
+        |> Floki.parse_document!()
+        |> Floki.find("mark")
+
+      assert Floki.text(mark) == "92QT"
+      assert new.(nil) == nil
+      assert new.("fall 2026") == nil
+    end
   end
 
   describe "the tables" do
+    test "format UTC dates when the session or its time zone is missing or unknown" do
+      for ctx <- [nil, SessionContext.init(), %{SessionContext.init() | local_tz: "Unknown/Zone"}] do
+        assert PaymentCodes.format_date(~U[2026-12-05 03:30:00Z], ctx) == "Dec 5, 2026"
+      end
+    end
+
     test "show dates with a short month, on the day of the session's time zone" do
       ctx = %{SessionContext.init() | local_tz: "America/New_York"}
       late_evening = ~U[2026-12-15 03:30:00Z]

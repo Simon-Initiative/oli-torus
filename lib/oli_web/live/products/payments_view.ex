@@ -12,10 +12,11 @@ defmodule OliWeb.Products.PaymentsView do
   `OliWeb.Components.PaymentCodes` components. Table pages load asynchronously, so the page shows
   loading and failed states, keeping the previous page visible while the next one loads.
 
-  Each table keeps its page, sort and search text (`text_search`) in the URL. A batch's URL
-  carries the list's as `batches_offset`, `batches_sort_by`, `batches_sort_order` and
-  `batches_text_search`, so returning to the list restores them and moves focus back to the
-  batch's link. A batch found by one of its codes opens with the list's search in its own search
+  Each table keeps its page, sort and search text (`payment_code_search`, see
+  `OliWeb.Components.PaymentCodes.search_param/0`) in the URL. A batch's URL carries the list's
+  as `batches_offset`, `batches_sort_by`, `batches_sort_order` and
+  `batches_payment_code_search`, so returning to the list restores them and moves focus back to
+  the batch's link. A batch found by one of its codes opens with the list's search in its own search
   field; a batch found only by its name opens with every code. A search applies only when its
   criteria change, and its result is announced to assistive technology once it has loaded, only
   on the table that was searched. Clearing a search moves focus to its field once the cleared
@@ -66,6 +67,7 @@ defmodule OliWeb.Products.PaymentsView do
            batch_id: nil,
            batches: AsyncResult.loading(),
            detail: AsyncResult.loading(),
+           batch_summary: nil,
            create: nil,
            notice: nil,
            announce: nil,
@@ -84,19 +86,21 @@ defmodule OliWeb.Products.PaymentsView do
   end
 
   defp apply_params(socket, :index, params) do
+    list_params = table_params(params, "", PaymentCodeBatches.batch_sort_fields(), @list_defaults)
+    search = list_params.text_search
+
     batches =
-      case socket.assigns.batch_id do
-        # Coming back from a batch, render the list afresh so the batch's link can take focus.
-        nil -> AsyncResult.loading(socket.assigns.batches)
+      case {socket.assigns.batch_id, socket.assigns.list_params.text_search} do
+        {nil, ^search} -> AsyncResult.loading(socket.assigns.batches)
         _ -> AsyncResult.loading()
       end
 
     socket
     |> assign(
-      list_params:
-        table_params(params, "", PaymentCodeBatches.batch_sort_fields(), @list_defaults),
+      list_params: list_params,
       focus_batch_id: parse_id(params["focus_batch"]),
       batch_id: nil,
+      batch_summary: nil,
       batches: batches,
       announce: pending_announcement(socket, :batches),
       title: "#{socket.assigns.product.title} Payment Codes"
@@ -110,18 +114,30 @@ defmodule OliWeb.Products.PaymentsView do
         batch_not_found(socket)
 
       batch_id ->
+        code_params =
+          table_params(params, "", PaymentCodeBatches.code_sort_fields(), @code_defaults)
+
+        search = code_params.text_search
+
         detail =
-          case socket.assigns.batch_id do
-            ^batch_id -> AsyncResult.loading(socket.assigns.detail)
+          case {socket.assigns.batch_id, socket.assigns.code_params.text_search} do
+            {^batch_id, ^search} -> AsyncResult.loading(socket.assigns.detail)
             _ -> AsyncResult.loading()
+          end
+
+        # A new search or a retry reloads the codes only: the batch keeps its heading meanwhile.
+        batch_summary =
+          case socket.assigns.batch_id do
+            ^batch_id -> socket.assigns.batch_summary
+            _ -> nil
           end
 
         socket
         |> assign(
           batch_id: batch_id,
           detail: detail,
-          code_params:
-            table_params(params, "", PaymentCodeBatches.code_sort_fields(), @code_defaults),
+          batch_summary: batch_summary,
+          code_params: code_params,
           list_params:
             table_params(
               params,
@@ -170,7 +186,7 @@ defmodule OliWeb.Products.PaymentsView do
       offset: offset,
       sort_by: sort_by,
       sort_order: sort_order,
-      text_search: search_text(params[prefix <> "text_search"])
+      text_search: search_text(params[prefix <> PaymentCodes.search_param()])
     }
   end
 
@@ -271,6 +287,7 @@ defmodule OliWeb.Products.PaymentsView do
          socket
          |> assign(
            detail: AsyncResult.ok(socket.assigns.detail, detail),
+           batch_summary: batch,
            title: "Batch: #{batch.name}"
          )
          |> announce(
@@ -442,7 +459,8 @@ defmodule OliWeb.Products.PaymentsView do
 
   # A search applies only when its criteria change: LiveView replays a form's value after a
   # reconnect, and Enter or Clear on an unchanged field must keep the page.
-  def handle_event("search", params, socket), do: search(socket, params["text_search"])
+  def handle_event("search", params, socket),
+    do: search(socket, params[PaymentCodes.search_param()])
 
   # The cleared field is focused only after its empty value is rendered: LiveView keeps the value
   # of a focused field, so focusing it before the reply would keep the cleared text on screen.
@@ -465,7 +483,7 @@ defmodule OliWeb.Products.PaymentsView do
       _ ->
         socket
         |> assign(announce: shown_table(socket))
-        |> patch_with(%{"text_search" => text, "offset" => "0"})
+        |> patch_with(%{PaymentCodes.search_param() => text, "offset" => "0"})
     end
   end
 
@@ -670,13 +688,13 @@ defmodule OliWeb.Products.PaymentsView do
   defp return_path(product, list_params, batch_id),
     do: index_path(product, list_params, %{"focus_batch" => batch_id})
 
-  # `return` is where a failed download sends the admin back to; a `text_search` limits the
-  # download to the matching codes.
+  # `return` is where a failed download sends the admin back to; a search limits the download to
+  # the matching codes.
   defp download_path(product, batch_id, return, text_search \\ "") do
     query =
       case text_search do
-        "" -> %{return: return}
-        text -> %{return: return, text_search: text}
+        "" -> %{"return" => return}
+        text -> %{"return" => return, PaymentCodes.search_param() => text}
       end
 
     ~p"/authoring/products/#{product.slug}/payments/batches/#{batch_id}/download?#{query}"
@@ -691,7 +709,7 @@ defmodule OliWeb.Products.PaymentsView do
 
     case params.text_search do
       "" -> query
-      text -> Map.put(query, prefix <> "text_search", text)
+      text -> Map.put(query, prefix <> PaymentCodes.search_param(), text)
     end
   end
 
@@ -838,14 +856,7 @@ defmodule OliWeb.Products.PaymentsView do
   end
 
   defp render_batch(assigns) do
-    assigns =
-      assign(assigns,
-        batch:
-          case assigns.detail do
-            %AsyncResult{ok?: true, result: %{batch: batch}} -> batch
-            _ -> nil
-          end
-      )
+    assigns = assign(assigns, batch: assigns.batch_summary)
 
     ~H"""
     <div class="py-4">
@@ -883,7 +894,7 @@ defmodule OliWeb.Products.PaymentsView do
           />
         </Toolbar.toolbar>
         <PaymentCodes.download_button
-          :if={@batch}
+          :if={@batch && is_nil(@detail.failed)}
           id="download-batch"
           label="Download Payment Codes"
           href={

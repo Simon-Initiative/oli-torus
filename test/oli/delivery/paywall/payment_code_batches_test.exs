@@ -10,6 +10,9 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
 
   @paging %Paging{offset: 0, limit: 20}
   @newest %Sorting{field: :created_at, direction: :desc}
+  @by_code %Sorting{field: :code, direction: :asc}
+
+  setup [:setup_tags]
 
   defp insert_codes(batch, section_id, count, attrs \\ %{}) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
@@ -399,6 +402,8 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
   end
 
   describe "stream_export/4" do
+    @describetag isolation: "repeatable read"
+
     test "streams every code of a batch larger than the creation limit, page after page", c do
       big = legacy_batch(c.template)
       inserted = insert_codes(big, c.template.id, 2_600)
@@ -415,7 +420,7 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
       assert micros < 30_000_000
     end
 
-    test "exports every matching code of a batch transferred to another template meanwhile" do
+    test "the scoped cursor excludes a batch moved by the export transaction itself" do
       project = insert(:project, allow_transfer_payment_codes: true)
 
       [source, target] =
@@ -438,7 +443,19 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
                )
 
       assert Repo.get!(PaymentCodeBatch, batch.id).section_id == target.id
-      assert exported == [match.id]
+      assert exported == []
+
+      assert {:ok, [id]} =
+               PaymentCodeBatches.stream_export(
+                 {:template, target.id},
+                 batch.id,
+                 %{text_search: "qp92qt"},
+                 fn _, codes ->
+                   Enum.map(codes, & &1.id)
+                 end
+               )
+
+      assert id == match.id
     end
 
     test "does not export a batch of another template", c do
@@ -458,6 +475,16 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
 
       for blank <- ["", "   ", nil, 42, %{"x" => "y"}] do
         assert PaymentCodeBatches.search_criteria(blank) == %{}
+      end
+    end
+
+    test "trims a text cut at a space, so its own text gives the same criteria" do
+      kept = String.duplicate("a", 254)
+
+      for typed <- [kept <> " more words", kept <> "  \t more", " " <> kept <> " more"] do
+        assert %{text_search: text} = criteria = PaymentCodeBatches.search_criteria(typed)
+        assert text == kept
+        assert PaymentCodeBatches.search_criteria(text) == criteria
       end
     end
   end
@@ -567,6 +594,66 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
       assert %{rows: [], total_count: 0} = search(c, "h7k4 92qt")
     end
 
+    test "finds codes by one or two characters as by longer text, with their counts" do
+      template = insert(:section, type: :blueprint, requires_payment: true)
+      batch = insert(:payment_code_batch, section: template, name: "Short")
+      insert_code_values(batch, template.id, ["H7K592QT", "AB92QTCE", "XYZWXYZW"])
+      scope = {:template, template.id}
+
+      # One and two characters take the query form that the trigram index does not serve.
+      for {text, matching} <- [
+            {"q", 2},
+            {"9", 2},
+            {"92", 2},
+            {"92q", 2},
+            {"zw", 1},
+            {"h", 1},
+            {"zwx", 1},
+            {"1", 0}
+          ] do
+        criteria = PaymentCodeBatches.search_criteria(text)
+
+        case matching do
+          0 ->
+            assert %{rows: [], total_count: 0} =
+                     PaymentCodeBatches.browse_batches(scope, criteria, @paging, @newest)
+
+          _ ->
+            assert %{rows: [row], total_count: 1} =
+                     PaymentCodeBatches.browse_batches(scope, criteria, @paging, @newest)
+
+            assert {row.id, row.matching_codes} == {batch.id, matching}
+        end
+
+        assert {:ok, %{rows: rows, total_count: ^matching}} =
+                 PaymentCodeBatches.browse_codes(scope, batch.id, criteria, @paging, @by_code)
+
+        assert length(rows) == matching
+      end
+    end
+
+    test "gives the matching counts of the batches on a later page", c do
+      many =
+        for n <- 1..3 do
+          batch = insert(:payment_code_batch, section: c.search_template, name: "Page #{n}")
+          insert_code_values(batch, c.search_template.id, ["QQ#{n}Q92QT"])
+          batch
+        end
+
+      criteria = PaymentCodeBatches.search_criteria("92qt")
+      sorting = %Sorting{field: :name, direction: :asc}
+      second = %Paging{offset: 2, limit: 2}
+
+      assert %{rows: rows, total_count: 6} =
+               PaymentCodeBatches.browse_batches(c.search_scope, criteria, second, sorting)
+
+      # Sorted by name: Moved payment, Page 1, Page 2, Page 3, Spring 92QT trial, Zephyr...
+      assert Enum.map(rows, &{&1.id, &1.matching_codes}) == [
+               {Enum.at(many, 1).id, 1},
+               {Enum.at(many, 2).id, 1}
+             ]
+    end
+
     test "reads O as zero and I or L as one in a code", c do
       aliased = insert(:payment_code_batch, section: c.search_template, name: "Aliases")
       insert_code_values(aliased, c.search_template.id, ["A01BCDEF"])
@@ -650,6 +737,8 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
   end
 
   describe "stream_export/4 with a text search" do
+    @describetag isolation: "repeatable read"
+
     test "exports exactly the codes the detail shows, on every page", c do
       batch = insert(:payment_code_batch, section: c.template, name: "Export")
       insert_codes(batch, c.template.id, 30)
@@ -751,6 +840,7 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
   end
 
   describe "csv_row/2" do
+    @tag isolation: "repeatable read"
     test "writes redemption details, unavailable metadata and code values", c do
       {:ok, rows} =
         PaymentCodeBatches.stream_export(c.scope, c.legacy.id, %{}, fn batch, codes ->
