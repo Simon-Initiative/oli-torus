@@ -25,7 +25,7 @@ it.each(['countdown', 'end date'])('restores the page and restarts the %s timer'
     timer.dataset.gracePeriodInMins = '0';
   }
   timer.dataset.effectiveTimeInMs = String(Date.now() + 1000);
-  const instance = { el: timer, pushEvent };
+  const instance = { el: timer, pushEvent, handleEvent: jest.fn() };
   hook.mounted.call(instance);
   jest.advanceTimersByTime(3000);
   expect(pushEvent).toHaveBeenCalledWith('finalize_attempt', { auto: true }, expect.any(Function));
@@ -65,7 +65,7 @@ it('restores the one-at-a-time confirmation button after an extension', () => {
   timer.dataset.submitButtonId = button.id;
   timer.dataset.effectiveTimeInMs = String(Date.now() + 1000);
   const pushEvent = jest.fn();
-  const instance = { el: timer, pushEvent };
+  const instance = { el: timer, pushEvent, handleEvent: jest.fn() };
   CountdownTimer.mounted.call(instance);
   jest.advanceTimersByTime(3000);
   expect(button.disabled).toBe(true);
@@ -90,7 +90,7 @@ describe('effective deadline on a timed assessment', () => {
       gracePeriodInMins: String(grace),
       autoSubmit: String(auto),
     });
-    const instance = { el, pushEvent: jest.fn() };
+    const instance = { el, pushEvent: jest.fn(), handleEvent: jest.fn() };
     CountdownTimer.mounted.call(instance);
     return instance;
   }
