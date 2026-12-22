@@ -26,9 +26,10 @@ defmodule OliWeb.Components.PaymentCodes do
   @doc """
   The name of the request parameter that carries a payment code search: the search form's field,
   and the URL and download parameters of the payment code pages (the batch list's copy in a
-  batch URL adds a `batches_` prefix). A search can hold a complete redeemable code, so
-  `:phoenix, :filter_parameters` lists this name: request and LiveView logs redact it, and any
-  value that embeds it, such as a return URL. Other pages' `text_search` parameters stay logged.
+  batch URL adds a `batches_` prefix). URLs hold an `OliWeb.Components.PaymentCodes.SearchToken`
+  under this name, never the text. The form sends the text itself, and a search can hold a
+  complete redeemable code, so `:phoenix, :filter_parameters` lists this name: request and
+  LiveView logs redact it. Other pages' `text_search` parameters stay logged.
   """
   @spec search_param() :: String.t()
   def search_param, do: @search_param

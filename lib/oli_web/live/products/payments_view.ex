@@ -12,11 +12,12 @@ defmodule OliWeb.Products.PaymentsView do
   `OliWeb.Components.PaymentCodes` components. Table pages load asynchronously, so the page shows
   loading and failed states, keeping the previous page visible while the next one loads.
 
-  Each table keeps its page, sort and search text (`payment_code_search`, see
-  `OliWeb.Components.PaymentCodes.search_param/0`) in the URL. A batch's URL carries the list's
-  as `batches_offset`, `batches_sort_by`, `batches_sort_order` and
-  `batches_payment_code_search`, so returning to the list restores them and moves focus back to
-  the batch's link. A batch found by one of its codes opens with the list's search in its own search
+  Each table keeps its page, sort and search in the URL. The search is never there as text: the
+  `payment_code_search` parameter (`OliWeb.Components.PaymentCodes.search_param/0`) holds an
+  `OliWeb.Components.PaymentCodes.SearchToken` for it, and a token that does not read back is no
+  search. A batch's URL carries the list's as `batches_offset`, `batches_sort_by`,
+  `batches_sort_order` and `batches_payment_code_search`, so returning to the list restores them
+  and moves focus back to the batch's link. A batch found by one of its codes opens with the list's search in its own search
   field; a batch found only by its name opens with every code. A search applies only when its
   criteria change, and its result is announced to assistive technology once it has loaded, only
   on the table that was searched. Clearing a search moves focus to its field once the cleared
@@ -37,14 +38,28 @@ defmodule OliWeb.Products.PaymentsView do
   alias OliWeb.AuthorAuth
   alias OliWeb.Components.DesignTokens.Primitives.{Button, Toolbar}
   alias OliWeb.Components.PaymentCodes
-  alias OliWeb.Components.PaymentCodes.{BatchTableModel, CodeTableModel}
+  alias OliWeb.Components.PaymentCodes.{BatchTableModel, CodeTableModel, SearchToken}
   alias OliWeb.Icons
   alias OliWeb.Sections.Mount
   alias Phoenix.LiveView.AsyncResult
 
   @limit 20
-  @list_defaults %{offset: 0, sort_by: :created_at, sort_order: :desc, text_search: ""}
-  @code_defaults %{offset: 0, sort_by: :code, sort_order: :asc, text_search: ""}
+  # `text_search` is the search text; `search_token` is its `SearchToken`, the only form of it
+  # that URLs carry (nil without a search).
+  @list_defaults %{
+    offset: 0,
+    sort_by: :created_at,
+    sort_order: :desc,
+    text_search: "",
+    search_token: nil
+  }
+  @code_defaults %{
+    offset: 0,
+    sort_by: :code,
+    sort_order: :asc,
+    text_search: "",
+    search_token: nil
+  }
   @return_prefix "batches_"
   @maximum_bigint 9_223_372_036_854_775_807
 
@@ -86,7 +101,15 @@ defmodule OliWeb.Products.PaymentsView do
   end
 
   defp apply_params(socket, :index, params) do
-    list_params = table_params(params, "", PaymentCodeBatches.batch_sort_fields(), @list_defaults)
+    list_params =
+      table_params(
+        params,
+        "",
+        PaymentCodeBatches.batch_sort_fields(),
+        @list_defaults,
+        search_owner(socket)
+      )
+
     search = list_params.text_search
 
     batches =
@@ -115,7 +138,13 @@ defmodule OliWeb.Products.PaymentsView do
 
       batch_id ->
         code_params =
-          table_params(params, "", PaymentCodeBatches.code_sort_fields(), @code_defaults)
+          table_params(
+            params,
+            "",
+            PaymentCodeBatches.code_sort_fields(),
+            @code_defaults,
+            search_owner(socket)
+          )
 
         search = code_params.text_search
 
@@ -143,7 +172,8 @@ defmodule OliWeb.Products.PaymentsView do
               params,
               @return_prefix,
               PaymentCodeBatches.batch_sort_fields(),
-              @list_defaults
+              @list_defaults,
+              search_owner(socket)
             ),
           create: nil,
           notice: nil,
@@ -153,7 +183,7 @@ defmodule OliWeb.Products.PaymentsView do
     end
   end
 
-  defp table_params(params, prefix, sort_fields, defaults) do
+  defp table_params(params, prefix, sort_fields, defaults, owner) do
     sort_by =
       case params[prefix <> "sort_by"] do
         sort_by when is_binary(sort_by) ->
@@ -168,6 +198,14 @@ defmodule OliWeb.Products.PaymentsView do
         "asc" -> :asc
         "desc" -> :desc
         _ -> defaults.sort_order
+      end
+
+    # A token that does not read back (expired, or made for another admin or template) is no
+    # search.
+    text_search =
+      case SearchToken.decode(params[prefix <> PaymentCodes.search_param()], owner) do
+        {:ok, text} -> search_text(text)
+        :error -> ""
       end
 
     offset =
@@ -186,12 +224,21 @@ defmodule OliWeb.Products.PaymentsView do
       offset: offset,
       sort_by: sort_by,
       sort_order: sort_order,
-      text_search: search_text(params[prefix <> PaymentCodes.search_param()])
+      text_search: text_search,
+      search_token: search_token(text_search, owner)
     }
   end
 
   defp search_text(value),
     do: value |> PaymentCodeBatches.search_criteria() |> Map.get(:text_search, "")
+
+  # The admin and template that the URL's search tokens are made for.
+  defp search_owner(%{assigns: %{current_author: author, product: product}}),
+    do: {author.id, product.id}
+
+  # A fresh token on every read, so a page's links stay valid for the token's whole lifetime.
+  defp search_token("", _owner), do: nil
+  defp search_token(text, owner), do: SearchToken.encode(text, owner)
 
   defp parse_id(id) when is_binary(id) do
     case Integer.parse(id) do
@@ -483,7 +530,10 @@ defmodule OliWeb.Products.PaymentsView do
       _ ->
         socket
         |> assign(announce: shown_table(socket))
-        |> patch_with(%{PaymentCodes.search_param() => text, "offset" => "0"})
+        |> patch_with(%{
+          PaymentCodes.search_param() => search_token(text, search_owner(socket)) || "",
+          "offset" => "0"
+        })
     end
   end
 
@@ -522,8 +572,9 @@ defmodule OliWeb.Products.PaymentsView do
   defp codes_announcement(count, text),
     do: "#{PaymentCodes.format_count(count)} codes match “#{text}”."
 
-  defp carried_code_params(%{matching_codes: count}, %{text_search: text}) when count > 0,
-    do: %{@code_defaults | text_search: text}
+  defp carried_code_params(%{matching_codes: count}, %{text_search: text, search_token: token})
+       when count > 0,
+       do: %{@code_defaults | text_search: text, search_token: token}
 
   defp carried_code_params(_batch, _list_params), do: @code_defaults
 
@@ -541,7 +592,8 @@ defmodule OliWeb.Products.PaymentsView do
               socket.assigns.code_params,
               changes,
               PaymentCodeBatches.code_sort_fields(),
-              @code_defaults
+              @code_defaults,
+              search_owner(socket)
             )
 
           batch_path(product, socket.assigns.batch_id, code_params, list_params)
@@ -552,7 +604,8 @@ defmodule OliWeb.Products.PaymentsView do
               list_params,
               changes,
               PaymentCodeBatches.batch_sort_fields(),
-              @list_defaults
+              @list_defaults,
+              search_owner(socket)
             )
 
           index_path(product, list_params)
@@ -562,12 +615,12 @@ defmodule OliWeb.Products.PaymentsView do
   end
 
   # Applies the string `changes` of a table event to `params`, validated as URL params are.
-  defp merge_table_params(params, changes, sort_fields, defaults) do
+  defp merge_table_params(params, changes, sort_fields, defaults, owner) do
     params
     |> table_query("")
     |> Map.new(fn {key, value} -> {key, to_string(value)} end)
     |> Map.merge(changes)
-    |> table_params("", sort_fields, defaults)
+    |> table_params("", sort_fields, defaults, owner)
   end
 
   defp batch_params(%{"batch" => %{} = params}), do: params
@@ -688,13 +741,13 @@ defmodule OliWeb.Products.PaymentsView do
   defp return_path(product, list_params, batch_id),
     do: index_path(product, list_params, %{"focus_batch" => batch_id})
 
-  # `return` is where a failed download sends the admin back to; a search limits the download to
-  # the matching codes.
-  defp download_path(product, batch_id, return, text_search \\ "") do
+  # `return` is where a failed download sends the admin back to; a search token limits the
+  # download to the matching codes.
+  defp download_path(product, batch_id, return, search_token \\ nil) do
     query =
-      case text_search do
-        "" -> %{"return" => return}
-        text -> %{"return" => return, PaymentCodes.search_param() => text}
+      case search_token do
+        nil -> %{"return" => return}
+        token -> %{"return" => return, PaymentCodes.search_param() => token}
       end
 
     ~p"/authoring/products/#{product.slug}/payments/batches/#{batch_id}/download?#{query}"
@@ -707,9 +760,9 @@ defmodule OliWeb.Products.PaymentsView do
       (prefix <> "sort_order") => params.sort_order
     }
 
-    case params.text_search do
-      "" -> query
-      text -> Map.put(query, prefix <> PaymentCodes.search_param(), text)
+    case params.search_token do
+      nil -> query
+      token -> Map.put(query, prefix <> PaymentCodes.search_param(), token)
     end
   end
 
@@ -902,7 +955,7 @@ defmodule OliWeb.Products.PaymentsView do
               @product,
               @batch.id,
               batch_path(@product, @batch.id, @code_params, @list_params),
-              @code_params.text_search
+              @code_params.search_token
             )
           }
           batch_name={@batch.name}

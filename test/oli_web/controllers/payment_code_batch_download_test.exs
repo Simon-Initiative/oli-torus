@@ -8,6 +8,7 @@ defmodule OliWeb.PaymentCodeBatchDownloadTest do
   alias Oli.Delivery.Paywall.Payment
   alias Oli.Repo
   alias OliWeb.Components.PaymentCodes
+  alias OliWeb.Components.PaymentCodes.SearchToken
   alias NimbleCSV.RFC4180, as: CSVParser
 
   setup [:setup_tags]
@@ -215,7 +216,8 @@ defmodule OliWeb.PaymentCodeBatchDownloadTest do
           })
         end
 
-      response = get(conn, download_path(template, batch.id, %{payment_code_search: " ef92-qt "}))
+      search = SearchToken.encode(" ef92-qt ", {admin.id, template.id})
+      response = get(conn, download_path(template, batch.id, %{payment_code_search: search}))
 
       assert response.status == 200
       [_headers | rows] = CSVParser.parse_string(response.resp_body, skip_headers: false)
@@ -223,8 +225,41 @@ defmodule OliWeb.PaymentCodeBatchDownloadTest do
       assert rows |> Enum.map(&hd/1) |> Enum.sort() ==
                matches |> Enum.map(&Payment.to_human_readable(&1.code)) |> Enum.sort()
 
-      unfiltered = get(conn, download_path(template, batch.id, %{payment_code_search: "  "}))
-      assert length(CSVParser.parse_string(unfiltered.resp_body)) == 28
+      for no_search <- [%{}, %{payment_code_search: ""}] do
+        unfiltered = get(conn, download_path(template, batch.id, no_search))
+        assert length(CSVParser.parse_string(unfiltered.resp_body)) == 28
+      end
+    end
+
+    test "a search that does not read back exports nothing and asks to search again", %{
+      conn: conn,
+      admin: admin,
+      template: template
+    } do
+      batch = create_batch(template, admin, 3, "Expired")
+      other_admin = insert(:author)
+      other_template = insert(:section, type: :blueprint, amount: Money.new(1, "USD"))
+      day_ago = System.system_time(:second) - 24 * 60 * 60
+      return = "/authoring/products/#{template.slug}/payments/batches/#{batch.id}"
+
+      for search <- [
+            SearchToken.encode("ef92", {admin.id, template.id}, signed_at: day_ago),
+            SearchToken.encode("ef92", {other_admin.id, template.id}),
+            SearchToken.encode("ef92", {admin.id, other_template.id}),
+            # A link from before searches were tokens: the text itself.
+            "ef92"
+          ] do
+        response =
+          get(
+            conn,
+            download_path(template, batch.id, %{payment_code_search: search, return: return})
+          )
+
+        assert redirected_to(response) == return
+
+        assert Phoenix.Flash.get(response.assigns.flash, :error) ==
+                 "That download link has expired. Search again to download its codes."
+      end
     end
 
     test "a section that is not a template is not found", %{conn: conn, admin: admin} do

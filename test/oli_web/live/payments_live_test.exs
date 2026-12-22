@@ -11,6 +11,7 @@ defmodule OliWeb.PaymentsLiveTest do
   alias Oli.Delivery.Paywall.{Payment, PaymentCodeBatch, PaymentCodeBatches}
   alias Oli.Repo
   alias Oli.Repo.{Paging, Sorting}
+  alias OliWeb.Components.PaymentCodes.SearchToken
   alias OliWeb.Products.PaymentsView
 
   @async_timeout 10_000
@@ -32,6 +33,32 @@ defmodule OliWeb.PaymentsLiveTest do
 
   defp batch_path(product, batch_id, params \\ %{}),
     do: ~p"/authoring/products/#{product.slug}/payments/batches/#{batch_id}?#{params}"
+
+  # URLs carry a search as a SearchToken made for the admin and the template, never as text.
+  defp search_token(admin, product, text), do: SearchToken.encode(text, {admin.id, product.id})
+
+  defp socket_search_token(socket, text),
+    do: SearchToken.encode(text, {socket.assigns.current_author.id, socket.assigns.product.id})
+
+  # The query of `url`, with each search token read back as its text.
+  defp url_query(url, admin, product) do
+    (URI.parse(url).query || "")
+    |> URI.decode_query()
+    |> Map.new(fn
+      {key, token} when key in ["payment_code_search", "batches_payment_code_search"] ->
+        {:ok, text} = SearchToken.decode(token, {admin.id, product.id})
+        {key, text}
+
+      pair ->
+        pair
+    end)
+  end
+
+  # The path of the patch `view` makes, and its query read as `url_query/3` does.
+  defp assert_patched(view, admin, product) do
+    patched = assert_patch(view)
+    {URI.parse(patched).path, url_query(patched, admin, product)}
+  end
 
   defp existing_payments_path(product),
     do: ~p"/authoring/products/#{product.slug}/payments/existing"
@@ -75,7 +102,10 @@ defmodule OliWeb.PaymentsLiveTest do
 
     {:noreply, socket} =
       PaymentsView.handle_params(
-        %{"batch_id" => "#{batch.id}", "payment_code_search" => text},
+        %{
+          "batch_id" => "#{batch.id}",
+          "payment_code_search" => socket_search_token(socket, text)
+        },
         "",
         socket
       )
@@ -916,18 +946,19 @@ defmodule OliWeb.PaymentsLiveTest do
       Floki.text(element)
     end
 
-    defp link_query(view, batch) do
+    defp link_query(view, batch, admin, product) do
       [href] =
         view
         |> render()
         |> Floki.parse_document!()
         |> Floki.attribute("#batch-link-#{batch.id}", "href")
 
-      href |> URI.parse() |> Map.get(:query) |> URI.decode_query()
+      url_query(href, admin, product)
     end
 
     test "a search by name lists only the matching batches, from the first page", %{
       conn: conn,
+      admin: admin,
       product: product,
       zephyr: zephyr,
       quokka: quokka
@@ -938,52 +969,58 @@ defmodule OliWeb.PaymentsLiveTest do
 
       search(view, "payment-batches-search", " quokka ")
 
-      assert_patch(
-        view,
-        payments_path(product, %{
-          "offset" => 0,
-          "sort_by" => "name",
-          "sort_order" => "asc",
-          "payment_code_search" => "quokka"
-        })
-      )
+      assert assert_patched(view, admin, product) ==
+               {"/authoring/products/#{product.slug}/payments",
+                %{
+                  "offset" => "0",
+                  "sort_by" => "name",
+                  "sort_order" => "asc",
+                  "payment_code_search" => "quokka"
+                }}
 
       render_async(view, @async_timeout)
 
       assert has_element?(view, "#batch-#{quokka.id}")
       refute has_element?(view, "#batch-#{zephyr.id}")
       refute has_element?(view, "#batch-#{quokka.id}", "matching code")
-      refute Map.has_key?(link_query(view, quokka), "payment_code_search")
-      assert link_query(view, quokka)["batches_payment_code_search"] == "quokka"
+      refute Map.has_key?(link_query(view, quokka, admin, product), "payment_code_search")
+
+      assert link_query(view, quokka, admin, product)["batches_payment_code_search"] ==
+               "quokka"
     end
 
     test "only a batch found by one of its codes carries the search into its codes", %{
       conn: conn,
+      admin: admin,
       product: product,
       zephyr: zephyr,
       name_only: name_only,
       both: both
     } do
-      view = open_list(conn, product, %{payment_code_search: "qp92qt"})
+      view =
+        open_list(conn, product, %{payment_code_search: search_token(admin, product, "qp92qt")})
 
       assert has_element?(view, "#batch-#{zephyr.id}", "2 matching codes")
       assert has_element?(view, "#batch-#{both.id}", "1 matching code")
       refute has_element?(view, "#batch-#{name_only.id}", "matching code")
 
-      assert link_query(view, zephyr)["payment_code_search"] == "qp92qt"
-      assert link_query(view, both)["payment_code_search"] == "qp92qt"
-      refute Map.has_key?(link_query(view, name_only), "payment_code_search")
+      assert link_query(view, zephyr, admin, product)["payment_code_search"] == "qp92qt"
+      assert link_query(view, both, admin, product)["payment_code_search"] == "qp92qt"
+      refute Map.has_key?(link_query(view, name_only, admin, product), "payment_code_search")
     end
 
     test "opening a batch found by a code shows only its matching codes, highlighted", %{
       conn: conn,
+      admin: admin,
       product: product,
       zephyr: zephyr,
       match_a: match_a,
       match_b: match_b,
       other_code: other_code
     } do
-      view = open_list(conn, product, %{payment_code_search: "qp92qt"})
+      view =
+        open_list(conn, product, %{payment_code_search: search_token(admin, product, "qp92qt")})
+
       view |> element("#batch-link-#{zephyr.id}") |> render_click()
       render_async(view, @async_timeout)
 
@@ -994,7 +1031,14 @@ defmodule OliWeb.PaymentsLiveTest do
     end
 
     test "searching a batch's codes filters them, from the first page, and both clear controls bring them back",
-         %{conn: conn, product: product, zephyr: zephyr, match_a: match_a, match_b: match_b} do
+         %{
+           conn: conn,
+           admin: admin,
+           product: product,
+           zephyr: zephyr,
+           match_a: match_a,
+           match_b: match_b
+         } do
       {:ok, view, _html} = live(conn, batch_path(product, zephyr.id, %{offset: 20}))
       render_async(view, @async_timeout)
 
@@ -1004,18 +1048,17 @@ defmodule OliWeb.PaymentsLiveTest do
 
       assert html =~ ~s(value="qp92qtaa")
 
-      assert_patch(
-        view,
-        batch_path(product, zephyr.id, %{
-          "batches_offset" => 0,
-          "batches_sort_by" => "created_at",
-          "batches_sort_order" => "desc",
-          "offset" => 0,
-          "sort_by" => "code",
-          "sort_order" => "asc",
-          "payment_code_search" => "qp92qtaa"
-        })
-      )
+      assert assert_patched(view, admin, product) ==
+               {"/authoring/products/#{product.slug}/payments/batches/#{zephyr.id}",
+                %{
+                  "batches_offset" => "0",
+                  "batches_sort_by" => "created_at",
+                  "batches_sort_order" => "desc",
+                  "offset" => "0",
+                  "sort_by" => "code",
+                  "sort_order" => "asc",
+                  "payment_code_search" => "qp92qtaa"
+                }}
 
       render_async(view, @async_timeout)
 
@@ -1082,10 +1125,15 @@ defmodule OliWeb.PaymentsLiveTest do
 
     test "replaying the same search keeps the page and announces nothing", %{
       conn: conn,
+      admin: admin,
       product: product
     } do
       view =
-        open_list(conn, product, %{payment_code_search: "qp92qt", offset: 1, sort_by: "name"})
+        open_list(conn, product, %{
+          payment_code_search: search_token(admin, product, "qp92qt"),
+          offset: 1,
+          sort_by: "name"
+        })
 
       assert [_, _] =
                view
@@ -1109,10 +1157,16 @@ defmodule OliWeb.PaymentsLiveTest do
 
     test "replaying a long search cut at a space keeps the page and announces nothing", %{
       conn: conn,
+      admin: admin,
       product: product
     } do
       kept = String.duplicate("q", 254)
-      view = open_list(conn, product, %{payment_code_search: kept, offset: 20})
+
+      view =
+        open_list(conn, product, %{
+          payment_code_search: search_token(admin, product, kept),
+          offset: 20
+        })
 
       search(view, "payment-batches-search", kept <> " and more words")
       render_async(view, @async_timeout)
@@ -1123,6 +1177,7 @@ defmodule OliWeb.PaymentsLiveTest do
 
     test "returning from a searched batch restores the list's search, page and sort", %{
       conn: conn,
+      admin: admin,
       product: product,
       zephyr: zephyr,
       quokka: quokka
@@ -1134,24 +1189,23 @@ defmodule OliWeb.PaymentsLiveTest do
             batches_offset: 0,
             batches_sort_by: "name",
             batches_sort_order: "asc",
-            batches_payment_code_search: "qp92qt",
-            payment_code_search: "qp92qt"
+            batches_payment_code_search: search_token(admin, product, "qp92qt"),
+            payment_code_search: search_token(admin, product, "qp92qt")
           })
         )
 
       render_async(view, @async_timeout)
       view |> element("#return-to-batches") |> render_click()
 
-      assert_patch(
-        view,
-        payments_path(product, %{
-          "focus_batch" => zephyr.id,
-          "offset" => 0,
-          "sort_by" => "name",
-          "sort_order" => "asc",
-          "payment_code_search" => "qp92qt"
-        })
-      )
+      assert assert_patched(view, admin, product) ==
+               {"/authoring/products/#{product.slug}/payments",
+                %{
+                  "focus_batch" => "#{zephyr.id}",
+                  "offset" => "0",
+                  "sort_by" => "name",
+                  "sort_order" => "asc",
+                  "payment_code_search" => "qp92qt"
+                }}
 
       render_async(view, @async_timeout)
 
@@ -1162,10 +1216,12 @@ defmodule OliWeb.PaymentsLiveTest do
 
     test "the downloads keep the whole batch on the list and the search inside a batch", %{
       conn: conn,
+      admin: admin,
       product: product,
       zephyr: zephyr
     } do
-      view = open_list(conn, product, %{payment_code_search: "qp92qt"})
+      view =
+        open_list(conn, product, %{payment_code_search: search_token(admin, product, "qp92qt")})
 
       [row_href] =
         view
@@ -1173,16 +1229,16 @@ defmodule OliWeb.PaymentsLiveTest do
         |> Floki.parse_document!()
         |> Floki.attribute("#download-batch-#{zephyr.id}", "href")
 
-      row_query = row_href |> URI.parse() |> Map.get(:query) |> URI.decode_query()
+      row_query = url_query(row_href, admin, product)
       refute Map.has_key?(row_query, "payment_code_search")
-      assert row_query["return"] =~ "payment_code_search=qp92qt"
+      assert url_query(row_query["return"], admin, product)["payment_code_search"] == "qp92qt"
 
       {:ok, view, _html} =
         live(
           conn,
           batch_path(product, zephyr.id, %{
-            batches_payment_code_search: "zep",
-            payment_code_search: "qp92qt"
+            batches_payment_code_search: search_token(admin, product, "zep"),
+            payment_code_search: search_token(admin, product, "qp92qt")
           })
         )
 
@@ -1191,14 +1247,67 @@ defmodule OliWeb.PaymentsLiveTest do
       [detail_href] =
         view |> render() |> Floki.parse_document!() |> Floki.attribute("#download-batch", "href")
 
-      detail_query = detail_href |> URI.parse() |> Map.get(:query) |> URI.decode_query()
+      detail_query = url_query(detail_href, admin, product)
       assert detail_query["payment_code_search"] == "qp92qt"
 
-      return_query =
-        detail_query["return"] |> URI.parse() |> Map.get(:query) |> URI.decode_query()
-
+      return_query = url_query(detail_query["return"], admin, product)
       assert return_query["payment_code_search"] == "qp92qt"
       assert return_query["batches_payment_code_search"] == "zep"
+    end
+
+    test "a search for a whole code never puts the code in a URL, link or download", %{
+      conn: conn,
+      admin: admin,
+      product: product,
+      zephyr: zephyr
+    } do
+      view = open_list(conn, product)
+      search(view, "payment-batches-search", "QP92-QTAA")
+      list_url = assert_patch(view)
+      assert url_query(list_url, admin, product)["payment_code_search"] == "QP92-QTAA"
+      render_async(view, @async_timeout)
+
+      list_hrefs =
+        view |> render() |> Floki.parse_document!() |> Floki.attribute("[href]", "href")
+
+      view |> element("#batch-link-#{zephyr.id}") |> render_click()
+      detail_url = assert_patch(view)
+      detail_query = url_query(detail_url, admin, product)
+      assert detail_query["payment_code_search"] == "QP92-QTAA"
+      assert detail_query["batches_payment_code_search"] == "QP92-QTAA"
+      render_async(view, @async_timeout)
+
+      detail_hrefs =
+        view |> render() |> Floki.parse_document!() |> Floki.attribute("[href]", "href")
+
+      assert Enum.any?(detail_hrefs, &(&1 =~ "/download?"))
+
+      for url <- [list_url, detail_url | list_hrefs ++ detail_hrefs] do
+        refute URI.decode(url) =~ ~r/qp92-?qtaa/i
+      end
+    end
+
+    test "a search token for another admin or template, or a damaged one, is no search", %{
+      conn: conn,
+      admin: admin,
+      product: product,
+      zephyr: zephyr,
+      quokka: quokka
+    } do
+      other_admin = insert(:author)
+      other_template = insert(:section, type: :blueprint)
+
+      for token <- [
+            search_token(other_admin, product, "quokka"),
+            search_token(admin, other_template, "quokka"),
+            "quokka"
+          ] do
+        view = open_list(conn, product, %{payment_code_search: token})
+
+        refute has_element?(view, ~s(#payment-batches-search-input[value="quokka"]))
+        assert has_element?(view, "#batch-#{zephyr.id}")
+        assert has_element?(view, "#batch-#{quokka.id}")
+      end
     end
 
     test "a failed search keeps its text and Retry runs the same search again and announces it",
@@ -1321,7 +1430,11 @@ defmodule OliWeb.PaymentsLiveTest do
         PaymentsView.handle_event("search", %{"payment_code_search" => "quokka"}, socket)
 
       {:noreply, socket} =
-        PaymentsView.handle_params(%{"payment_code_search" => "quokka"}, "", socket)
+        PaymentsView.handle_params(
+          %{"payment_code_search" => socket_search_token(socket, "quokka")},
+          "",
+          socket
+        )
 
       await_async_task()
 
@@ -1347,9 +1460,12 @@ defmodule OliWeb.PaymentsLiveTest do
 
     test "creating a batch during a search shows the default list with the new batch", %{
       conn: conn,
+      admin: admin,
       product: product
     } do
-      view = open_list(conn, product, %{payment_code_search: "quokka"})
+      view =
+        open_list(conn, product, %{payment_code_search: search_token(admin, product, "quokka")})
+
       open_modal(view)
       submit_batch(view, %{quantity: "1", name: "Brand New"})
       render_async(view, @async_timeout)

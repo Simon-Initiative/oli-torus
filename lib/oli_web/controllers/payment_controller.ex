@@ -10,6 +10,7 @@ defmodule OliWeb.PaymentController do
   alias OliWeb.Common.SessionContext
   alias OliWeb.Common.FormatDateTime
   alias OliWeb.Components.PaymentCodes
+  alias OliWeb.Components.PaymentCodes.SearchToken
 
   @doc """
   Render the page to show a student that they do not have access because
@@ -190,9 +191,11 @@ defmodule OliWeb.PaymentController do
   @doc """
   Downloads the codes of payment code batch `batch_id` of the template `product_id` as a CSV
   attachment named after the template and the batch, whatever the batch's size: every code, or,
-  with a non-blank `payment_code_search` parameter
-  (`OliWeb.Components.PaymentCodes.search_param/0`), every code that matches it (see
-  `Oli.Delivery.Paywall.PaymentCodeBatches.search_criteria/1`), on every page of the batch.
+  with a `payment_code_search` parameter (`OliWeb.Components.PaymentCodes.search_param/0`), every
+  code that matches its search (see `Oli.Delivery.Paywall.PaymentCodeBatches.search_criteria/1`),
+  on every page of the batch. That parameter is an `OliWeb.Components.PaymentCodes.SearchToken`
+  made for the admin and template, never the search text; when it no longer reads back (it
+  expired), nothing is exported and the admin is sent back to `return` with an explanation.
 
   Admins only (the route's pipeline). The batch is looked up within the template's scope, so an
   id from another template finds nothing. The CSV is written in full to a temporary file and is
@@ -208,10 +211,11 @@ defmodule OliWeb.PaymentController do
     case Plug.Upload.random_file("payment_codes") do
       {:ok, path} ->
         try do
-          search = params[PaymentCodes.search_param()]
+          search = {params[PaymentCodes.search_param()], conn.assigns.current_author}
 
           case export_code_batch_file(product_slug, batch_id, search, path) do
             {:ok, filename} -> send_code_batch_file(conn, path, filename)
+            :expired_search -> code_batch_search_expired(conn, return_path)
             :error -> code_batch_download_failed(conn, return_path)
           end
         after
@@ -224,13 +228,12 @@ defmodule OliWeb.PaymentController do
     end
   end
 
-  # Writes the CSV of the batch's codes that match the search text (every code when blank) to
-  # `path` and returns `{:ok, filename}` only when the file is complete; any failure returns
-  # `:error`, before anything is sent.
-  defp export_code_batch_file(product_slug, batch_id, text_search, path) do
-    criteria = PaymentCodeBatches.search_criteria(text_search)
-
+  # Writes the CSV of the batch's codes that match the search (every code without one) to `path`
+  # and returns `{:ok, filename}` only when the file is complete; an expired search returns
+  # `:expired_search` and any other failure `:error`, before anything is sent.
+  defp export_code_batch_file(product_slug, batch_id, {search_token, author}, path) do
     with %Section{type: :blueprint} = product <- Sections.get_section_by(slug: product_slug),
+         {:ok, criteria} <- download_criteria(search_token, author, product),
          {batch_id, ""} <- Integer.parse(batch_id),
          {:ok, {batch, {:ok, rows}}} <-
            PaymentCodeBatches.stream_export({:template, product.id}, batch_id, criteria, fn batch,
@@ -240,6 +243,9 @@ defmodule OliWeb.PaymentController do
          :ok <- check_complete(criteria, batch, rows) do
       {:ok, code_batch_filename(product, batch)}
     else
+      :expired_search ->
+        :expired_search
+
       {:ok, {_batch, {:error, reason}}} ->
         Logger.error("Could not write a payment code batch file: #{inspect(reason)}")
         :error
@@ -259,6 +265,18 @@ defmodule OliWeb.PaymentController do
       )
 
       :error
+  end
+
+  # Without a search, the whole batch. A search token that no longer reads back fails the download
+  # instead: exporting the whole batch would give far more codes than the admin asked for.
+  defp download_criteria(search_token, _author, _product) when search_token in [nil, ""],
+    do: {:ok, %{}}
+
+  defp download_criteria(search_token, author, product) do
+    case SearchToken.decode(search_token, {author.id, product.id}) do
+      {:ok, text} -> {:ok, PaymentCodeBatches.search_criteria(text)}
+      :error -> :expired_search
+    end
   end
 
   # For a whole-batch download, the snapshot's total is also the expected number of CSV rows.
@@ -284,6 +302,12 @@ defmodule OliWeb.PaymentController do
         {:error, _closed} -> {:halt, conn}
       end
     end)
+  end
+
+  defp code_batch_search_expired(conn, return_path) do
+    conn
+    |> put_flash(:error, "That download link has expired. Search again to download its codes.")
+    |> redirect(to: return_path)
   end
 
   defp code_batch_download_failed(conn, return_path) do
