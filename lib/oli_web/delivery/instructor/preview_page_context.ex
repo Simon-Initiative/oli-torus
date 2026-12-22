@@ -913,12 +913,14 @@ defmodule OliWeb.Delivery.Instructor.PreviewPageContext do
     valid_objective_ids =
       section_slug
       |> Resolver.from_resource_id(objective_ids)
-      |> Enum.reject(&is_nil/1)
-      |> MapSet.new(& &1.resource_id)
+      |> Enum.flat_map(fn
+        %{deleted: false, resource_id: resource_id} -> [resource_id]
+        _ -> []
+      end)
 
     parent_ids_by_child_id =
       section_slug
-      |> Resolver.find_parent_objectives(objective_ids)
+      |> Resolver.find_parent_objectives(valid_objective_ids)
       |> Enum.reduce(%{}, fn %{resource_id: parent_id, children: children}, acc ->
         Enum.reduce(children, acc, fn child_id, child_acc ->
           Map.update(child_acc, child_id, [parent_id], &[parent_id | &1])

@@ -10,6 +10,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
   alias Oli.Delivery.InstructorCustomizations
   alias Oli.Delivery.InstructorCustomizations.ActivityExclusion
   alias Oli.Delivery.Sections
+  alias Oli.Publishing.DeliveryResolver
   alias Oli.Rendering.Content.JumpNavigation
   alias Oli.Resources.Collaboration.CollabSpaceConfig
 
@@ -1557,6 +1558,27 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
 
       assert objective_question_range(preview.page_summary, "Thermodynamics") == {2, 3}
       assert objective_question_range(preview.page_summary, "Physical Chemistry") == {2, 3}
+    end
+
+    @tag page_subobjective: true
+    test "omits a deleted sub-objective that is still tagged on the page", %{
+      section: section,
+      user: user,
+      page_revision: page_revision
+    } do
+      [subobjective_id] = page_revision.objectives["attached"]
+
+      # Leave the stale page and question tags in place.
+      section.slug
+      |> DeliveryResolver.from_resource_id(subobjective_id)
+      |> Ecto.Changeset.change(deleted: true)
+      |> Repo.update!()
+
+      preview = PreviewPageContext.build(section, page_revision, user)
+      coverages = preview.page_summary.learning_objective_coverages
+
+      refute Enum.any?(coverages, &(&1.resource_id == subobjective_id))
+      assert objective_question_range(preview.page_summary, "Kinetics") == {0, 1}
     end
 
     test "renders bank selection coverage as LO ranges and includes bank points", %{
