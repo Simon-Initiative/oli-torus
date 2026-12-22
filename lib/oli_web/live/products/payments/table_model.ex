@@ -127,6 +127,18 @@ defmodule OliWeb.Products.Payments.TableModel do
           Code: <code>{@code}</code>
         </div>
         """
+
+      :bypass ->
+        ~H"""
+        <div>Bypass</div>
+        """
+
+      :invalidated ->
+        ~H"""
+        <div>
+          Invalidated<span :if={@code != ""}>: <code>{@code}</code></span>
+        </div>
+        """
     end
   end
 

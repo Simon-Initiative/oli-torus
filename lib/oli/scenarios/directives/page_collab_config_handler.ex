@@ -3,7 +3,8 @@ defmodule Oli.Scenarios.Directives.PageCollabConfigHandler do
   Configures Notes collaboration spaces for every page in a scenario section.
   """
 
-  alias Oli.Resources.Collaboration
+  alias Oli.Accounts.Author
+  alias Oli.Auditing.Context
   alias Oli.Resources.Collaboration.CollabSpaceConfig
   alias Oli.Scenarios.DirectiveTypes.{ExecutionState, PageCollabConfigDirective}
   alias Oli.Scenarios.Engine
@@ -14,17 +15,30 @@ defmodule Oli.Scenarios.Directives.PageCollabConfigHandler do
       ) do
     with {:ok, section} <- fetch_section(state, directive.section),
          {:ok, config} <- build_config(directive) do
-      if directive.enabled == false do
-        Collaboration.disable_all_page_collab_spaces_for_section(section.slug)
-      else
-        Collaboration.enable_all_page_collab_spaces_for_section(section.slug, config)
-      end
+      notes =
+        case directive.enabled do
+          false -> :disabled
+          _ -> config
+        end
+
+      {:ok, _count} =
+        Oli.Delivery.Sections.Audited.set_section_notes(
+          audit_context(state),
+          section,
+          notes
+        )
 
       {:ok, state}
     else
       {:error, reason} -> {:error, "Failed to configure page collaboration: #{reason}"}
     end
   end
+
+  # Notes settings record a person; the scenario's author acts when there is one.
+  defp audit_context(%{current_author: %Author{} = author}),
+    do: Context.for_actor(author, source: :scenario)
+
+  defp audit_context(_state), do: Context.for_system(:playwright_setup, source: :scenario)
 
   defp fetch_section(state, name) do
     case Engine.get_section(state, name) do

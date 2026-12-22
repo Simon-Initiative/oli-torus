@@ -7,7 +7,6 @@ defmodule OliWeb.PaymentControllerTest do
   alias Oli.Delivery.Paywall
   alias Oli.Delivery.Paywall.Payment
   alias Oli.Delivery.Paywall.PaymentCodeBatch
-  alias Oli.Delivery.Sections
   alias Oli.Repo
   alias Oli.VendorProperties
 
@@ -94,7 +93,7 @@ defmodule OliWeb.PaymentControllerTest do
       section: section
     } do
       {:ok, section} =
-        Sections.update_section(section, %{
+        put_section_fields(section, %{
           payment_options: :deferred
         })
 
@@ -117,7 +116,7 @@ defmodule OliWeb.PaymentControllerTest do
       billing_descriptor = VendorProperties.billing_descriptor()
 
       {:ok, section} =
-        Sections.update_section(section, %{
+        put_section_fields(section, %{
           payment_options: :direct_and_deferred
         })
 
@@ -351,6 +350,17 @@ defmodule OliWeb.PaymentControllerTest do
 
       assert response.resp_body |> String.split("\n") |> Enum.sort() ==
                batch_codes |> Enum.map(&Payment.to_human_readable/1) |> Enum.sort()
+
+      event =
+        assert_audited(:payment_codes_generated,
+          actor: admin,
+          source: :ui,
+          section_id: product.id,
+          entity_id: "#{batch.id}"
+        )
+
+      assert event.entity_type == :payment_code_batch
+      assert event.details == %{"code_count" => 3}
     end
 
     test "a count that is not a whole number from 1 to 500 downloads the error file and stores nothing",
@@ -368,6 +378,7 @@ defmodule OliWeb.PaymentControllerTest do
       end
 
       assert Repo.aggregate(PaymentCodeBatch, :count) == 0
+      assert audit_events(:payment_codes_generated) == []
     end
   end
 

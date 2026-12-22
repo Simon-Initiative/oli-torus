@@ -71,6 +71,141 @@ defmodule OliWeb.Workspaces.CourseAuthor.Products.DetailsLiveTest do
        |> create_product()}
     end
 
+    test "duplicating records the copy as a new template", ctx do
+      %{conn: conn, project: project, product: product, author: author} = ctx
+
+      {:ok, live, _html} = live(conn, live_view_route(project.slug, product.slug, %{}))
+
+      render_hook(live, "duplicate", %{})
+
+      {path, _flash} = assert_redirect(live)
+      copy = Oli.Delivery.Sections.get_section_by_slug(List.last(String.split(path, "/")))
+
+      event =
+        assert_audited(:product_created, section_id: copy.id, actor: author, source: :ui)
+
+      assert event.details["creation_source"] == "product_copy"
+      assert event.details["blueprint_id"] == product.id
+    end
+
+    test "transferring payment codes records how many moved and to which template", ctx do
+      %{conn: conn, project: project, product: product, author: author} = ctx
+      {:ok, _} = update_project_fixture(project, %{allow_transfer_payment_codes: true})
+      target = insert(:section, type: :blueprint, base_project: project)
+      batch = insert(:payment_code_batch, section: product)
+
+      code =
+        insert(:payment,
+          type: :deferred,
+          section: product,
+          payment_code_batch: batch,
+          enrollment: nil,
+          code: 123_456_789
+        )
+
+      {:ok, live, _html} = live(conn, live_view_route(project.slug, product.slug, %{}))
+
+      render_hook(live, "submit_transfer_payment_codes", %{"product_id" => "#{target.id}"})
+
+      assert {_path, %{"info" => "Payment codes transferred successfully"}} =
+               assert_redirect(live)
+
+      assert Oli.Repo.get!(Oli.Delivery.Paywall.Payment, code.id).section_id == target.id
+
+      event =
+        assert_audited(:payment_codes_transferred,
+          section_id: product.id,
+          actor: author,
+          source: :ui
+        )
+
+      assert event.details == %{"transferred_count" => 1, "transferred_batch_count" => 1}
+      assert [%{"role" => "destination", "id" => target_id}] = event.refs
+      assert target_id == target.id
+    end
+
+    test "payment codes are not transferred to a template of another project", ctx do
+      %{conn: conn, project: project, product: product} = ctx
+      foreign = insert(:section, type: :blueprint)
+      {:ok, _} = update_project_fixture(project, %{allow_transfer_payment_codes: true})
+
+      code =
+        insert(:payment,
+          type: :deferred,
+          section: product,
+          payment_code_batch: insert(:payment_code_batch, section: product),
+          enrollment: nil,
+          code: 123_456_789
+        )
+
+      {:ok, live, _html} = live(conn, live_view_route(project.slug, product.slug, %{}))
+
+      assert render_hook(live, "submit_transfer_payment_codes", %{
+               "product_id" => "#{foreign.id}"
+             }) =~ "Could not transfer payment codes"
+
+      assert Oli.Repo.get!(Oli.Delivery.Paywall.Payment, code.id).section_id == product.id
+      assert audit_events(:payment_codes_transferred) == []
+    end
+
+    test "saving the details records the template settings that changed", ctx do
+      %{conn: conn, project: project, product: product, author: author} = ctx
+
+      {:ok, live, _html} = live(conn, live_view_route(project.slug, product.slug, %{}))
+
+      live
+      |> element("#template-details-form")
+      |> render_submit(%{"section" => %{"title" => "Renamed template", "status" => "active"}})
+
+      assert Oli.Delivery.Sections.get_section!(product.id).title == "Renamed template"
+
+      event =
+        assert_audited(:product_settings_changed,
+          section_id: product.id,
+          actor: author,
+          source: :ui
+        )
+
+      assert event.changes["title"] == %{
+               "operation" => "set",
+               "before" => product.title,
+               "after" => "Renamed template"
+             }
+
+      assert Map.keys(event.changes) == ["title"]
+    end
+
+    test "archiving through the status select records a template archival", ctx do
+      %{conn: conn, project: project, product: product, author: author} = ctx
+
+      {:ok, live, _html} = live(conn, live_view_route(project.slug, product.slug, %{}))
+
+      live
+      |> element("#template-details-form")
+      |> render_submit(%{"section" => %{"title" => product.title, "status" => "archived"}})
+
+      event =
+        assert_audited(:product_archived, section_id: product.id, actor: author, source: :ui)
+
+      assert event.changes["status"]["after"] == "archived"
+      assert audit_events(:product_settings_changed, section_id: product.id) == []
+    end
+
+    test "a non-admin author's save ignores payment fields", ctx do
+      %{conn: conn, project: project, product: product} = ctx
+
+      {:ok, live, _html} = live(conn, live_view_route(project.slug, product.slug, %{}))
+
+      live
+      |> element("#template-details-form")
+      |> render_submit(%{
+        "section" => %{"title" => "Paid?", "requires_payment" => "true", "amount" => "50"}
+      })
+
+      updated = Oli.Delivery.Sections.get_section!(product.id)
+      assert {updated.title, updated.requires_payment} == {"Paid?", product.requires_payment}
+    end
+
     test "renders header", ctx do
       %{conn: conn, project: project, product: product} = ctx
 
@@ -85,7 +220,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.Products.DetailsLiveTest do
     test "renders the template updates banner when updates are available", ctx do
       %{conn: conn, project: project, product: product, author: author} = ctx
 
-      Oli.Publishing.publish_project(project, "fresh update", author.id)
+      Oli.TestHelpers.publish_project_fixture(project, "fresh update", author.id)
 
       {:ok, live, _html} = live(conn, live_view_route(project.slug, product.slug, %{}))
 
@@ -123,7 +258,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.Products.DetailsLiveTest do
       %{conn: conn, project: project, product: product} = ctx
 
       {:ok, product} =
-        Oli.Delivery.Sections.update_section(product, %{
+        put_section_fields(product, %{
           cover_image: "https://example.com/template-cover.png"
         })
 
@@ -198,7 +333,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.Products.DetailsLiveTest do
       %{conn: conn, project: project, product: product} = ctx
 
       {:ok, product} =
-        Oli.Delivery.Sections.update_section(product, %{
+        put_section_fields(product, %{
           cover_image: "https://example.com/template-cover.png"
         })
 
@@ -435,17 +570,13 @@ defmodule OliWeb.Workspaces.CourseAuthor.Products.DetailsLiveTest do
          ctx do
       %{conn: conn, project: project, product: product} = ctx
 
-      {:ok, product} =
-        Oli.Delivery.Sections.update_section(product, %{
-          requires_payment: true,
-          amount: Money.new(10, "USD")
-        })
+      product =
+        put_section_fields!(product, %{requires_payment: true, amount: Money.new(10, "USD")})
 
       {:ok, _} = Oli.Delivery.Paywall.create_payment_code_batch(product.slug, 1)
       {:ok, other_product} = Blueprint.create_blueprint(project.slug, "Other Product", nil)
 
-      {:ok, _} =
-        Oli.Authoring.Course.update_project(project, %{allow_transfer_payment_codes: true})
+      {:ok, _} = update_project_fixture(project, %{allow_transfer_payment_codes: true})
 
       {:ok, live, _html} = live(conn, live_view_route(project.slug, product.slug, %{}))
 
@@ -461,17 +592,13 @@ defmodule OliWeb.Workspaces.CourseAuthor.Products.DetailsLiveTest do
          ctx do
       %{conn: conn, author: author, project: project, product: product} = ctx
 
-      {:ok, product} =
-        Oli.Delivery.Sections.update_section(product, %{
-          requires_payment: true,
-          amount: Money.new(10, "USD")
-        })
+      product =
+        put_section_fields!(product, %{requires_payment: true, amount: Money.new(10, "USD")})
 
       {:ok, _} = Oli.Delivery.Paywall.create_payment_code_batch(product.slug, 1)
       {:ok, other_product} = Blueprint.create_blueprint(project.slug, "Other Product", nil)
 
-      {:ok, _} =
-        Oli.Authoring.Course.update_project(project, %{allow_transfer_payment_codes: true})
+      {:ok, _} = update_project_fixture(project, %{allow_transfer_payment_codes: true})
 
       {:ok, live, _html} = live(conn, live_view_route(project.slug, product.slug, %{}))
 
@@ -490,7 +617,6 @@ defmodule OliWeb.Workspaces.CourseAuthor.Products.DetailsLiveTest do
 
   ##### HELPER FUNCTIONS #####
   alias Oli.Delivery.Sections.Blueprint
-  alias Oli.Publishing
   alias Oli.Resources.ResourceType
 
   defp response_to_map({:ok, list}) do
@@ -504,7 +630,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.Products.DetailsLiveTest do
   end
 
   defp publish_project(ctx) do
-    Publishing.publish_project(ctx.project, "Datashop test", ctx.author.id)
+    Oli.TestHelpers.publish_project_fixture(ctx.project, "Datashop test", ctx.author.id)
     ctx
   end
 

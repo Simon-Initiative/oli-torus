@@ -4,6 +4,7 @@ defmodule OliWeb.DeliveryController do
 
   alias Lti_1p3.Roles.{PlatformRoles, ContextRoles}
   alias Oli.Accounts
+  alias Oli.Auditing.Context
   alias Oli.Accounts.User
   alias Oli.Authoring.Course
   alias Oli.Analytics.DataTables.DataTable
@@ -183,19 +184,26 @@ defmodule OliWeb.DeliveryController do
             to: ~p"/sections/#{section.slug}"
           )
         else
-          Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+          case Sections.Audited.self_enroll(Context.for_actor(user, source: :ui), section, user) do
+            {:ok, _enrollment} ->
+              Accounts.Audited.sync_platform_roles(
+                Context.for_actor(user, source: :ui),
+                user.id,
+                Lti_1p3.DataProviders.EctoProvider.Marshaler.from(user.platform_roles)
+                |> MapSet.new()
+                |> MapSet.put(PlatformRoles.get_role(:institution_learner))
+                |> MapSet.to_list()
+              )
 
-          Accounts.update_user_platform_roles(
-            user,
-            Lti_1p3.DataProviders.EctoProvider.Marshaler.from(user.platform_roles)
-            |> MapSet.new()
-            |> MapSet.put(PlatformRoles.get_role(:institution_learner))
-            |> MapSet.to_list()
-          )
+              conn
+              |> UserAuth.create_session(user)
+              |> redirect(to: ~p"/sections/#{section.slug}")
 
-          conn
-          |> UserAuth.create_session(user)
-          |> redirect(to: ~p"/sections/#{section.slug}")
+            {:error, _reason} ->
+              conn
+              |> put_flash(:error, "We couldn't enroll you in this course. Please try again.")
+              |> redirect(to: ~p"/sections/#{section.slug}/enroll")
+          end
         end
       else
         {:error, :non_independent_user} ->

@@ -4,6 +4,7 @@ defmodule Oli.Analytics.Backfill.WorkerTest do
 
   alias Oli.Analytics.Backfill.BackfillRun
   alias Oli.Analytics.Backfill.Worker
+  alias Oli.Auditing.Context
   alias Oli.Repo
 
   defmodule DryRunAnalytics do
@@ -41,6 +42,22 @@ defmodule Oli.Analytics.Backfill.WorkerTest do
          query_duration_ms: 4_200
        }}
     end
+  end
+
+  defmodule CountingAnalytics do
+    def raw_events_table, do: "analytics.raw_events"
+
+    def execute_query(query, _desc, _opts) do
+      case String.starts_with?(query, "OPTIMIZE TABLE") do
+        true -> send(self(), :optimize_query)
+        false -> send(self(), :insert_query)
+      end
+
+      {:ok, %{body: "", execution_time_ms: 80.0}}
+    end
+
+    def query_status(_query_id, _opts),
+      do: {:ok, %{status: :completed, rows_written: 980, query_duration_ms: 4_200}}
   end
 
   defmodule OptimizeAnalytics do
@@ -273,6 +290,91 @@ defmodule Oli.Analytics.Backfill.WorkerTest do
       assert run.status == :failed
       assert run.error =~ "boom"
       refute run.finished_at == nil
+    end
+
+    test "records the outcome of a failed run only on its last attempt" do
+      Application.put_env(:oli, :clickhouse_analytics_module, ErrorAnalytics)
+
+      run = insert_run(%{dry_run: false})
+      job = %Oban.Job{args: %{"run_id" => run.id}, max_attempts: 3}
+
+      assert {:error, _} = Worker.perform(%{job | attempt: 1})
+      assert Repo.get!(BackfillRun, run.id).status == :failed
+      assert audit_events(:clickhouse_backfill_finished) == []
+
+      assert {:error, _} = Worker.perform(%{job | attempt: 3})
+
+      event =
+        assert_audited(:clickhouse_backfill_finished,
+          actor: {:system, :scheduled_maintenance},
+          source: :job,
+          outcome: :failed,
+          entity_id: "backfill_run:#{run.id}"
+        )
+
+      assert event.details["error_code"] == "query_failed"
+      refute inspect(stored_audit_fields(event)) =~ "boom"
+    end
+
+    test "records the outcome of a failed optimization on the last attempt" do
+      Application.put_env(:oli, :clickhouse_analytics_module, OptimizeAnalytics)
+
+      run = insert_run(%{dry_run: false})
+      Process.put(:backfill_run_id, run.id)
+      Process.put(:optimize_should_fail, true)
+
+      job = %Oban.Job{args: %{"run_id" => run.id}, attempt: 3, max_attempts: 3}
+      assert {:error, _} = Worker.perform(job)
+
+      event = assert_audited(:clickhouse_backfill_finished, outcome: :failed)
+      assert event.details["error_code"] == "optimization_failed"
+    end
+
+    for {label, target_table} <- [
+          {"without", "analytics.custom_events"},
+          {"with", "analytics.raw_events"}
+        ] do
+      test "a retry after an outcome that cannot be recorded does not repeat the insert, #{label} optimization" do
+        Application.put_env(:oli, :clickhouse_analytics_module, CountingAnalytics)
+
+        run = insert_run(%{dry_run: false, target_table: unquote(target_table)})
+        job = %Oban.Job{args: %{"run_id" => run.id}, attempt: 1, max_attempts: 3}
+        reject_audit_inserts()
+
+        assert {:error, _} = Worker.perform(job)
+        assert_received :insert_query
+
+        Repo.query!("DROP TRIGGER reject_audit_insert ON audit_log_events")
+
+        assert :ok = Worker.perform(%{job | attempt: 2})
+        refute_received :insert_query
+
+        run = Repo.get!(BackfillRun, run.id)
+        assert run.status == :completed
+        assert run.rows_written == 980
+        assert [%{outcome: :succeeded}] = audit_events(:clickhouse_backfill_finished)
+      end
+    end
+
+    test "records the outcome of a completed run as the admin who scheduled it" do
+      Application.put_env(:oli, :clickhouse_analytics_module, DryRunAnalytics)
+
+      context = author_audit_context()
+
+      run =
+        insert_run(%{dry_run: true, metadata: %{"audit_context" => Context.to_job_args(context)}})
+
+      assert :ok = Worker.perform(%Oban.Job{args: %{"run_id" => run.id}})
+
+      event =
+        assert_audited(:clickhouse_backfill_finished,
+          actor_type: :author,
+          author_id: context.author_id,
+          source: :job,
+          outcome: :succeeded
+        )
+
+      assert event.parent_operation_id == context.operation_id
     end
   end
 

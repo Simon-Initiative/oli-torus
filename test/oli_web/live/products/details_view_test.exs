@@ -382,6 +382,34 @@ defmodule OliWeb.Products.DetailsViewTest do
     end
   end
 
+  describe "product details page - paywall settings" do
+    setup [:setup_admin_conn, :create_product]
+
+    test "saving the paywall records the payment settings and the price", %{
+      conn: conn,
+      product: product,
+      admin: admin
+    } do
+      {:ok, view, _html} = live(conn, product_route(product.slug))
+
+      view
+      |> element("#template-details-form")
+      |> render_submit(%{
+        "section" => %{"title" => product.title, "requires_payment" => "true", "amount" => "50"}
+      })
+
+      assert %{changes: %{"requires_payment" => %{"after" => true}}} =
+               assert_audited(:payment_settings_changed,
+                 section_id: product.id,
+                 actor: admin,
+                 source: :ui
+               )
+
+      assert %{changes: %{"amount" => %{"after" => "50", "currency" => "USD"}}} =
+               assert_audited(:pricing_changed, section_id: product.id, actor: admin)
+    end
+  end
+
   describe "product details page - cover image upload" do
     setup [:setup_admin_conn, :create_product]
 
@@ -394,6 +422,36 @@ defmodule OliWeb.Products.DetailsViewTest do
       |> render_submit()
 
       assert render(view) =~ "update template image"
+    end
+  end
+
+  describe "product details page - duplicate" do
+    setup [:setup_admin_conn]
+
+    test "duplicating records the copy as a new template", %{conn: conn, admin: admin} do
+      seeds =
+        Oli.Utils.Seeder.Project.create_sample_project(%{}, admin,
+          project_tag: :project,
+          publication_tag: :publication
+        )
+
+      Oli.Utils.Seeder.Project.ensure_published(seeds, seeds.publication)
+
+      {:ok, product} =
+        Oli.Delivery.Sections.Blueprint.create_blueprint(seeds.project.slug, "Source", nil)
+
+      {:ok, view, _html} = live(conn, product_route(product.slug))
+
+      render_hook(view, "duplicate", %{})
+
+      {path, _flash} = assert_redirect(view)
+      copy = Oli.Delivery.Sections.get_section_by_slug(List.last(String.split(path, "/")))
+
+      event =
+        assert_audited(:product_created, section_id: copy.id, actor: admin, source: :ui)
+
+      assert event.details["creation_source"] == "product_copy"
+      assert event.details["blueprint_id"] == product.id
     end
   end
 
@@ -805,12 +863,12 @@ defmodule OliWeb.Products.DetailsViewTest do
     })
 
     {:ok, _initial_publication} =
-      Oli.Publishing.publish_project(project, "initial publication", admin.id)
+      Oli.TestHelpers.publish_project_fixture(project, "initial publication", admin.id)
 
     {:ok, product} = Blueprint.create_blueprint(project.slug, "Test Product", nil)
 
     {:ok, _latest_publication} =
-      Oli.Publishing.publish_project(project, "follow-up publication", admin.id)
+      Oli.TestHelpers.publish_project_fixture(project, "follow-up publication", admin.id)
 
     {:ok, project: project, product: product}
   end

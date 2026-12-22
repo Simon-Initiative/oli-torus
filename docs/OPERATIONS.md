@@ -84,6 +84,7 @@ the down migration reconstructs confidence using the active Hill parameters.
 - Development and QA PR approvals: `guides/process/pull-request-approvals.md`
 - PR review labels workflow: `guides/process/pull-request-review-labels.md`
 - feature rollout and scoped flags: `docs/design-docs/scoped_feature_flags.md`
+- audit log partitioned storage (migration, rollback, partition maintenance): `docs/runbooks/audit-log/partitioned-storage.md`
 - experiment reward-handoff monitoring: `docs/runbooks/appsignal/experiment-reward-handoff.md`
 - runtime configuration: `config/runtime.exs`
 
@@ -317,8 +318,7 @@ writes payment codes as it did before batches existed, so on this schema:
 - A template code transfer would move the codes without their batches, leaving a batch on one
   template and its codes on another, and the older release does not refuse a transfer request
   (the project's transfer setting only hides the action). Start the older release only with a
-  patch that refuses template code transfers, keeps the payment admin checks and knows the
-  audit event (the last two items).
+  patch that refuses template code transfers and keeps the payment admin checks.
 - Enrollment transfers and code redemption work as before. The older release ignores
   `code_enabled`; nothing in this release sets it to false.
 - The older release lets any signed-in author, admin or not, open a template's payments page
@@ -326,14 +326,17 @@ writes payment codes as it did before batches existed, so on this schema:
   (`OliWeb.Products.PaymentsView` mounts with `:ensure_admin`, and the two code download routes
   pipe through `:require_authenticated_admin`). The patch must keep those checks, or the payment
   routes must be blocked while the older release runs.
-- The older release does not know the `payment_code_owner_inferred` event type, so the Audit
-  Log page fails on any page of results that includes one. The patch must add it to
-  `Oli.Auditing.LogEvent` (its event types and its system events).
+- The older release also predates the partitioned audit log (migration `20261030155349`) and
+  cannot write audit events to it. Starting it means rolling the audit storage back as well
+  (`docs/runbooks/audit-log/partitioned-storage.md`). Rollbacks run in reverse version order, so
+  rolling the audit storage back also rolls back every later migration, including this one, as
+  below.
 
 Rolling the migration back is a destructive rollback for rehearsals and development, not for
 routine recovery. Stop the new release and roll the migration back before starting the older
 one: `bin/oli eval 'Oli.Release.rollback(Oli.Repo, 20261201193540)'`. Its `down/0` deletes the
-migration's `payment_code_owner_inferred` events, drops the constraint, the two payment
+migration's `payment_code_owner_inferred` events (lifting the audit log's append-only guard for
+its own transaction only), drops the constraint, the two payment
 columns and the batch table, and leaves the existing payment columns as they are. What only
 the dropped schema records is lost: each code's batch; each batch's name, source, creator and
 creation time; the template that owns a code whose payment an enrollment transfer moved to a

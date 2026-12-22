@@ -2,8 +2,15 @@ defmodule Oli.Repo.Migrations.AddPaymentCodeBatches do
   use Ecto.Migration
 
   # Inferred owners are predictions reviewed after the migration: docs/OPERATIONS.md.
+  #
+  # The inferences are recorded as version 2 system events of the partitioned audit_log_events
+  # that 20261030155349 creates, which always runs first (Ecto applies versions in order). This
+  # migration first shipped writing the earlier, unpartitioned table; databases that applied it
+  # then keep those rows, converted to version 1 history by 20261030155349.
   @migration "20261201193540"
   @inferred_event "payment_code_owner_inferred"
+  @actor_key "payment_code_backfill"
+  @actor_label "Payment code backfill"
   @printed_fields ~w(payment_id section_id generation_date template_id rule)
 
   def up do
@@ -47,6 +54,9 @@ defmodule Oli.Repo.Migrations.AddPaymentCodeBatches do
   def down do
     set_timeouts()
 
+    # The audit log is append-only; this migration removes only the events it recorded.
+    execute "SET LOCAL oli.audit_log_allow_mutation = 'on'"
+
     execute """
     DELETE FROM #{qualified_table("audit_log_events")}
      WHERE event_type = '#{@inferred_event}' AND details->>'migration' = '#{@migration}'
@@ -75,6 +85,7 @@ defmodule Oli.Repo.Migrations.AddPaymentCodeBatches do
     sections = qualified_table("sections")
     batches = qualified_table("payment_code_batches")
     audit = qualified_table("audit_log_events")
+    audit_schema = String.replace(prefix() || "public", "'", "''")
 
     """
     DO $backfill$
@@ -86,7 +97,16 @@ defmodule Oli.Repo.Migrations.AddPaymentCodeBatches do
       unresolved_count bigint;
       unresolved_ids text;
       bad_batches bigint;
+      -- One operation groups every inference of this run in the audit log
+      operation uuid := gen_random_uuid();
     BEGIN
+      IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                      WHERE table_schema = '#{audit_schema}'
+                        AND table_name = 'audit_log_events'
+                        AND column_name = 'schema_version') THEN
+        RAISE EXCEPTION 'payment code backfill: audit_log_events is not the partitioned audit log of migration 20261030155349';
+      END IF;
+
       SELECT count(*), #{fingerprint_sql("p")}
         INTO payments_before, fingerprint_before
         FROM #{payments} p;
@@ -132,7 +152,10 @@ defmodule Oli.Repo.Migrations.AddPaymentCodeBatches do
         JOIN #{batches} b ON b.section_id IS NOT DISTINCT FROM o.template_id
        WHERE p.id = o.payment_id;
 
-      INSERT INTO #{audit} (event_type, details, inserted_at)
+      INSERT INTO #{audit}
+        (event_type, details, inserted_at, schema_version, occurred_at, outcome, source,
+         actor_type, actor_key, actor_snapshot, entity_type, entity_id, section_id,
+         operation_id, event_key, search_text)
       SELECT '#{@inferred_event}',
              jsonb_build_object('migration', '#{@migration}',
                                 'payment_id', payment_id,
@@ -140,7 +163,12 @@ defmodule Oli.Repo.Migrations.AddPaymentCodeBatches do
                                 'generation_date', generation_date,
                                 'template_id', template_id,
                                 'rule', rule),
-             now()
+             now(), 2, now(), 'succeeded', 'system',
+             'system', '#{@actor_key}',
+             jsonb_build_object('key', '#{@actor_key}', 'label', '#{@actor_label}'),
+             'payment', payment_id::text, section_id,
+             operation, 'payment:' || payment_id || ':owner_inferred',
+             '#{@actor_label} #{@actor_key}'
         FROM payment_code_owners
        WHERE rule IS NOT NULL;
 

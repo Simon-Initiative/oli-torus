@@ -122,7 +122,10 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.LearningObjectivesTabTest 
 
       # Publishing the project
       {:ok, _publication} = Oli.Publishing.update_publication(publication, %{published: nil})
-      {:ok, publication} = Oli.Publishing.publish_project(project, "some changes", author.id)
+
+      {:ok, publication} =
+        Oli.TestHelpers.publish_project_fixture(project, "some changes", author.id)
+
       Sections.update_section_project_publication(section, project.id, publication.id)
       Sections.rebuild_section_resources(section: section, publication: publication)
       # rebuild_section_resources does not pick up the objectives attached by the republish above
@@ -179,7 +182,10 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.LearningObjectivesTabTest 
       )
 
       {:ok, _publication} = Oli.Publishing.update_publication(publication, %{published: nil})
-      {:ok, publication} = Oli.Publishing.publish_project(project, "some changes", author.id)
+
+      {:ok, publication} =
+        Oli.TestHelpers.publish_project_fixture(project, "some changes", author.id)
+
       Sections.update_section_project_publication(section, project.id, publication.id)
       Sections.rebuild_section_resources(section: section, publication: publication)
       {:ok, _} = Sections.rebuild_contained_objectives(section)
@@ -260,7 +266,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.LearningObjectivesTabTest 
       obj_revision_1: obj_revision_1,
       obj_revision_2: obj_revision_2
     } do
-      Sections.update_section(section, %{v25_migration: :not_started})
+      put_section_fields(section, %{v25_migration: :not_started})
 
       {:ok, view, _html} =
         live(
@@ -299,7 +305,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.LearningObjectivesTabTest 
       obj_revision_1: obj_revision_1,
       obj_revision_2: obj_revision_2
     } do
-      Sections.update_section(section, %{v25_migration: :not_started})
+      put_section_fields(section, %{v25_migration: :not_started})
 
       {:ok, view, _html} =
         live(
@@ -347,7 +353,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.LearningObjectivesTabTest 
       obj_revision_1: obj_revision_1,
       obj_revision_2: obj_revision_2
     } do
-      Sections.update_section(section, %{v25_migration: :not_started})
+      put_section_fields(section, %{v25_migration: :not_started})
 
       {:ok, view, _html} =
         live(
@@ -512,7 +518,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.LearningObjectivesTabTest 
     } do
       # Setup section data
       Sections.rebuild_contained_objectives(section)
-      Sections.update_section(section, %{v25_migration: :not_started})
+      put_section_fields(section, %{v25_migration: :not_started})
 
       {:ok, view, _html} =
         live(

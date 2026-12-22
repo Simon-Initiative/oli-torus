@@ -4,13 +4,15 @@ defmodule Oli.Delivery.PaywallConcurrencyTest do
   import Ecto.Query
 
   alias Oli.Accounts.User
+  alias Oli.Auditing.LogEvent
   alias Oli.Authoring.Course.Project
+  alias Oli.Delivery.Attempts.Audited, as: AttemptsAudited
   alias Oli.Delivery.Paywall
   alias Oli.Delivery.Paywall.{Payment, PaymentCodeBatch}
   alias Oli.Delivery.Sections
-  alias Oli.Delivery.Sections.Enrollment
-  alias Oli.Delivery.Sections.Section
-  alias Oli.Delivery.Transfer
+  alias Oli.Delivery.Sections.Audited, as: SectionsAudited
+  alias Oli.Delivery.Sections.{Enrollment, Section, SectionsProjectsPublications}
+  alias Oli.Publishing.Publications.Publication
   alias Oli.Repo
 
   setup do
@@ -100,6 +102,72 @@ defmodule Oli.Delivery.PaywallConcurrencyTest do
     end)
   end
 
+  test "two submissions of the same named request create one batch and both return it",
+       %{product: product} do
+    email = "concurrent-admin-#{System.unique_integer([:positive])}@example.edu"
+
+    on_exit(fn ->
+      unboxed(fn -> Repo.delete_all(from a in Oli.Accounts.Author, where: a.email == ^email) end)
+    end)
+
+    admin = unboxed(fn -> Repo.insert!(%Oli.Accounts.Author{email: email, name: "Admin"}) end)
+    request_id = Ecto.UUID.generate()
+    attrs = %{"quantity" => "3", "name" => "Submitted twice"}
+    scope = {:template, product.id}
+    parent = self()
+
+    first =
+      Task.async(fn ->
+        unboxed(fn ->
+          Repo.transaction(fn ->
+            {:ok, created} =
+              Paywall.create_named_payment_code_batch(scope, attrs, admin, request_id)
+
+            send(parent, :first_inserted)
+
+            receive do
+              :commit -> created
+            end
+          end)
+        end)
+      end)
+
+    assert_receive :first_inserted, 5_000
+
+    second =
+      Task.async(fn ->
+        unboxed(fn ->
+          %{rows: [[backend_pid]]} = Repo.query!("SELECT pg_backend_pid()")
+          send(parent, {:second_backend, backend_pid})
+          Paywall.create_named_payment_code_batch(scope, attrs, admin, request_id)
+        end)
+      end)
+
+    # The second submission waits on the request id the first has not committed yet.
+    assert_receive {:second_backend, second_backend}, 5_000
+    await_lock_wait(second_backend)
+    send(first.pid, :commit)
+
+    assert {:ok, %{batch: first_batch, code_count: 3}} = Task.await(first, 5_000)
+    assert {:ok, %{batch: second_batch, code_count: 3}} = Task.await(second, 5_000)
+    assert second_batch.id == first_batch.id
+
+    unboxed(fn ->
+      assert [batch_id] =
+               Repo.all(
+                 from b in PaymentCodeBatch, where: b.section_id == ^product.id, select: b.id
+               )
+
+      assert batch_id == first_batch.id
+
+      assert Repo.aggregate(
+               from(p in Payment, where: p.payment_code_batch_id == ^batch_id),
+               :count
+             ) ==
+               3
+    end)
+  end
+
   describe "redeeming codes while other redemptions and enrollment transfers run" do
     setup %{product: product} do
       marker = "concurrent-redemption-#{System.unique_integer([:positive])}"
@@ -107,16 +175,40 @@ defmodule Oli.Delivery.PaywallConcurrencyTest do
       on_exit(fn -> unboxed(fn -> purge_redemption_rows(marker) end) end)
 
       unboxed(fn ->
+        # Courses of one project and publication, so a student's data may move between them
+        project =
+          Repo.insert!(%Project{
+            title: "Concurrent redemption",
+            slug: "#{marker}-project",
+            version: "1"
+          })
+
+        publication =
+          Repo.insert!(%Publication{
+            project_id: project.id,
+            published: DateTime.truncate(DateTime.utc_now(), :second)
+          })
+
         [first_course, second_course] =
           for n <- 1..2 do
-            Repo.insert!(%Section{
-              title: "Concurrent redemption #{n}",
-              slug: "#{marker}-course-#{n}",
-              type: :enrollable,
-              status: :active,
-              requires_payment: true,
-              amount: Money.new(100, "USD")
+            course =
+              Repo.insert!(%Section{
+                title: "Concurrent redemption #{n}",
+                slug: "#{marker}-course-#{n}",
+                type: :enrollable,
+                status: :active,
+                requires_payment: true,
+                amount: Money.new(100, "USD"),
+                base_project_id: project.id
+              })
+
+            Repo.insert!(%SectionsProjectsPublications{
+              section_id: course.id,
+              project_id: project.id,
+              publication_id: publication.id
             })
+
+            course
           end
 
         [first_student, second_student] =
@@ -182,7 +274,7 @@ defmodule Oli.Delivery.PaywallConcurrencyTest do
          c do
       card_payment = pay_by_card(c.first_enrollment, c.first_course)
 
-      first = held(fn -> transfer(c) end)
+      first = held_before_audit(fn -> transfer(c) end)
 
       {second, backend_pid} =
         started(fn -> redeem(c.first_code, c.second_student, c.second_course) end)
@@ -232,8 +324,7 @@ defmodule Oli.Delivery.PaywallConcurrencyTest do
     end
 
     test "a redemption that waits on the student's unenrollment is refused as not enrolled", c do
-      first =
-        held(fn -> Sections.unenroll_learner(c.first_student.id, c.first_course.id) end)
+      first = held_before_audit(fn -> unenroll(c) end)
 
       {second, backend_pid} =
         started(fn -> redeem(c.first_code, c.first_student, c.first_course) end)
@@ -270,8 +361,7 @@ defmodule Oli.Delivery.PaywallConcurrencyTest do
     test "a transfer that waits on the student's unenrollment is refused as not enrolled", c do
       assert {:ok, _} = unboxed(fn -> redeem(c.first_code, c.first_student, c.first_course) end)
 
-      first =
-        held(fn -> Sections.unenroll_learner(c.first_student.id, c.first_course.id) end)
+      first = held_before_audit(fn -> unenroll(c) end)
 
       {second, backend_pid} = started(fn -> transfer(c) end)
 
@@ -280,7 +370,8 @@ defmodule Oli.Delivery.PaywallConcurrencyTest do
 
       assert {:ok, {:ok, %Enrollment{status: :suspended}}} = Task.await(first, 5_000)
 
-      assert reply(second_state, second) == {:error, {:not_enrolled}}
+      # The facade reports an enrollment that is no longer enrolled as not found
+      assert reply(second_state, second) == {:error, :not_found}
       assert payment_ids_of(c.first_enrollment) == [c.first_code.id]
     end
   end
@@ -360,11 +451,20 @@ defmodule Oli.Delivery.PaywallConcurrencyTest do
 
   defp transfer(c),
     do:
-      Transfer.transfer_enrollment(
+      AttemptsAudited.transfer_enrollment(
+        Oli.TestHelpers.audit_context(),
         c.first_course,
         c.first_student.id,
         c.second_course,
         c.second_student.id
+      )
+
+  defp unenroll(c),
+    do:
+      SectionsAudited.suspend_enrollment(
+        Oli.TestHelpers.audit_context(),
+        c.first_course,
+        c.first_student.id
       )
 
   defp pay_by_card(enrollment, course) do
@@ -391,6 +491,49 @@ defmodule Oli.Delivery.PaywallConcurrencyTest do
           order_by: p.id
       )
     end)
+  end
+
+  # Runs an audited command, which commits its own transaction, and stops it just before that
+  # commit: another transaction locks the audit log against inserts, so the command waits on its
+  # event insert while holding every lock it took. The command finishes when the test sends
+  # `:commit` to the returned task, which then returns `{:ok, result}`, as `held/1` does.
+  defp held_before_audit(fun) do
+    parent = self()
+
+    task =
+      Task.async(fn ->
+        runner = self()
+
+        blocker =
+          Task.async(fn ->
+            unboxed(fn ->
+              Repo.transaction(fn ->
+                Repo.query!("LOCK TABLE audit_log_events IN SHARE MODE")
+                send(runner, :audit_locked)
+
+                receive do
+                  :release -> :ok
+                end
+              end)
+            end)
+          end)
+
+        assert_receive :audit_locked, 5_000
+        {command, backend_pid} = started(fun)
+        await_lock_wait(backend_pid)
+        send(parent, :held)
+
+        receive do
+          :commit -> :ok
+        end
+
+        send(blocker.pid, :release)
+        Task.await(blocker, 5_000)
+        {:ok, Task.await(command, 5_000)}
+      end)
+
+    assert_receive :held, 10_000
+    task
   end
 
   # Runs `fun` inside a transaction that stays open, holding its locks, until the test sends
@@ -469,11 +612,25 @@ defmodule Oli.Delivery.PaywallConcurrencyTest do
   defp purge_redemption_rows(marker) do
     pattern = "#{marker}-%"
     course_ids = Repo.all(from s in Section, where: like(s.slug, ^pattern), select: s.id)
+    project_ids = Repo.all(from p in Project, where: like(p.slug, ^pattern), select: p.id)
+
+    # The audited transfers and unenrollments recorded events; the audit log is append-only.
+    Repo.transaction(fn ->
+      Repo.query!("SET LOCAL oli.audit_log_allow_mutation = 'on'")
+      Repo.delete_all(from e in LogEvent, where: e.section_id in ^course_ids)
+    end)
 
     Repo.delete_all(from p in Payment, where: p.section_id in ^course_ids)
     Repo.delete_all(from e in Enrollment, where: e.section_id in ^course_ids)
+
+    Repo.delete_all(
+      from spp in SectionsProjectsPublications, where: spp.section_id in ^course_ids
+    )
+
     Repo.delete_all(from u in User, where: like(u.sub, ^pattern))
     Repo.delete_all(from s in Section, where: s.id in ^course_ids)
+    Repo.delete_all(from p in Publication, where: p.project_id in ^project_ids)
+    Repo.delete_all(from p in Project, where: p.id in ^project_ids)
   end
 
   defp purge_template(slug) do

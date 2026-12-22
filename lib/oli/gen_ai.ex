@@ -5,7 +5,7 @@ defmodule Oli.GenAI do
   """
 
   alias Oli.GenAI.Completions.{RegisteredModel, ServiceConfig}
-  alias Oli.GenAI.{Configuration, Provider}
+  alias Oli.GenAI.Configuration
   alias Oli.GenAI.FeatureConfig
   alias Oli.Repo
 
@@ -13,15 +13,6 @@ defmodule Oli.GenAI do
 
   @doc "Lists configured connection Providers."
   defdelegate providers(), to: Configuration
-
-  @doc "Creates a Provider and publishes its committed configuration."
-  def create_provider(attrs), do: Configuration.save_provider(%Provider{}, attrs)
-
-  @doc "Updates a Provider, invalidating stale probe results on every node."
-  def update_provider(provider, attrs), do: Configuration.save_provider(provider, attrs)
-
-  @doc "Deletes an unreferenced Provider."
-  defdelegate delete_provider(provider), to: Configuration
 
   @doc "Reconciles and returns the deterministic persisted probe model."
   defdelegate reconcile_probe_model(provider_id), to: Configuration
@@ -48,27 +39,6 @@ defmodule Oli.GenAI do
   end
 
   @doc """
-  Deletes a registered model.
-  """
-  def delete_registered_model(%RegisteredModel{} = registered_model) do
-    Configuration.delete_model(registered_model)
-  end
-
-  @doc """
-  Updates a registered model with the given attributes.
-  """
-  def update_registered_model(%RegisteredModel{} = registered_model, attrs) do
-    Configuration.save_model(registered_model, attrs)
-  end
-
-  @doc """
-  Creates a new registered model with the given attributes.
-  """
-  def create_registered_model(attrs) do
-    Configuration.save_model(%RegisteredModel{}, attrs)
-  end
-
-  @doc """
   Returns all service configurations with their associated models and usage count.
   """
   def service_configs do
@@ -86,27 +56,6 @@ defmodule Oli.GenAI do
         }
 
     Repo.all(query)
-  end
-
-  @doc """
-  Deletes a service configuration.
-  """
-  def delete_service_config(%ServiceConfig{} = service_config) do
-    Configuration.delete_service_config(service_config)
-  end
-
-  @doc """
-  Updates a service configuration with the given attributes.
-  """
-  def update_service_config(%ServiceConfig{} = service_config, attrs) do
-    Configuration.save_service_config(service_config, attrs)
-  end
-
-  @doc """
-  Creates a new service configuration with the given attributes.
-  """
-  def create_service_config(attrs) do
-    Configuration.save_service_config(%ServiceConfig{}, attrs)
   end
 
   @doc """
@@ -130,30 +79,5 @@ defmodule Oli.GenAI do
         preload: [:service_config, :section]
 
     Repo.all(query)
-  end
-
-  @doc """
-  Deletes a feature configuration.
-  """
-  def delete_feature_config(%FeatureConfig{} = feature_config) do
-    Repo.delete(feature_config)
-  end
-
-  @doc """
-  Updates a feature configuration with the given attributes.
-  """
-  def update_feature_config(%FeatureConfig{} = feature_config, attrs) do
-    feature_config
-    |> FeatureConfig.changeset(attrs)
-    |> Repo.update()
-  end
-
-  @doc """
-  Creates a new feature configuration with the given attributes.
-  """
-  def create_feature_config(attrs) do
-    %FeatureConfig{}
-    |> FeatureConfig.changeset(attrs)
-    |> Repo.insert()
   end
 end

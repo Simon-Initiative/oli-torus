@@ -1,109 +1,196 @@
 defmodule Oli.AuditingTest do
   use Oli.DataCase
 
+  import ExUnit.CaptureLog
   import Oli.Factory
 
   alias Oli.Auditing
-  alias Oli.Auditing.LogEvent
+  alias Oli.Auditing.{Context, Error, EventExamples, LogEvent}
+  alias Oli.Authoring.Course.Project
 
-  describe "capture/4" do
-    test "captures user action" do
-      user = insert(:user)
+  describe "build/2 and insert/1" do
+    test "writes an event that satisfies its contract" do
+      author = insert(:author)
+      project = insert(:project)
+      context = Context.for_actor(author, source: :ui)
 
-      assert {:ok, %LogEvent{} = event} =
-               Auditing.capture(user, :user_deleted, nil, %{"email" => user.email})
+      assert {:ok, changeset} =
+               Auditing.build(context, %{
+                 event_type: :project_published,
+                 entity: {:project, project.id, project},
+                 scope: %{project_id: project.id},
+                 refs: [%{role: :resulting, type: :publication, id: 7, label: "1.0.0"}],
+                 details: %{project_title: project.title},
+                 event_key: "project:#{project.id}:published"
+               })
 
-      assert event.user_id == user.id
-      assert event.author_id == nil
-      assert event.event_type == :user_deleted
-      assert event.details["email"] == user.email
+      assert {:ok, event} = Auditing.insert(changeset)
+      assert event.operation_id == context.operation_id
+      assert event.details == %{"project_title" => project.title}
+      assert event.search_text =~ "1.0.0"
+      assert Auditing.get_event!(event.id, event.inserted_at).id == event.id
     end
 
-    test "captures author action" do
+    test "insert_all/1 writes several events in one statement, or none when one is invalid" do
+      author = insert(:author)
+      project = insert(:project)
+      context = Context.for_actor(author, source: :ui)
+
+      changeset = fn resource_id ->
+        {:ok, changeset} =
+          Auditing.build(context, %{
+            event_type: :authoring_content_replaced,
+            entity: {:resource, resource_id, %{title: "Page #{resource_id}"}},
+            scope: %{project_id: project.id, resource_id: resource_id},
+            details: %{reason: "parameter_csv"},
+            event_key: "resource:#{resource_id}:replaced"
+          })
+
+        changeset
+      end
+
+      assert :ok = Auditing.insert_all([changeset.(41), changeset.(42)])
+
+      events = audit_events(:authoring_content_replaced, project_id: project.id, actor: author)
+      assert events |> Enum.map(& &1.resource_id) |> Enum.sort() == [41, 42]
+      assert Enum.all?(events, &(&1.search_text =~ "Page"))
+
+      invalid = Ecto.Changeset.add_error(changeset.(43), :event_key, "invalid")
+
+      capture_log(fn ->
+        assert {:error, %Error{code: :invalid_event}} =
+                 Auditing.insert_all([changeset.(44), invalid])
+      end)
+
+      assert length(audit_events(:authoring_content_replaced, project_id: project.id)) == 2
+    end
+
+    test "reports a skip event without changes as no changes" do
+      admin = insert(:author)
       author = insert(:author)
 
-      assert {:ok, %LogEvent{} = event} =
-               Auditing.capture(author, :author_deleted, nil, %{"email" => author.email})
-
-      assert event.author_id == author.id
-      assert event.user_id == nil
-      assert event.event_type == :author_deleted
-      assert event.details["email"] == author.email
+      assert {:error, :no_changes} =
+               Auditing.build(Context.for_actor(admin, source: :ui), %{
+                 event_type: :author_role_changed,
+                 entity: {:author, author.id, author},
+                 affected: {:author, author.id},
+                 event_key: "account:primary:author_role_changed"
+               })
     end
 
-    test "captures action with project resource" do
+    test "returns a changeset when the row breaks its contract" do
       author = insert(:author)
-      project = insert(:project, authors: [author])
 
-      assert {:ok, %LogEvent{} = event} =
-               Auditing.capture(author, :project_published, project, %{
-                 "version" => "1.0.0",
-                 "description" => "Initial release"
+      assert {:error, %Ecto.Changeset{} = changeset} =
+               Auditing.build(Context.for_actor(author, source: :ui), %{
+                 event_type: :project_published,
+                 entity: {:project, 1, %{}},
+                 event_key: "project:1:published"
                })
 
-      assert event.author_id == author.id
-      assert event.project_id == project.id
-      assert event.event_type == :project_published
-      assert event.details["version"] == "1.0.0"
+      assert errors_on(changeset)[:project_id]
     end
 
-    test "captures action with section resource" do
-      user = insert(:user)
-      section = insert(:section)
+    test "append/3 writes inside a Multi and skips no-op events" do
+      author = insert(:author)
+      project = insert(:project)
+      context = Context.for_actor(author, source: :ui)
 
-      assert {:ok, %LogEvent{} = event} =
-               Auditing.capture(user, :section_created, section, %{
-                 "title" => section.title
+      assert {:ok, %{published: %LogEvent{}, skipped: nil}} =
+               Ecto.Multi.new()
+               |> Auditing.append(:published, fn _changes ->
+                 Auditing.build(context, %{
+                   event_type: :project_published,
+                   entity: {:project, project.id, project},
+                   scope: %{project_id: project.id},
+                   event_key: "project:#{project.id}:published"
+                 })
+               end)
+               |> Auditing.append(:skipped, fn _changes -> :skip end)
+               |> Repo.transaction()
+    end
+
+    test "append/3 rolls back earlier steps when the event cannot be written" do
+      author = insert(:author)
+      context = Context.for_actor(author, source: :ui)
+
+      outside_every_partition =
+        LogEvent.v2_changeset(%LogEvent{}, %{
+          EventExamples.example(:project_published)
+          | inserted_at: ~U[1990-01-01 00:00:00.000000Z]
+        })
+
+      for {builder, code} <- [
+            {fn %{project: project} ->
+               Auditing.build(context, %{
+                 event_type: :project_published,
+                 entity: {:project, project.id, project},
+                 event_key: "project:#{project.id}:published"
+               })
+             end, :invalid_event},
+            {fn _changes -> {:ok, outside_every_partition} end, :partition_missing},
+            {fn _changes -> {:ok, nil} end, :invalid_event}
+          ] do
+        assert {:error, :event, %Error{code: ^code}, _changes} =
+                 Ecto.Multi.new()
+                 |> Ecto.Multi.insert(:project, build(:project, title: "Rolled back"))
+                 |> Auditing.append(:event, builder)
+                 |> Repo.transaction()
+
+        refute Repo.get_by(Project, title: "Rolled back")
+      end
+    end
+
+    test "build/2 takes only scope columns from the scope" do
+      author = insert(:author)
+      project = insert(:project)
+
+      assert {:ok, changeset} =
+               Auditing.build(Context.for_actor(author, source: :ui), %{
+                 event_type: :project_published,
+                 entity: {:project, project.id, project},
+                 scope: %{project_id: project.id, author_id: 999, actor_type: :system},
+                 event_key: "project:#{project.id}:published"
                })
 
-      assert event.user_id == user.id
-      assert event.section_id == section.id
-      assert event.event_type == :section_created
-      assert event.details["title"] == section.title
+      assert {:ok, event} = Auditing.insert(changeset)
+      assert {event.actor_type, event.author_id} == {:author, author.id}
     end
 
-    test "captures system action without actor" do
-      user = insert(:user)
+    test "inspecting an event or its changeset does not show identities or values" do
+      author = insert(:author, email: "redacted-author@example.edu")
+      project = insert(:project)
 
-      assert {:ok, %LogEvent{} = event} =
-               Auditing.capture(user, :user_deleted, nil, %{
-                 "setting" => "maintenance_mode",
-                 "value" => true
+      assert {:ok, changeset} =
+               Auditing.build(Context.for_actor(author, source: :ui), %{
+                 event_type: :project_published,
+                 entity: {:project, project.id, project},
+                 scope: %{project_id: project.id},
+                 details: %{project_title: "Secret Title"},
+                 event_key: "project:#{project.id}:published"
                })
 
-      assert event.user_id == user.id
-      assert event.author_id == nil
-      assert event.event_type == :user_deleted
-      assert event.details["setting"] == "maintenance_mode"
-    end
+      assert {:ok, event} = Auditing.insert(changeset)
 
-    test "fails with invalid event type" do
-      user = insert(:user)
-
-      assert {:error, changeset} =
-               Auditing.capture(user, :invalid_event_type, nil, %{})
-
-      assert errors_on(changeset)[:event_type]
-    end
-
-    test "fails without actor" do
-      assert {:error, changeset} =
-               Auditing.capture(nil, :user_deleted, nil, %{})
-
-      assert errors_on(changeset)[:base]
+      for value <- [changeset, event], text = inspect(value) do
+        refute text =~ "redacted-author@example.edu"
+        refute text =~ "Secret Title"
+      end
     end
   end
 
   describe "list_events/1" do
     setup do
+      admin = insert(:author)
       user = insert(:user)
       author = insert(:author)
       project = insert(:project, authors: [author])
       section = insert(:section)
 
-      {:ok, event1} = Auditing.capture(user, :user_deleted, nil, %{"event" => "1"})
-      {:ok, event2} = Auditing.capture(author, :project_published, project, %{"event" => "2"})
-      {:ok, event3} = Auditing.capture(user, :section_created, section, %{"event" => "3"})
+      {:ok, event1} = user_deleted_event(admin, insert(:user))
+      {:ok, event2} = project_published_event(author, project)
+
+      {:ok, event3} = attempt_deleted_event(user, section, insert(:user))
 
       %{
         user: user,
@@ -115,21 +202,17 @@ defmodule Oli.AuditingTest do
     end
 
     test "lists all events", %{events: events} do
-      results = Auditing.list_events()
+      result_ids = Enum.map(Auditing.list_events(), & &1.id)
 
-      assert length(results) >= 3
-      event_ids = Enum.map(events, & &1.id)
-      result_ids = Enum.map(results, & &1.id)
-
-      Enum.each(event_ids, fn id ->
-        assert id in result_ids
+      Enum.each(events, fn event ->
+        assert event.id in result_ids
       end)
     end
 
     test "filters by user_id", %{user: user} do
       results = Auditing.list_events(user_id: user.id)
 
-      assert length(results) == 2
+      assert length(results) == 1
       assert Enum.all?(results, fn e -> e.user_id == user.id end)
     end
 
@@ -148,27 +231,20 @@ defmodule Oli.AuditingTest do
     end
 
     test "respects limit option" do
-      # Create more events
+      admin = insert(:author)
+
       for _ <- 1..10 do
-        user = insert(:user)
-        Auditing.capture(user, :user_deleted, nil, %{})
+        user_deleted_event(admin, insert(:user))
       end
 
-      results = Auditing.list_events(limit: 5)
-      assert length(results) == 5
+      assert length(Auditing.list_events(limit: 5)) == 5
     end
 
     test "orders by inserted_at desc by default", %{events: [_event1, _, event3]} do
-      results = Auditing.list_events()
-
-      # Most recent should be first (event3 was created last)
-      # Since there might be other events in the database, we check that event3
-      # appears before event1 in the results
-      event_ids = Enum.map(results, & &1.id)
+      event_ids = Enum.map(Auditing.list_events(), & &1.id)
       event3_index = Enum.find_index(event_ids, fn id -> id == event3.id end)
 
       assert event3_index != nil
-      # Should be in the first few results
       assert event3_index < 3
     end
 
@@ -197,169 +273,103 @@ defmodule Oli.AuditingTest do
     end
   end
 
-  describe "get_event!/1" do
+  describe "get_event!/2" do
     test "returns the event with given id" do
-      user = insert(:user)
-      {:ok, event} = Auditing.capture(user, :user_deleted, nil, %{})
+      admin = insert(:user)
+      {:ok, event} = user_deleted_event(admin, insert(:user))
 
-      fetched_event = Auditing.get_event!(event.id)
+      fetched_event = Auditing.get_event!(event.id, event.inserted_at)
       assert fetched_event.id == event.id
-      assert fetched_event.user_id == user.id
+      assert fetched_event.user_id == admin.id
       assert fetched_event.event_type == :user_deleted
     end
 
     test "raises if event does not exist" do
       assert_raise Ecto.NoResultsError, fn ->
-        Auditing.get_event!(999_999)
+        Auditing.get_event!(999_999, DateTime.utc_now())
       end
     end
 
     test "preloads associations" do
-      user = insert(:user)
-      {:ok, event} = Auditing.capture(user, :user_deleted, nil, %{})
-
-      fetched_event = Auditing.get_event!(event.id)
-      assert fetched_event.actor.id == user.id
-      assert fetched_event.actor.email == user.email
-    end
-  end
-
-  describe "convenience functions" do
-    test "log_user_action/3" do
-      user = insert(:user)
-
-      assert {:ok, event} = Auditing.log_user_action(user, :user_deleted, %{"test" => true})
-      assert event.user_id == user.id
-      assert event.details["test"] == true
-    end
-
-    test "log_author_action/3" do
-      author = insert(:author)
-
-      assert {:ok, event} = Auditing.log_author_action(author, :author_deleted, %{"test" => true})
-      assert event.author_id == author.id
-      assert event.details["test"] == true
-    end
-
-    test "log_admin_action/4" do
       admin = insert(:user)
-      project = insert(:project)
+      {:ok, event} = user_deleted_event(admin, insert(:user))
 
-      assert {:ok, event} =
-               Auditing.log_admin_action(
-                 admin,
-                 :project_published,
-                 project,
-                 %{"version" => "1.0"}
-               )
-
-      assert event.user_id == admin.id
-      assert event.project_id == project.id
-      assert event.details["admin_action"] == true
-      assert event.details["version"] == "1.0"
+      fetched_event = Auditing.get_event!(event.id, event.inserted_at)
+      assert fetched_event.actor.id == admin.id
+      assert fetched_event.actor.email == admin.email
     end
   end
 
-  describe "LogEvent.actor_name/1" do
-    test "returns user name when available" do
-      user = insert(:user, name: "John Doe")
-      {:ok, event} = Auditing.capture(user, :user_deleted, nil, %{})
-      event = Auditing.get_event!(event.id)
+  # User deletions are recorded by `Oli.Accounts.Audited`; this builds the same event row.
+  defp user_deleted_event(actor, deleted) do
+    {:ok, changeset} =
+      Auditing.build(Context.for_actor(actor, source: :ui), %{
+        event_type: :user_deleted,
+        entity: {:user, deleted.id, deleted},
+        affected: {:user, deleted.id},
+        event_key: "account:primary:deleted",
+        details: %{"email" => deleted.email, "name" => deleted.name}
+      })
 
-      assert LogEvent.actor_name(event) == "John Doe"
-    end
-
-    test "returns user email when name is nil" do
-      user = insert(:user, name: nil, email: "user@example.com")
-      {:ok, event} = Auditing.capture(user, :user_deleted, nil, %{})
-      event = Auditing.get_event!(event.id)
-
-      assert LogEvent.actor_name(event) == "user@example.com"
-    end
-
-    test "returns author name when available" do
-      author = insert(:author, name: "Jane Author")
-      {:ok, event} = Auditing.capture(author, :author_deleted, nil, %{})
-      event = Auditing.get_event!(event.id)
-
-      assert LogEvent.actor_name(event) == "Jane Author"
-    end
-
-    test "returns author email when name is nil" do
-      author = insert(:author, name: nil, email: "author@example.com")
-      {:ok, event} = Auditing.capture(author, :author_deleted, nil, %{})
-      event = Auditing.get_event!(event.id)
-
-      assert LogEvent.actor_name(event) == "author@example.com"
-    end
-
-    test "returns User # when actor not loaded" do
-      user = insert(:user)
-      {:ok, event} = Auditing.capture(user, :user_deleted, nil, %{})
-
-      # Don't preload associations
-      event = Repo.get!(LogEvent, event.id)
-      assert LogEvent.actor_name(event) == "User ##{user.id}"
-    end
-
-    test "returns System for nil actor" do
-      user = insert(:user)
-      {:ok, event} = Auditing.capture(user, :user_deleted, nil, %{})
-
-      assert LogEvent.actor_name(event) == "User ##{user.id}"
-    end
+    Auditing.insert(changeset)
   end
 
-  describe "LogEvent.event_description/1" do
-    test "returns description for user_deleted" do
-      event = %LogEvent{event_type: :user_deleted, details: %{}}
-      assert LogEvent.event_description(event) == "Deleted user account"
-    end
-
-    test "returns description for project_published with title" do
-      event = %LogEvent{
+  defp project_published_event(author, project) do
+    {:ok, changeset} =
+      Auditing.build(Context.for_actor(author, source: :ui), %{
         event_type: :project_published,
-        details: %{"project_title" => "My Project"}
-      }
+        entity: {:project, project.id, project},
+        scope: %{project_id: project.id},
+        event_key: "project:#{project.id}:published"
+      })
 
-      assert LogEvent.event_description(event) == "Published project My Project"
-    end
+    Auditing.insert(changeset)
+  end
 
-    test "returns description for section_created with title" do
-      event = %LogEvent{
-        event_type: :section_created,
-        details: %{"section_title" => "My Section"}
-      }
+  # Attempt deletions are recorded by `Oli.Delivery.Attempts.Audited`; this builds the same
+  # event row.
+  defp attempt_deleted_event(actor, section, student) do
+    guid = "attempt-#{System.unique_integer([:positive])}"
 
-      assert LogEvent.event_description(event) == "Created section My Section"
-    end
+    {:ok, changeset} =
+      Auditing.build(Context.for_actor(actor, source: :ui), %{
+        event_type: :resource_attempt_deleted,
+        entity: {:resource_attempt, guid, %{}},
+        scope: %{section_id: section.id, resource_id: 4512},
+        affected: {:user, student.id},
+        event_key: "attempt:#{guid}:deleted",
+        details: %{"attempt_guid" => guid}
+      })
 
-    test "returns event type for unknown events" do
-      event = %LogEvent{event_type: :unknown_event, details: %{}}
-      assert LogEvent.event_description(event) == "unknown_event"
-    end
+    Auditing.insert(changeset)
   end
 
   describe "payment code owner inference events" do
-    test "are system events without an actor, and the rows the payment code batches migration writes load with their type" do
-      assert LogEvent.changeset(%LogEvent{}, %{
-               event_type: :payment_code_owner_inferred,
-               details: %{"rule" => "same_second"}
-             }).valid?
+    test "are system events of the payment code backfill and load with their type" do
+      section = insert(:section)
+      context = Context.for_system(:payment_code_backfill)
 
-      refute LogEvent.changeset(%LogEvent{}, %{event_type: :user_deleted}).valid?
+      {:ok, changeset} =
+        Auditing.build(context, %{
+          event_type: :payment_code_owner_inferred,
+          entity: {:payment, "4242", %{}},
+          scope: %{section_id: section.id},
+          event_key: "payment:4242:owner_inferred",
+          details: %{"rule" => "no_candidate"}
+        })
 
-      %{rows: [[id]]} =
-        Repo.query!(
-          "INSERT INTO audit_log_events (event_type, details, inserted_at) VALUES ('payment_code_owner_inferred', '{\"rule\": \"no_candidate\"}', now() AT TIME ZONE 'UTC') RETURNING id"
-        )
+      {:ok, %LogEvent{id: id, inserted_at: inserted_at}} = Auditing.insert(changeset)
 
       assert %LogEvent{
                event_type: :payment_code_owner_inferred,
+               actor_type: :system,
+               actor_key: "payment_code_backfill",
                user_id: nil,
                author_id: nil,
+               entity_type: :payment,
+               entity_id: "4242",
                details: %{"rule" => "no_candidate"}
-             } = Auditing.get_event!(id)
+             } = Auditing.get_event!(id, inserted_at)
     end
   end
 end
