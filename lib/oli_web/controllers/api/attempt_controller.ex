@@ -372,7 +372,7 @@ defmodule OliWeb.Api.AttemptController do
             Attempts.get_latest_part_attempts(attempt.attempt_guid),
             parsed_model,
             nil,
-            nil,
+            resource_attempt.revision,
             effective_settings
           )
 
