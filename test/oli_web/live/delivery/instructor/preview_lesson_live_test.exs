@@ -22,6 +22,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
 
   alias Oli.Repo
   alias Oli.Seeder
+  alias OliWeb.PreviewContext
   alias OliWeb.Delivery.Instructor.{PreviewPageContext, PreviewReturn, PreviewRoutes}
 
   describe "instructor basic page preview lesson" do
@@ -1272,7 +1273,9 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
       end
 
       visited_conn =
-        Plug.Test.init_test_session(other_conn, %{"visited_sections" => %{section.slug => true}})
+        Plug.Test.init_test_session(other_conn, %{
+          "visited_sections" => %{section.slug => other_instructor.id}
+        })
 
       for path <- [
             "/sections/#{section.slug}/instructor",
@@ -1476,14 +1479,21 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
         |> log_in_user(unenrolled_user)
         |> log_in_author(admin)
 
-      {:ok, view, _html} = live(admin_conn, "/sections/#{section.slug}/learn")
+      # Entering from the section's management pages starts the admin's preview.
+      {:ok, view, _html} =
+        live(admin_conn, PreviewContext.entry_path("/sections/#{section.slug}/learn"))
 
       assert has_element?(view, "#instructor-preview-header[data-preview-view='student']")
 
       assert has_element?(
                view,
-               ~s|#preview-view-option-instructor[data-href="/sections/#{section.slug}/instructor/learn"]|
+               ~s|#preview-view-option-instructor[data-href^="/sections/#{section.slug}/instructor/learn?"]|
              )
+
+      # Without a preview context the tab runs as the logged-in user, so it shows no preview header.
+      {:ok, view, _html} = live(admin_conn, "/sections/#{section.slug}/learn")
+
+      refute has_element?(view, "#instructor-preview-header")
     end
 
     test "disables the other view when the page has no equivalent", %{

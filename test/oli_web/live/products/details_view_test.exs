@@ -492,7 +492,7 @@ defmodule OliWeb.Products.DetailsViewTest do
                elem(:binary.match(html, "Preview Template"), 0)
     end
 
-    test "prepares preview, creates an enrollment, and pushes controller launch event", %{
+    test "prepares preview, enrolls the preview user, and pushes controller launch event", %{
       conn: conn,
       admin: admin,
       product: product
@@ -507,21 +507,27 @@ defmodule OliWeb.Products.DetailsViewTest do
 
       assert_push_event(view, "template-preview-open", %{url: ^preview_url})
 
+      {:ok, preview_user} = Oli.Accounts.PreviewUsers.resolve_preview_user(admin)
+
       enrollment =
-        Oli.Delivery.Sections.get_enrollment(product.slug, user.id, filter_by_status: false)
+        Oli.Delivery.Sections.get_enrollment(product.slug, preview_user.id,
+          filter_by_status: false
+        )
         |> Oli.Repo.preload(:context_roles)
 
       assert enrollment.status == :enrolled
 
       assert Enum.any?(
                enrollment.context_roles,
-               &(&1.id == Lti_1p3.Roles.ContextRoles.get_role(:context_learner).id)
+               &(&1.id == Lti_1p3.Roles.ContextRoles.get_role(:context_instructor).id)
              )
+
+      refute Oli.Delivery.Sections.get_enrollment(product.slug, user.id, filter_by_status: false)
 
       assert has_element?(view, "a[href='#{preview_url}']", "Open Preview")
     end
 
-    test "uses hidden instructor fallback when no current user is present", %{
+    test "launches without a current user", %{
       conn: conn,
       product: product
     } do
@@ -551,10 +557,12 @@ defmodule OliWeb.Products.DetailsViewTest do
       render_click(element(view, "button[phx-click='template_preview']"))
       assert_push_event(view, "template-preview-open", %{url: ^preview_url})
 
+      {:ok, preview_user} = Oli.Accounts.PreviewUsers.resolve_preview_user(admin)
+
       count =
         Oli.Repo.aggregate(
           from(e in Oli.Delivery.Sections.Enrollment,
-            where: e.user_id == ^user.id and e.section_id == ^product.id
+            where: e.user_id == ^preview_user.id and e.section_id == ^product.id
           ),
           :count,
           :id

@@ -4,6 +4,7 @@ defmodule OliWeb.LtiController do
 
   alias Oli.Accounts
   alias Oli.Auditing.Context
+  alias Oli.Delivery.PreviewContext
   alias Oli.Delivery.Sections
   alias Oli.Delivery.SecureAssessments
   alias Oli.Institutions
@@ -699,9 +700,9 @@ defmodule OliWeb.LtiController do
          user_id,
          _launch_context
        ) do
-    user = conn.assigns[:current_user] || Accounts.get_user!(user_id, preload: [:platform_roles])
     author = conn.assigns[:current_author]
     section = Sections.get_section_by_slug(section_slug)
+    user = delivery_launch_user(conn, user_id, section)
 
     context_roles = Lti_1p3.Roles.Lti_1p3_User.get_context_roles(user, section.slug)
     platform_roles = Lti_1p3.Roles.Lti_1p3_User.get_platform_roles(user)
@@ -828,6 +829,20 @@ defmodule OliWeb.LtiController do
 
     {user, platform_instance.target_link_uri, nil, roles, additional_claims ++ custom_claims,
      :deep_linking_request}
+  end
+
+  # The login hint names the user who started the launch. In a Student Preview tab that is the
+  # logged-in author's preview user, which the browser session never holds (a real learner may be
+  # logged in to the same browser), so the hint's user launches when the author may still preview
+  # the section as that user. Any other launch uses the session's user, as before.
+  defp delivery_launch_user(conn, user_id, section) do
+    case PreviewContext.validate(conn.assigns[:current_author], user_id, section) do
+      {:ok, %PreviewContext{preview_user: preview_user}} ->
+        Oli.Repo.preload(preview_user, :platform_roles)
+
+      {:error, _reason} ->
+        conn.assigns[:current_user] || Accounts.get_user!(user_id, preload: [:platform_roles])
+    end
   end
 
   # Produces the tool-facing identity and roles for either account namespace.

@@ -1,6 +1,9 @@
 defmodule OliWeb.UserSocket do
   use Phoenix.Socket
 
+  alias Oli.Accounts
+  alias OliWeb.PreviewContext
+
   ## Channels
   # channel "room:*", OliWeb.RoomChannel
 
@@ -20,16 +23,32 @@ defmodule OliWeb.UserSocket do
   #
   # See `Phoenix.Token` documentation for examples in
   # performing token verification on connect.
-  def connect(%{"token" => token}, socket, _connect_info) do
+  #
+  # In a preview the token is a preview context token (see `OliWeb.Plugs.SetToken`). It is
+  # accepted only for the author logged in to the browser session while that author may still
+  # preview the token's section, and identifies the author's current preview user.
+  def connect(%{"token" => token}, socket, connect_info) do
     # max_age: 1209600 is equivalent to two weeks in seconds
     case Phoenix.Token.verify(socket, "user socket", token, max_age: 1_209_600) do
       {:ok, user_id} ->
         {:ok, assign(socket, :user, user_id)}
 
       {:error, _} ->
-        :error
+        connect_preview(token, socket, connect_info)
     end
   end
+
+  defp connect_preview(token, socket, connect_info) do
+    case PreviewContext.validate(token, session_author(connect_info)) do
+      {:ok, context} -> {:ok, assign(socket, :user, context.preview_user.sub)}
+      {:error, _reason} -> :error
+    end
+  end
+
+  defp session_author(%{session: %{"author_token" => author_token}}),
+    do: Accounts.get_author_by_session_token(author_token)
+
+  defp session_author(_connect_info), do: nil
 
   # Socket id's are topics that allow you to identify all sockets for a given user:
   #

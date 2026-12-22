@@ -8,6 +8,7 @@ defmodule OliWeb.LiveSessionPlugs.InitPage do
   alias Oli.Delivery.Attempts.Core
   alias Oli.Delivery.Page.{PageContext, PrologueContext, PrologueState}
   alias OliWeb.Delivery.Instructor.PreviewRoutes
+  alias OliWeb.PreviewContext
   alias OliWeb.Router.Helpers, as: Routes
   alias OliWeb.Common.FormatDateTime
 
@@ -207,7 +208,8 @@ defmodule OliWeb.LiveSessionPlugs.InitPage do
       previewMode: false,
       isInstructor: true,
       reviewMode: page_context.review_mode,
-      overviewURL: ~p"/sections/#{section.slug}",
+      overviewURL:
+        PreviewContext.with_token(~p"/sections/#{section.slug}", socket.assigns[:preview_token]),
       finalizeGradedURL:
         Routes.page_lifecycle_path(
           OliWeb.Endpoint,

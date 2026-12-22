@@ -15,6 +15,8 @@ defmodule OliWeb.Api.AttemptController do
 
   require Logger
 
+  plug OliWeb.Plugs.PreviewAttemptOwner, activity: ["activity_attempt_guid", "attemptGuids"]
+
   @moduledoc tags: ["User State Service: Intrinsic State"]
 
   defmodule UserStateUpdateResponse do
@@ -511,7 +513,7 @@ defmodule OliWeb.Api.AttemptController do
       {:ok, evaluations} ->
         maybe_fire_trigger(
           section_slug,
-          Plug.Conn.get_session(conn, :current_user_id),
+          current_user_id(conn),
           evaluations
         )
 
@@ -520,6 +522,14 @@ defmodule OliWeb.Api.AttemptController do
       {:error, e} ->
         {_, msg} = Oli.Utils.log_error("Could not submit part", e)
         error(conn, 500, msg)
+    end
+  end
+
+  # The user the request acts for: the preview user in a preview, never the session's login.
+  defp current_user_id(conn) do
+    case conn.assigns[:current_user] do
+      %{id: id} -> id
+      _ -> nil
     end
   end
 
@@ -632,7 +642,7 @@ defmodule OliWeb.Api.AttemptController do
       }) do
     case Activity.request_hint(activity_attempt_guid, part_attempt_guid) do
       {:ok, {hint, trigger, has_more_hints}} ->
-        maybe_fire_trigger(section_slug, Plug.Conn.get_session(conn, :current_user_id), trigger)
+        maybe_fire_trigger(section_slug, current_user_id(conn), trigger)
 
         json(conn, %{"type" => "success", "hint" => hint, "hasMoreHints" => has_more_hints})
 
@@ -743,12 +753,12 @@ defmodule OliWeb.Api.AttemptController do
       {:ok, evaluations} ->
         maybe_fire_trigger(
           section_slug,
-          Plug.Conn.get_session(conn, :current_user_id),
+          current_user_id(conn),
           evaluations
         )
 
         section = conn.assigns[:section]
-        user_id = Plug.Conn.get_session(conn, :current_user_id)
+        user_id = current_user_id(conn)
 
         llm_feedback =
           maybe_generate_llm_feedback(

@@ -376,6 +376,58 @@ defmodule OliWeb.LegacySuperactivityControllerTest do
       assert get_resp_header(conn, "x-content-type-options") == ["nosniff"]
     end
 
+    test "a preview attempt gets a server URL that carries the preview context", %{
+      conn: conn,
+      section: section,
+      map: map
+    } do
+      admin =
+        Oli.Factory.insert(:author,
+          system_role_id: Oli.Accounts.SystemRole.role_id().content_admin
+        )
+
+      {:ok, context} = Oli.Delivery.PreviewContext.establish(admin, section)
+      token = OliWeb.PreviewContext.sign(context)
+
+      attempt_map =
+        map
+        |> Map.put(:preview_user, context.preview_user)
+        |> Seeder.create_resource_attempt(
+          %{attempt_number: 1},
+          :preview_user,
+          :page,
+          :resource_attempt
+        )
+        |> Seeder.create_activity_attempt(
+          %{attempt_number: 1, transformed_model: nil},
+          :activity,
+          :resource_attempt,
+          :activity_attempt
+        )
+
+      path =
+        Routes.legacy_superactivity_path(
+          conn,
+          :context,
+          attempt_map.activity_attempt.attempt_guid
+        )
+
+      conn = conn |> recycle() |> log_in_author(admin)
+
+      response =
+        conn
+        |> put_req_header(OliWeb.PreviewContext.header(), token)
+        |> get(path)
+        |> json_response(200)
+
+      assert response["user_guid"] == context.preview_user.id
+
+      assert response["server_url"] =~
+               "/jcourse/superactivity/server?" <> URI.encode_query(%{"preview_ctx" => token})
+
+      assert conn |> recycle() |> get(path) |> response(403)
+    end
+
     test "communicates review mode to the embedded activity", %{
       conn: conn,
       user: user,
@@ -420,12 +472,12 @@ defmodule OliWeb.LegacySuperactivityControllerTest do
       assert response["server_url"] =~
                "reviewAttemptGuid=#{attempt_map.activity_attempt.attempt_guid}"
 
-      {:ok, {hidden_instructor, _token}} = Sections.fetch_hidden_instructor(section.id)
+      instructor = section_instructor(section)
 
       inferred_response =
         conn
         |> recycle()
-        |> log_in_user(hidden_instructor)
+        |> log_in_user(instructor)
         |> get(
           Routes.legacy_superactivity_path(
             conn,
@@ -522,12 +574,12 @@ defmodule OliWeb.LegacySuperactivityControllerTest do
           user_id: user_id
         })
 
-      {:ok, {hidden_instructor, _token}} = Sections.fetch_hidden_instructor(section.id)
+      instructor = section_instructor(section)
 
       load_conn =
         conn
         |> recycle()
-        |> log_in_user(hidden_instructor)
+        |> log_in_user(instructor)
         |> post(
           Routes.legacy_superactivity_path(
             conn,
@@ -548,7 +600,7 @@ defmodule OliWeb.LegacySuperactivityControllerTest do
       score_conn =
         conn
         |> recycle()
-        |> log_in_user(hidden_instructor)
+        |> log_in_user(instructor)
         |> post(
           Routes.legacy_superactivity_path(
             conn,
@@ -569,7 +621,7 @@ defmodule OliWeb.LegacySuperactivityControllerTest do
       end_conn =
         conn
         |> recycle()
-        |> log_in_user(hidden_instructor)
+        |> log_in_user(instructor)
         |> post(
           Routes.legacy_superactivity_path(conn, :process, mode: "review"),
           %{
@@ -659,11 +711,11 @@ defmodule OliWeb.LegacySuperactivityControllerTest do
 
       assert response(unauthorized_context_conn, 403) == "Unauthorized"
 
-      {:ok, {hidden_instructor, _token}} = Sections.fetch_hidden_instructor(section.id)
+      instructor = section_instructor(section)
 
       instructor_conn =
         recycle(conn)
-        |> log_in_user(hidden_instructor)
+        |> log_in_user(instructor)
         |> post(
           Routes.legacy_superactivity_path(conn, :process),
           %{
@@ -678,7 +730,7 @@ defmodule OliWeb.LegacySuperactivityControllerTest do
 
       instructor_context_conn =
         recycle(conn)
-        |> log_in_user(hidden_instructor)
+        |> log_in_user(instructor)
         |> get(Routes.legacy_superactivity_path(conn, :context, activity_attempt.attempt_guid))
 
       assert response(instructor_context_conn, 200) =~ activity_attempt.attempt_guid
@@ -2373,6 +2425,12 @@ defmodule OliWeb.LegacySuperactivityControllerTest do
   end
 
   defp normalize_s3_path(path), do: "/" <> String.trim_leading(path, "/")
+
+  defp section_instructor(section) do
+    instructor = user_fixture()
+    Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
+    instructor
+  end
 
   defp setup_session(%{conn: conn}) do
     user = user_fixture()
