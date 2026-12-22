@@ -1230,11 +1230,14 @@ defmodule OliWeb.PageDeliveryController do
       },
       instructor_preview_return: resolve_preview_return(conn),
       preview_switch_path:
-        PreviewViewSwitch.path(
-          request_path_with_query(conn),
-          section_slug,
-          :instructor,
-          explicit_preview_return(conn)
+        with_preview_token(
+          conn,
+          PreviewViewSwitch.path(
+            request_path_with_query(conn),
+            section_slug,
+            :instructor,
+            explicit_preview_return(conn)
+          )
         )
     )
   end
@@ -1738,11 +1741,14 @@ defmodule OliWeb.PageDeliveryController do
           preview_view: preview_view,
           instructor_preview_return: preview_return,
           preview_switch_path:
-            PreviewViewSwitch.path(
-              request_path_with_query(conn),
-              section_slug,
-              preview_view,
-              preview_return
+            with_preview_token(
+              conn,
+              PreviewViewSwitch.path(
+                request_path_with_query(conn),
+                section_slug,
+                preview_view,
+                preview_return
+              )
             )
         )
     end

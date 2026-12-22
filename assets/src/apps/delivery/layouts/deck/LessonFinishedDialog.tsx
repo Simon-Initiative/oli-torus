@@ -1,6 +1,7 @@
 import React, { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { ActionFailure, ActionResult, finalizePageAttempt } from 'data/persistence/page_lifecycle';
+import { withPreviewContextUrl } from '../../../../phoenix/preview_context';
 import {
   selectIsGraded,
   selectPageSlug,
@@ -43,7 +44,7 @@ const LessonFinishedDialog: React.FC<LessonFinishedDialogProps> = ({
     if (isPreviewMode) {
       window.location.reload();
     } else if (redirectURL) {
-      window.location.href = redirectURL;
+      window.location.href = withPreviewContextUrl(redirectURL);
     } else {
       window.location.reload();
     }

@@ -2,6 +2,7 @@
 import React, { Fragment, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { ActionResult, finalizePageAttempt } from 'data/persistence/page_lifecycle';
+import { withPreviewContextUrl } from '../../../../phoenix/preview_context';
 import { setRestartLesson } from '../../store/features/adaptivity/slice';
 import {
   selectFinalizeGradedURL,
@@ -17,14 +18,16 @@ interface RestartLessonDialogProps {
   onRestart: () => void;
 }
 
-const sendUserTo = (url: string) => {
+const sendUserTo = (targetUrl: string) => {
   // If we want to send the user to the current URL, just reload, otherwise set the
   // topmost url we can to the target (to avoid our "Display Torus Navigation" iframe inside itself)
 
-  if (window.location.pathname === url || window.location.href === url) {
+  if (window.location.pathname === targetUrl || window.location.href === targetUrl) {
     window.location.reload();
     return;
   }
+  // A preview tab keeps its preview context on the new attempt URL built here.
+  const url = withPreviewContextUrl(targetUrl);
   if (window.top) {
     try {
       window.top.location = url;

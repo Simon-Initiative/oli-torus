@@ -30,6 +30,43 @@ describe('preview context', () => {
     });
   });
 
+  describe('with the context only in the URL', () => {
+    beforeEach(() =>
+      window.history.pushState({}, '', `/sections/s/lesson/p?${PREVIEW_CONTEXT_PARAM}=url-tok`),
+    );
+
+    afterEach(() => {
+      window.history.pushState({}, '', '/');
+      document.body.innerHTML = '';
+    });
+
+    it('sends the header and keeps the context in delivery URLs and socket params', () => {
+      expect(withPreviewContextHeader()).toEqual({ [PREVIEW_CONTEXT_HEADER]: 'url-tok' });
+      expect(
+        new URL(withPreviewContextUrl('/sections/s/page/p/attempt')).searchParams.get(
+          PREVIEW_CONTEXT_PARAM,
+        ),
+      ).toBe('url-tok');
+      expect(previewContextParams()).toEqual({ [PREVIEW_CONTEXT_PARAM]: 'url-tok' });
+    });
+
+    it('adds a hidden field to a GET form', () => {
+      keepPreviewContextInNavigation();
+      const stopNavigation = (event: Event) => event.preventDefault();
+      window.addEventListener('submit', stopNavigation);
+      document.body.innerHTML = '<form method="get" action="/sections/s/search"></form>';
+      const form = document.querySelector('form') as HTMLFormElement;
+
+      form.requestSubmit();
+      window.removeEventListener('submit', stopNavigation);
+
+      const field = form.querySelector(
+        `input[name="${PREVIEW_CONTEXT_PARAM}"]`,
+      ) as HTMLInputElement;
+      expect(field.value).toBe('url-tok');
+    });
+  });
+
   describe('with a context', () => {
     beforeEach(() => setPreviewContext('tok'));
 
@@ -141,6 +178,25 @@ describe('preview context', () => {
         ) as HTMLInputElement;
         expect(field.value).toBe('tok');
       });
+    });
+
+    it('prefers the rendered context over an older token left in the URL', () => {
+      // After a renewal (reset or expiry) the page renders the new token while the URL still
+      // carries the old one.
+      window.history.pushState(
+        {},
+        '',
+        `/sections/s/adaptive_lesson/p?${PREVIEW_CONTEXT_PARAM}=old`,
+      );
+
+      expect(withPreviewContextHeader()).toEqual({ [PREVIEW_CONTEXT_HEADER]: 'tok' });
+      expect(
+        new URL(withPreviewContextUrl('/sections/s/lesson/p')).searchParams.get(
+          PREVIEW_CONTEXT_PARAM,
+        ),
+      ).toBe('tok');
+
+      window.history.pushState({}, '', '/');
     });
 
     it('keeps the context in live redirects', () => {

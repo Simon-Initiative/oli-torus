@@ -9,7 +9,9 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
   import Oli.TestHelpers
 
   alias Lti_1p3.Roles.ContextRoles
+  alias Oli.Accounts.Audited, as: AccountsAudited
   alias Oli.Accounts.SystemRole
+  alias Oli.Auditing.Context, as: AuditContext
   alias Oli.Delivery.Attempts.Core
   alias Oli.Delivery.Attempts.Core.ResourceAccess
   alias Oli.Delivery.Page.PageContext
@@ -3537,6 +3539,92 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       ensure_content_is_visible(view)
 
       assert has_element?(view, ~s{#adaptive_content_iframe[src*="preview_ctx=#{token}"]})
+    end
+  end
+
+  describe "full-screen adaptive page in a preview tab" do
+    setup [:user_conn, :create_elixir_project]
+
+    setup %{conn: conn, user: user, section: section, exploration_1: exploration_1} do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+      admin = insert(:author, system_role_id: SystemRole.role_id().system_admin)
+      {:ok, context} = PreviewContext.establish(admin, section)
+      create_attempt(context.preview_user, section, exploration_1, %{lifecycle_state: :active})
+
+      %{
+        conn: log_in_author(conn, admin),
+        admin: admin,
+        context: context,
+        token: OliWeb.PreviewContext.sign(context),
+        path: "/sections/#{section.slug}/adaptive_lesson/#{exploration_1.slug}"
+      }
+    end
+
+    test "runs the AI assistant as the preview user, not the session's learner", %{
+      conn: conn,
+      user: user,
+      section: section,
+      exploration_1: exploration_1,
+      context: context,
+      token: token,
+      path: path
+    } do
+      html = conn |> get(OliWeb.PreviewContext.with_token(path, token)) |> html_response(200)
+
+      assert html =~ "ai_bot_collapsed"
+
+      # The dialogue window mounts statically in this process and subscribes to its user's
+      # triggers, so a broadcast reveals which user it runs as.
+      for {user_id, probe} <- [
+            {context.preview_user.id, :preview_probe},
+            {user.id, :learner_probe}
+          ] do
+        Phoenix.PubSub.broadcast(
+          Oli.PubSub,
+          "trigger:#{user_id}:#{section.id}:#{exploration_1.resource_id}",
+          probe
+        )
+      end
+
+      assert_receive :preview_probe
+      refute_receive :learner_probe
+    end
+
+    test "renders the tab's preview context for the client", %{
+      conn: conn,
+      token: token,
+      path: path
+    } do
+      html = conn |> get(OliWeb.PreviewContext.with_token(path, token)) |> html_response(200)
+
+      assert html =~ ~s(<meta name="preview-context" content="#{token}")
+    end
+
+    test "after a reset, a reload renders the new preview user's context", %{
+      conn: conn,
+      admin: admin,
+      token: token,
+      path: path
+    } do
+      {:ok, new_user} =
+        AccountsAudited.reset_preview_user(AuditContext.for_actor(admin, source: :ui), admin)
+
+      conn = get(conn, OliWeb.PreviewContext.with_token(path, token))
+      html = html_response(conn, 200)
+
+      assert conn.assigns.current_user.id == new_user.id
+      new_token = conn.assigns.preview_token
+      refute new_token == token
+      assert html =~ ~s(<meta name="preview-context" content="#{new_token}")
+
+      # The client sends the rendered token, so the page's saves go to the new preview user.
+      conn
+      |> recycle()
+      |> put_req_header(OliWeb.PreviewContext.header(), new_token)
+      |> put(~p"/api/v1/state", %{"key" => "value"})
+      |> json_response(200)
+
+      assert {:ok, %{"key" => "value"}} = Oli.Delivery.ExtrinsicState.read_global(new_user.id)
     end
   end
 
