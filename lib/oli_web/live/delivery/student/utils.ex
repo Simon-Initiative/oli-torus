@@ -3,6 +3,7 @@ defmodule OliWeb.Delivery.Student.Utils do
   Common functions for student delivery pages.
   """
   use Phoenix.Component
+  use Gettext, backend: OliWeb.Gettext
   use OliWeb, :verified_routes
   use Appsignal.Instrumentation.Decorators
 
@@ -545,6 +546,33 @@ defmodule OliWeb.Delivery.Student.Utils do
   def reset_attempts_label(0), do: "Refresh Activities"
   def reset_attempts_label(_activity_count), do: "Reset Answers"
 
+  attr :instructor_view, :boolean, default: false
+  attr :section_slug, :string, required: true
+
+  def go_to_course_button(assigns) do
+    ~H"""
+    <.link
+      id="go_to_course_button"
+      class="btn btn-sm mb-10 rounded-md bg-Fill-Buttons-fill-primary px-4 py-2 text-sm font-semibold leading-none text-Text-text-white hover:bg-Fill-Buttons-fill-primary-hover"
+      navigate={section_home_path(@section_slug, @instructor_view)}
+    >
+      {gettext("Go to Course")}
+    </.link>
+    """
+  end
+
+  attr :available?, :boolean, required: true
+
+  def required_survey_status(assigns) do
+    ~H"""
+    <div id="required_survey_status" role="status" aria-live="polite" class="sr-only">
+      <span :if={@available?}>
+        {gettext("Your response has been submitted. Go to Course is now available.")}
+      </span>
+    </div>
+    """
+  end
+
   @doc """
   Generates a URL for the Learn view.
 
@@ -854,6 +882,8 @@ defmodule OliWeb.Delivery.Student.Utils do
         assigns.selected_view
       )
 
+    attempt_content = get_attempt_content(page_context)
+
     render_context = %Context{
       enrollment:
         Oli.Delivery.Sections.get_enrollment(
@@ -887,15 +917,17 @@ defmodule OliWeb.Delivery.Student.Utils do
       # when migrating from page_delivery_controller this key-values were found
       # to apparently not be used by the page template:
       #   project_slug: base_project_slug,
-      #   submitted_surveys: submitted_surveys,
+      submitted_surveys:
+        submitted_surveys_for(
+          attempt_content,
+          page_context.activities
+        ),
       resource_attempt: hd(page_context.resource_attempts),
       page_link_params: page_link_params,
       internal_link_url: &lesson_live_path(section.slug, &1, page_link_params),
       is_liveview: opts[:is_liveview] || false,
       show_instructor_preview_notes: Map.get(assigns, :preview_view) == :student
     }
-
-    attempt_content = get_attempt_content(page_context)
 
     render_context = %Context{
       render_context
@@ -922,6 +954,42 @@ defmodule OliWeb.Delivery.Student.Utils do
       Page.render(render_context, content, Page.Markdown) |> :erlang.iolist_to_binary()
     )
   end
+
+  defp submitted_surveys_for(content, activities) do
+    content
+    |> PageContent.survey_activities()
+    |> Map.new(fn {survey_id, activity_ids} ->
+      {survey_id, survey_submitted?(activity_ids, activities)}
+    end)
+  end
+
+  defp survey_submitted?(activity_ids, activities) do
+    Enum.reduce_while(activity_ids, true, fn activity_id, _submitted ->
+      case Map.get(activities, activity_id) do
+        %{lifecycle_state: lifecycle_state}
+        when lifecycle_state in [:submitted, :evaluated] ->
+          {:cont, true}
+
+        _ ->
+          {:halt, false}
+      end
+    end)
+  end
+
+  @doc "Returns whether every survey activity in the current page attempt is submitted."
+  def required_survey_submitted?(%{
+        resource_attempts: [resource_attempt | _],
+        activities: activities
+      }) do
+    survey_activities = PageContent.survey_activities(resource_attempt.content)
+
+    map_size(survey_activities) > 0 and
+      Enum.all?(survey_activities, fn {_survey_id, activity_ids} ->
+        survey_submitted?(activity_ids, activities)
+      end)
+  end
+
+  def required_survey_submitted?(_page_context), do: false
 
   def get_required_activity_scripts(%{activities: activities} = _page_context)
       when activities != nil do

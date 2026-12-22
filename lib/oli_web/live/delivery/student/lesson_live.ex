@@ -8,6 +8,8 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       scripts: 1,
       references: 1,
       reset_attempts_button: 1,
+      go_to_course_button: 1,
+      required_survey_status: 1,
       emit_page_viewed_event: 1
     ]
 
@@ -21,6 +23,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   alias Oli.Delivery.Experiments.PageDecisions
   alias Oli.Publishing.DeliveryResolver, as: Resolver
   alias Oli.Auditing.Context
+  alias Oli.Resources.PageContent
   alias Oli.Resources.Collaboration
   alias Oli.Resources.Collaboration.CollabSpaceConfig
   alias Oli.Resources.Collaboration.Post
@@ -53,6 +56,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
          :lti_1p3_deployment,
          :customizations,
          :open_and_free,
+         :required_survey_resource_id,
          :root_section_resource_id,
          :assistant_enabled
        ], %Sections.Section{}},
@@ -60,6 +64,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   }
 
   @default_selected_view :gallery
+  @survey_completion_retry_delays [500, 1_500, 3_500, 7_500, 15_000, 30_000, 60_000]
 
   @decorate transaction_event()
   def mount(params, _session, %{assigns: %{view: :practice_page}} = socket) do
@@ -354,6 +359,43 @@ defmodule OliWeb.Delivery.Student.LessonLive do
 
   def handle_event("survey_scripts_loaded", _params, socket) do
     {:noreply, assign(socket, scripts_loaded: true)}
+  end
+
+  def handle_event("survey_submitted", _params, socket) do
+    if socket.assigns[:required_survey_page?] &&
+         not is_nil(socket.assigns.page_context.user) do
+      generation = socket.assigns[:required_survey_completion_generation] + 1
+
+      socket =
+        socket
+        |> cancel_async(:required_survey_completion)
+        |> cancel_async(:required_survey_completion_refresh)
+        |> assign(
+          required_survey_completion_generation: generation,
+          required_survey_completion_refresh_pending?: true
+        )
+
+      schedule_required_survey_completion_check(0, generation)
+
+      {:noreply, socket}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("survey_reset", _params, socket) do
+    socket =
+      socket
+      |> cancel_async(:required_survey_completion)
+      |> cancel_async(:required_survey_completion_refresh)
+      |> update(:required_survey_completion_generation, &(&1 + 1))
+
+    {:noreply,
+     assign(socket,
+       required_survey_completed?: false,
+       required_survey_submitted?: false,
+       required_survey_completion_refresh_pending?: false
+     )}
   end
 
   def handle_event("finalize_attempt", _params, socket) do
@@ -893,6 +935,31 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     {:noreply, push_event(socket, "disable_question_inputs", %{"question_id" => question_id})}
   end
 
+  def handle_info({:refresh_required_survey_completion, attempt, generation}, socket) do
+    if socket.assigns[:required_survey_completion_refresh_pending?] &&
+         generation == socket.assigns[:required_survey_completion_generation] do
+      %{section: section, page_context: page_context} = socket.assigns
+
+      socket =
+        start_async(socket, :required_survey_completion_refresh, fn ->
+          %{
+            completed?:
+              Oli.Delivery.required_survey_completed?(
+                section,
+                page_context.page.resource_id,
+                page_context.user.id
+              ),
+            attempt: attempt,
+            generation: generation
+          }
+        end)
+
+      {:noreply, socket}
+    else
+      {:noreply, socket}
+    end
+  end
+
   # handle assigns directly from async tasks
   def handle_info({ref, result}, socket) do
     Process.demonitor(ref, [:flush])
@@ -921,6 +988,74 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   def handle_info({:fire_trigger, slug, trigger}, socket) do
     socket = push_event(socket, "fire_page_trigger", %{"slug" => slug, "trigger" => trigger})
     {:noreply, socket}
+  end
+
+  def handle_async(
+        :required_survey_completion_refresh,
+        {:ok, %{completed?: true, generation: generation}},
+        socket
+      ) do
+    if generation == socket.assigns[:required_survey_completion_generation] do
+      {:noreply,
+       assign(socket,
+         required_survey_completed?: true,
+         required_survey_submitted?: true,
+         required_survey_completion_refresh_pending?: false
+       )}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_async(
+        :required_survey_completion_refresh,
+        {:ok, %{completed?: false, attempt: attempt, generation: generation}},
+        socket
+      ) do
+    case {generation == socket.assigns[:required_survey_completion_generation],
+          Enum.at(@survey_completion_retry_delays, attempt + 1)} do
+      {false, _} ->
+        {:noreply, socket}
+
+      {true, nil} ->
+        {:noreply, assign(socket, required_survey_completion_refresh_pending?: false)}
+
+      {true, delay} ->
+        schedule_required_survey_completion_check(attempt + 1, generation, delay)
+        {:noreply, socket}
+    end
+  end
+
+  def handle_async(
+        :required_survey_completion,
+        {:ok, %{completed?: completed?, generation: generation}},
+        socket
+      ) do
+    if generation != socket.assigns[:required_survey_completion_generation] or
+         socket.assigns[:required_survey_completion_refresh_pending?] do
+      {:noreply, socket}
+    else
+      {:noreply,
+       assign(socket,
+         required_survey_completed?: completed?,
+         required_survey_submitted?: completed?
+       )}
+    end
+  end
+
+  def handle_async(
+        :required_survey_completion_refresh,
+        {:exit, reason},
+        socket
+      ) do
+    Logger.warning("Required survey completion refresh failed: #{inspect(reason)}")
+
+    {:noreply, assign(socket, required_survey_completion_refresh_pending?: false)}
+  end
+
+  def handle_async(:required_survey_completion, {:exit, reason}, socket) do
+    Logger.warning("Required survey completion check failed: #{inspect(reason)}")
+    {:noreply, assign(socket, required_survey_completed?: false)}
   end
 
   def handle_params(_params, _url, socket) do
@@ -966,6 +1101,12 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     # For practice page the activity scripts and activity_bridge script are needed as soon as the page loads.
     ~H"""
     <div id="fire_page_trigger" phx-hook="FirePageTrigger"></div>
+    <div
+      :if={@required_survey_page?}
+      id="student_lesson_survey_events"
+      phx-hook="StudentLessonSurveyEvents"
+    >
+    </div>
     <.page_content_with_sidebar_layout active_sidebar_panel={@active_sidebar_panel}>
       <.page_header
         page_context={@page_context}
@@ -991,7 +1132,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
         phx-hook="PointMarkers"
       >
         {raw(@html)}
-        <div class="flex w-full justify-center">
+        <div class="flex w-full flex-col items-center">
           <.reset_attempts_button
             activity_count={@activity_count}
             advanced_delivery={@advanced_delivery}
@@ -1000,6 +1141,24 @@ defmodule OliWeb.Delivery.Student.LessonLive do
           />
         </div>
         <.references ctx={@ctx} bib_app_params={@bib_app_params} />
+      </div>
+
+      <div class="flex w-full flex-col items-center">
+        <.required_survey_status available?={
+          not SecureAssessment.restrict_navigation?(@user_session) &&
+            @required_survey_completed? &&
+            @required_survey_submitted?
+        } />
+        <.go_to_course_button
+          :if={
+            not SecureAssessment.restrict_navigation?(@user_session) &&
+              @required_survey_page? &&
+              (not @required_survey_block_present? ||
+                 (@required_survey_completed? && @required_survey_submitted?))
+          }
+          section_slug={@section.slug}
+          instructor_view={@instructor_view}
+        />
       </div>
 
       <:point_markers :if={@active_sidebar_panel == :notes && @annotations.point_markers}>
@@ -1096,6 +1255,12 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     # For practice page the activity scripts and activity_bridge script are needed as soon as the page loads.
     ~H"""
     <div id="fire_page_trigger" phx-hook="FirePageTrigger"></div>
+    <div
+      :if={@required_survey_page?}
+      id="student_lesson_survey_events"
+      phx-hook="StudentLessonSurveyEvents"
+    >
+    </div>
     <.page_content_with_sidebar_layout active_sidebar_panel={@active_sidebar_panel}>
       <.page_header
         page_context={@page_context}
@@ -1120,7 +1285,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
         aria-label="Page content"
       >
         {raw(@html)}
-        <div class="flex w-full justify-center">
+        <div class="flex w-full flex-col items-center">
           <.reset_attempts_button
             activity_count={@activity_count}
             advanced_delivery={@advanced_delivery}
@@ -1129,6 +1294,24 @@ defmodule OliWeb.Delivery.Student.LessonLive do
           />
         </div>
         <.references ctx={@ctx} bib_app_params={@bib_app_params} />
+      </div>
+
+      <div class="flex w-full flex-col items-center">
+        <.required_survey_status available?={
+          not SecureAssessment.restrict_navigation?(@user_session) &&
+            @required_survey_completed? &&
+            @required_survey_submitted?
+        } />
+        <.go_to_course_button
+          :if={
+            not SecureAssessment.restrict_navigation?(@user_session) &&
+              @required_survey_page? &&
+              (not @required_survey_block_present? ||
+                 (@required_survey_completed? && @required_survey_submitted?))
+          }
+          section_slug={@section.slug}
+          instructor_view={@instructor_view}
+        />
       </div>
     </.page_content_with_sidebar_layout>
 
@@ -1649,6 +1832,17 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     """
   end
 
+  defp schedule_required_survey_completion_check(attempt, generation, delay \\ nil) do
+    delay = delay || Enum.at(@survey_completion_retry_delays, attempt, 0)
+    jitter = :rand.uniform(250) - 1
+
+    Process.send_after(
+      self(),
+      {:refresh_required_survey_completion, attempt, generation},
+      delay + jitter
+    )
+  end
+
   attr :show_sidebar, :boolean, default: false
   attr :active_sidebar_panel, :atom, default: nil
   slot :inner_block, required: true
@@ -1712,10 +1906,59 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   end
 
   defp assign_html_and_scripts(socket) do
-    socket
-    |> assign_scripts()
-    |> assign_html()
+    %{section: section, page_context: page_context} = socket.assigns
+    required_survey_page? = required_survey_page?(section, page_context)
+
+    required_survey_submitted? =
+      required_survey_page? &&
+        required_survey_block_present?(page_context) &&
+        Utils.required_survey_submitted?(page_context)
+
+    required_survey_block_present? = required_survey_block_present?(page_context)
+
+    socket =
+      socket
+      |> assign(
+        required_survey_completed?: false,
+        required_survey_page?: required_survey_page?,
+        required_survey_block_present?: required_survey_block_present?,
+        required_survey_submitted?: required_survey_submitted?,
+        required_survey_completion_refresh_pending?: false,
+        required_survey_completion_generation: 0
+      )
+      |> assign_scripts()
+      |> assign_html()
+
+    if required_survey_page? && required_survey_block_present? && not is_nil(page_context.user) do
+      start_async(socket, :required_survey_completion, fn ->
+        %{
+          completed?:
+            Oli.Delivery.required_survey_completed?(
+              section,
+              page_context.page.resource_id,
+              page_context.user.id
+            ),
+          generation: 0
+        }
+      end)
+    else
+      socket
+    end
   end
+
+  defp required_survey_page?(
+         %{required_survey_resource_id: required_survey_resource_id},
+         %{page: %{resource_id: resource_id}}
+       ),
+       do: required_survey_resource_id == resource_id
+
+  defp required_survey_page?(_section, _page_context), do: false
+
+  defp required_survey_block_present?(%{resource_attempts: [resource_attempt | _]}) do
+    PageContent.survey_activities(resource_attempt.content) |> map_size() > 0
+  end
+
+  defp required_survey_block_present?(_page_context), do: false
 
   defp assign_experiment_decisions(socket) do
     %{section: section, page_context: page_context} = socket.assigns
