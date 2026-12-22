@@ -1269,6 +1269,32 @@ defmodule Oli.Publishing do
     }
   end
 
+  @doc """
+  Counts the resources that differ between two publications: added, deleted, or pointing to
+  another revision.
+
+  Returns the same number as `map_size(diff_publications(p1, p2).changes)` without loading the
+  content of either publication, so it suits pages that only need the number.
+  """
+  @spec count_publication_changes(%Publication{}, %Publication{}) :: non_neg_integer()
+  def count_publication_changes(%Publication{id: id_1}, %Publication{id: id_2}) do
+    Repo.one(
+      from r1 in subquery(available_revisions_query(id_1)),
+        full_join: r2 in subquery(available_revisions_query(id_2)),
+        on: r1.resource_id == r2.resource_id,
+        where: fragment("? IS DISTINCT FROM ?", r1.revision_id, r2.revision_id),
+        select: count()
+    )
+  end
+
+  defp available_revisions_query(publication_id) do
+    from pr in PublishedResource,
+      join: rev in Revision,
+      on: rev.id == pr.revision_id,
+      where: pr.publication_id == ^publication_id and rev.deleted == false,
+      select: %{resource_id: pr.resource_id, revision_id: pr.revision_id}
+  end
+
   defp fetch_all_links(publication_id) do
     publication_ids = [publication_id]
 
