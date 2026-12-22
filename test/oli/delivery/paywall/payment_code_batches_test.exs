@@ -59,6 +59,13 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
     codes
   end
 
+  # `count` known codes: `prefix` followed by a number, such as AB000001. Search fixtures use them
+  # instead of random codes, which could hold the searched text and change the expected matches.
+  defp fixed_codes(prefix, count) do
+    for n <- 1..count,
+        do: prefix <> String.pad_leading(Integer.to_string(n), 8 - byte_size(prefix), "0")
+  end
+
   defp redeem!(payment, enrollment, redeemed_on) do
     Repo.update_all(from(p in Payment, where: p.id == ^payment.id),
       set: [enrollment_id: enrollment.id, application_date: redeemed_on]
@@ -512,17 +519,17 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
       [matching_redeemed, _, _] =
         insert_code_values(zephyr, template.id, ["H7K492QT", "AB92QTCD", "XY92QTZW"])
 
-      [other_redeemed, _] = insert_codes(zephyr, template.id, 2)
+      [other_redeemed, _] = insert_code_values(zephyr, template.id, fixed_codes("KM", 2))
 
       for code <- [matching_redeemed, other_redeemed] do
         redeem!(code, insert(:enrollment, section: c.course, user: insert(:user)), c.redeemed_on)
       end
 
       quokka = insert(:payment_code_batch, section: template, name: "Quokka Pilot")
-      insert_codes(quokka, template.id, 2)
+      insert_code_values(quokka, template.id, fixed_codes("PN", 2))
 
       name_only = insert(:payment_code_batch, section: template, name: "Spring 92QT trial")
-      insert_codes(name_only, template.id, 1)
+      insert_code_values(name_only, template.id, fixed_codes("RT", 1))
 
       # An enrollment transfer moved this code's payment to a course section; the batch still
       # belongs to the template.
@@ -679,7 +686,7 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
   describe "browse_codes/5 with a text search" do
     setup c do
       batch = insert(:payment_code_batch, section: c.template, name: "Twenty five")
-      insert_codes(batch, c.template.id, 24)
+      insert_code_values(batch, c.template.id, fixed_codes("AB", 24))
       # Sorts after the other 24 codes, on the second page of 20.
       [match] = insert_code_values(batch, c.template.id, ["ZZ92QTZZ"])
       %{batch: batch, match: match}
@@ -722,7 +729,7 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
       template = insert(:section, type: :blueprint, requires_payment: true)
       scope = {:template, template.id}
       batch = insert(:payment_code_batch, section: template, name: "Counted")
-      insert_codes(batch, template.id, 4)
+      insert_code_values(batch, template.id, fixed_codes("HJ", 4))
       insert_code_values(batch, template.id, ["KM92QTAA", "KM92QTBB"])
       criteria = PaymentCodeBatches.search_criteria("92QT")
 
@@ -741,7 +748,7 @@ defmodule Oli.Delivery.Paywall.PaymentCodeBatchesTest do
 
     test "exports exactly the codes the detail shows, on every page", c do
       batch = insert(:payment_code_batch, section: c.template, name: "Export")
-      insert_codes(batch, c.template.id, 30)
+      insert_code_values(batch, c.template.id, fixed_codes("CE", 30))
       matches = insert_code_values(batch, c.template.id, ["CD92QTAA", "CD92QTBB", "CD92QTCC"])
       criteria = PaymentCodeBatches.search_criteria("cd92qt")
 
