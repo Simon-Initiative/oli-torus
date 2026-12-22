@@ -44,6 +44,7 @@ defmodule OliWeb.Router do
   pipeline :text_api do
     plug(:accepts, ["text/plain"])
     plug(:fetch_session)
+    plug(:fetch_current_author)
     plug(:fetch_current_user)
     plug(OliWeb.Plugs.SecureAssessment, :global)
     plug(:put_secure_browser_headers)
@@ -160,7 +161,7 @@ defmodule OliWeb.Router do
 
     plug(OliWeb.Plugs.MaybeSkipEmailVerification)
 
-    plug(:auto_enroll_admin)
+    plug(OliWeb.Plugs.PreviewContext)
     plug(:require_authenticated_user)
 
     plug(Oli.Plugs.RemoveXFrameOptions)
@@ -240,6 +241,10 @@ defmodule OliWeb.Router do
 
   pipeline :put_license, do: plug(:set_license)
   def set_license(conn, _), do: Plug.Conn.assign(conn, :has_license, true)
+
+  pipeline :preview_context do
+    plug(OliWeb.Plugs.PreviewContext)
+  end
 
   pipeline :redirect_by_attempt_state do
     plug(OliWeb.Plugs.RedirectByAttemptState)
@@ -464,7 +469,7 @@ defmodule OliWeb.Router do
   end
 
   scope "/" do
-    pipe_through([:api])
+    pipe_through([:api, :preview_context])
     post("/jcourse/superactivity/server", OliWeb.LegacySuperactivityController, :process)
 
     post(
@@ -1405,6 +1410,7 @@ defmodule OliWeb.Router do
     live_session :student_dashboard,
       on_mount: [
         OliWeb.LiveSessionPlugs.SecureAssessment,
+        {OliWeb.LiveSessionPlugs.SetPreviewContext, :token_only},
         {OliWeb.UserAuth, :ensure_authenticated},
         OliWeb.LiveSessionPlugs.SetCtx,
         OliWeb.LiveSessionPlugs.SetRouteName,
@@ -1419,6 +1425,7 @@ defmodule OliWeb.Router do
     live_session :student_dashboard_preview,
       on_mount: [
         OliWeb.LiveSessionPlugs.SecureAssessment,
+        {OliWeb.LiveSessionPlugs.SetPreviewContext, :token_only},
         OliWeb.LiveSessionPlugs.SetRouteName,
         OliWeb.Delivery.StudentDashboard.InitialAssigns
       ],
@@ -1440,6 +1447,7 @@ defmodule OliWeb.Router do
     live_session :instructor_dashboard_preview,
       on_mount: [
         OliWeb.LiveSessionPlugs.SecureAssessment,
+        {OliWeb.LiveSessionPlugs.SetPreviewContext, :token_only},
         {OliWeb.UserAuth, :ensure_authenticated},
         OliWeb.LiveSessionPlugs.SetCtx,
         OliWeb.Delivery.InstructorDashboard.InitialAssigns
@@ -1474,6 +1482,7 @@ defmodule OliWeb.Router do
     live_session :instructor_dashboard,
       on_mount: [
         OliWeb.LiveSessionPlugs.SecureAssessment,
+        OliWeb.LiveSessionPlugs.SetPreviewContext,
         {OliWeb.UserAuth, :ensure_authenticated},
         OliWeb.LiveSessionPlugs.SetCtx,
         OliWeb.LiveSessionPlugs.SetSection,
@@ -1504,6 +1513,7 @@ defmodule OliWeb.Router do
       :require_section,
       :delivery,
       :ensure_datashop_id,
+      :preview_context,
       :require_authenticated_user_or_guest,
       :student,
       :require_enrollment,
@@ -1520,6 +1530,7 @@ defmodule OliWeb.Router do
         layout: {OliWeb.Layouts, :student_delivery},
         on_mount: [
           OliWeb.LiveSessionPlugs.SecureAssessment,
+          OliWeb.LiveSessionPlugs.SetPreviewContext,
           {OliWeb.UserAuth, :ensure_authenticated},
           OliWeb.LiveSessionPlugs.SetCtx,
           OliWeb.LiveSessionPlugs.SetSection,
@@ -1557,6 +1568,7 @@ defmodule OliWeb.Router do
         layout: {OliWeb.Layouts, :student_delivery},
         on_mount: [
           OliWeb.LiveSessionPlugs.SecureAssessment,
+          {OliWeb.LiveSessionPlugs.SetPreviewContext, :instructor_view},
           {OliWeb.UserAuth, :ensure_authenticated},
           OliWeb.LiveSessionPlugs.SetCtx,
           OliWeb.LiveSessionPlugs.SetSection,
@@ -1613,8 +1625,8 @@ defmodule OliWeb.Router do
       :browser,
       :require_section,
       :delivery,
-      :redirect_by_attempt_state,
       :delivery_protected,
+      :redirect_by_attempt_state,
       :require_enrollment,
       :enforce_paywall,
       :ensure_research_consent,
@@ -1628,6 +1640,7 @@ defmodule OliWeb.Router do
         layout: {OliWeb.Layouts, :student_delivery_lesson},
         on_mount: [
           OliWeb.LiveSessionPlugs.SecureAssessment,
+          OliWeb.LiveSessionPlugs.SetPreviewContext,
           {OliWeb.UserAuth, :ensure_authenticated},
           OliWeb.LiveSessionPlugs.SetCtx,
           OliWeb.LiveSessionPlugs.SetSection,
@@ -1652,6 +1665,7 @@ defmodule OliWeb.Router do
         layout: {OliWeb.Layouts, :student_delivery_lesson},
         on_mount: [
           OliWeb.LiveSessionPlugs.SecureAssessment,
+          OliWeb.LiveSessionPlugs.SetPreviewContext,
           {OliWeb.UserAuth, :ensure_authenticated},
           OliWeb.LiveSessionPlugs.SetCtx,
           OliWeb.LiveSessionPlugs.SetSection,
@@ -1676,6 +1690,7 @@ defmodule OliWeb.Router do
         layout: {OliWeb.Layouts, :student_delivery_lesson},
         on_mount: [
           OliWeb.LiveSessionPlugs.SecureAssessment,
+          OliWeb.LiveSessionPlugs.SetPreviewContext,
           {OliWeb.UserAuth, :ensure_authenticated},
           OliWeb.LiveSessionPlugs.SetCtx,
           OliWeb.LiveSessionPlugs.SetSection,
@@ -1720,6 +1735,7 @@ defmodule OliWeb.Router do
       root_layout: {OliWeb.LayoutView, :delivery},
       on_mount: [
         OliWeb.LiveSessionPlugs.SecureAssessment,
+        {OliWeb.LiveSessionPlugs.SetPreviewContext, :instructor_view},
         {OliWeb.UserAuth, :ensure_authenticated},
         OliWeb.LiveSessionPlugs.SetCtx,
         OliWeb.LiveSessionPlugs.SetSection,
@@ -1770,6 +1786,7 @@ defmodule OliWeb.Router do
     live_session :load_section,
       on_mount: [
         OliWeb.LiveSessionPlugs.SecureAssessment,
+        OliWeb.LiveSessionPlugs.SetPreviewContext,
         {OliWeb.UserAuth, :ensure_authenticated},
         OliWeb.LiveSessionPlugs.SetCtx,
         OliWeb.LiveSessionPlugs.SetSection,
@@ -1807,6 +1824,7 @@ defmodule OliWeb.Router do
     live_session :schedule_gating,
       on_mount: [
         OliWeb.LiveSessionPlugs.SecureAssessment,
+        OliWeb.LiveSessionPlugs.SetPreviewContext,
         {OliWeb.UserAuth, :ensure_authenticated},
         OliWeb.LiveSessionPlugs.SetCtx,
         OliWeb.LiveSessionPlugs.SetSection,
@@ -1845,6 +1863,7 @@ defmodule OliWeb.Router do
     live_session :manage_section,
       on_mount: [
         OliWeb.LiveSessionPlugs.SecureAssessment,
+        OliWeb.LiveSessionPlugs.SetPreviewContext,
         {OliWeb.UserAuth, :ensure_authenticated},
         OliWeb.LiveSessionPlugs.SetCtx,
         OliWeb.LiveSessionPlugs.SetSection,
@@ -1888,6 +1907,7 @@ defmodule OliWeb.Router do
     live_session :enrolled_students,
       on_mount: [
         OliWeb.LiveSessionPlugs.SecureAssessment,
+        OliWeb.LiveSessionPlugs.SetPreviewContext,
         {OliWeb.UserAuth, :ensure_authenticated},
         OliWeb.LiveSessionPlugs.SetCtx,
         OliWeb.LiveSessionPlugs.SetRouteName,

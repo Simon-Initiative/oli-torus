@@ -142,6 +142,7 @@
   <%= unless OliWeb.Components.SecureAssessment.restrict_navigation?(@conn.assigns[:user_session]) do %>
     {live_render(@conn, OliWeb.Dialogue.WindowLive,
       session: %{
+        "current_user_id" => assigns[:current_user] && @current_user.id,
         "section_slug" => @section_slug,
         "resource_id" => @current_page["id"],
         "revision_id" => @page.id

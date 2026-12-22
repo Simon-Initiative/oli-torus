@@ -12,6 +12,7 @@ defmodule OliWeb.Sections.OverviewView do
   alias OliWeb.Router.Helpers, as: Routes
   alias OliWeb.Sections.Details.ImageUpload
   alias OliWeb.Sections.{Instructors, Mount}
+  alias OliWeb.PreviewContext
   alias OliWeb.Projects.RequiredSurvey
   alias OliWeb.Live.Components.Sections.AiAssistantComponent
   alias OliWeb.Live.Components.Sections.InstructorAiRecommendationsComponent
@@ -110,10 +111,10 @@ defmodule OliWeb.Sections.OverviewView do
       %EnrollmentBrowseOptions{
         is_student: false,
         is_instructor: true,
-        text_search: nil
+        text_search: nil,
+        exclude_hidden: true
       }
     )
-    |> Enum.filter(fn u -> !u.hidden end)
   end
 
   attr(:user, :any)
@@ -203,7 +204,9 @@ defmodule OliWeb.Sections.OverviewView do
             <a
               target="_blank"
               href={
-                ~p"/sections/#{@section.slug}?#{%{return_to: ~p"/sections/#{@section.slug}/manage"}}"
+                PreviewContext.entry_path(
+                  ~p"/sections/#{@section.slug}?#{%{return_to: ~p"/sections/#{@section.slug}/manage"}}"
+                )
               }
               class="text-[#006CD9] hover:text-[#1B67B2] dark:text-[#4CA6FF] dark:hover:text-[#99CCFF] hover:underline"
             >

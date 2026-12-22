@@ -26,6 +26,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   alias Oli.Resources.Collaboration.Post
   alias OliWeb.Delivery.Instructor.PreviewReturn
   alias OliWeb.Delivery.Student.GatingPreview
+  alias OliWeb.PreviewContext
   alias OliWeb.Delivery.Student.Utils
   alias OliWeb.Delivery.Student.Lesson.Annotations
   alias OliWeb.Delivery.Student.Lesson.Components.OutlineComponent
@@ -863,18 +864,19 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       _ ->
         questions =
           Enum.map(socket.assigns.questions, fn
-            %{selected: true} = selected_question ->
-              Map.merge(selected_question, %{
+            %{state: %{"attemptGuid" => ^attempt_guid}} = question ->
+              Map.merge(question, %{
                 state:
                   OneAtATimeQuestion.get_updated_state(
                     attempt_guid,
-                    socket.assigns.effective_settings
+                    socket.assigns.effective_settings,
+                    question.state["bankAveragePoints"]
                   ),
                 submitted: true
               })
 
-            not_selected_question ->
-              not_selected_question
+            question ->
+              question
           end)
 
         {:noreply,
@@ -1360,6 +1362,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
         assigns.section.slug,
         assigns.page_context.page.slug
       )
+      |> PreviewContext.with_token(assigns[:preview_token])
 
     assigns = assign(assigns, iframe_url: iframe_url)
 
@@ -1492,6 +1495,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
         assigns.section.slug,
         assigns.page_context.page.slug
       )
+      |> PreviewContext.with_token(assigns[:preview_token])
 
     assigns = assign(assigns, iframe_url: iframe_url)
 
@@ -2190,36 +2194,6 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   defp maybe_assign_questions(socket, :traditional), do: socket
 
   defp maybe_assign_questions(socket, :one_at_a_time) do
-    activity_part_points_mapper =
-      build_activity_part_points_mapper(socket.assigns.page_context.activities)
-
-    scale_to_out_of = fn part_points, out_of ->
-      total = Enum.reduce(part_points, 0, fn {_, points}, acc -> acc + points end)
-
-      scale_factor =
-        case out_of do
-          nil ->
-            1.0
-
-          -0.0 ->
-            1.0
-
-          +0.0 ->
-            1.0
-
-          _ ->
-            case total do
-              -0.0 -> 1.0
-              +0.0 -> 1.0
-              _ -> out_of / total
-            end
-        end
-
-      Enum.reduce(part_points, %{}, fn {part_id, points}, acc ->
-        Map.put(acc, part_id, points * scale_factor)
-      end)
-    end
-
     questions =
       socket.assigns.html
       |> List.flatten()
@@ -2250,9 +2224,6 @@ defmodule OliWeb.Delivery.Student.LessonLive do
                answered: !Enum.any?(state["parts"], fn part -> part["response"] in ["", nil] end),
                submitted:
                  !Enum.any?(state["parts"], fn part -> part["dateSubmitted"] in ["", nil] end),
-               part_points:
-                 activity_part_points_mapper[state["activityId"]]
-                 |> scale_to_out_of.(state["outOf"]),
                out_of: state["outOf"]
              }
              | activities
@@ -2279,30 +2250,6 @@ defmodule OliWeb.Delivery.Student.LessonLive do
 
   defp attempt_number(%{resource_attempts: resource_attempts} = _page_context),
     do: hd(resource_attempts).attempt_number
-
-  defp build_activity_part_points_mapper(activities) do
-    # activity_id => %{"part_id" => total_part_points}
-    # %{
-    #   12742 => %{"1" => 1},
-    #   12745 => %{"1" => 1},
-    #   12746 => %{"1" => 1, "3660145108" => 1}
-    # }
-
-    Enum.reduce(activities, %{}, fn {activity_id, activity_summary}, act_acum ->
-      part_scores =
-        activity_summary.unencoded_model["authoring"]["parts"]
-        |> Enum.reduce(%{}, fn part, part_acum ->
-          Map.merge(part_acum, %{
-            part["id"] =>
-              Enum.reduce(part["responses"], 0, fn response, acum_score ->
-                acum_score + response["score"]
-              end)
-          })
-        end)
-
-      Map.merge(act_acum, %{activity_id => part_scores})
-    end)
-  end
 
   defp to_epoch(nil), do: nil
 
