@@ -164,6 +164,12 @@ defmodule Oli.Resources.Revision do
     |> validate_learning_model_parameters()
   end
 
+  @doc "Returns the objective resource IDs directly attached to a page from its objective map."
+  def page_objective_ids(%{"attached" => ids}) when is_list(ids),
+    do: Enum.filter(ids, &is_integer/1)
+
+  def page_objective_ids(_), do: []
+
   defp validate_learning_model_parameters(changeset) do
     if Keyword.has_key?(changeset.errors, :learning_model_parameters) do
       changeset

@@ -226,6 +226,7 @@ defmodule OliWeb.ResourceController do
                   transformed_content,
                   author,
                   preview: true,
+                  learning_objectives: context.learningObjectives,
                   preview_sequence_id: conn.params["preview_sequence_id"],
                   graded: revision.graded,
                   bib_app_params: bib_references

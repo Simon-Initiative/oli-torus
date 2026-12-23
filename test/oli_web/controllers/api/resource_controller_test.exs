@@ -103,7 +103,7 @@ defmodule OliWeb.Api.ResourceControllerTest do
   describe "GET /api/v1/project/:project/resource/:resource/learning_objectives" do
     setup [:author_conn]
 
-    test "returns resolved learning objectives for a page before it contains the element", %{
+    test "returns page- and activity-tagged objectives before the page contains the element", %{
       conn: conn
     } do
       %{project: project, resources: resources, revisions: revisions} =
@@ -128,6 +128,7 @@ defmodule OliWeb.Api.ResourceControllerTest do
                json_response(conn, 200)
 
       assert Enum.map(learning_objectives, & &1["resource_id"]) == [
+               resources.obj_resource_b.id,
                resources.obj_resource_c.id,
                resources.obj_resource_c1.id
              ]
