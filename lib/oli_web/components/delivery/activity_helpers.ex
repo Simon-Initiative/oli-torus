@@ -6,6 +6,7 @@ defmodule OliWeb.Delivery.ActivityHelpers do
 
   use OliWeb, :html
   import Ecto.Query
+  import Oli.Accounts.SyntheticUsers, only: [is_synthetic: 1]
 
   require Logger
 
@@ -3845,9 +3846,11 @@ defmodule OliWeb.Delivery.ActivityHelpers do
           on: ra.id == aa.resource_attempt_id,
           join: rac in ResourceAccess,
           on: rac.id == ra.resource_access_id,
+          join: user in assoc(rac, :user),
           join: revision in Revision,
           on: revision.id == aa.revision_id,
           where: rac.section_id == ^section_id,
+          where: not is_synthetic(user),
           where: aa.resource_id in ^adaptive_activity_ids,
           where: is_nil(pa2),
           where: pa1.lifecycle_state == :evaluated,

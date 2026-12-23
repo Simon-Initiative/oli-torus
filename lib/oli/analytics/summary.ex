@@ -1,5 +1,6 @@
 defmodule Oli.Analytics.Summary do
   import Ecto.Query
+  import Oli.Accounts.SyntheticUsers, only: [is_synthetic: 1]
 
   alias Oli.Analytics.Summary.{
     AttemptGroup,
@@ -63,6 +64,21 @@ defmodule Oli.Analytics.Summary do
     |> execute_prebuilt_analytics_pipeline()
   end
 
+  @doc """
+  Records only the user's own resource summaries for an assembled AttemptGroup.
+
+  Used for synthetic users (see `Oli.Accounts.SyntheticUsers`): they keep their own progress and
+  proficiency, but do not count in the section and project totals nor in the response summaries.
+  """
+  @spec execute_personal_analytics_pipeline(%AttemptGroup{}) :: {:ok, Pipeline.t()}
+  def execute_personal_analytics_pipeline(%AttemptGroup{} = attempt_group) do
+    Pipeline.init("SummaryAnalyticsPipeline")
+    |> Map.put(:data, attempt_group)
+    |> Pipeline.step_done(:query)
+    |> upsert_resource_summaries([&student_scope/1])
+    |> Pipeline.all_done()
+  end
+
   defp execute_prebuilt_analytics_pipeline(%Pipeline{} = pipeline) do
     pipeline
     |> upsert_resource_summaries()
@@ -72,12 +88,17 @@ defmodule Oli.Analytics.Summary do
 
   # From all of the part attempts that were evaluated, upsert the appropriate records
   # into the resource summary table.
-  def upsert_resource_summaries(%Pipeline{data: nil} = pipeline),
+  def upsert_resource_summaries(pipeline, scope_builder_fns \\ resource_scope_builder_fns())
+
+  def upsert_resource_summaries(%Pipeline{data: nil} = pipeline, _scope_builder_fns),
     do: Pipeline.step_done(pipeline, :resource_summary)
 
-  def upsert_resource_summaries(%Pipeline{data: attempt_group, errors: []} = pipeline) do
+  def upsert_resource_summaries(
+        %Pipeline{data: attempt_group, errors: []} = pipeline,
+        scope_builder_fns
+      ) do
     pipeline =
-      case assemble_proto_records(attempt_group) |> upsert_counts() do
+      case assemble_proto_records(attempt_group, scope_builder_fns) |> upsert_counts() do
         {:ok, _} ->
           pipeline
 
@@ -88,7 +109,8 @@ defmodule Oli.Analytics.Summary do
     Pipeline.step_done(pipeline, :resource_summary)
   end
 
-  def upsert_resource_summaries(pipeline), do: Pipeline.step_done(pipeline, :resource_summary)
+  def upsert_resource_summaries(pipeline, _scope_builder_fns),
+    do: Pipeline.step_done(pipeline, :resource_summary)
 
   # From all of the part attempts that were evaluated, upsert the appropriate records
   # into the response summary table.
@@ -287,8 +309,10 @@ defmodule Oli.Analytics.Summary do
       on: page_revision.id == ra.revision_id,
       join: access in ResourceAccess,
       on: access.id == ra.resource_access_id,
+      join: user in assoc(access, :user),
       join: section in Section,
       on: section.id == access.section_id,
+      where: not is_synthetic(user),
       where: activity_revision.activity_type_id == ^adaptive_activity_type_id,
       where: activity_revision.resource_id == ^activity_resource_id,
       where: pa.lifecycle_state in [:submitted, :evaluated],
@@ -551,9 +575,11 @@ defmodule Oli.Analytics.Summary do
       fn ctx -> [nil, ctx.section_id, nil] end,
 
       # Student specific
-      fn ctx -> [nil, ctx.section_id, ctx.user_id] end
+      &student_scope/1
     ]
   end
+
+  defp student_scope(ctx), do: [nil, ctx.section_id, ctx.user_id]
 
   # Similar to response summary scope builder, this function returns a list of functions
   # that build the scope portion of the response summary table record upserts.
@@ -627,13 +653,13 @@ defmodule Oli.Analytics.Summary do
     Ecto.Adapters.SQL.query(Oli.Repo, sql, params)
   end
 
-  defp assemble_proto_records(attempt_group) do
+  defp assemble_proto_records(attempt_group, scope_builder_fns) do
     context = attempt_group.context
 
     # Create all activity focused proto-records.
     activity_proto_records =
       Enum.reduce(attempt_group.part_attempts, [], fn part_attempt, proto_records ->
-        Enum.map(resource_scope_builder_fns(), fn scope_builder_fn ->
+        Enum.map(scope_builder_fns, fn scope_builder_fn ->
           scope_builder_fn.(context) ++ activity(part_attempt) ++ counts(part_attempt)
         end) ++
           proto_records
@@ -659,7 +685,7 @@ defmodule Oli.Analytics.Summary do
         end)
       end)
       |> Enum.reduce([], fn {objective_id, counts}, all ->
-        Enum.map(resource_scope_builder_fns(), fn scope_builder_fn ->
+        Enum.map(scope_builder_fns, fn scope_builder_fn ->
           scope_builder_fn.(context) ++ objective(objective_id) ++ counts
         end) ++
           all
@@ -673,7 +699,7 @@ defmodule Oli.Analytics.Summary do
       end)
 
     page_proto_records =
-      Enum.map(resource_scope_builder_fns(), fn scope_builder_fn ->
+      Enum.map(scope_builder_fns, fn scope_builder_fn ->
         scope_builder_fn.(context) ++
           page(attempt_group.resource_attempt.resource_id) ++ aggregate_counts
       end)

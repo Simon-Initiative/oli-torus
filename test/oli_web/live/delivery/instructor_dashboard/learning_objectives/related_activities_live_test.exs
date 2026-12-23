@@ -4,6 +4,7 @@ defmodule OliWeb.Delivery.InstructorDashboard.LearningObjectives.RelatedActiviti
 
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Delivery.Sections
+  alias Oli.Delivery.Sections.LinkedActivities
 
   import Phoenix.ConnTest
   import Phoenix.LiveViewTest
@@ -824,6 +825,26 @@ defmodule OliWeb.Delivery.InstructorDashboard.LearningObjectives.RelatedActiviti
       view |> element("th[phx-value-sort_by='total_attempts']") |> render_click()
       html = render(view)
       assert :binary.match(html, "Activity 1") < :binary.match(html, "Activity 3")
+    end
+
+    test "attempts of hidden and preview users are not counted", %{
+      section: section,
+      objective_a: objective_a,
+      activity_1: activity_1,
+      page_1: page_1
+    } do
+      for user <- [insert(:user, hidden: true), insert(:user, is_preview: true, author: nil)] do
+        create_attempt(user, section, page_1, %{
+          activity_1.resource_id => %{score: 0.0, out_of: 1.0}
+        })
+      end
+
+      row =
+        section
+        |> LinkedActivities.get_activities_for_objective(objective_a.resource_id)
+        |> Enum.find(&(&1.resource_id == activity_1.resource_id))
+
+      assert row.total_attempts == 1
     end
 
     test "an activity with attempts but no analytics says so, instead of claiming no attempts", %{

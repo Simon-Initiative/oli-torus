@@ -3,6 +3,7 @@ defmodule Oli.Delivery.Snapshots.Worker do
 
   import Ecto.Query, warn: false
   alias Oli.Repo
+  alias Oli.Accounts.SyntheticUsers
   alias Oli.Analytics.Summary
   alias Oli.Analytics.Summary.AttemptGroup
   alias Oli.Analytics.XAPI.StatementBundle
@@ -83,16 +84,20 @@ defmodule Oli.Delivery.Snapshots.Worker do
       end
 
     attempt_group = AttemptGroup.from_attempt_summary(results, project_id, host_name())
+    synthetic? = synthetic_user?(attempt_group)
 
     # LearningModel owns model-version dispatch. The AttemptGroup is intentionally
     # built once and reused so learning model, summaries, and xAPI share the same
     # evaluated attempt set.
     with {:ok, _learning_model_result} <-
            LearningModel.apply_evaluated_attempts(section, attempt_group),
-         {:ok, %Pipeline{} = pipeline} <- Summary.execute_analytics_pipeline(attempt_group) do
+         {:ok, %Pipeline{} = pipeline} <- update_summaries(attempt_group, synthetic?) do
       case pipeline.data do
         nil ->
           # No evaluated part attempts found - job completes successfully without sending bundle.
+          :ok
+
+        _attempt_group when synthetic? ->
           :ok
 
         %AttemptGroup{} = attempt_group ->
@@ -102,6 +107,19 @@ defmodule Oli.Delivery.Snapshots.Worker do
       e -> e
     end
   end
+
+  defp synthetic_user?(nil), do: false
+
+  defp synthetic_user?(%AttemptGroup{context: context}),
+    do: SyntheticUsers.synthetic?(context.user_id)
+
+  # Synthetic users keep their own progress and proficiency, but add nothing to the course
+  # statistics.
+  defp update_summaries(attempt_group, true),
+    do: Summary.execute_personal_analytics_pipeline(attempt_group)
+
+  defp update_summaries(attempt_group, false),
+    do: Summary.execute_analytics_pipeline(attempt_group)
 
   defp emit_xapi(attempt_group, emit_fn) do
     body =

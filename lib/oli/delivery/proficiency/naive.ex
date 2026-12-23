@@ -9,6 +9,7 @@ defmodule Oli.Delivery.Proficiency.Naive do
 
   import Ecto.Query
 
+  alias Oli.Accounts.SyntheticUsers
   alias Oli.Analytics.Summary.ResourceSummary
   alias Oli.Delivery.Proficiency.{Aggregate, Estimate, ScopeMembership, Telemetry}
   alias Oli.Delivery.Sections.ContainedPage
@@ -72,6 +73,7 @@ defmodule Oli.Delivery.Proficiency.Naive do
         select: summary.user_id,
         distinct: true
       )
+      |> SyntheticUsers.exclude_synthetic()
       |> Repo.all()
 
     {:ok, ids}
@@ -91,6 +93,7 @@ defmodule Oli.Delivery.Proficiency.Naive do
           select: summary.user_id,
           distinct: true
         )
+        |> SyntheticUsers.exclude_synthetic()
         |> Repo.all()
 
       {:ok, ids}

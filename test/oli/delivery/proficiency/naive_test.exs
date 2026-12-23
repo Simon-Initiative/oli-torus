@@ -137,6 +137,22 @@ defmodule Oli.Delivery.Proficiency.NaiveTest do
       num_attempts: 3
     )
 
+    # Synthetic users keep their summaries, but are not listed among the learners.
+    for synthetic <- [
+          insert(:user, hidden: true),
+          insert(:user, is_preview: true, author: nil)
+        ] do
+      insert(:resource_summary,
+        section_id: section.id,
+        project_id: -1,
+        user_id: synthetic.id,
+        resource_id: child.resource_id,
+        resource_type_id: ResourceType.id_for_objective(),
+        num_first_attempts_correct: 0,
+        num_first_attempts: 3
+      )
+    end
+
     assert {:ok, [user_id]} = Naive.user_ids_for_objectives(section, [parent.resource_id])
     assert user_id == user.id
 
@@ -144,6 +160,35 @@ defmodule Oli.Delivery.Proficiency.NaiveTest do
              Naive.estimates_for_objectives(section, [user.id], [parent.resource_id], [])
 
     assert estimates[parent.resource_id][user.id].score == 1.0
+  end
+
+  test "scope learner discovery leaves out synthetic users" do
+    section = insert(:section)
+    page = insert(:resource)
+    user = insert(:user)
+
+    for user <- [
+          user,
+          insert(:user, hidden: true),
+          insert(:user, is_preview: true, author: nil)
+        ] do
+      insert(:resource_summary,
+        section_id: section.id,
+        project_id: -1,
+        user_id: user.id,
+        resource_id: page.id,
+        resource_type_id: ResourceType.id_for_page()
+      )
+    end
+
+    scope = {:page, page.id}
+
+    assert {:ok, [user_id]} =
+             Naive.user_ids_for_scopes(section, [scope],
+               page_membership: %{scope => MapSet.new([page.id])}
+             )
+
+    assert user_id == user.id
   end
 
   test "keeps the raw ResourceSummary tuple as a naive-only compatibility result" do

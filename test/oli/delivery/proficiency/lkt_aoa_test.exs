@@ -331,6 +331,14 @@ defmodule Oli.Delivery.Proficiency.LktAoaTest do
 
     Enum.each(children, &insert_state(section, user, &1, aoa: 0.67, attempt_count: 3))
 
+    # Synthetic users keep their state, but are not listed among the learners.
+    for synthetic <- [
+          insert(:user, hidden: true),
+          insert(:user, is_preview: true, author: nil)
+        ] do
+      insert_state(section, synthetic, hd(children), aoa: 0.67, attempt_count: 3)
+    end
+
     assert {:ok, [user_id]} = LktAoa.user_ids_for_objectives(section, [parent.id])
     assert user_id == user.id
 
@@ -339,6 +347,36 @@ defmodule Oli.Delivery.Proficiency.LktAoaTest do
 
     assert_in_delta estimates[parent.id][user.id].score, 0.67, 1.0e-12
     assert estimates[parent.id][user.id].label == :medium
+  end
+
+  test "scope learner discovery leaves out synthetic users" do
+    section =
+      insert(:section,
+        learning_model_version: :lkt_aoa,
+        section_resource_migration_version: SectionResourceMigration.current_version()
+      )
+
+    project = insert(:project)
+    [page, activity, objective] = Enum.map(1..3, fn _ -> insert(:resource) end)
+    objective_section_resource(section, project, objective, related_activities: [activity.id])
+
+    objective_section_resource(section, project, page,
+      resource_type_id: ResourceType.id_for_page(),
+      related_activities: [activity.id]
+    )
+
+    user = insert(:user)
+
+    for user <- [
+          user,
+          insert(:user, hidden: true),
+          insert(:user, is_preview: true, author: nil)
+        ] do
+      insert_state(section, user, objective, aoa: 0.67, attempt_count: 3)
+    end
+
+    assert {:ok, [user_id]} = LktAoa.user_ids_for_scopes(section, [{:page, page.id}], [])
+    assert user_id == user.id
   end
 
   test "uses one learning-state query for bulk identities and never reads attempt summaries" do
