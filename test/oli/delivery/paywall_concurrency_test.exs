@@ -8,7 +8,7 @@ defmodule Oli.Delivery.PaywallConcurrencyTest do
   alias Oli.Authoring.Course.Project
   alias Oli.Delivery.Attempts.Audited, as: AttemptsAudited
   alias Oli.Delivery.Paywall
-  alias Oli.Delivery.Paywall.{Payment, PaymentCodeBatch}
+  alias Oli.Delivery.Paywall.{Payment, PaymentCodeBatch, PaymentCodeBatches}
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.Audited, as: SectionsAudited
   alias Oli.Delivery.Sections.{Enrollment, Section, SectionsProjectsPublications}
@@ -377,44 +377,7 @@ defmodule Oli.Delivery.PaywallConcurrencyTest do
   end
 
   describe "transferring codes between templates while codes are created" do
-    setup %{product: product} do
-      slug = "concurrent-transfer-target-#{System.unique_integer([:positive])}"
-      project_slug = "concurrent-transfer-project-#{System.unique_integer([:positive])}"
-
-      on_exit(fn ->
-        unboxed(fn ->
-          purge_template(slug)
-          purge_project(project_slug, product.id)
-        end)
-      end)
-
-      target =
-        unboxed(fn ->
-          project =
-            Repo.insert!(%Project{
-              title: "Concurrent transfer project",
-              slug: project_slug,
-              version: "1",
-              allow_transfer_payment_codes: true
-            })
-
-          Repo.update_all(from(s in Section, where: s.id == ^product.id),
-            set: [base_project_id: project.id]
-          )
-
-          Repo.insert!(%Section{
-            title: "Concurrent transfer target",
-            slug: slug,
-            type: :blueprint,
-            status: :active,
-            requires_payment: true,
-            amount: Money.new(100, "USD"),
-            base_project_id: project.id
-          })
-        end)
-
-      %{target: target}
-    end
+    setup :transfer_target
 
     test "a transfer that starts while codes are being created moves the new batch whole with them",
          %{product: product, target: target} do
@@ -444,6 +407,78 @@ defmodule Oli.Delivery.PaywallConcurrencyTest do
       assert {:ok, moved} = transfer_result
       assert moved > 0
     end
+  end
+
+  describe "exporting a batch while it is transferred to another template" do
+    setup :transfer_target
+
+    test "the export reads the batch and its codes as they were when the export started",
+         %{product: product, target: target} do
+      {:ok, %{batch: batch, payments: payments}} =
+        unboxed(fn -> Paywall.create_payment_code_batch(product.slug, 2) end)
+
+      # The summary has been read; the transfer commits before the codes are.
+      consume = fn summary, codes ->
+        transfer =
+          Task.async(fn ->
+            unboxed(fn ->
+              Paywall.transfer_payment_codes(product.id, target.id, target.base_project_id)
+            end)
+          end)
+
+        assert {:ok, moved} = Task.await(transfer, 5_000)
+        assert moved > 0
+
+        {summary.total_codes, Enum.map(codes, & &1.id)}
+      end
+
+      exported =
+        unboxed(fn ->
+          PaymentCodeBatches.stream_export({:template, product.id}, batch.id, %{}, consume)
+        end)
+
+      assert exported == {:ok, {2, payments |> Enum.map(& &1.id) |> Enum.sort()}}
+      assert unboxed(fn -> Repo.get!(PaymentCodeBatch, batch.id).section_id end) == target.id
+    end
+  end
+
+  defp transfer_target(%{product: product}) do
+    slug = "concurrent-transfer-target-#{System.unique_integer([:positive])}"
+    project_slug = "concurrent-transfer-project-#{System.unique_integer([:positive])}"
+
+    on_exit(fn ->
+      unboxed(fn ->
+        purge_template(slug)
+        purge_project(project_slug, product.id)
+      end)
+    end)
+
+    target =
+      unboxed(fn ->
+        project =
+          Repo.insert!(%Project{
+            title: "Concurrent transfer project",
+            slug: project_slug,
+            version: "1",
+            allow_transfer_payment_codes: true
+          })
+
+        Repo.update_all(from(s in Section, where: s.id == ^product.id),
+          set: [base_project_id: project.id]
+        )
+
+        Repo.insert!(%Section{
+          title: "Concurrent transfer target",
+          slug: slug,
+          type: :blueprint,
+          status: :active,
+          requires_payment: true,
+          amount: Money.new(100, "USD"),
+          base_project_id: project.id
+        })
+      end)
+
+    %{target: target}
   end
 
   defp redeem(code, student, course),

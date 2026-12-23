@@ -401,13 +401,18 @@ config :oli, :student_sign_in,
   background_color: System.get_env("STUDENT_SIGNIN_BACKGROUND_COLOR", "#FF82E4")
 
 # Preserve Phoenix's default credential filters and redact captcha submissions and preview
-# context tokens in HTTP and LiveView parameter logging in every environment.
+# context tokens in HTTP and LiveView parameter logging in every environment. Phoenix also filters
+# keys containing these strings and URL values containing "key=".
+# The payment code search form sends its text, which can be a redeemable code, in LiveView events
+# as payment_code_search (OliWeb.Components.PaymentCodes.search_param/0); URLs carry only an
+# encrypted token for it. Other pages' text_search stays logged.
 config :phoenix, :filter_parameters, [
   "password",
   "secret",
   "token",
   "g-recaptcha-response",
-  "preview_ctx"
+  "preview_ctx",
+  "payment_code_search"
 ]
 
 # Import environment specific config. This must remain at the bottom
