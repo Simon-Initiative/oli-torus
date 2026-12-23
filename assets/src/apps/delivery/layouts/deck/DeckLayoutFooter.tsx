@@ -327,11 +327,7 @@ const DeckLayoutFooter: React.FC = () => {
     const currentAttempt: any = activityAttemptTree
       ? activityAttemptTree[activityAttemptTree.length - 1]
       : null;
-
-    const currentActivity: any = currentActivityTree
-      ? currentActivityTree[currentActivityTree?.length - 1]
-      : null;
-    const currentActivityAttemptGuid = currentActivity?.attemptGuid;
+    const currentActivityAttemptGuid = currentAttempt?.attemptGuid;
     if (!currentAttempt || !currentActivityAttemptGuid) {
       return;
     }
