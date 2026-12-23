@@ -1628,6 +1628,16 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     """
   end
 
+  # Only for tabs opened before the deploy of MER-6275, whose old CountdownTimer
+  # submits the exam at once without `data-time-out-in-mins` and
+  # `data-start-time-in-ms`. Both attributes and this function can be removed in a
+  # later release. The start is derived from the deadline, not the attempt, so the
+  # old clock also honors time already extended.
+  defp legacy_start_time(nil, _time_limit, _grace_period), do: nil
+
+  defp legacy_start_time(deadline_ms, time_limit, grace_period),
+    do: deadline_ms - (time_limit + (grace_period || 0)) * 60_000
+
   def countdown(assigns) do
     ~H"""
     <%= if !@review_mode and @time_limit > 0 do %>
@@ -1641,6 +1651,8 @@ defmodule OliWeb.Delivery.Student.LessonLive do
         data-submit-button-id="submit_answers"
         data-effective-time-in-ms={@effective_end_time}
         data-grace-period-in-mins={@grace_period}
+        data-time-out-in-mins={@time_limit}
+        data-start-time-in-ms={legacy_start_time(@effective_end_time, @time_limit, @grace_period)}
         data-auto-submit={if @auto_submit, do: "true", else: "false"}
       >
       </div>

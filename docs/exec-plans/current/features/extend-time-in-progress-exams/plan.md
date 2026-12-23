@@ -715,9 +715,20 @@ Results:
 - [ ] Integration checks: full `mix test` (clean ExUnit output), `yarn test` for the changed hooks
   and adaptive delivery, and an end-to-end manual pass on a preview: extend, reduce (blocked),
   bulk apply, scheduler, basic and adaptive pages with open tabs.
-- [ ] Requirements coverage assessed against the ticket and the agreed scope above.
-- [ ] Complete deliverable reviewed independently after all phases, applying `.review/` guidelines
-  (security, performance, Elixir, UI, audit).
+- [x] Requirements coverage assessed against the ticket and the agreed scope above. Everything
+  requested, including both nice-to-haves, is implemented. The confirmation before an extension
+  appears in assessment settings and bulk apply only; the schedule and student exceptions extend
+  without asking, which is accepted.
+- [x] Complete deliverable reviewed independently after all phases, applying `.review/` guidelines
+  (security, performance, Elixir, UI, audit). Four findings:
+  - Fixed: tabs opened before the deploy would submit the exam at once, because their old timer
+    needs two attributes the page no longer sent. They are sent again and can be removed in a later
+    release.
+  - Fixed: the adaptive channel could push an outdated snapshot after a newer change.
+  - Accepted: a change saved while the lesson page loads is missed until the timer reaches zero,
+    where the server check corrects it.
+  - Accepted: an exception saved while an attempt is starting can be read stale; the auto-submit
+    job checks the current cutoff again. The race predates this branch.
 
 Record concise verification results, material deviations and remaining blockers here.
 

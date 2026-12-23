@@ -36,6 +36,12 @@ defmodule OliWeb.AttemptDeadlineChannel do
   end
 
   @impl true
+  # A change that arrived while joining was already pushed. The attempt read before
+  # it may lack its extra time, so the snapshot would undo it.
+  def handle_info({:snapshot, _attempt}, %{assigns: %{deadline_version: version}} = socket)
+      when version > 0,
+      do: {:noreply, socket}
+
   def handle_info({:snapshot, attempt}, socket) do
     attempt
     |> InProgressDeadlines.current_timing()
