@@ -25,7 +25,7 @@ defmodule OliWeb.Components.DesignTokens.Primitives.ToolbarTest do
       for class <- [
             "border-Border-border-default",
             "bg-Background-bg-secondary",
-            "shadow-[0px_2px_6.099999904632568px_0px_rgba(0,0,0,0.10)]",
+            "shadow-[0px_2px_6.1px_0px_rgba(0,0,0,0.10)]",
             "w-full",
             "sm:w-auto"
           ] do

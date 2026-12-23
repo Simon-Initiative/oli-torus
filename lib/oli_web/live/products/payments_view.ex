@@ -17,11 +17,11 @@ defmodule OliWeb.Products.PaymentsView do
   `OliWeb.Components.PaymentCodes.SearchToken` for it, and a token that does not read back is no
   search. A batch's URL carries the list's as `batches_offset`, `batches_sort_by`,
   `batches_sort_order` and `batches_payment_code_search`, so returning to the list restores them
-  and moves focus back to the batch's link. A batch found by one of its codes opens with the list's search in its own search
-  field; a batch found only by its name opens with every code. A search applies only when its
-  criteria change, and its result is announced to assistive technology once it has loaded, only
-  on the table that was searched. Clearing a search moves focus to its field once the cleared
-  field is rendered.
+  and moves focus back to the batch's link. A batch found by one of its codes opens with the
+  list's search in its own search field; a batch found only by its name opens with every code. A
+  search applies only when its criteria change, and its result is announced to assistive
+  technology once it has loaded, only on the table that was searched. Clearing a search moves
+  focus to its field once the cleared field is rendered.
   """
 
   use OliWeb, :live_view
