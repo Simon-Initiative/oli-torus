@@ -1,5 +1,6 @@
 defmodule Oli.Delivery.RecommendedActions do
   import Ecto.Query, warn: false
+  import Oli.Accounts.SyntheticUsers, only: [is_synthetic: 1]
 
   alias Oli.Delivery.Attempts.Core.ResourceAttempt
   alias Oli.Delivery.Attempts.Core.ResourceAccess
@@ -37,7 +38,9 @@ defmodule Oli.Delivery.RecommendedActions do
       on: aa.resource_attempt_id == ra.id,
       join: r_acc in ResourceAccess,
       on: ra.resource_access_id == r_acc.id,
+      join: u in assoc(r_acc, :user),
       where: aa.lifecycle_state == :submitted and r_acc.section_id == ^section_id,
+      where: not is_synthetic(u),
       select: count(aa.id)
     )
     |> Repo.one()

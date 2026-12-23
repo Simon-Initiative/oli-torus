@@ -2,6 +2,7 @@ defmodule OliWeb.XAPIControllerTest do
   use OliWeb.ConnCase
 
   import ExUnit.CaptureLog
+  import Oli.Factory
 
   alias Oli.Seeder
   alias OliWeb.Router.Helpers, as: Routes
@@ -46,6 +47,37 @@ defmodule OliWeb.XAPIControllerTest do
                conn = post(conn, Routes.xapi_path(conn, :emit), %{"event" => event, "key" => key})
                assert %{"result" => "failure"} = json_response(conn, 200)
              end) =~ "Error constructing xapi bundle: \"user id mismatch\""
+    end
+
+    test "events of hidden and preview users are accepted without processing them", %{
+      conn: conn,
+      map: map
+    } do
+      # The attempt belongs to user1, so processing the event would fail.
+      key = %{
+        "type" => "page_video_key",
+        "page_attempt_guid" => map.ungraded_page_user1_attempt1.attempt_guid
+      }
+
+      event = %{
+        "type" => "video_played",
+        "category" => "video",
+        "event_type" => "played",
+        "video_url" => "https://www.youtube.com/watch?v=nioGsCPUjx8",
+        "video_title" => "Howl",
+        "video_length" => 60,
+        "video_play_time" => 0,
+        "content_element_id" => "1"
+      }
+
+      for user <- [insert(:user, hidden: true), insert(:user, is_preview: true, author: nil)] do
+        conn =
+          conn
+          |> assign(:current_user, user)
+          |> OliWeb.Api.XAPIController.emit(%{"event" => event, "key" => key})
+
+        assert %{"result" => "success"} = json_response(conn, 200)
+      end
     end
 
     test "can emit video played event", %{

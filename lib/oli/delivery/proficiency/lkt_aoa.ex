@@ -14,6 +14,7 @@ defmodule Oli.Delivery.Proficiency.LktAoa do
 
   import Ecto.Query
 
+  alias Oli.Accounts.SyntheticUsers
   alias Oli.Delivery.Proficiency.{Aggregate, Estimate, ScopeMembership, Telemetry}
   alias Oli.Delivery.Sections.{Section, SectionResourceDepot}
   alias Oli.LearningModel.{Confidence, Config, LearningState}
@@ -48,6 +49,7 @@ defmodule Oli.Delivery.Proficiency.LktAoa do
         select: state.user_id,
         distinct: true
       )
+      |> SyntheticUsers.exclude_synthetic()
       |> Repo.all()
 
     {:ok, ids}
@@ -65,6 +67,7 @@ defmodule Oli.Delivery.Proficiency.LktAoa do
           select: state.user_id,
           distinct: true
         )
+        |> SyntheticUsers.exclude_synthetic()
         |> Repo.all()
 
       {:ok, ids}

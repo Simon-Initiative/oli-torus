@@ -463,7 +463,7 @@ defmodule OliWeb.Workspaces.InstructorTest do
   end
 
   describe "user logged in as hidden instructor" do
-    test "sees the hidden delivery account logout panel", %{conn: conn} do
+    test "does not see the hidden delivery account logout panel", %{conn: conn} do
       hidden_user =
         insert(:user,
           hidden: true,
@@ -477,14 +477,9 @@ defmodule OliWeb.Workspaces.InstructorTest do
 
       {:ok, view, _html} = live(conn, ~p"/workspaces/instructor")
 
-      assert has_element?(
-               view,
-               "p",
-               "You are currently logged in with a hidden delivery account:"
-             )
-
-      assert has_element?(view, "td", "hidden_instructor@example.com")
-      assert has_element?(view, "a[href='/users/log_out']", "Sign out of this delivery account.")
+      assert has_element?(view, "h3", "My courses")
+      refute has_element?(view, "td", "hidden_instructor@example.com")
+      refute has_element?(view, "a", "Sign out of this delivery account.")
     end
   end
 end

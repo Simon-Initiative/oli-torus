@@ -2,6 +2,7 @@ defmodule Oli.Delivery.Snapshots.Worker do
   use Oban.Worker, queue: :snapshots, max_attempts: 3
 
   import Ecto.Query, warn: false
+  import Oli.Accounts.SyntheticUsers, only: [is_synthetic: 1]
   alias Oli.Repo
   alias Oli.Analytics.Summary
   alias Oli.Analytics.Summary.AttemptGroup
@@ -53,7 +54,7 @@ defmodule Oli.Delivery.Snapshots.Worker do
 
   defp perform_for_section(part_attempt_guids, section, emit_fn) do
     # Fetch all the necessary context information to be able to create snapshots
-    results =
+    {results, synthetic_flags} =
       from(pa in PartAttempt,
         join: aa in ActivityAttempt,
         on: pa.activity_attempt_id == aa.id,
@@ -61,17 +62,22 @@ defmodule Oli.Delivery.Snapshots.Worker do
         on: aa.resource_attempt_id == ra.id,
         join: a in ResourceAccess,
         on: ra.resource_access_id == a.id,
+        left_join: u in assoc(a, :user),
         join: r2 in Revision,
         on: aa.revision_id == r2.id,
         where: pa.attempt_guid in ^part_attempt_guids and pa.lifecycle_state == :evaluated,
-        select: {pa, aa, ra, a, r2}
+        select: {{pa, aa, ra, a, r2}, is_synthetic(u)}
       )
       |> Repo.all()
+      |> Enum.unzip()
 
-    create_and_emit_snapshot(results, section, emit_fn)
+    # The flag is nil when the user was deleted
+    synthetic? = List.first(synthetic_flags) == true
+
+    create_and_emit_snapshot(results, synthetic?, section, emit_fn)
   end
 
-  defp create_and_emit_snapshot(results, section, emit_fn) do
+  defp create_and_emit_snapshot(results, synthetic?, section, emit_fn) do
     # Determine the project id
     project_id =
       case results do
@@ -89,10 +95,13 @@ defmodule Oli.Delivery.Snapshots.Worker do
     # evaluated attempt set.
     with {:ok, _learning_model_result} <-
            LearningModel.apply_evaluated_attempts(section, attempt_group),
-         {:ok, %Pipeline{} = pipeline} <- Summary.execute_analytics_pipeline(attempt_group) do
+         {:ok, %Pipeline{} = pipeline} <- update_summaries(attempt_group, synthetic?) do
       case pipeline.data do
         nil ->
           # No evaluated part attempts found - job completes successfully without sending bundle.
+          :ok
+
+        _attempt_group when synthetic? ->
           :ok
 
         %AttemptGroup{} = attempt_group ->
@@ -102,6 +111,14 @@ defmodule Oli.Delivery.Snapshots.Worker do
       e -> e
     end
   end
+
+  # Synthetic users keep their own progress and proficiency, but add nothing to the course
+  # statistics.
+  defp update_summaries(attempt_group, true),
+    do: Summary.execute_personal_analytics_pipeline(attempt_group)
+
+  defp update_summaries(attempt_group, false),
+    do: Summary.execute_analytics_pipeline(attempt_group)
 
   defp emit_xapi(attempt_group, emit_fn) do
     body =

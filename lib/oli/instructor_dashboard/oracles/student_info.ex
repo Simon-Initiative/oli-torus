@@ -6,6 +6,7 @@ defmodule Oli.InstructorDashboard.Oracles.StudentInfo do
   use Oli.Dashboard.Oracle
 
   import Ecto.Query, warn: false
+  import Oli.Accounts.SyntheticUsers, only: [is_synthetic: 1]
 
   alias Oli.Dashboard.OracleContext
   alias Oli.Delivery.Sections.Enrollment
@@ -32,6 +33,7 @@ defmodule Oli.InstructorDashboard.Oracles.StudentInfo do
       join: ecr in assoc(e, :context_roles),
       join: u in assoc(e, :user),
       where: e.section_id == ^section_id and e.status == :enrolled and ecr.id == ^learner_role_id,
+      where: not is_synthetic(u),
       distinct: u.id,
       order_by: u.id,
       select: %{

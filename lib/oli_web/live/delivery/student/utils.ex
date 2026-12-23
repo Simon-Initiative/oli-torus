@@ -8,6 +8,7 @@ defmodule OliWeb.Delivery.Student.Utils do
 
   import Ecto.Query, warn: false
 
+  alias Oli.Accounts.SyntheticUsers
   alias Oli.Rendering.Context
   alias Oli.Delivery.LearningObjectives.PageElement, as: LearningObjectivesPageElement
   alias Oli.Delivery.Sections
@@ -1337,7 +1338,18 @@ defmodule OliWeb.Delivery.Student.Utils do
   def parse_certificate_status(:denied), do: "Denied"
   def parse_certificate_status(_), do: "In Progress"
 
+  @doc """
+  Emits the xAPI page viewed event of the current user. Nothing is emitted for synthetic users
+  (see `Oli.Accounts.SyntheticUsers`).
+  """
   def emit_page_viewed_event(socket) do
+    case SyntheticUsers.synthetic?(socket.assigns.current_user) do
+      true -> socket
+      false -> do_emit_page_viewed_event(socket)
+    end
+  end
+
+  defp do_emit_page_viewed_event(socket) do
     section = socket.assigns.section
     context = socket.assigns.page_context
 

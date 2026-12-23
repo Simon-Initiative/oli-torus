@@ -353,6 +353,34 @@ defmodule Oli.InstructorDashboard.Oracles.ConcreteOraclesTest do
     end
   end
 
+  test "StudentInfo and Grades leave out synthetic learners", %{map: map} do
+    [page | _] = map.mod1_pages
+    mark_page_graded(map.section.id, page.resource.id, nil, nil)
+    set_grade(map.section.id, page.resource.id, map.student_a.id, 8.0, 10.0)
+    set_grade(map.section.id, page.resource.id, map.student_b.id, 1.0, 10.0)
+
+    absent = insert(:user, is_preview: true, author: nil)
+    Sections.enroll(absent.id, map.section.id, [ContextRoles.get_role(:context_learner)])
+    map.student_b |> Ecto.Changeset.change(hidden: true) |> Repo.update!()
+
+    context =
+      build_context(map.section.id, map.instructor.id, %{
+        container_type: :container,
+        container_id: map.mod1_resource.id
+      })
+
+    assert {:ok, [%{student_id: student_id}]} = StudentInfo.load(context, [])
+    assert student_id == map.student_a.id
+
+    assert {:ok, payload} = Grades.load(context, [])
+    row = Enum.find(payload.grades, &(&1.page_id == page.resource.id))
+    assert_in_delta row.minimum, 80.0, 0.0001
+    assert_in_delta row.mean, 80.0, 0.0001
+    assert row.total_students == 1
+
+    assert {:ok, []} = Grades.students_without_attempt_emails(map.section.id, page.resource.id)
+  end
+
   describe "ScopeResources oracle" do
     # Uses its own Factory-built fixture (not the shared module-level `map`) with unit
     # and module titles deliberately unlike "Unit 1"/"Module 1" (Oli.Seeder's convention).

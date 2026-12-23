@@ -111,8 +111,7 @@ defmodule OliWeb.Sections.OverviewView do
       %EnrollmentBrowseOptions{
         is_student: false,
         is_instructor: true,
-        text_search: nil,
-        exclude_hidden: true
+        text_search: nil
       }
     )
   end
