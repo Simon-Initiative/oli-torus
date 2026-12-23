@@ -146,6 +146,17 @@ defmodule Oli.Analytics.Summary.EventualCorrectnessTest do
     assert insight(ctx, []).eventually_correct == 1.0
   end
 
+  test "synthetic attempts do not hide that learner summaries are missing", ctx do
+    summary(ctx, ctx.bob.id, 1, 2, 1)
+    aggregate_summaries(ctx, 8, 10, 4)
+    ctx.bob |> Ecto.Changeset.change(is_preview: true, author_id: nil) |> Repo.update!()
+
+    assert [%{num_attempted: nil, num_correct: nil}] =
+             EventualCorrectness.counts_query(ctx.project.id, []) |> Repo.all()
+
+    assert insight(ctx, []).eventually_correct == nil
+  end
+
   test "a null correctness counter makes section and cross-section rates unavailable", ctx do
     summary(ctx, ctx.alice.id, nil, 2, 1)
     summary(ctx, ctx.bob.id, 1, 2, 1)
