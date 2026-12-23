@@ -134,7 +134,8 @@ config :oli, :blob_storage,
   use_deprecated_api: get_env_as_boolean.("BLOB_STORAGE_USE_DEPRECATED_API", "true")
 
 config :oli, :dataset_generation,
-  enabled: System.get_env("EMR_DATASET_ENABLED", "false") == "true",
+  enabled: false,
+  provider: :aws_emr,
   emr_application_name: System.get_env("EMR_DATASET_APPLICATION_NAME", "csv_job"),
   execution_role:
     System.get_env(

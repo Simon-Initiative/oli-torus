@@ -4,19 +4,15 @@ defmodule OliWeb.Workspaces.CourseAuthor.CreateJobLive do
   import OliWeb.Common.Params
   import OliWeb.DelegatedEvents
 
-  alias Oli.{Accounts}
-  alias Oli.Delivery.Sections.{BrowseOptions, Section}
+  alias Oli.Accounts
+  alias Oli.Delivery.Sections.{Browse, BrowseOptions, Section}
   alias Oli.Analytics.Datasets
-  alias Oli.Delivery.Sections.Section
-  alias Oli.Delivery.Sections.Browse
+  alias Oli.Analytics.Datasets.{JobShortcuts, Settings}
   alias OliWeb.Common.{PagedTable}
   alias OliWeb.Common.Table.SortableTableModel
   alias OliWeb.Workspaces.CourseAuthor.Datasets.CreationTableModel
-  alias OliWeb.Workspaces.CourseAuthor.Datasets.JobShortcuts
   alias Oli.Repo.{Paging, Sorting}
   alias OliWeb.Workspaces.CourseAuthor.Datasets.Common
-
-  @max_selected 5
 
   @limit 25
   @default_options %BrowseOptions{
@@ -51,7 +47,8 @@ defmodule OliWeb.Workspaces.CourseAuthor.CreateJobLive do
 
     {:ok,
      assign(socket,
-       all_disabled: Oli.Analytics.Datasets.Settings.enabled?() == false,
+       all_disabled: not Settings.enabled?(),
+       max_selected: Datasets.author_section_limit(),
        author: author,
        job_type: :datashop,
        shortcut: JobShortcuts.get(:datashop),
@@ -185,7 +182,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.CreateJobLive do
 
       <p class="mt-5">
         Select the dataset source course sections {if !@is_admin? do
-          "(max 5)"
+          "(max #{@max_selected})"
         else
           ""
         end}:
@@ -266,7 +263,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.CreateJobLive do
   end
 
   @impl true
-  def handle_info({:invocation_finished, result}, socket) do
+  def handle_async(:create_job, {:ok, result}, socket) do
     case result do
       {:ok, _job} ->
         {:noreply,
@@ -287,68 +284,82 @@ defmodule OliWeb.Workspaces.CourseAuthor.CreateJobLive do
     end
   end
 
+  def handle_async(:create_job, {:exit, _reason}, socket) do
+    {:noreply,
+     socket
+     |> put_flash(:error, "Failed to create job. Please try again.")
+     |> assign(waiting: false)}
+  end
+
+  @impl true
   def handle_event("toggle_anonymize", _params, socket) do
-    anonymize = socket.assigns.anonymize
-    {:noreply, assign(socket, anonymize: !anonymize)}
+    case socket.assigns.is_admin? do
+      true -> {:noreply, assign(socket, anonymize: not socket.assigns.anonymize)}
+      false -> {:noreply, socket}
+    end
   end
 
-  @impl true
+  def handle_event("create_job", _params, %{assigns: %{waiting: true}} = socket),
+    do: {:noreply, socket}
+
   def handle_event("create_job", _params, socket) do
-    project_id = socket.assigns.project.id
-    initiated_by_id = socket.assigns.author.id
-    section_ids = socket.assigns.section_ids
-    anonymize = socket.assigns.anonymize
+    %{project: project, author: author, section_ids: section_ids, shortcut: shortcut} =
+      socket.assigns
 
-    # Get the true job type and a default config based on the selected job shortcut
-    {job_type, job_config} = JobShortcuts.configure(socket.assigns.shortcut.value, section_ids)
+    opts = [anonymize: socket.assigns.anonymize, notify_emails: socket.assigns.emails]
 
-    # Handle the special case of the required survey shortcut, where we need to find that
-    # required survey resource id and set it in the job config
-    job_config =
-      case socket.assigns.shortcut.value do
-        :required_survey ->
-          case Datasets.fetch_required_survey_ids(section_ids) do
-            [] -> job_config
-            required_survey_ids -> %{job_config | page_ids: required_survey_ids}
-          end
-
-        _ ->
-          job_config
-      end
-
-    # Update the anonymize field in the job config
-    job_config = %{job_config | anonymize: anonymize}
-
-    # Invoke the job asynchronously
-    pid = self()
-
-    Task.async(fn ->
-      result = Datasets.create_job(job_type, project_id, initiated_by_id, job_config)
-
-      send(pid, {:invocation_finished, result})
-    end)
-
-    {:noreply, assign(socket, waiting: true)}
+    {:noreply,
+     socket
+     |> assign(waiting: true)
+     |> start_async(:create_job, fn ->
+       Datasets.create_job_from_preset(shortcut.value, project.id, author.id, section_ids, opts)
+     end)}
   end
 
-  @impl true
-  def handle_event("change", %{"id" => "emails", "value" => emails}, socket) do
-    emails =
-      case emails do
-        "" -> []
-        _ -> String.split(emails, ",")
-      end
-
-    emails_valid? =
-      Enum.all?(emails, &String.match?(&1, ~r/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/))
+  def handle_event(
+        "change",
+        %{"id" => "emails", "value" => emails},
+        %{assigns: %{is_admin?: true}} = socket
+      )
+      when is_binary(emails) do
+    emails = emails |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
+    emails_valid? = Enum.all?(emails, &Oli.Utils.validate_email/1)
 
     {:noreply, assign(socket, emails: emails, emails_valid?: emails_valid?)}
   end
 
-  @impl true
-  def handle_event("section_selected", %{"id" => id}, socket) do
-    id = String.to_integer(id)
+  def handle_event("section_selected", %{"id" => id}, socket) when is_binary(id) do
+    with {id, ""} <- Integer.parse(id),
+         true <- Enum.any?(socket.assigns.sections, &(&1.id == id)) do
+      {:noreply, toggle_section(socket, id)}
+    else
+      _ -> {:noreply, socket}
+    end
+  end
 
+  def handle_event("job_type", %{"job_type" => job_type}, socket) do
+    case Enum.find(JobShortcuts.all(), &(Atom.to_string(&1.value) == job_type)) do
+      nil ->
+        {:noreply, socket}
+
+      shortcut ->
+        {:noreply,
+         assign(socket,
+           job_type: shortcut.value,
+           shortcut: shortcut,
+           required_survey_ids: survey_ids(shortcut.value, socket.assigns.section_ids)
+         )}
+    end
+  end
+
+  def handle_event(event, params, socket),
+    do:
+      delegate_to(
+        {event, params, socket, &__MODULE__.patch_with/2},
+        [&PagedTable.handle_delegated/4]
+      )
+
+  defp toggle_section(socket, id) do
     # Toggle the selection
     section_ids =
       case Enum.any?(socket.assigns.section_ids, &(&1 == id)) do
@@ -359,55 +370,26 @@ defmodule OliWeb.Workspaces.CourseAuthor.CreateJobLive do
     # Limit the number of selected sections for non-admin users
     selection_ids =
       case socket.assigns.is_admin? do
-        false -> Enum.take(section_ids, @max_selected)
+        false -> Enum.take(section_ids, socket.assigns.max_selected)
         true -> section_ids
       end
 
     map_set = MapSet.new(selection_ids)
 
-    required_survey_ids =
-      case socket.assigns.shortcut.value do
-        :required_survey -> Datasets.fetch_required_survey_ids(selection_ids)
-        _ -> []
-      end
-
     data = Map.put(socket.assigns.table_model.data, :selected_ids, map_set)
     table_model = %{socket.assigns.table_model | data: data}
 
-    {:noreply,
-     assign(socket,
-       section_ids: section_ids,
-       table_model: table_model,
-       required_survey_ids: required_survey_ids
-     )}
+    assign(socket,
+      section_ids: selection_ids,
+      table_model: table_model,
+      required_survey_ids: survey_ids(socket.assigns.shortcut.value, selection_ids)
+    )
   end
 
-  @impl Phoenix.LiveView
-  def handle_event("job_type", %{"job_type" => job_type}, socket) do
-    job_type = String.to_existing_atom(job_type)
-    shortcut = JobShortcuts.get(job_type)
+  defp survey_ids(:required_survey, section_ids),
+    do: Datasets.fetch_required_survey_ids(section_ids)
 
-    required_survey_ids =
-      case shortcut.value do
-        :required_survey -> Datasets.fetch_required_survey_ids(socket.assigns.section_ids)
-        _ -> []
-      end
-
-    {:noreply,
-     assign(socket,
-       job_type: job_type,
-       shortcut: shortcut,
-       required_survey_ids: required_survey_ids
-     )}
-  end
-
-  @impl true
-  def handle_event(event, params, socket),
-    do:
-      delegate_to(
-        {event, params, socket, &__MODULE__.patch_with/2},
-        [&PagedTable.handle_delegated/4]
-      )
+  defp survey_ids(_preset, _section_ids), do: []
 
   defp determine_total(projects) do
     case projects do

@@ -5,6 +5,7 @@ defmodule Oli.Analytics.Datasets.Test do
 
   alias Oli.Analytics.Datasets
   alias Oli.Analytics.Datasets.DatasetJob
+  alias Oli.Analytics.Datasets.EmrServerless
   alias Oli.Analytics.Datasets.JobConfig
   alias Oli.Repo.{Paging, Sorting}
   alias Oli.Test.MockHTTP
@@ -38,6 +39,90 @@ defmodule Oli.Analytics.Datasets.Test do
   describe "update job statuses" do
     setup do
       Seeder.base_project_with_resource2()
+    end
+
+    test "keeps EMR pagination and matches run IDs within their application", %{
+      project: project,
+      author: author
+    } do
+      common = %{project_id: project.id, initiated_by_id: author.id, job_run_id: "shared-run"}
+
+      {:ok, first} = job(Map.merge(common, %{application_id: "first", job_id: "first-output"}))
+      {:ok, second} = job(Map.merge(common, %{application_id: "second", job_id: "second-output"}))
+      {:ok, runner} = job(Map.merge(common, %{application_id: nil, job_id: "runner-output"}))
+
+      expect(MockHTTP, :get, 3, fn url, _ ->
+        uri = URI.parse(url)
+
+        body =
+          case {uri.path, URI.decode_query(uri.query)["nextToken"]} do
+            {"/applications/first/jobruns", nil} ->
+              %{"jobRuns" => [], "nextToken" => "next"}
+
+            {"/applications/first/jobruns", "next"} ->
+              %{"jobRuns" => [%{"id" => "shared-run", "state" => "SUCCESS"}]}
+
+            {"/applications/second/jobruns", nil} ->
+              %{"jobRuns" => [%{"id" => "shared-run", "state" => "RUNNING"}]}
+          end
+
+        {:ok, %HTTPoison.Response{status_code: 200, body: Jason.encode!(body)}}
+      end)
+
+      assert Datasets.update_job_statuses() ==
+               {:ok, [{first.id, :success}, {second.id, :running}]}
+
+      assert %DateTime{} = Repo.get!(DatasetJob, first.id).finished_on
+      assert Repo.get!(DatasetJob, runner.id).status == :pending
+      verify!()
+    end
+
+    test "preserves the order of jobs within and across EMR pages" do
+      first = %{"id" => "first", "state" => "RUNNING"}
+      second = %{"id" => "second", "state" => "SUCCESS"}
+      third = %{"id" => "third", "state" => "PENDING"}
+
+      expect(MockHTTP, :get, 2, fn url, _headers ->
+        page =
+          case URI.decode_query(URI.parse(url).query)["nextToken"] do
+            nil -> %{"jobRuns" => [first, second], "nextToken" => "next"}
+            "next" -> %{"jobRuns" => [third]}
+          end
+
+        {:ok, %HTTPoison.Response{status_code: 200, body: Jason.encode!(page)}}
+      end)
+
+      assert {:ok, [^first, ^second, ^third]} = EmrServerless.get_jobs("app", DateTime.utc_now())
+      verify!()
+    end
+
+    test "the worker still polls existing EMR jobs with admission disabled", %{
+      project: project,
+      author: author
+    } do
+      previous = Application.fetch_env!(:oli, :dataset_generation)
+      on_exit(fn -> Application.put_env(:oli, :dataset_generation, previous) end)
+
+      Application.put_env(
+        :oli,
+        :dataset_generation,
+        Keyword.merge(previous, enabled: false, provider: :aws_emr)
+      )
+
+      {:ok, existing} =
+        job(%{project_id: project.id, initiated_by_id: author.id, job_run_id: "active-run"})
+
+      expect(MockHTTP, :get, fn _, _ ->
+        {:ok,
+         %HTTPoison.Response{
+           status_code: 200,
+           body: ~s({"jobRuns":[{"id":"active-run","state":"RUNNING"}]})
+         }}
+      end)
+
+      assert :ok = OliWeb.DatasetStatusPoller.perform(%Oban.Job{})
+      assert Repo.get!(DatasetJob, existing.id).status == :running
+      verify!()
     end
 
     @tag :flaky

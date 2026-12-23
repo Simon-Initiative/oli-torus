@@ -4,9 +4,7 @@ defmodule Oli.Analytics.Datasets do
   in the system. This module provides a single, high level API encapsulating
   both the internal and external operations required for the dataset job lifecycle.
 
-  The external operations are provided through the AWS EMR serverless environment, but
-  it is intentional to hide all aspects of that environment from the caller, so that
-  it can be swapped out for a different provider or implementation in the future.
+  Submissions use AWS EMR Serverless or Dataset Runner, depending on the deployment setting.
 
   The primary operations and the functions that are exposed are:
 
@@ -15,9 +13,8 @@ defmodule Oli.Analytics.Datasets do
   * `browse_jobs/3` - Browse jobs in the system, with optional filtering and sorting
   * `send_notification_emails/2` - Sends notification emails to the users who initiated the jobs
 
-  The creation of dataset job results in a %DatasetJob{} record being persisted to the
-  database and the job being submitted to the EMR serverless environment.  The remote EMR
-  environment is polled periodically by `update_job_statuses/0`, which updates the status of
+  The create flow stages the lookup, submits the export, and then saves a DatasetJob record.
+  `update_job_statuses/0` periodically polls EMR and updates the status of
   all active jobs in the system.  When a job reaches a terminal state, the users who initiated
   the job are notified by email.
 
@@ -26,24 +23,30 @@ defmodule Oli.Analytics.Datasets do
   %DatasetJob{} records, which can be used to display a list of jobs in the UI - particularly in
   tabular form.
 
-  Jobs executing in the current EMR serverless environment generate and store result files
-  in an S3 bucket.  These result sets typically are comprised of several files.  A manifest file
-  in JSON format is generated for each job, which contains metadata about the job and the URL locations
-  of all of the result files. This manifest file can be fetched from S3 and decoded into a map
-  by `fetch_manifest/1`.
+  Each successful job writes a manifest identifying its result files. `fetch_result_files/1`
+  reads the manifest and returns the files available for download.
 
   """
 
   require Logger
 
-  alias Oli.Analytics.Datasets.JobConfig
-  alias Oli.Analytics.Datasets.DatasetJob
-  alias Oli.Analytics.Datasets.Utils
-  alias Oli.Analytics.Datasets.Settings
-  alias Oli.Analytics.Datasets.BrowseJobOptions
-  alias Oli.Analytics.Datasets.EmrServerless
+  alias Oli.Analytics.Datasets.{
+    BrowseJobOptions,
+    DatasetJob,
+    EmrServerless,
+    JobConfig,
+    JobShortcuts,
+    Runner,
+    RunnerArtifacts,
+    RunnerRequest,
+    Settings,
+    Utils
+  }
 
-  alias Oli.{Email, Mailer}
+  alias Oli.{Accounts, Email, Mailer}
+  alias Oli.Accounts.Author
+  alias Oli.Authoring.Course.Project
+  alias Oli.Delivery.Sections.Section
 
   alias Oli.Repo.{Paging, Sorting}
   alias ExAws.S3
@@ -52,8 +55,12 @@ defmodule Oli.Analytics.Datasets do
   import Ecto.Query
   require Logger
 
-  @terminal_emr_states ["SUCCESS", "FAILED", "CANCELLED"]
+  @emr_statuses Map.new(DatasetJob.statuses(), &{&1 |> Atom.to_string() |> String.upcase(), &1})
   @terminal_states [:success, :failed, :cancelled]
+  @author_section_limit 5
+
+  @doc "Returns the maximum number of sections for a non-admin author export."
+  def author_section_limit, do: @author_section_limit
 
   @doc """
   Retrieves a job by its id ensuring that it belongs to the asserted
@@ -78,92 +85,280 @@ defmodule Oli.Analytics.Datasets do
     Repo.one(query)
   end
 
-  @doc """
-  For a succesfully completed job, fetches the JSON manifest file from S3
-  and decodes it into a map.
-  """
-  def fetch_manifest(%DatasetJob{job_id: job_id, status: :success}) do
-    file_path = "#{job_id}/manifest.json"
+  @doc "Returns filenames with EMR URLs or verified Runner keys for a completed job."
+  def fetch_result_files(%DatasetJob{status: :success} = job) do
+    provider = artifact_provider(job)
 
-    Logger.info("Fetching manifest for job #{job_id}")
+    case result_files(job, provider) do
+      {:ok, _files} = result ->
+        result
 
-    case S3.get_object(Settings.context_bucket(), file_path)
-         |> ExAws.request() do
-      {:ok, result} ->
-        Logger.debug("Manifest fetched for job #{job_id}")
-        {:ok, Poison.decode!(result.body)}
+      {:error, reason} = result ->
+        Logger.warning(
+          "Dataset artifact fetch failed for job #{job.id} (#{provider}, manifest): #{reason}"
+        )
 
-      {:error, e} ->
-        Logger.error("Failed to fetch manifest for job #{job_id}: #{format_error(e)}")
-        {:error, e}
+        result
     end
   end
 
-  @doc """
-  Returns the full URL for the dataset job's lookup JSON file in S3.
-  """
-  def lookup_url(%DatasetJob{job_id: job_id}) do
-    file_path = "contexts/#{job_id}.json"
-
-    {:ok, url} =
-      :s3
-      |> ExAws.Config.new([])
-      |> ExAws.S3.presigned_url(:get, Settings.context_bucket(), file_path, [])
-
-    # Now parse off the query string, as we don't want to expose the signed URL
-    case String.split(url, "?") do
-      [url | _rest] -> url
-      _ -> url
+  defp result_files(job, :oli_dataset_runner) do
+    with {:ok, keys} <- RunnerArtifacts.manifest_keys(job) do
+      {:ok, Enum.map(keys, &runner_file/1)}
     end
   end
 
+  defp result_files(job, :aws_emr) do
+    with {:ok, %{body: body}} <-
+           S3.get_object(Settings.context_bucket(), "#{job.job_id}/manifest.json")
+           |> ExAws.request(),
+         {:ok, %{"chunks" => chunks}} when is_list(chunks) <- Poison.decode(body),
+         true <- Enum.all?(chunks, &is_binary/1) do
+      {:ok, Enum.map(chunks, &{download_filename(&1), &1})}
+    else
+      _ -> {:error, :manifest_unavailable}
+    end
+  end
+
+  defp download_filename(url) do
+    case URI.parse(url).path do
+      nil -> url
+      path -> Path.basename(path)
+    end
+  end
+
+  @doc "Checks whether the author can download a non-anonymized Runner export."
+  def can_download_artifacts?(
+        %DatasetJob{configuration: %JobConfig{anonymize: false}} = job,
+        author
+      ) do
+    artifact_provider(job) == :aws_emr or Accounts.at_least_content_admin?(author)
+  end
+
+  def can_download_artifacts?(%DatasetJob{}, _author), do: true
+
+  @doc "Returns the lookup filename and download source when available."
+  def lookup_file(%DatasetJob{} = job) do
+    case artifact_provider(job) do
+      :oli_dataset_runner ->
+        case RunnerArtifacts.lookup_key(job) do
+          nil -> nil
+          key -> runner_file(key)
+        end
+
+      :aws_emr ->
+        case emr_lookup_url(job) do
+          nil -> nil
+          url -> {"#{job.job_id}.json", url}
+        end
+    end
+  end
+
+  @doc "Generates a short-lived URL for a Runner file returned by this context."
+  def generate_download_url({:runner, key}), do: RunnerArtifacts.sign_download(key)
+
+  defp runner_file(key), do: {Path.basename(key), {:runner, key}}
+
+  defp emr_lookup_url(job) do
+    :s3
+    |> ExAws.Config.new([])
+    |> S3.presigned_url(:get, Settings.context_bucket(), "contexts/#{job.job_id}.json", [])
+    |> case do
+      {:ok, url} -> url |> String.split("?", parts: 2) |> hd()
+      {:error, _} -> nil
+    end
+  end
+
+  # EMR output IDs have a timestamp prefix, including failed jobs without an application ID.
+  defp artifact_provider(%DatasetJob{application_id: nil, job_id: output_id})
+       when byte_size(output_id) == 36 do
+    case Ecto.UUID.cast(output_id) do
+      {:ok, ^output_id} -> :oli_dataset_runner
+      _ -> :aws_emr
+    end
+  end
+
+  defp artifact_provider(_job), do: :aws_emr
+
   @doc """
-  Submits a new dataset creation job to the EMR serverless
-  environment for processing.  This is a four step process:
+  Submits a new dataset job to the configured provider, AWS EMR Serverless or Dataset Runner,
+  when dataset admission is enabled and the author can export the selected sections.
 
-  1. Initialize the job with the provided configuration, generating a unique job ID
-  2. Preprocess the job configuration, depending on the job type
-  3. Stage the lookup data in S3 for the job
-  4. Submit the job to the EMR serverless environment
-  5. Persist the job to the database
+  1. Initialize the job with the provided configuration and generate a unique output ID.
+     EMR uses the output ID as its client token. Dataset Runner gets a separate request ID.
+  2. Preprocess the configuration for the job type, including which students to exclude and
+     how many records to put in each chunk. Validate the Dataset Runner request before staging.
+  3. Stage the lookup JSON at `contexts/<output_id>.json` in the provider's configured bucket.
+  4. Submit the job to the selected provider and obtain its run ID.
+  5. Save the job record with the provider's run ID and initial status.
 
-  Any of steps 2-5 can fail, in which case the job will be persisted to the database
-  with a failed status (where possible) and an error will be returned. The error will be
-  logged to the console. If the job
-  submission fails in step 4, it is okay that the context had been successfully
-  staged in step 3, as the staging is done in a way that is idempotent for job ids, but more
-  importantly, retries of the entire job creation process results in a new context
-  being staged in S3 for a new job id.
+  Admission, authorization, and request validation errors return before staging. If staging
+  or submission fails, Torus logs the error, attempts to save a failed job record, and returns
+  an error. A failed staging write prevents submission. If Torus loses the submission response
+  or cannot save an accepted job, the staged lookup or remote run may be left behind. Torus does
+  not automatically retry interrupted submissions. A new submission generates fresh IDs and
+  stages a new lookup object.
 
   ## Examples
 
-      iex> Datasets.create_job(:datashop, 1, 2, %JobConfig{chunk_size: 10_000})
+      iex> Datasets.create_job(:datashop, 1, 2, %JobConfig{section_ids: [3], chunk_size: 500})
       {:ok, %DatasetJob{...}}
 
-      iex> Datasets.create_job(:custom, 1, 2, %JobConfig{excluded_fields: [:response]})
+      iex> Datasets.create_job(:custom, 1, 2, %JobConfig{
+      ...>   section_ids: [3],
+      ...>   event_type: "attempt_evaluated",
+      ...>   event_sub_types: ["part_attempt_evaluated"],
+      ...>   excluded_fields: ["response"]
+      ...> })
       {:ok, %DatasetJob{...}}
   """
-  def create_job(job_type, project_id, initiated_by_id, %JobConfig{} = config) do
-    Logger.info("Dataset job creation initiated for project #{project_id}, job type #{job_type}")
+  def create_job(job_type, project_id, author_id, %JobConfig{} = config) do
+    create_job(job_type, project_id, author_id, config, [], false)
+  end
 
-    with {:ok, job} <- init(job_type, project_id, initiated_by_id, config),
-         {:ok, job} <- step(job, &preprocess/1, :preprocess),
-         {:ok, job} <- step(job, &stage_lookup_data/1, :stage_lookup_data),
-         {:ok, job} <- step(job, &submit/1, :submit),
+  @doc "Validates an export preset and submits it through the selected provider."
+  def create_job_from_preset(preset, project_id, author_id, section_ids, opts \\ []) do
+    with {:ok, {type, config, emails}} <- preset_config(preset, section_ids, opts) do
+      create_job(type, project_id, author_id, config, emails, preset == :required_survey)
+    end
+  end
+
+  defp create_job(type, project_id, author_id, config, emails, required_survey?) do
+    with :ok <- check_admission(),
+         {:ok, author} <- authorize_export(project_id, author_id),
+         admin? = Accounts.at_least_content_admin?(author),
+         :ok <- check_active_jobs(admin?, project_id, author_id),
+         {:ok, config} <- validate_selection(config, project_id, admin?),
+         {:ok, config} <- resolve_survey(config, required_survey?),
+         {:ok, emails} <- validate_recipients(emails, author, admin?) do
+      provider = Settings.provider()
+
+      init(type, project_id, author_id, config, provider)
+      |> preprocess()
+      |> Map.put(:notify_emails, emails)
+      |> submit_export(provider)
+    end
+  end
+
+  defp preset_config(preset, section_ids, opts) do
+    case JobShortcuts.get(preset) do
+      nil ->
+        {:error, "Select a valid dataset type"}
+
+      _ ->
+        {type, config} = JobShortcuts.configure(preset, section_ids)
+        config = %{config | anonymize: Keyword.get(opts, :anonymize, true)}
+        {:ok, {type, config, Keyword.get(opts, :notify_emails, [])}}
+    end
+  end
+
+  defp check_admission do
+    case Settings.enabled?() do
+      true -> :ok
+      false -> {:error, "Dataset submission is disabled (DATASET_ENABLED)"}
+    end
+  end
+
+  defp authorize_export(project_id, author_id) do
+    with %Author{} = author <- Accounts.get_author(author_id),
+         %Project{status: :active} = project <- Repo.get(Project, project_id),
+         true <- Accounts.can_access?(author, project) do
+      {:ok, author}
+    else
+      _ -> {:error, "You do not have access to this project"}
+    end
+  end
+
+  defp check_active_jobs(true, _project_id, _author_id), do: :ok
+
+  defp check_active_jobs(false, project_id, author_id) do
+    case has_active_job?(author_id, project_id) do
+      true -> {:error, "You already have an active dataset job for this project"}
+      false -> :ok
+    end
+  end
+
+  defp validate_selection(
+         %JobConfig{section_ids: ids, anonymize: anonymize} = config,
+         project_id,
+         admin?
+       ) do
+    with true <- is_boolean(anonymize) and (anonymize or admin?),
+         true <- is_list(ids) and Enum.all?(ids, &RunnerRequest.valid_id?/1),
+         [_ | _] = section_ids <- Enum.uniq(ids),
+         :ok <- check_section_limit(section_ids, admin?),
+         true <- sections_in_project?(section_ids, project_id) do
+      {:ok, %{config | section_ids: section_ids}}
+    else
+      {:error, _} = error -> error
+      _ -> {:error, "Select valid course sections in this project and permitted export options"}
+    end
+  end
+
+  defp check_section_limit(section_ids, false) when length(section_ids) > @author_section_limit,
+    do: {:error, "Select at most #{@author_section_limit} course sections"}
+
+  defp check_section_limit(_section_ids, _admin?), do: :ok
+
+  defp sections_in_project?(section_ids, project_id) do
+    query =
+      from s in Section,
+        where: s.id in ^section_ids and s.type == :enrollable and s.base_project_id == ^project_id
+
+    Repo.aggregate(query, :count) == length(section_ids)
+  end
+
+  defp resolve_survey(config, false), do: {:ok, config}
+
+  defp resolve_survey(config, true) do
+    case fetch_required_survey_ids(config.section_ids) do
+      [] -> {:error, "Select a course section with a required survey"}
+      ids -> {:ok, %{config | page_ids: ids}}
+    end
+  end
+
+  defp validate_recipients([], _author, _admin?), do: {:ok, []}
+
+  defp validate_recipients(emails, author, true) when is_list(emails) do
+    with true <- Enum.all?(emails, &is_binary/1),
+         trimmed = Enum.map(emails, &String.trim/1),
+         true <- Enum.all?(trimmed, &Oli.Utils.validate_email/1) do
+      author_email = String.downcase(author.email)
+
+      {:ok,
+       trimmed
+       |> Enum.uniq_by(&String.downcase/1)
+       |> Enum.reject(&(String.downcase(&1) == author_email))}
+    else
+      _ -> {:error, "Enter valid notification email addresses"}
+    end
+  end
+
+  defp validate_recipients(_emails, _author, _admin?),
+    do: {:error, "Only content admins can add notification recipients"}
+
+  defp submit_export(job, provider) do
+    with {:ok, request} <- prepare_request(job, provider),
+         {:ok, job} <- step(job, &stage_lookup_data(&1, provider, request), :stage_lookup_data),
+         {:ok, job} <- step(job, &submit(&1, provider, request), :submit),
          {:ok, job} <- persist(job) do
-      Logger.info(
-        "Dataset job successfully created for project #{project_id}, job id #{job.job_id}"
-      )
-
       {:ok, job}
     else
-      {:error, {job, error, step}} ->
-        handle_create_job_failure(job, error, step)
+      {:error, {job, error, stage}} ->
+        handle_create_job_failure(job, error, stage)
 
-      {:error, error} ->
-        Logger.error("Failed to create dataset job: #{format_error(error)}")
-        {:error, format_error(error)}
+      {:error, reason} when is_binary(reason) ->
+        {:error, reason}
+
+      {:error, _reason} ->
+        {:error, "Could not save the dataset job"}
     end
+  end
+
+  defp prepare_request(_job, :aws_emr), do: {:ok, nil}
+
+  defp prepare_request(job, :oli_dataset_runner) do
+    RunnerRequest.build(job, Ecto.UUID.generate(), Settings.runner())
   end
 
   def is_terminal_state?(status) do
@@ -208,14 +403,9 @@ defmodule Oli.Analytics.Datasets do
           Logger.error("Job #{job_id} not found")
 
         _ ->
-          emails = job.notify_emails ++ [job.email]
-
-          Enum.each(emails, fn email ->
-            # Send the notification email
-            Logger.debug(
-              "Sending dataset notification email to #{email} for job id #{job.job_id}"
-            )
-
+          (job.notify_emails ++ [job.email])
+          |> Enum.uniq_by(&String.downcase/1)
+          |> Enum.each(fn email ->
             deliver_completion_email(email, url_builder_fn.(job.project_slug, job.id))
           end)
       end
@@ -323,15 +513,11 @@ defmodule Oli.Analytics.Datasets do
   in the system, false otherwise.
   """
   def has_active_job?(user_id, project_id) do
-    terminal_states =
-      @terminal_emr_states
-      |> Enum.map(fn status -> String.downcase(status) end)
-
     DatasetJob
     |> where(
       [j],
       j.project_id == ^project_id and j.initiated_by_id == ^user_id and
-        j.status not in ^terminal_states
+        j.status not in ^@terminal_states
     )
     |> Repo.exists?()
   end
@@ -371,98 +557,81 @@ defmodule Oli.Analytics.Datasets do
   end
 
   @doc """
-  Updates the status of all active jobs in the database by querying the EMR serverless
-  environment and checking on their ground truth statuses.  This is multi step process:
-
-  1. Fetch the application and job run ids from the DB for all jobs that are not in a terminal state,
-  grouped by application id.
-
-  2. Fetch the job statuses in bulk by using the application id from the EMR serverless environment.
-  We also have to consider that over time the application id may change, so we need to fetch job
-  statuses for more than one application id.
-
-  3. We then determine which statuses have changed, and then issue a bulk update to the database.
-
-  This function guarantees that we do 1 DB read and 1 DB write.  We cannot put an upper bound on the
-  number of API calls to the EMR serverless environment, as this is dependent on the number of active
-  jobs in the system (and the fact that we can only fetch 50 jobs statuses at a time) and the number
-  of applications tied to these jobs.  We expect low volume of jobs, so this should result in a
-  at most 1 or 2 API calls to the EMR serverless environment.
-
-  This function returns {:ok, []} if there are no jobs to update, or {:ok, [{db_id, new_status}]}
-  for all of the jobs that have been updated.
-
-  ## Examples
-
-      iex> Datasets.update_job_statuses()
-      {:ok, []}
-
-      iex> Datasets.update_job_statuses()
-      {:ok, [{1, :success}, {2, :failed}]}
+  Polls tracked jobs for the configured provider and returns the applied status changes as
+  `{:ok, [{job_id, status}]}`. Each provider uses its existing run identity. Unavailable or
+  unrecognized observations leave the last stored status intact for the next poll.
   """
-  def update_job_statuses() do
-    # Get the application and job run ids for all jobs that are not in a terminal state
-    active_jobs_by_id = fetch_app_job_ids()
+  def update_job_statuses do
+    updates =
+      case Settings.provider() do
+        :aws_emr -> poll_emr_jobs()
+        :oli_dataset_runner -> poll_runner_jobs()
+      end
 
-    Logger.debug("Fetched #{Enum.count(active_jobs_by_id)} active jobs from DB")
+    bulk_update_statuses(updates)
+  end
 
-    Enum.each(active_jobs_by_id, fn {_app_id, jobs} ->
-      Enum.each(jobs, fn job ->
-        Logger.debug("Job #{job.job_id} is run_id #{job.job_run_id} is #{job.status}")
-      end)
+  defp active_jobs_query do
+    from j in DatasetJob,
+      where: j.status not in ^@terminal_states and not is_nil(j.job_run_id)
+  end
+
+  defp poll_emr_jobs do
+    active_jobs_query()
+    |> where([j], not is_nil(j.application_id))
+    |> order_by([j], asc: j.inserted_at)
+    |> Repo.all()
+    |> Enum.group_by(& &1.application_id)
+    |> Enum.flat_map(fn {app_id, [earliest | _] = jobs} ->
+      case EmrServerless.get_jobs(app_id, DateTime.add(earliest.inserted_at, -12, :hour)) do
+        {:ok, snapshots} ->
+          by_run_id = Map.new(snapshots, &{&1["id"], &1["state"]})
+
+          for job <- jobs,
+              {:ok, status} <- [Map.fetch(@emr_statuses, by_run_id[job.job_run_id])],
+              status != job.status do
+            finished_on = if is_terminal_state?(status), do: DateTime.utc_now(:second)
+            {job, status, finished_on}
+          end
+
+        {:error, _} ->
+          Logger.warning("EMR dataset status lookup failed")
+          []
+      end
     end)
+  end
 
-    statuses_by_id =
-      Enum.map(active_jobs_by_id, fn {app_id, [earliest | _rest]} ->
-        twelve_hours_earlier = DateTime.add(earliest.inserted_at, -12, :hour)
-        EmrServerless.get_jobs(app_id, twelve_hours_earlier)
-      end)
-      |> Enum.reduce([], fn result, all ->
-        case result do
-          {:ok, jobs} ->
-            jobs ++ all
+  defp poll_runner_jobs do
+    jobs = active_jobs_query() |> where([j], is_nil(j.application_id)) |> Repo.all()
 
-          {:error, reason} ->
-            Logger.warning("Failed to fetch job statuses: #{format_error(reason)}")
-            all
-        end
-      end)
-      |> Enum.reduce(%{}, fn job, all -> Map.put(all, job["id"], job) end)
+    Oli.TaskSupervisor
+    |> Task.Supervisor.async_stream_nolink(jobs, fn job -> {job, Runner.poll(job)} end,
+      max_concurrency: 4,
+      timeout: 10_000,
+      on_timeout: :kill_task,
+      zip_input_on_exit: true,
+      ordered: false
+    )
+    |> Enum.flat_map(fn
+      {:ok, {job, {:ok, %{status: status, finished_on: finished_on}}}}
+      when status != job.status and not (job.status == :running and status == :queued) ->
+        [{job, status, finished_on}]
 
-    Logger.debug("Fetched #{Enum.count(statuses_by_id)} job statuses from EMR")
+      {:ok, {_job, {:ok, _}}} ->
+        []
 
-    Enum.each(statuses_by_id, fn {job_id, status} ->
-      Logger.debug("Job #{job_id} is [#{Jason.encode!(status)}]")
+      {:ok, {job, {:error, reason}}} ->
+        Logger.warning("Dataset Runner status lookup failed for job #{job.id}: #{reason}")
+        []
+
+      {:exit, {job, :timeout}} ->
+        Logger.warning("Dataset Runner status lookup timed out for job #{job.id}")
+        []
+
+      {:exit, {job, _reason}} ->
+        Logger.warning("Dataset Runner status lookup exited for job #{job.id}")
+        []
     end)
-
-    # Pair up the jobs and their statuses, filtering to those whose have changed
-    to_update =
-      Enum.reduce(active_jobs_by_id, [], fn {_, jobs}, all -> jobs ++ all end)
-      |> Enum.map(fn job -> {job, Map.get(statuses_by_id, job.job_run_id, nil)} end)
-      |> Enum.filter(fn {job, status_job} ->
-        status_job != nil and job.status != status_job["state"] |> from_emr_status()
-      end)
-
-    # Update the job status in the database
-    case to_update do
-      [] ->
-        {:ok, []}
-
-      _ ->
-        case bulk_update_statuses(to_update) do
-          {:ok, _} ->
-            # we want to return back a list of {db_id, new_status} tuples
-            to_update =
-              Enum.map(to_update, fn {db_job, status_job} ->
-                {db_job.id, status_job["state"] |> from_emr_status()}
-              end)
-
-            {:ok, to_update}
-
-          e ->
-            e
-        end
-    end
   end
 
   @doc """
@@ -472,102 +641,97 @@ defmodule Oli.Analytics.Datasets do
   """
   def fetch_required_survey_ids(section_ids) do
     query =
-      Oli.Delivery.Sections.Section
+      Section
       |> where([s], s.id in ^section_ids and not is_nil(s.required_survey_resource_id))
       |> distinct(true)
+      |> order_by([s], s.required_survey_resource_id)
       |> select([s], s.required_survey_resource_id)
 
     Repo.all(query)
   end
 
-  defp init(job_type, project_id, initiated_by_id, %JobConfig{} = config) do
-    # The job_id will be a combination of the current timestamp and a UUID,
-    # to ensure uniqueness across all jobs and ALL servers.  The timestamp is
-    # is here to make it easier to identify the job in the AWS console (in the
-    # S3 bucket directory)
-    #
-    # We also must comply with AWS naming conventions for EMR client tokens, which
-    # must be alphanumeric and cannot contain spaces or colons.
+  defp init(job_type, project_id, author_id, config, provider) do
+    %DatasetJob{
+      project_id: project_id,
+      initiated_by_id: author_id,
+      job_id: output_id(provider),
+      job_type: job_type,
+      configuration: config
+    }
+  end
+
+  defp output_id(:oli_dataset_runner), do: Ecto.UUID.generate()
+
+  defp output_id(:aws_emr) do
     readable_timestamp =
       String.replace("#{DateTime.utc_now()}", " ", "_")
       |> String.replace(":", "-")
 
-    job = %DatasetJob{
-      project_id: project_id,
-      initiated_by_id: initiated_by_id,
-      job_id: "#{readable_timestamp}-#{UUID.uuid4()}",
-      job_type: job_type,
-      configuration: config
+    "#{readable_timestamp}-#{UUID.uuid4()}"
+  end
+
+  defp preprocess(%DatasetJob{job_type: job_type, configuration: config} = job) do
+    ignored_student_ids =
+      config.section_ids |> Utils.determine_ignored_student_ids() |> Enum.sort()
+
+    chunk_size =
+      case job_type do
+        :custom -> Utils.determine_chunk_size(config.excluded_fields)
+        :datashop -> config.chunk_size
+      end
+
+    %{
+      job
+      | configuration: %{
+          config
+          | ignored_student_ids: ignored_student_ids,
+            chunk_size: chunk_size
+        }
     }
-
-    Logger.debug("Initialized dataset job #{job.job_id}")
-
-    {:ok, job}
   end
 
-  defp preprocess(%DatasetJob{job_type: :custom} = job) do
-    job = set_ignore_student_ids(job)
-
-    %JobConfig{} = current_config = job.configuration
-    chunk_size = Utils.determine_chunk_size(current_config.excluded_fields)
-    config = %JobConfig{current_config | chunk_size: chunk_size}
-
-    Logger.debug("Preprocessed dataset job #{job.job_id}")
-
-    {:ok, %DatasetJob{job | configuration: config}}
-  end
-
-  defp preprocess(%DatasetJob{job_type: :datashop} = job) do
-    job = set_ignore_student_ids(job)
-
-    Logger.debug("Preprocessed dataset job #{job.job_id}")
-
-    {:ok, job}
-  end
-
-  defp stage_lookup_data(%DatasetJob{} = job) do
-    Logger.debug("Staging lookup data for dataset job #{job.job_id}")
-
-    build_json_context(job)
-    |> stage_json_context(job)
-  end
-
-  defp set_ignore_student_ids(%DatasetJob{configuration: config} = job) do
-    ignored_student_ids = Utils.determine_ignored_student_ids(config.section_ids)
-    %JobConfig{} = current_config = job.configuration
-    config = %JobConfig{current_config | ignored_student_ids: ignored_student_ids}
-    %DatasetJob{job | configuration: config}
-  end
-
-  defp build_json_context(%DatasetJob{project_id: project_id, configuration: config}) do
-    include_users? = config.anonymize == false
-
-    result =
-      Oli.Analytics.Datasets.Utils.context_sql(config.section_ids, include_users?)
-      |> Repo.query([project_id, project_id, project_id, project_id])
-
-    case result do
-      {:ok, %Postgrex.Result{rows: [[context]]}} ->
-        {:ok, context}
-
-      e ->
-        e
+  defp stage_lookup_data(job, provider, request) do
+    with {:ok, bytes} <- encode_lookup(job),
+         {:ok, _} <- upload_lookup(job, bytes, provider, request) do
+      {:ok, job}
     end
   end
 
-  defp stage_json_context({:error, e}, _), do: {:error, e}
+  defp upload_lookup(job, bytes, :aws_emr, _request) do
+    Settings.context_bucket()
+    |> S3.put_object("contexts/#{job.job_id}.json", bytes)
+    |> Oli.HTTP.aws().request()
+  end
 
-  defp stage_json_context({:ok, context}, %DatasetJob{job_id: job_id} = job) do
-    context_as_str = Poison.encode!(context)
-
-    case S3.put_object(Settings.context_bucket(), "contexts/#{job_id}.json", context_as_str, [])
-         |> ExAws.request() do
-      {:ok, _} -> {:ok, job}
-      e -> e
+  defp upload_lookup(job, bytes, :oli_dataset_runner, request) do
+    with {:ok, config} <- Settings.runner_s3_config(:storage) do
+      request["results_bucket"]
+      |> S3.put_object("contexts/#{job.job_id}.json", bytes, content_type: "application/json")
+      |> ExAws.Operation.perform(config)
+      |> case do
+        {:ok, _} = success -> success
+        {:error, _} -> {:error, "Could not stage the Dataset Runner lookup"}
+      end
     end
   end
 
-  defp submit(%DatasetJob{} = job) do
+  defp encode_lookup(%DatasetJob{project_id: project_id, configuration: config}) do
+    include_users? = not config.anonymize
+    params = [project_id, config.section_ids]
+    params = if include_users?, do: params ++ [config.ignored_student_ids], else: params
+
+    with {:ok, %Postgrex.Result{rows: [[context]]}} <-
+           Repo.query(Utils.context_sql(include_users?), params, log: false),
+         {:ok, bytes} <- Poison.encode(context) do
+      {:ok, bytes}
+    else
+      _ -> {:error, "Could not prepare the dataset lookup"}
+    end
+  end
+
+  defp submit(job, :oli_dataset_runner, request), do: Runner.submit(job, request)
+
+  defp submit(%DatasetJob{} = job, :aws_emr, _request) do
     Logger.debug("About to submit job #{job.job_id}")
 
     case determine_application_id() do
@@ -605,48 +769,30 @@ defmodule Oli.Analytics.Datasets do
     end
   end
 
-  # Updates the status of a collection of jobs whose statuses have changed, based on
-  # the statuses fetched from the EMR serverless environment.  Conditionally, when
-  # the status changes to a terminal state, the finished_on field is updated.
-  defp bulk_update_statuses(to_update) do
-    {values, params, _} =
-      Enum.reduce(to_update, {[], [], 0}, fn {_db_job, status_job}, {values, params, i} ->
-        {
-          values ++ ["($#{i + 1}, $#{i + 2}::timestamp, $#{i + 3})"],
-          params ++
-            [
-              status_job["state"] |> String.downcase(),
-              if status_job["state"] in @terminal_emr_states do
-                DateTime.utc_now()
-              else
-                nil
-              end,
-              status_job["id"]
-            ],
-          i + 3
-        }
-      end)
+  defp bulk_update_statuses([]), do: {:ok, []}
 
-    values = Enum.join(values, ",")
+  defp bulk_update_statuses(updates) do
+    ids = Enum.map(updates, fn {job, _, _} -> job.id end)
+    previous_statuses = Enum.map(updates, fn {job, _, _} -> Atom.to_string(job.status) end)
+    statuses = Enum.map(updates, fn {_, status, _} -> Atom.to_string(status) end)
+    finish_times = Enum.map(updates, fn {_, _, time} -> time && DateTime.to_naive(time) end)
 
+    # A concurrent poll may have applied a newer observation while HTTP requests were in flight.
     sql = """
-      UPDATE dataset_jobs
-      SET
-        status = batch_values.status,
-        finished_on = batch_values.finished_on,
-        updated_at = NOW()
-      FROM (
-          VALUES
-          #{values}
-      ) AS batch_values (status, finished_on, job_run_id)
-      WHERE dataset_jobs.job_run_id = batch_values.job_run_id
+      UPDATE dataset_jobs AS job
+      SET status = updates.status, finished_on = updates.finished_on, updated_at = NOW()
+      FROM unnest($1::bigint[], $2::text[], $3::text[], $4::timestamp[])
+        AS updates(id, previous_status, status, finished_on)
+      WHERE job.id = updates.id AND job.status = updates.previous_status
+      RETURNING job.id, job.status
     """
 
-    Ecto.Adapters.SQL.query(Oli.Repo, sql, params)
-  end
-
-  defp from_emr_status(status_str) do
-    String.downcase(status_str) |> String.to_existing_atom()
+    with {:ok, %{rows: rows}} <- Repo.query(sql, [ids, previous_statuses, statuses, finish_times]) do
+      {:ok,
+       rows
+       |> Enum.map(fn [id, status] -> {id, String.to_existing_atom(status)} end)
+       |> Enum.sort()}
+    end
   end
 
   defp persist(job) do
@@ -677,7 +823,7 @@ defmodule Oli.Analytics.Datasets do
 
     case persist(failed_job) do
       {:ok, _job} ->
-        {:error, format_error(error)}
+        {:error, if(is_binary(error), do: error, else: format_error(error))}
 
       {:error, persist_error} ->
         Logger.error(
@@ -695,18 +841,5 @@ defmodule Oli.Analytics.Datasets do
 
   defp format_error(error) do
     error |> inspect(pretty: true, limit: 5, printable_limit: 2_000)
-  end
-
-  defp fetch_app_job_ids() do
-    # Get the application and job run ids for all jobs that are not in a terminal state
-    query =
-      from(j in DatasetJob,
-        where: j.status in [:submitted, :pending, :scheduled, :running, :cancelling, :queued]
-      )
-
-    Repo.all(query)
-    |> Enum.group_by(fn job -> job.application_id end)
-    # now sort each DatasetJob struct  by earliest inserted_at
-    |> Enum.map(fn {app_id, jobs} -> {app_id, Enum.sort_by(jobs, & &1.inserted_at)} end)
   end
 end
