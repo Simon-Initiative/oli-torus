@@ -26,6 +26,7 @@ defmodule OliWeb.PageDeliveryController do
   alias Oli.Publishing.DeliveryResolver
   alias Oli.Delivery.Metrics
   alias OliWeb.Components.Delivery.AdaptiveIFrame
+  alias OliWeb.Components.Delivery.PageAccessConditionsBanner
   alias OliWeb.Delivery.Instructor.PreviewReturn
   alias OliWeb.Delivery.Instructor.PreviewRoutes
   alias OliWeb.Delivery.Instructor.PreviewViewSwitch
@@ -1049,7 +1050,8 @@ defmodule OliWeb.PageDeliveryController do
           revision.content,
           revision.graded,
           Activities.activities_for_section(),
-          is_instructor: instructor_preview?
+          is_instructor: instructor_preview?,
+          page_access_conditions_banner: true
         )
 
       revision ->
@@ -1209,6 +1211,11 @@ defmodule OliWeb.PageDeliveryController do
       title: revision.title,
       instructor_view: true,
       instructor_preview_shell?: true,
+      # Only the Instructor View page shows the banner, not the screen previews embedded in
+      # dashboards or manual grading.
+      page_access_conditions?:
+        Keyword.get(opts, :page_access_conditions_banner, false) and
+          PageAccessConditionsBanner.gated?(section, revision.resource_id),
       display_curriculum_item_numbering: section.display_curriculum_item_numbering,
       app_params: %{
         activityTypes: activity_types,

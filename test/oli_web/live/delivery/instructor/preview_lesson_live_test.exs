@@ -1158,6 +1158,123 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
     end
   end
 
+  describe "page access conditions banner" do
+    setup [:setup_preview_section]
+
+    test "shows the banner with both links on a gated page", %{
+      conn: conn,
+      section: section,
+      page_revision: page_revision
+    } do
+      section = gate_resource_fixture(section, page_revision.resource_id)
+
+      {:ok, view, _html} =
+        live(conn, PreviewRoutes.lesson_path(section.slug, page_revision.slug))
+
+      assert has_element?(
+               view,
+               "#page-access-conditions-banner-label",
+               "Page Access Conditions"
+             )
+
+      assert has_element?(
+               view,
+               "#page-access-conditions-banner[role='note']",
+               "There are gating conditions applied to this page."
+             )
+
+      refute has_element?(view, "#page-access-conditions-banner", "Instructor preview note")
+
+      assert has_element?(
+               view,
+               "#page-access-conditions-banner a[href='/sections/#{section.slug}/assessment_settings/settings/all']",
+               "assessment settings"
+             )
+
+      assert has_element?(
+               view,
+               "#page-access-conditions-banner a[href='/sections/#{section.slug}/gating_and_scheduling']",
+               "advanced gating tool"
+             )
+    end
+
+    test "shows the banner on a gated practice page", %{
+      conn: conn,
+      section: section,
+      next_page_revision: next_page_revision
+    } do
+      section = gate_resource_fixture(section, next_page_revision.resource_id)
+
+      {:ok, view, _html} =
+        live(conn, PreviewRoutes.lesson_path(section.slug, next_page_revision.slug))
+
+      assert has_element?(
+               view,
+               "#page-access-conditions-banner-label",
+               "Page Access Conditions"
+             )
+    end
+
+    test "shows the banner on a page under a gated container", %{
+      conn: conn,
+      section: section,
+      page_revision: page_revision,
+      container: container
+    } do
+      section = gate_resource_fixture(section, container.resource.id)
+
+      {:ok, view, _html} =
+        live(conn, PreviewRoutes.lesson_path(section.slug, page_revision.slug))
+
+      assert has_element?(view, "#page-access-conditions-banner")
+    end
+
+    test "does not show the banner on a page without gating conditions", %{
+      conn: conn,
+      section: section,
+      page_revision: page_revision
+    } do
+      {:ok, view, _html} =
+        live(conn, PreviewRoutes.lesson_path(section.slug, page_revision.slug))
+
+      refute has_element?(view, "#page-access-conditions-banner")
+    end
+
+    test "shows the banner above a gated adaptive page", %{
+      conn: conn,
+      section: section,
+      adaptive_page_revision: adaptive_page_revision
+    } do
+      section = gate_resource_fixture(section, adaptive_page_revision.resource_id)
+
+      html =
+        conn
+        |> get(PreviewRoutes.adaptive_page_path(section.slug, adaptive_page_revision.slug))
+        |> html_response(200)
+
+      document = Floki.parse_document!(html)
+
+      assert Floki.find(document, "#delivery_container.page-access-conditions") != []
+      assert Floki.find(document, "#page-access-conditions-banner[role='note']") != []
+    end
+
+    test "does not show the banner above an adaptive page without gating conditions", %{
+      conn: conn,
+      section: section,
+      adaptive_page_revision: adaptive_page_revision
+    } do
+      html =
+        conn
+        |> get(PreviewRoutes.adaptive_page_path(section.slug, adaptive_page_revision.slug))
+        |> html_response(200)
+
+      document = Floki.parse_document!(html)
+
+      assert Floki.find(document, "#delivery_container.page-access-conditions") == []
+      assert Floki.find(document, "#page-access-conditions-banner") == []
+    end
+  end
+
   describe "instructor route scopes and legacy preview links" do
     setup [:setup_preview_section]
 
@@ -1825,7 +1942,8 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
      section: map.section,
      page_revision: map.page.revision,
      next_page_revision: map.next_page.revision,
-     adaptive_page_revision: map.adaptive_page_revision}
+     adaptive_page_revision: map.adaptive_page_revision,
+     container: map.container}
   end
 
   defp setup_activity_bank_selection_preview(conn, opts \\ []) do

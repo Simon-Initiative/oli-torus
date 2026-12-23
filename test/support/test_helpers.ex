@@ -453,6 +453,24 @@ defmodule Oli.TestHelpers do
   end
 
   @doc """
+  Restricts a resource (given as a revision or a resource id) in `section` with an expired schedule
+  gate and rewrites the gating index. Returns the updated section.
+  """
+  def gate_resource_fixture(section, %{resource_id: resource_id}),
+    do: gate_resource_fixture(section, resource_id)
+
+  def gate_resource_fixture(%Section{} = section, resource_id) do
+    gating_condition_fixture(%{
+      section_id: section.id,
+      resource_id: resource_id,
+      data: %{end_datetime: yesterday()}
+    })
+
+    {:ok, section} = update_resource_gating_index_fixture(section)
+    section
+  end
+
+  @doc """
   Inserts a gating condition for test setup (a schedule gate by default), without the section
   lock, the gating index, or an audit event. Product code writes conditions through
   `Oli.Delivery.Gating.Audited`.

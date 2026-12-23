@@ -25,6 +25,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   alias Oli.Resources.Collaboration.CollabSpaceConfig
   alias Oli.Resources.Collaboration.Post
   alias OliWeb.Delivery.Instructor.PreviewReturn
+  alias OliWeb.Delivery.Student.GatingPreview
   alias OliWeb.PreviewContext
   alias OliWeb.Delivery.Student.Utils
   alias OliWeb.Delivery.Student.Lesson.Annotations
@@ -355,6 +356,9 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   def handle_event("survey_scripts_loaded", _params, socket) do
     {:noreply, assign(socket, scripts_loaded: true)}
   end
+
+  def handle_event("toggle_gating_preview", _params, socket),
+    do: {:noreply, GatingPreview.toggle(socket)}
 
   def handle_event("finalize_attempt", _params, socket) do
     finalize_attempt(socket)
@@ -932,14 +936,22 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     end
   end
 
-  def render(%{show_blocking_gates?: true} = assigns) do
+  # Fails closed: only an explicit `gating_preview_revealed?: true` skips the restriction.
+  def render(%{show_blocking_gates?: true} = assigns)
+      when not is_map_key(assigns, :gating_preview_revealed?) or
+             assigns.gating_preview_revealed? != true do
     ~H"""
     <div class="flex flex-col w-full items-center gap-15 flex-1 overflow-auto">
       <div class="flex-1 w-full max-w-[1040px] px-4 sm:px-[80px] pt-4 sm:pt-20 pb-10 flex-col justify-start items-center inline-flex">
+        <GatingPreview.note
+          :if={@gating_preview_eligible?}
+          revealed={false}
+          class="mb-6 w-full"
+        />
         <.page_header
           page_context={@page_context}
           ctx={@ctx}
-          objectives={@objectives}
+          objectives={assigns[:objectives] || []}
           index={@current_page["index"]}
           container_label={
             Utils.get_container_label(
@@ -967,6 +979,11 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     ~H"""
     <div id="fire_page_trigger" phx-hook="FirePageTrigger"></div>
     <.page_content_with_sidebar_layout active_sidebar_panel={@active_sidebar_panel}>
+      <GatingPreview.note
+        :if={@gating_preview_eligible?}
+        revealed={@gating_preview_revealed?}
+        class="mb-6"
+      />
       <.page_header
         page_context={@page_context}
         ctx={@ctx}
@@ -1097,6 +1114,11 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     ~H"""
     <div id="fire_page_trigger" phx-hook="FirePageTrigger"></div>
     <.page_content_with_sidebar_layout active_sidebar_panel={@active_sidebar_panel}>
+      <GatingPreview.note
+        :if={@gating_preview_eligible?}
+        revealed={@gating_preview_revealed?}
+        class="mb-6"
+      />
       <.page_header
         page_context={@page_context}
         ctx={@ctx}
@@ -1198,6 +1220,12 @@ defmodule OliWeb.Delivery.Student.LessonLive do
         />
 
         <div class="flex-1 w-full max-w-[1170px] px-4 sm:px-[80px] lg:px-0 sm:pt-20 pb-24 lg:pb-10 flex-col justify-start items-center gap-10 inline-flex">
+          <%!-- the parent gap-10 minus -mb-4 leaves the 24px gap to the page header --%>
+          <GatingPreview.note
+            :if={@gating_preview_eligible?}
+            revealed={@gating_preview_revealed?}
+            class="-mb-4 w-full"
+          />
           <.page_header
             page_context={@page_context}
             ctx={@ctx}
@@ -1257,6 +1285,12 @@ defmodule OliWeb.Delivery.Student.LessonLive do
         />
 
         <div class="flex-1 w-full max-w-[1040px] px-4 sm:px-[80px] pt-4 sm:pt-20 pb-10 flex-col justify-start items-center gap-10 inline-flex">
+          <%!-- the parent gap-10 minus -mb-4 leaves the 24px gap to the page header --%>
+          <GatingPreview.note
+            :if={@gating_preview_eligible?}
+            revealed={@gating_preview_revealed?}
+            class="-mb-4 w-full"
+          />
           <.page_header
             page_context={@page_context}
             ctx={@ctx}
@@ -1426,6 +1460,11 @@ defmodule OliWeb.Delivery.Student.LessonLive do
           "flex-1 px-[80px] relative",
           if(@active_sidebar_panel == :notes, do: "xl:mr-[80px]")
         ]}>
+          <GatingPreview.note
+            :if={@gating_preview_eligible?}
+            revealed={@gating_preview_revealed?}
+            class="mx-auto my-6 max-w-[720px]"
+          />
           <div
             class="flex justify-center items-start self-start w-full"
             id="adaptive_with_chrome_container"
@@ -1501,6 +1540,11 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       }
     </style>
 
+    <GatingPreview.note
+      :if={@gating_preview_eligible?}
+      revealed={@gating_preview_revealed?}
+      class="mx-auto my-6 max-w-[720px]"
+    />
     <div
       class="flex justify-center items-start self-start w-full"
       id="adaptive_with_chrome_container"
