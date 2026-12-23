@@ -4,6 +4,9 @@ defmodule Oli.Analytics.Summary.ResponseLabel do
     :label
   ]
 
+  # Leave space for the other columns in the resource_part_responses B-tree key.
+  @max_adaptive_response_bytes 2_048
+
   def build(_part_attempt, "oli_file_upload"), do: unsupported()
   def build(part_attempt, "oli_adaptive"), do: from_adaptive(part_attempt)
   def build(_part_attempt, "oli_embedded"), do: unsupported()
@@ -93,13 +96,26 @@ defmodule Oli.Analytics.Summary.ResponseLabel do
     part = find_adaptive_part(part_attempt)
     stage_values = normalize_stage_values(part_attempt.response)
 
-    case Map.get(part || %{}, "type") do
-      "janus-mcq" -> adaptive_choice_label(part_attempt, part, stage_values)
-      "janus-dropdown" -> adaptive_dropdown_label(part_attempt, part, stage_values)
-      "janus-fill-blanks" -> adaptive_fill_blanks_label(part_attempt, part, stage_values)
-      _ -> adaptive_value_label(part_attempt, stage_values)
-    end
+    result =
+      case Map.get(part || %{}, "type") do
+        "janus-mcq" -> adaptive_choice_label(part_attempt, part, stage_values)
+        "janus-dropdown" -> adaptive_dropdown_label(part_attempt, part, stage_values)
+        "janus-fill-blanks" -> adaptive_fill_blanks_label(part_attempt, part, stage_values)
+        _ -> adaptive_value_label(part_attempt, stage_values)
+      end
+
+    %{result | response: limit_adaptive_response(result.response)}
   end
+
+  defp limit_adaptive_response(response)
+       when byte_size(response) > @max_adaptive_response_bytes do
+    digest = :crypto.hash(:sha256, response) |> Base.encode16(case: :lower)
+    suffix = "… [sha256:#{digest}]"
+    preview = String.byte_slice(response, 0, @max_adaptive_response_bytes - byte_size(suffix))
+    preview <> suffix
+  end
+
+  defp limit_adaptive_response(response), do: response
 
   defp from_choices(part_attempt, labeller \\ &letters_from_choices/2) do
     part_attempt.activity_revision.content
@@ -205,17 +221,19 @@ defmodule Oli.Analytics.Summary.ResponseLabel do
   end
 
   defp adaptive_value_label(part_attempt, stage_values) do
+    part_id = part_attempt.part_id
+
     value =
       first_present([
-        stage_value(stage_values, part_attempt.part_id, "text"),
-        stage_value(stage_values, part_attempt.part_id, "value"),
-        adaptive_stage_value_summary(stage_values, part_attempt.part_id),
-        extract_input(part_attempt.response)
-      ])
+        stage_value(stage_values, part_id, "text"),
+        stage_value(stage_values, part_id, "value")
+      ]) ||
+        adaptive_stage_value_summary(stage_values, part_id) ||
+        normalize_scalar_value(extract_input(part_attempt.response))
 
-    case normalize_scalar_value(value) do
+    case value do
       nil -> empty()
-      normalized -> to_struct(normalized, normalized)
+      value -> to_struct(value, value)
     end
   end
 
@@ -296,7 +314,7 @@ defmodule Oli.Analytics.Summary.ResponseLabel do
     stage_values
     |> Enum.reduce([], fn {path, value}, acc ->
       case Regex.run(~r/^stage\.#{Regex.escape(part_id)}\.(.+)$/, path, capture: :all_but_first) do
-        [key] ->
+        [key] when key not in ["enabled", "customCssClass"] ->
           case normalize_scalar_value(value) do
             nil -> acc
             normalized -> [%{key: key, value: normalized} | acc]
@@ -306,7 +324,6 @@ defmodule Oli.Analytics.Summary.ResponseLabel do
           acc
       end
     end)
-    |> Enum.reject(fn %{key: key} -> key in ["enabled", "customCssClass"] end)
     |> Enum.sort_by(& &1.key)
     |> case do
       [] ->
@@ -372,10 +389,38 @@ defmodule Oli.Analytics.Summary.ResponseLabel do
   defp normalize_scalar_value(value) when is_integer(value), do: Integer.to_string(value)
   defp normalize_scalar_value(value) when is_float(value), do: to_string(value)
 
-  defp normalize_scalar_value(value) when is_list(value),
-    do: value |> Enum.map(&to_string/1) |> Enum.join(", ") |> blank_to_nil()
+  defp normalize_scalar_value(value) when is_list(value) do
+    if Enum.all?(value, &(is_binary(&1) or is_number(&1) or is_atom(&1))) do
+      value |> Enum.map_join(", ", &to_string/1) |> blank_to_nil()
+    else
+      encode_structured_value(value)
+    end
+  end
+
+  defp normalize_scalar_value(value) when is_map(value) and not is_struct(value),
+    do: encode_structured_value(value)
 
   defp normalize_scalar_value(_), do: nil
+
+  defp encode_structured_value(value) do
+    case value |> order_json_objects() |> Jason.encode(maps: :strict) do
+      {:ok, json} -> json
+      {:error, _} -> nil
+    end
+  rescue
+    Protocol.UndefinedError -> nil
+  end
+
+  # The formatted value is used to group responses, so object key order must be stable.
+  defp order_json_objects(value) when is_map(value) and not is_struct(value) do
+    value
+    |> Enum.sort()
+    |> Enum.map(fn {key, nested} -> {key, order_json_objects(nested)} end)
+    |> Jason.OrderedObject.new()
+  end
+
+  defp order_json_objects(value) when is_list(value), do: Enum.map(value, &order_json_objects/1)
+  defp order_json_objects(value), do: value
 
   defp normalize_integer(value) when is_integer(value), do: value
 
