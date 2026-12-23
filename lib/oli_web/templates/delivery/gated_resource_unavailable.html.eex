@@ -1,3 +1,6 @@
+<%= if assigns[:gating_preview] do %>
+  <%= render("_gating_preview_note.html", gating_preview: @gating_preview, action: @conn.request_path, return_to: @conn.query_params["return_to"], class: "mx-auto mt-6 max-w-[720px]") %>
+<% end %>
 <div class="container">
   <div class="grid grid-cols-12">
     <div class="col-span-12 text-center pt-4">

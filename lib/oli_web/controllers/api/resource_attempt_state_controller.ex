@@ -10,6 +10,8 @@ defmodule OliWeb.Api.ResourceAttemptStateController do
 
   alias OpenApiSpex.Schema
 
+  plug OliWeb.Plugs.PreviewAttemptOwner, resource: ["resource_attempt_guid"]
+
   @moduledoc tags: ["User State Service: Extrinsic State"]
 
   @attempt_parameters [

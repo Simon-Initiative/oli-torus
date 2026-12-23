@@ -138,8 +138,10 @@ defmodule Oli.Repo.Migrations.MigrateAuditLogEventsToPartitioned do
     flush()
   end
 
-  # A detached partition keeps its truncate trigger, which blocks dropping the guard function, and
-  # its name, which blocks recreating that partition. Operators drop or reattach it first.
+  # A detached partition keeps its own guard triggers (truncate, and the row guard when it was
+  # created on the partition rather than cloned from the parent), which block dropping the guard
+  # function, and its name, which blocks recreating that partition. Operators drop or reattach it
+  # first.
   defp refuse_detached_partitions! do
     %{rows: rows} =
       repo().query!("""
@@ -707,7 +709,14 @@ defmodule Oli.Repo.Migrations.MigrateAuditLogEventsToPartitioned do
       FOR VALUES FROM ('#{Date.to_iso8601(from)} 00:00:00+00') TO ('#{Date.to_iso8601(to)} 00:00:00+00')
     """)
 
-    # Statement triggers are not inherited, so each partition blocks TRUNCATE itself.
+    # PostgreSQL 12 rejects BEFORE row triggers on a partitioned table, and statement triggers
+    # are not inherited, so each partition carries both guards itself.
+    execute("""
+    CREATE TRIGGER audit_log_events_append_only
+      BEFORE UPDATE OR DELETE ON #{name}
+      FOR EACH ROW EXECUTE FUNCTION audit_log_events_append_only()
+    """)
+
     execute("""
     CREATE TRIGGER audit_log_events_no_truncate
       BEFORE TRUNCATE ON #{name}
@@ -750,7 +759,10 @@ defmodule Oli.Repo.Migrations.MigrateAuditLogEventsToPartitioned do
   # Rows are append-only unless a documented procedure sets oli.audit_log_allow_mutation in its
   # own transaction. UPDATE, DELETE, and TRUNCATE are blocked; detaching or dropping a partition
   # is not a row change and is unaffected. A BEFORE trigger returning NULL on the TRUNCATE
-  # statement path is ignored, so one function serves both triggers.
+  # statement path is ignored, so one function serves both triggers. The row trigger lives on each
+  # partition (see create_partition/1) because PostgreSQL 12 rejects BEFORE row triggers on a
+  # partitioned table. Databases migrated before that change keep it on the parent, cloned onto
+  # each partition; Oli.Auditing.Partitions handles both.
   defp create_append_only_guard do
     execute("""
     CREATE FUNCTION audit_log_events_append_only() RETURNS trigger
@@ -763,12 +775,6 @@ defmodule Oli.Repo.Migrations.MigrateAuditLogEventsToPartitioned do
       RAISE EXCEPTION 'audit_log_events is append-only';
     END;
     $$
-    """)
-
-    execute("""
-    CREATE TRIGGER audit_log_events_append_only
-      BEFORE UPDATE OR DELETE ON audit_log_events_p
-      FOR EACH ROW EXECUTE FUNCTION audit_log_events_append_only()
     """)
 
     execute("""

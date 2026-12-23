@@ -62,6 +62,7 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
   alias Oli.Repo
   alias Oli.Delivery.Attempts.Scoring
   alias Oli.Resources.Revision
+  alias Oli.Resources.ScoringStrategy
   alias Oli.Delivery.Sections.Section
   alias Oli.Delivery.Sections.SectionResource
 
@@ -105,7 +106,8 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
 
   The returned function takes zero arguments, and returns either :ok or :error.
 
-  This function makes at most three read queries to the database.
+  This function makes at most three read queries to the database, plus one
+  pinned page revision lookup when score-as-you-go has eligible bank siblings.
   """
   def rollup_evaluated(activity_attempt_guid) do
     # First query: retrieve the latest part attempts
@@ -115,9 +117,11 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
     # details about the page they are on
     %{
       activity_attempt_id: activity_attempt_id,
+      bank_points: bank_points,
       activity_id: activity_id,
       resource_attempt_id: resource_attempt_id,
       resource_access_id: resource_access_id,
+      page_revision_id: page_revision_id,
       activity_scoring_strategy_id: activity_scoring_strategy_id,
       page_scoring_strategy_id: page_scoring_strategy_id,
       graded: graded,
@@ -133,6 +137,7 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
 
     %Result{score: score, out_of: out_of} =
       Scoring.calculate_score(activity_scoring_strategy_id, part_attempts)
+      |> rescale_score(bank_points)
 
     case score_as_you_go? do
       # Third query: retrieve portions of all of the activity attempts for this
@@ -156,6 +161,7 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
 
         %Result{score: aggregate_score, out_of: aggregate_out_of} =
           Scoring.calculate_score(page_scoring_strategy_id, all_attempts)
+          |> rescale_score(bank_points)
 
         # Now we calculate page attempt score - across the aggregate scores of all other
         # activities on this page and the one that we just calculated
@@ -171,6 +177,8 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
           end)
           |> List.flatten()
 
+        sibling_bank_points = sibling_bank_points(attempts_for_other_activities, page_revision_id)
+
         all_aggregate_attempts =
           [
             %{
@@ -184,17 +192,20 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
             # If the aggregate out of is nil, this signifies that the activity has not been evaluated yet
             # so we need to use the original score and out_of values, because the original out_of will
             # at least have the "preset" out_of value for the activity
-            case a.aggregate_out_of do
-              nil ->
-                %{score: a.score, out_of: a.out_of, date_evaluated: a.date_evaluated}
+            result =
+              case a.aggregate_out_of do
+                nil ->
+                  %{score: a.score, out_of: a.out_of, date_evaluated: a.date_evaluated}
 
-              _ ->
-                %{
-                  score: a.aggregate_score,
-                  out_of: a.aggregate_out_of,
-                  date_evaluated: a.date_evaluated
-                }
-            end
+                _ ->
+                  %{
+                    score: a.aggregate_score,
+                    out_of: a.aggregate_out_of,
+                    date_evaluated: a.date_evaluated
+                  }
+              end
+
+            rescale_score(result, Map.get(sibling_bank_points, bank_average_selection_id(a)))
           end)
 
         total_scoring_strategy_id = Oli.Resources.ScoringStrategy.get_id_by_type("total")
@@ -262,8 +273,9 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
   end
 
   @doc """
-  For a given resource attempt, roll up the scores from all part attempts
-  to all "active" activity attempts.
+  Rolls up part scores to activity attempts for a resource attempt.
+  Previously evaluated Average-scored bank activities are reported on the
+  selector's scale before the resource attempt is graded.
   """
   def rollup_all(
         resource_attempt,
@@ -279,63 +291,94 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
           get_latest_activity_attempts(resource_attempt.id)
       end
 
-    Enum.reduce_while(
-      activity_attempts,
-      {0, [], [], []},
-      fn activity_attempt,
-         {
-           i,
-           activity_attempt_values,
-           activity_attempt_params,
-           part_attempt_guids
-         } = acc ->
-        if activity_attempt.lifecycle_state != :evaluated and activity_attempt.scoreable do
-          activity_attempt = Map.put(activity_attempt, :resource_attempt, resource_attempt)
+    bank_points_by_selection =
+      bank_average_points_by_selection(activity_attempts, resource_attempt.revision)
 
-          case update_part_attempts_for_activity(
-                 activity_attempt,
-                 datashop_session_id,
-                 effective_settings
-               ) do
-            {:ok, part_inputs} ->
-              part_attempts = get_latest_part_attempts(activity_attempt.attempt_guid)
+    activity_attempts
+    |> Enum.reduce_while({0, [], [], []}, fn activity_attempt,
+                                             {i, values, param_groups, part_guid_groups} = acc ->
+      bank_points =
+        Map.get(bank_points_by_selection, bank_average_selection_id(activity_attempt))
 
-              %{
-                score: score,
-                out_of: out_of,
-                lifecycle_state: lifecycle_state,
-                date_evaluated: date_evaluated,
-                date_submitted: date_submitted
-              } = determine_activity_rollup_attrs(part_inputs, part_attempts, activity_attempt)
+      activity_attempt = %{activity_attempt | resource_attempt: resource_attempt}
 
-              {:cont,
-               {
-                 i + 6,
-                 activity_attempt_values ++
-                   [
-                     "($#{i + 1}, $#{i + 2}::double precision, $#{i + 3}::double precision, $#{i + 4}, $#{i + 5}::timestamp, $#{i + 6}::timestamp)"
-                   ],
-                 activity_attempt_params ++
-                   [
-                     activity_attempt.attempt_guid,
-                     score,
-                     out_of,
-                     Atom.to_string(lifecycle_state),
-                     date_evaluated,
-                     date_submitted
-                   ],
-                 part_attempt_guids ++
-                   Enum.map(part_attempts, fn part_attempt -> part_attempt.attempt_guid end)
-               }}
+      case rollup_activity(
+             activity_attempt,
+             datashop_session_id,
+             effective_settings,
+             bank_points
+           ) do
+        {:ok, attrs, evaluated_part_guids} ->
+          value =
+            "($#{i + 1}, $#{i + 2}::double precision, $#{i + 3}::double precision, $#{i + 4}, $#{i + 5}::timestamp, $#{i + 6}::timestamp)"
 
-            error ->
-              {:halt, error}
-          end
-        else
+          params = [
+            activity_attempt.attempt_guid,
+            attrs.score,
+            attrs.out_of,
+            Atom.to_string(attrs.lifecycle_state),
+            attrs.date_evaluated,
+            attrs.date_submitted
+          ]
+
+          {:cont,
+           {
+             i + 6,
+             [value | values],
+             [params | param_groups],
+             [evaluated_part_guids | part_guid_groups]
+           }}
+
+        :skip ->
           {:cont, acc}
-        end
+
+        error ->
+          {:halt, error}
       end
-    )
+    end)
+    |> case do
+      {count, values, param_groups, part_guid_groups} ->
+        {
+          count,
+          Enum.reverse(values),
+          param_groups |> Enum.reverse() |> Enum.concat(),
+          part_guid_groups |> Enum.reverse() |> Enum.concat()
+        }
+
+      error ->
+        error
+    end
+  end
+
+  defp rollup_activity(%{scoreable: false}, _, _, _), do: :skip
+
+  defp rollup_activity(
+         %{lifecycle_state: :evaluated, out_of: out_of} = attempt,
+         _,
+         _,
+         bank_points
+       )
+       when is_number(bank_points) and out_of != bank_points do
+    {:ok, rescale_score(attempt, bank_points), []}
+  end
+
+  defp rollup_activity(%{lifecycle_state: :evaluated}, _, _, _), do: :skip
+
+  defp rollup_activity(activity_attempt, datashop_session_id, effective_settings, bank_points) do
+    with {:ok, part_inputs} <-
+           update_part_attempts_for_activity(
+             activity_attempt,
+             datashop_session_id,
+             effective_settings,
+             bank_points
+           ) do
+      part_attempts = get_latest_part_attempts(activity_attempt.attempt_guid)
+
+      attrs =
+        determine_activity_rollup_attrs(part_inputs, part_attempts, activity_attempt, bank_points)
+
+      {:ok, attrs, Enum.map(part_attempts, & &1.attempt_guid)}
+    end
   end
 
   @doc """
@@ -385,7 +428,8 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
   defp update_part_attempts_for_activity(
          activity_attempt,
          datashop_session_id,
-         effective_settings
+         effective_settings,
+         bank_points
        ) do
     part_attempts = get_latest_part_attempts(activity_attempt.attempt_guid)
 
@@ -405,7 +449,7 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
       |> filter_already_evaluated(part_attempts)
 
     case activity_attempt
-         |> do_evaluate_submissions(part_inputs, part_attempts, effective_settings)
+         |> do_evaluate_submissions(part_inputs, part_attempts, effective_settings, bank_points)
          |> persist_evaluations(part_inputs, fn result -> result end, datashop_session_id) do
       {:ok, _} -> {:ok, part_inputs}
       e -> e
@@ -451,6 +495,8 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
   end
 
   defp get_attempts_and_page_details(activity_attempt_guid) do
+    average_id = ScoringStrategy.get_id_by_type("average")
+
     from(
       a in ActivityAttempt,
       join: ra in ResourceAttempt,
@@ -468,10 +514,48 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
       where: a.attempt_guid == ^activity_attempt_guid,
       select: %{
         activity_attempt_id: a.id,
+        # Walk only the resource groups recognized by PageContent.is_resource_group?/1.
+        bank_points:
+          fragment(
+            """
+            CASE WHEN ? IS NOT NULL AND ? = ? THEN (
+              WITH RECURSIVE page_elements(element) AS (
+                SELECT jsonb_array_elements(
+                  CASE WHEN jsonb_typeof(? -> 'model') = 'array' THEN ? -> 'model' END
+                )
+                UNION ALL
+                SELECT jsonb_array_elements(
+                  CASE
+                    WHEN element ->> 'type' IN ('group', 'survey', 'alternatives', 'alternative')
+                      AND jsonb_typeof(element -> 'children') = 'array'
+                    THEN element -> 'children'
+                  END
+                )
+                FROM page_elements
+              )
+              SELECT CASE
+                WHEN element -> 'pointsPerActivity' IS NULL THEN 1.0
+                WHEN jsonb_typeof(element -> 'pointsPerActivity') = 'number'
+                  AND element -> 'pointsPerActivity' >= '0'::jsonb
+                THEN (element ->> 'pointsPerActivity')::double precision
+              END
+              FROM page_elements
+              WHERE element ->> 'type' = 'selection' AND element ->> 'id' = ?
+              LIMIT 1
+            ) END
+            """,
+            a.selection_id,
+            rev.scoring_strategy_id,
+            ^average_id,
+            rev2.content,
+            rev2.content,
+            a.selection_id
+          ),
         activity_out_of: a.out_of,
         resource_attempt_id: ra.id,
         activity_id: a.resource_id,
         resource_access_id: ra.resource_access_id,
+        page_revision_id: ra.revision_id,
         activity_scoring_strategy_id: rev.scoring_strategy_id,
         graded: rev2.graded,
         page_scoring_strategy_id: sr.scoring_strategy_id,
@@ -486,10 +570,15 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
   defp get_relevant_activity_attempts(resource_attempt_id) do
     Repo.all(
       from(aa in ActivityAttempt,
+        left_join: revision in Revision,
+        on: not is_nil(aa.selection_id) and revision.id == aa.revision_id,
         where: aa.resource_attempt_id == ^resource_attempt_id,
         select: %{
           attempt_guid: aa.attempt_guid,
           resource_id: aa.resource_id,
+          selection_id: aa.selection_id,
+          scoreable: aa.scoreable,
+          revision: %{scoring_strategy_id: revision.scoring_strategy_id},
           score: aa.score,
           out_of: aa.out_of,
           aggregate_score: aa.aggregate_score,
@@ -501,11 +590,29 @@ defmodule Oli.Delivery.Attempts.ActivityLifecycle.RollUp do
     )
   end
 
-  defp determine_activity_rollup_attrs(part_inputs, part_attempts, activity_attempt) do
+  defp sibling_bank_points(activity_attempts, page_revision_id) do
+    case Enum.any?(activity_attempts, &bank_average_selection_id/1) do
+      true ->
+        page_revision =
+          Repo.one(
+            from r in Revision, where: r.id == ^page_revision_id, select: %{content: r.content}
+          )
+
+        bank_average_points_by_selection(activity_attempts, page_revision)
+
+      false ->
+        %{}
+    end
+  end
+
+  defp determine_activity_rollup_attrs(part_inputs, part_attempts, activity_attempt, bank_points) do
     case determine_activity_rollup_state(part_inputs, part_attempts) do
       :evaluated ->
+        strategy = activity_attempt.revision.scoring_strategy_id
+
         %Result{score: score, out_of: out_of} =
-          Scoring.calculate_score(activity_attempt.revision.scoring_strategy_id, part_attempts)
+          Scoring.calculate_score(strategy, part_attempts)
+          |> rescale_score(bank_points)
 
         %{
           score: score,

@@ -120,6 +120,23 @@ describe('PreviewViewSelector', () => {
       cleanup();
     });
 
+    it("keeps the tab's preview context in the URL it navigates to", () => {
+      const meta = document.createElement('meta');
+      meta.name = 'preview-context';
+      meta.content = 'tok';
+      document.head.appendChild(meta);
+      const { listbox, cleanup } = render();
+
+      (listbox.querySelector('#student') as HTMLElement).click();
+
+      const url = new URL(assign.mock.calls[0][0]);
+      expect(url.pathname).toBe('/sections/math/learn');
+      expect(url.searchParams.get('preview_ctx')).toBe('tok');
+
+      document.head.innerHTML = '';
+      cleanup();
+    });
+
     it('still navigates when sessionStorage is unavailable', () => {
       const setItem = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
         throw new Error('storage disabled');

@@ -252,6 +252,129 @@ defmodule OliWeb.Components.Delivery.LearningObjectives.ComponentTest do
       assert card_text(html, "low_proficiency_skills") =~ "Sub-objectives"
     end
 
+    test "module scope includes every parent of tagged children and counts each low child once" do
+      [parent, child] = objectives_with_subobjective()
+
+      other_parent = %{
+        parent
+        | resource_id: 3,
+          title: "LO.03",
+          objective: "LO.03",
+          student_proficiency_obj: "High",
+          container_ids: [99]
+      }
+
+      shared_child = %{
+        child
+        | objective: other_parent.objective,
+          objective_resource_id: other_parent.resource_id,
+          student_proficiency_obj: "High"
+      }
+
+      unmeasured_parent = %{
+        parent
+        | resource_id: 4,
+          title: "LO.04",
+          objective: "LO.04",
+          student_proficiency_obj: "Not enough data",
+          container_ids: []
+      }
+
+      unmeasured_child = %{
+        child
+        | resource_id: 5,
+          objective: unmeasured_parent.objective,
+          objective_resource_id: unmeasured_parent.resource_id,
+          student_proficiency_obj: "Not enough data",
+          student_proficiency_subobj: "Not enough data"
+      }
+
+      objectives = [
+        %{parent | container_ids: []},
+        child,
+        other_parent,
+        shared_child,
+        unmeasured_parent,
+        unmeasured_child,
+        %{child | resource_id: 6, container_ids: [99]},
+        %{parent | resource_id: 7, container_ids: [99]},
+        %{parent | resource_id: 8, title: "LO.08", objective: "LO.08", container_ids: [10]}
+      ]
+
+      socket = %Phoenix.LiveView.Socket{
+        assigns: %{__changed__: %{}, myself: %Phoenix.LiveComponent.CID{cid: 1}}
+      }
+
+      assigns = %{
+        id: "learning-objectives-inferred-parent-test",
+        objectives_tab: %{objectives: objectives, navigator_items: []},
+        params: %{"filter_by" => "10"},
+        section_slug: "test-section",
+        section_id: 1,
+        section_title: "Test Section",
+        current_user: %{email: "instructor@example.edu"},
+        patch_url_type: :instructor_dashboard,
+        student_id: nil,
+        view: :insights,
+        v25_migration: :done
+      }
+
+      assert {:ok, updated_socket} = LearningObjectives.update(assigns, socket)
+      assert Enum.map(updated_socket.assigns.table_model.rows, & &1.resource_id) == [1, 3, 4, 8]
+
+      assert Enum.map(updated_socket.assigns.card_props, &{&1.value, &1.count}) == [
+               low_proficiency_outcomes: 2,
+               low_proficiency_skills: 1
+             ]
+
+      for {params, expected_ids} <- [
+            {%{"selected_card_value" => "low_proficiency_skills"}, [1, 3]},
+            {%{"selected_card_value" => "low_proficiency_outcomes"}, [1, 8]},
+            {%{"selected_proficiency_ids" => "[4]"}, [4]},
+            {%{"selected_proficiency_ids" => "[1]"}, [1, 8]},
+            {%{"text_search" => "Sub.LO.01a", "selected_card_value" => "low_proficiency_skills"},
+             [1, 3]}
+          ] do
+        assert {:ok, updated_socket} =
+                 LearningObjectives.update(
+                   %{assigns | params: Map.merge(assigns.params, params)},
+                   socket
+                 )
+
+        assert Enum.map(updated_socket.assigns.table_model.rows, & &1.resource_id) ==
+                 expected_ids
+      end
+
+      assert {:ok, updated_socket} =
+               LearningObjectives.update(%{assigns | patch_url_type: :student_dashboard}, socket)
+
+      assert Enum.sort(Enum.map(updated_socket.assigns.table_model.rows, & &1.resource_id)) ==
+               [2, 2, 5, 8]
+
+      assert Enum.map(updated_socket.assigns.card_props, &{&1.value, &1.count}) == [
+               low_proficiency_outcomes: 2,
+               low_proficiency_skills: 1
+             ]
+
+      for {card, expected_ids} <- [
+            {"low_proficiency_outcomes", [2, 8]},
+            {"low_proficiency_skills", [2, 2]}
+          ] do
+        assert {:ok, updated_socket} =
+                 LearningObjectives.update(
+                   %{
+                     assigns
+                     | patch_url_type: :student_dashboard,
+                       params: Map.put(assigns.params, "selected_card_value", card)
+                   },
+                   socket
+                 )
+
+        assert Enum.sort(Enum.map(updated_socket.assigns.table_model.rows, & &1.resource_id)) ==
+                 expected_ids
+      end
+    end
+
     test "keeps the targeted parent objective visible for tile deep-link context", %{conn: conn} do
       objectives = [
         %{

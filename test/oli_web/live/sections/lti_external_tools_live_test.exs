@@ -168,6 +168,12 @@ defmodule OliWeb.Sections.LtiExternalToolsLiveTest do
       assert has_element?(view, "div[id='lti_external_tool_#{tool2.id}'] button", "Tool Two")
       assert has_element?(view, "div[id='lti_external_tool_#{tool2.id}'] li", "Page One")
       assert has_element?(view, "div[id='lti_external_tool_#{tool2.id}'] li", "Page Two")
+
+      # Lesson links are preview entries, so an admin opens them in their preview.
+      assert has_element?(
+               view,
+               ~s|div[id='lti_external_tool_#{tool2.id}'] li a[href^="/sections/#{section.slug}/lesson/"][href*="preview_entry=true"]|
+             )
     end
 
     test "shows warning icon and message when tool is removed or disabled", %{

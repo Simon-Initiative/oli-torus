@@ -4,10 +4,13 @@ defmodule Oli.Plugs.AuthorizeSectionPreview do
 
   alias Oli.Accounts
   alias Oli.Delivery.Sections
+  alias OliWeb.PreviewContext
 
   # We only allow access to preview mode if the user is logged in as an instructor
-  # enrolled in the course section. If the user is enrolled as a student,
-  # we redirect out of this mode to render the page in regular delivery mode.
+  # enrolled in the course section, or as an admin author. If the user is enrolled as a student,
+  # we redirect out of this mode to render the page in regular delivery mode. In a preview the
+  # instructor role is read from the real login, not from the preview user (see
+  # `OliWeb.PreviewContext.real_user/1`), so a preview reaches the student view instead.
 
   def init(opts), do: opts
 
@@ -17,7 +20,8 @@ defmodule Oli.Plugs.AuthorizeSectionPreview do
     section_slug = conn.path_params["section_slug"]
 
     cond do
-      Sections.is_instructor?(user, section_slug) or Accounts.is_admin?(author) ->
+      Accounts.is_admin?(author) or
+          Sections.is_instructor?(PreviewContext.real_user(conn.assigns), section_slug) ->
         conn
 
       not is_nil(user) and Sections.is_enrolled?(user.id, section_slug) ->

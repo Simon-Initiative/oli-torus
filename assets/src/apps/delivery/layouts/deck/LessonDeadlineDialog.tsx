@@ -1,5 +1,6 @@
 import React, { Fragment, useCallback } from 'react';
 import { useSelector } from 'react-redux';
+import { withPreviewContextUrl } from '../../../../phoenix/preview_context';
 import { selectIsGraded, selectPreviewMode } from '../../store/features/page/slice';
 
 interface LessonDeadlineDialogProps {
@@ -27,7 +28,7 @@ const LessonDeadlineDialog: React.FC<LessonDeadlineDialogProps> = ({
       if (!graded || isPreviewMode) {
         window.location.reload();
       } else {
-        window.location.href = overviewURL;
+        window.location.href = withPreviewContextUrl(overviewURL);
       }
     }
   }, [graded, isPreviewMode, lateSubmit, onClose, overviewURL]);

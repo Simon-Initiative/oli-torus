@@ -17,6 +17,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLive do
   alias OliWeb.Delivery.Student.Utils
   alias OliWeb.Delivery.Instructor.{PreviewPageContext, PreviewRoutes}
   alias OliWeb.Components.Delivery.Layouts
+  alias OliWeb.Components.Delivery.PageAccessConditionsBanner
   alias OliWeb.Delivery.Student.Lesson.Annotations
   alias OliWeb.Delivery.Student.Lesson.Components.OutlineComponent
 
@@ -119,6 +120,10 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLive do
 
       <.page_content_with_sidebar_layout active_sidebar_panel={nil}>
         <main id="main" class="flex flex-col gap-6">
+          <PageAccessConditionsBanner.banner
+            :if={PageAccessConditionsBanner.gated?(@section, @current_page_resource_id)}
+            section_slug={@section.slug}
+          />
           <.preview_page_header
             page_context={@page_context}
             ctx={@ctx}
@@ -209,6 +214,10 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLive do
       <.preview_back_nav request_path={@request_path} />
       <.page_content_with_sidebar_layout active_sidebar_panel={@active_sidebar_panel}>
         <main id="main" class="flex flex-col gap-6">
+          <PageAccessConditionsBanner.banner
+            :if={PageAccessConditionsBanner.gated?(@section, @current_page_resource_id)}
+            section_slug={@section.slug}
+          />
           <.preview_page_header
             page_context={@page_context}
             ctx={@ctx}

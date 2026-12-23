@@ -1,6 +1,8 @@
 defmodule OliWeb.LiveSessionPlugs.AuthorizeSectionPreview do
   @moduledoc """
   Authorizes Instructor View LiveView mounts for instructors of the section in the URL and admins.
+  In a preview the instructor role is read from the real login, not from the preview user (see
+  `OliWeb.PreviewContext.real_user/1`).
 
   `Oli.Plugs.AuthorizeSectionPreview` only runs on HTTP requests, so this hook applies the same
   check when LiveView navigates within a live session (for example, into another section).
@@ -14,6 +16,7 @@ defmodule OliWeb.LiveSessionPlugs.AuthorizeSectionPreview do
 
   alias Oli.Accounts
   alias Oli.Delivery.Sections
+  alias OliWeb.PreviewContext
 
   @doc """
   Continues the mount for section instructors and admins; halts with a redirect otherwise.
@@ -25,7 +28,7 @@ defmodule OliWeb.LiveSessionPlugs.AuthorizeSectionPreview do
 
   def on_mount(:default, %{"section_slug" => section_slug}, _session, socket) do
     case Accounts.is_admin?(socket.assigns[:current_author]) or
-           Sections.is_instructor?(socket.assigns[:current_user], section_slug) do
+           Sections.is_instructor?(PreviewContext.real_user(socket.assigns), section_slug) do
       true -> {:cont, socket}
       false -> {:halt, redirect(socket, to: ~p"/sections/#{section_slug}")}
     end

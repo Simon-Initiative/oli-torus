@@ -4,12 +4,17 @@ defmodule Oli.Plugs.MaybeGatedResource do
   import OliWeb.Common.FormatDateTime
 
   alias OliWeb.Router.Helpers, as: Routes
+  alias Oli.Accounts
+  alias Oli.Accounts.User
   alias Oli.Publishing.DeliveryResolver
   alias Oli.Delivery.Sections
   alias Oli.Resources.Revision
   alias Oli.Delivery.Gating
   alias Oli.Delivery.Attempts.Core
   alias Oli.Delivery.Sections.SectionResourceDepot
+  alias OliWeb.Components.SecureAssessment
+  alias OliWeb.Delivery.Instructor.PreviewViewSwitch
+  alias OliWeb.Delivery.Student.GatingPreview
 
   def init(opts), do: opts
 
@@ -31,42 +36,101 @@ defmodule Oli.Plugs.MaybeGatedResource do
     end
   end
 
-  defp enforce_gating(conn, resource_id, revision) do
-    %{section: section, current_user: user, is_admin: is_admin} = conn.assigns
-
-    if is_admin do
-      conn
-    else
-      case Gating.blocked_by(section, user, resource_id) do
-        [] ->
-          conn
-
-        blocking_gates ->
-          # Graded resources are governed by the graded_resource_policy of gates. At this level
-          # if there is at least one gate that has the `allows_nothing` policy we block access
-          # to this graded resource
-          if revision.graded do
-            if Enum.any?(blocking_gates, fn gc -> gc.graded_resource_policy == :allows_nothing end) or
-                 !Core.has_any_attempts?(user, section, resource_id) do
-              gated_resource_unavailable(conn, section, revision, blocking_gates)
-            else
-              # These are the gates that apply at a more granular level that "allows_nothing"
-              blocking_gates =
-                Enum.filter(blocking_gates, fn gc ->
-                  gc.graded_resource_policy == :allows_review
-                end)
-
-              conn
-              |> Plug.Conn.assign(:blocking_gates, blocking_gates)
-            end
-          else
-            gated_resource_unavailable(conn, section, revision, blocking_gates)
-          end
-      end
+  # Classifies the request once: a page visit, or a review of an attempt that is the requester's
+  # own or another user's on this section's page, or that belongs to another section or page.
+  # Gates apply to the attempt owner, so an admin or section instructor reviewing another user's
+  # attempt on this page is not gated by their own progress. A mismatched attempt always gets the
+  # restriction: no graded-resource policy, no reveal.
+  defp review_target(
+         %{"attempt_guid" => attempt_guid},
+         %User{id: user_id},
+         %{id: section_id},
+         resource_id
+       ) do
+    case Core.get_resource_access_from_guid(attempt_guid) do
+      %{user_id: ^user_id, section_id: ^section_id, resource_id: ^resource_id} -> :own_attempt
+      %{section_id: ^section_id, resource_id: ^resource_id} -> :others_attempt
+      _ -> :mismatched_attempt
     end
   end
 
-  defp gated_resource_unavailable(conn, section, revision, blocking_gates) do
+  defp review_target(_path_params, _user, _section, _resource_id), do: :page
+
+  # Same reviewer rule as the review action (admin or section instructor), checked before skipping
+  # the gate so a learner gets the same restriction for a classmate's attempt as for an unknown one.
+  defp reviews_others?(conn, user, section),
+    do:
+      Accounts.at_least_content_admin?(conn.assigns[:current_author]) or
+        Sections.has_instructor_role?(user, section.slug)
+
+  defp enforce_gating(conn, resource_id, revision) do
+    %{section: section, current_user: user} = conn.assigns
+
+    case Gating.blocked_by(section, user, resource_id) do
+      [] ->
+        conn
+
+      blocking_gates ->
+        case review_target(conn.path_params, user, section, resource_id) do
+          :others_attempt ->
+            case reviews_others?(conn, user, section) do
+              true -> conn
+              false -> restrict(conn, section, revision, blocking_gates, :mismatched_attempt)
+            end
+
+          :mismatched_attempt ->
+            restrict(conn, section, revision, blocking_gates, :mismatched_attempt)
+
+          target ->
+            apply_gates(conn, section, user, resource_id, revision, blocking_gates, target)
+        end
+    end
+  end
+
+  defp apply_gates(conn, section, user, resource_id, revision, blocking_gates, target) do
+    # Graded resources are governed by the graded_resource_policy of gates. At this level
+    # if there is at least one gate that has the `allows_nothing` policy we block access
+    # to this graded resource
+    if revision.graded do
+      if Enum.any?(blocking_gates, fn gc -> gc.graded_resource_policy == :allows_nothing end) or
+           !Core.has_any_attempts?(user, section, resource_id) do
+        restrict(conn, section, revision, blocking_gates, target)
+      else
+        # These are the gates that apply at a more granular level that "allows_nothing"
+        blocking_gates =
+          Enum.filter(blocking_gates, fn gc ->
+            gc.graded_resource_policy == :allows_review
+          end)
+
+        conn
+        |> Plug.Conn.assign(:blocking_gates, blocking_gates)
+      end
+    else
+      restrict(conn, section, revision, blocking_gates, target)
+    end
+  end
+
+  # Student Preview previewers can reveal the page, or the review of their own attempt on it, with
+  # `preview_gating=revealed`; the request continues with `gating_preview: :revealed` so the page
+  # renders the note. Everyone else, previewers without the parameter, reviews of an attempt from
+  # another section or page, and secure assessment sessions (whose page has no place for the note)
+  # get the restriction page.
+  defp restrict(conn, section, revision, blocking_gates, target) do
+    case {target, PreviewViewSwitch.preview_view(conn.assigns),
+          SecureAssessment.restrict_navigation?(conn.assigns[:user_session]),
+          GatingPreview.requested_state(conn.params)} do
+      {target, :student, false, :revealed} when target in [:page, :own_attempt] ->
+        assign(conn, :gating_preview, :revealed)
+
+      {target, :student, false, state} when target in [:page, :own_attempt] ->
+        gated_resource_unavailable(conn, section, revision, blocking_gates, state)
+
+      _ ->
+        gated_resource_unavailable(conn, section, revision, blocking_gates, nil)
+    end
+  end
+
+  defp gated_resource_unavailable(conn, section, revision, blocking_gates, gating_preview) do
     {:ok, {previous, next, current}, _} =
       Oli.Delivery.PreviousNextIndex.retrieve(section, revision.resource_id)
 
@@ -99,7 +163,8 @@ defmodule Oli.Plugs.MaybeGatedResource do
       bib_app_params: %{
         bibReferences: []
       },
-      has_scheduled_resources?: SectionResourceDepot.has_scheduled_resources?(section.id)
+      has_scheduled_resources?: SectionResourceDepot.has_scheduled_resources?(section.id),
+      gating_preview: gating_preview
     )
     |> halt()
   end

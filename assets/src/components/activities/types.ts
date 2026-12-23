@@ -264,6 +264,8 @@ export interface ActivityModelSchema {
   learningLanguage?: string;
   content?: any;
   activityType?: any;
+  customScoring?: boolean;
+  scoringStrategy?: ScoringStrategy;
   id?: string; // maybe slug
   bibrefs?: string[];
   activity_id?: string;
@@ -378,6 +380,11 @@ export interface ActivityState {
    * Collection of the part attempt states.
    */
   parts: PartState[];
+
+  /** Scoring strategy of the activity revision, applied across its parts. */
+  partScoringStrategyId?: number | null;
+  /** Configured bank points when an Average-scored activity is selected from a bank. */
+  bankAveragePoints?: number | null;
 
   /**
    * Whether or not this attempt has additional attempts.

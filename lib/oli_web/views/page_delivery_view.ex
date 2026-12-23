@@ -219,7 +219,7 @@ defmodule OliWeb.PageDeliveryView do
         Map.values(part_attempts_map),
         model,
         nil,
-        nil,
+        resource_attempt.revision,
         effective_settings
       )
 

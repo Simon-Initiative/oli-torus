@@ -2,10 +2,13 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion do
   use OliWeb, :live_component
 
   import OliWeb.Delivery.Student.Utils,
-    only: [references: 1]
+    only: [references: 1, format_score: 1]
 
   alias Oli.Delivery.Attempts.Core
   alias Oli.Delivery.Attempts.ActivityLifecycle.Evaluate
+  alias Oli.Delivery.Attempts.ActivityLifecycle.Utils
+  alias Oli.Delivery.Attempts.Scoring
+  alias Oli.Resources.ScoringStrategy
   alias OliWeb.Components.Common
   alias OliWeb.Components.Modal
   alias OliWeb.Icons
@@ -163,12 +166,13 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion do
                 :if={selected_question.submitted}
                 class="activity w-full min-w-0 p-2 sm:px-6 lg:px-10"
               >
+                <% result = question_score(selected_question) %>
                 <div data-role="question-points-feedback" class="flex justify-end mb-2.5">
                   <span class="text-[#8e8e8e] text-xs font-normal leading-[18px] dark:text-white/80">
                     Points:
                   </span>
                   <span class="ml-1 text-[#5e5e5e] text-xs font-semibold leading-[18px] dark:text-white">
-                    {question_points(selected_question)} / {total_question_points(selected_question)}
+                    {format_score(result.score / 1)} / {format_score(result.out_of / 1)}
                   </span>
                 </div>
                 <div data-role="question-feedback" class="activity-content">
@@ -345,14 +349,19 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion do
 
     questions =
       Enum.map(socket.assigns.questions, fn
-        %{selected: true} = selected_question ->
-          Map.merge(selected_question, %{
-            state: get_updated_state(attempt_guid, socket.assigns.effective_settings),
+        %{state: %{"attemptGuid" => ^attempt_guid}} = question ->
+          Map.merge(question, %{
+            state:
+              get_updated_state(
+                attempt_guid,
+                socket.assigns.effective_settings,
+                question.state["bankAveragePoints"]
+              ),
             submitted: true
           })
 
-        not_selected_question ->
-          not_selected_question
+        question ->
+          question
       end)
 
     # Send a message to self to push the event after render
@@ -403,7 +412,8 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion do
     }
   end
 
-  def get_updated_state(attempt_guid, effective_settings) do
+  @doc "Refreshes the attempt state using the selector points from the initial page state."
+  def get_updated_state(attempt_guid, effective_settings, bank_average_points) do
     {:ok, [attempt]} = Oli.Delivery.Attempts.Core.get_activity_attempts([attempt_guid])
     model = Oli.Delivery.Attempts.Core.select_model(attempt)
 
@@ -415,7 +425,8 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion do
       parsed_model,
       nil,
       nil,
-      effective_settings
+      effective_settings,
+      bank_average_points: bank_average_points
     )
     # string keys are expected...
     |> Jason.encode!()
@@ -437,19 +448,19 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion do
   defp parse_points(points) when is_integer(points), do: "#{points} points"
   defp parse_points(points), do: "#{Float.round(points, 2)} points"
 
-  defp question_points(selected_question) do
-    Enum.reduce(selected_question.state["parts"], 0.0, fn part, acum ->
-      part["score"] + acum
-    end)
-  end
+  defp question_score(%{state: %{"score" => score, "outOf" => out_of}})
+       when is_number(score) and is_number(out_of),
+       do: %{score: score, out_of: out_of}
 
-  defp total_question_points(selected_question) do
-    Enum.reduce(
-      selected_question.part_points,
-      0.0,
-      fn {_id, points}, acum ->
-        points + acum
-      end
-    )
+  defp question_score(%{state: state}) do
+    strategy_id = state["partScoringStrategyId"] || ScoringStrategy.get_id_by_type("total")
+
+    parts =
+      Enum.map(state["parts"], fn part ->
+        %{score: part["score"], out_of: part["outOf"]}
+      end)
+
+    Scoring.calculate_score(strategy_id, parts)
+    |> Utils.rescale_score(state["bankAveragePoints"])
   end
 end

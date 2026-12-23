@@ -15,11 +15,23 @@
 <script type="text/javascript" src="<%= Routes.static_path(@conn, "/js/delivery.js") %>"></script>
 
 <% student_preview_header? = assigns[:preview_view] == :student and not OliWeb.Components.SecureAssessment.restrict_navigation?(@conn.assigns[:user_session]) %>
+<% gating_preview_revealed? = student_preview_header? and assigns[:gating_preview] == :revealed %>
+<% container_class =
+  case {student_preview_header?, gating_preview_revealed?} do
+    {true, true} -> ~s( class="adaptive-preview-shell pt-20 gating-preview-revealed")
+    {true, false} -> ~s( class="adaptive-preview-shell pt-20")
+    _ -> ""
+  end %>
 <%= if student_preview_header? do %>
   <%= render(OliWeb.PageDeliveryView, "_adaptive_preview_header.html", assigns) %>
 <% end %>
 
-<div id="delivery_container"<%= if student_preview_header?, do: raw(~s( class="adaptive-preview-shell pt-20")) %>>
+<div id="delivery_container"<%= raw(container_class) %>>
+  <%= if gating_preview_revealed? do %>
+    <div class="fixed inset-x-0 top-20 z-[1050] bg-Specially-Tokens-Background-lesson-page px-4 py-6">
+      <%= render(OliWeb.DeliveryView, "_gating_preview_note.html", gating_preview: :revealed, action: @conn.request_path, return_to: @conn.query_params["return_to"], class: "mx-auto box-border max-w-[720px]") %>
+    </div>
+  <% end %>
   <%= if OliWeb.Components.SecureAssessment.restrict_navigation?(@conn.assigns[:user_session]) do %>
     <%= OliWeb.Components.SecureAssessment.shell(%{inner_block: [%{__slot__: :inner_block, inner_block: fn _, _ -> react_component("Components.Delivery", @app_params) end}]}) %>
   <% else %>
@@ -31,6 +43,7 @@
   <%= live_render(@conn, OliWeb.Dialogue.WindowLive,
     session: %{
       "section_slug" => @section_slug,
+      "current_user_id" => assigns[:current_user] && @current_user.id,
       "resource_id" => @resource_id,
       "revision_id" => @revision.id,
       "adaptive_delivery_view" => if(@revision.content["displayApplicationChrome"], do: "adaptive_with_chrome", else: "adaptive_chromeless")

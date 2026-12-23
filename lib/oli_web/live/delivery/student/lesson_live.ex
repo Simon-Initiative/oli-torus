@@ -25,6 +25,8 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   alias Oli.Resources.Collaboration.CollabSpaceConfig
   alias Oli.Resources.Collaboration.Post
   alias OliWeb.Delivery.Instructor.PreviewReturn
+  alias OliWeb.Delivery.Student.GatingPreview
+  alias OliWeb.PreviewContext
   alias OliWeb.Delivery.Student.Utils
   alias OliWeb.Delivery.Student.Lesson.Annotations
   alias OliWeb.Delivery.Student.Lesson.Components.OutlineComponent
@@ -355,6 +357,9 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   def handle_event("finalize_attempt", %{"auto" => true}, socket) do
     finalize_attempt(socket, :timer)
   end
+
+  def handle_event("toggle_gating_preview", _params, socket),
+    do: {:noreply, GatingPreview.toggle(socket)}
 
   def handle_event("finalize_attempt", _params, socket) do
     finalize_attempt(socket, :manual)
@@ -860,18 +865,19 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       _ ->
         questions =
           Enum.map(socket.assigns.questions, fn
-            %{selected: true} = selected_question ->
-              Map.merge(selected_question, %{
+            %{state: %{"attemptGuid" => ^attempt_guid}} = question ->
+              Map.merge(question, %{
                 state:
                   OneAtATimeQuestion.get_updated_state(
                     attempt_guid,
-                    socket.assigns.effective_settings
+                    socket.assigns.effective_settings,
+                    question.state["bankAveragePoints"]
                   ),
                 submitted: true
               })
 
-            not_selected_question ->
-              not_selected_question
+            question ->
+              question
           end)
 
         {:noreply,
@@ -948,14 +954,22 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     end
   end
 
-  def render(%{show_blocking_gates?: true} = assigns) do
+  # Fails closed: only an explicit `gating_preview_revealed?: true` skips the restriction.
+  def render(%{show_blocking_gates?: true} = assigns)
+      when not is_map_key(assigns, :gating_preview_revealed?) or
+             assigns.gating_preview_revealed? != true do
     ~H"""
     <div class="flex flex-col w-full items-center gap-15 flex-1 overflow-auto">
       <div class="flex-1 w-full max-w-[1040px] px-4 sm:px-[80px] pt-4 sm:pt-20 pb-10 flex-col justify-start items-center inline-flex">
+        <GatingPreview.note
+          :if={@gating_preview_eligible?}
+          revealed={false}
+          class="mb-6 w-full"
+        />
         <.page_header
           page_context={@page_context}
           ctx={@ctx}
-          objectives={@objectives}
+          objectives={assigns[:objectives] || []}
           index={@current_page["index"]}
           container_label={
             Utils.get_container_label(
@@ -983,6 +997,11 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     ~H"""
     <div id="fire_page_trigger" phx-hook="FirePageTrigger"></div>
     <.page_content_with_sidebar_layout active_sidebar_panel={@active_sidebar_panel}>
+      <GatingPreview.note
+        :if={@gating_preview_eligible?}
+        revealed={@gating_preview_revealed?}
+        class="mb-6"
+      />
       <.page_header
         page_context={@page_context}
         ctx={@ctx}
@@ -1113,6 +1132,11 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     ~H"""
     <div id="fire_page_trigger" phx-hook="FirePageTrigger"></div>
     <.page_content_with_sidebar_layout active_sidebar_panel={@active_sidebar_panel}>
+      <GatingPreview.note
+        :if={@gating_preview_eligible?}
+        revealed={@gating_preview_revealed?}
+        class="mb-6"
+      />
       <.page_header
         page_context={@page_context}
         ctx={@ctx}
@@ -1214,6 +1238,12 @@ defmodule OliWeb.Delivery.Student.LessonLive do
         />
 
         <div class="flex-1 w-full max-w-[1170px] px-4 sm:px-[80px] lg:px-0 sm:pt-20 pb-24 lg:pb-10 flex-col justify-start items-center gap-10 inline-flex">
+          <%!-- the parent gap-10 minus -mb-4 leaves the 24px gap to the page header --%>
+          <GatingPreview.note
+            :if={@gating_preview_eligible?}
+            revealed={@gating_preview_revealed?}
+            class="-mb-4 w-full"
+          />
           <.page_header
             page_context={@page_context}
             ctx={@ctx}
@@ -1273,6 +1303,12 @@ defmodule OliWeb.Delivery.Student.LessonLive do
         />
 
         <div class="flex-1 w-full max-w-[1040px] px-4 sm:px-[80px] pt-4 sm:pt-20 pb-10 flex-col justify-start items-center gap-10 inline-flex">
+          <%!-- the parent gap-10 minus -mb-4 leaves the 24px gap to the page header --%>
+          <GatingPreview.note
+            :if={@gating_preview_eligible?}
+            revealed={@gating_preview_revealed?}
+            class="-mb-4 w-full"
+          />
           <.page_header
             page_context={@page_context}
             ctx={@ctx}
@@ -1344,6 +1380,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
         assigns.section.slug,
         assigns.page_context.page.slug
       )
+      |> PreviewContext.with_token(assigns[:preview_token])
 
     assigns = assign(assigns, iframe_url: iframe_url)
 
@@ -1441,6 +1478,11 @@ defmodule OliWeb.Delivery.Student.LessonLive do
           "flex-1 px-[80px] relative",
           if(@active_sidebar_panel == :notes, do: "xl:mr-[80px]")
         ]}>
+          <GatingPreview.note
+            :if={@gating_preview_eligible?}
+            revealed={@gating_preview_revealed?}
+            class="mx-auto my-6 max-w-[720px]"
+          />
           <div
             class="flex justify-center items-start self-start w-full"
             id="adaptive_with_chrome_container"
@@ -1471,6 +1513,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
         assigns.section.slug,
         assigns.page_context.page.slug
       )
+      |> PreviewContext.with_token(assigns[:preview_token])
 
     assigns = assign(assigns, iframe_url: iframe_url)
 
@@ -1515,6 +1558,11 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       }
     </style>
 
+    <GatingPreview.note
+      :if={@gating_preview_eligible?}
+      revealed={@gating_preview_revealed?}
+      class="mx-auto my-6 max-w-[720px]"
+    />
     <div
       class="flex justify-center items-start self-start w-full"
       id="adaptive_with_chrome_container"
@@ -2255,36 +2303,6 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   defp maybe_assign_questions(socket, :traditional), do: socket
 
   defp maybe_assign_questions(socket, :one_at_a_time) do
-    activity_part_points_mapper =
-      build_activity_part_points_mapper(socket.assigns.page_context.activities)
-
-    scale_to_out_of = fn part_points, out_of ->
-      total = Enum.reduce(part_points, 0, fn {_, points}, acc -> acc + points end)
-
-      scale_factor =
-        case out_of do
-          nil ->
-            1.0
-
-          -0.0 ->
-            1.0
-
-          +0.0 ->
-            1.0
-
-          _ ->
-            case total do
-              -0.0 -> 1.0
-              +0.0 -> 1.0
-              _ -> out_of / total
-            end
-        end
-
-      Enum.reduce(part_points, %{}, fn {part_id, points}, acc ->
-        Map.put(acc, part_id, points * scale_factor)
-      end)
-    end
-
     questions =
       socket.assigns.html
       |> List.flatten()
@@ -2315,9 +2333,6 @@ defmodule OliWeb.Delivery.Student.LessonLive do
                answered: !Enum.any?(state["parts"], fn part -> part["response"] in ["", nil] end),
                submitted:
                  !Enum.any?(state["parts"], fn part -> part["dateSubmitted"] in ["", nil] end),
-               part_points:
-                 activity_part_points_mapper[state["activityId"]]
-                 |> scale_to_out_of.(state["outOf"]),
                out_of: state["outOf"]
              }
              | activities
@@ -2344,30 +2359,6 @@ defmodule OliWeb.Delivery.Student.LessonLive do
 
   defp attempt_number(%{resource_attempts: resource_attempts} = _page_context),
     do: hd(resource_attempts).attempt_number
-
-  defp build_activity_part_points_mapper(activities) do
-    # activity_id => %{"part_id" => total_part_points}
-    # %{
-    #   12742 => %{"1" => 1},
-    #   12745 => %{"1" => 1},
-    #   12746 => %{"1" => 1, "3660145108" => 1}
-    # }
-
-    Enum.reduce(activities, %{}, fn {activity_id, activity_summary}, act_acum ->
-      part_scores =
-        activity_summary.unencoded_model["authoring"]["parts"]
-        |> Enum.reduce(%{}, fn part, part_acum ->
-          Map.merge(part_acum, %{
-            part["id"] =>
-              Enum.reduce(part["responses"], 0, fn response, acum_score ->
-                acum_score + response["score"]
-              end)
-          })
-        end)
-
-      Map.merge(act_acum, %{activity_id => part_scores})
-    end)
-  end
 
   defp check_attempt_expired_auto_submit(%{
          page: %{graded: true},

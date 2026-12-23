@@ -33,7 +33,7 @@ defmodule OliWeb.Plugs.EnsureUserSectionVisit do
           # Bypass the onboarding wizard for instructors by setting the section as visited
           visited_sections =
             Map.get(get_session(conn), @visited_sections_key, %{})
-            |> Map.put(section.slug, true)
+            |> Map.put(section.slug, user.id)
 
           put_session(conn, @visited_sections_key, visited_sections)
         else
@@ -42,7 +42,7 @@ defmodule OliWeb.Plugs.EnsureUserSectionVisit do
           if Sections.has_visited_section(section, user) do
             visited_sections =
               Map.get(get_session(conn), @visited_sections_key, %{})
-              |> Map.put(section.slug, true)
+              |> Map.put(section.slug, user.id)
 
             put_session(conn, @visited_sections_key, visited_sections)
           else
@@ -58,12 +58,14 @@ defmodule OliWeb.Plugs.EnsureUserSectionVisit do
     end
   end
 
+  # The browser session is shared by every user logged in to it (a learner and an admin's
+  # preview), so the cache records which user visited the section.
   defp has_visited_section_key(conn) do
     section_slug = conn.assigns.section.slug
 
-    case Map.get(get_session(conn), @visited_sections_key) do
-      nil -> false
-      completed_section_surveys -> Map.get(completed_section_surveys, section_slug)
+    case {get_session(conn, @visited_sections_key), conn.assigns[:current_user]} do
+      {%{^section_slug => user_id}, %{id: user_id}} -> true
+      _ -> false
     end
   end
 end

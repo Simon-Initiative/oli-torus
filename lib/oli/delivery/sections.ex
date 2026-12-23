@@ -68,7 +68,6 @@ defmodule Oli.Delivery.Sections do
 
   require Logger
 
-  @instructor_context_role_id ContextRoles.get_role(:context_instructor).id
   @student_role_id ContextRoles.get_role(:context_learner).id
 
   @instructor_roles [
@@ -92,87 +91,6 @@ defmodule Oli.Delivery.Sections do
   end
 
   def has_experiment?(_section_id), do: false
-
-  @doc """
-  Fetches the hidden instructor for a given section. If no hidden instructor exists,
-  it creates one.  The "hidden" instructor is a special user account that is used to
-  allow admins to access delivery routes.
-  """
-  def fetch_hidden_instructor(section_id) do
-    case ensure_hidden_instructor(section_id) do
-      {:ok, %{user: user, token: token}} -> {:ok, {user, token}}
-      error -> error
-    end
-  end
-
-  @doc """
-  Ensures a section-scoped hidden instructor exists and returns whether it was created
-  or reused. The hidden instructor is a singleton per section.
-  """
-  def ensure_hidden_instructor(section_id) do
-    case from(e in Enrollment,
-           join: ecr in EnrollmentContextRole,
-           on: ecr.enrollment_id == e.id,
-           join: u in assoc(e, :user),
-           where:
-             e.section_id == ^section_id and
-               u.hidden == true and ecr.context_role_id == ^@instructor_context_role_id,
-           select: u
-         )
-         |> Repo.all() do
-      [] ->
-        create_hidden_instructor(section_id)
-
-      [user | _rest] ->
-        user = ensure_hidden_user_research_opt_out(user)
-        token = Oli.Accounts.generate_user_session_token(user)
-        {:ok, %{user: user, token: token, outcome: :reused}}
-    end
-  end
-
-  # Creates a hidden instructor account for a given section.
-  defp create_hidden_instructor(section_id) do
-    Repo.transaction(fn ->
-      # Create a new user with the hidden flag set to true
-      {:ok, user} =
-        Repo.insert(%User{
-          hidden: true,
-          sub: UUID.uuid4(),
-          name: "Admin",
-          given_name: "Admin",
-          family_name: "User",
-          research_opt_out: true,
-          email_confirmed_at: DateTime.utc_now() |> DateTime.truncate(:second),
-          email_verified: true,
-          age_verified: true
-        })
-
-      # Create a new enrollment for the user in the section
-      {:ok, _enrollment} =
-        Oli.Delivery.Sections.enroll(
-          user.id,
-          section_id,
-          [ContextRoles.get_role(:context_instructor)],
-          :enrolled
-        )
-
-      token = Oli.Accounts.generate_user_session_token(user)
-
-      # Return the created user and session token
-      %{user: user, token: token, outcome: :created}
-    end)
-  end
-
-  defp ensure_hidden_user_research_opt_out(%User{research_opt_out: true} = user), do: user
-
-  defp ensure_hidden_user_research_opt_out(%User{} = user) do
-    {:ok, user} =
-      user
-      |> Ecto.Changeset.change(research_opt_out: true)
-      |> Repo.update()
-
-    user
-  end
 
   @valid_contexts ~w(context_administrator context_content_developer context_instructor context_learner context_mentor context_manager context_member context_officer)a
   def enrolled_students(section_slug, context_roles \\ @valid_contexts)
@@ -380,12 +298,19 @@ defmodule Oli.Delivery.Sections do
         )
       end
 
+    filter_hidden =
+      case options.exclude_hidden do
+        true -> dynamic([u, _], not u.hidden and not u.is_preview)
+        _ -> true
+      end
+
     query =
       User
       |> join(:left, [u], e in Enrollment, on: u.id == e.user_id)
       |> join(:left, [_, e], p in Payment, on: p.enrollment_id == e.id)
       |> where(^filter_by_text)
       |> where(^filter_by_role)
+      |> where(^filter_hidden)
       |> where([u, e], e.section_id == ^section_id)
       |> limit(^limit)
       |> offset(^offset)
@@ -758,79 +683,6 @@ defmodule Oli.Delivery.Sections do
     |> Enrollment.changeset(%{section_id: section_id, status: status})
     |> Ecto.Changeset.put_assoc(:context_roles, context_roles)
     |> Repo.insert_or_update()
-  end
-
-  @doc """
-  Ensures a user has an active learner enrollment in a section.
-
-  The enrollment row and learner role mapping are created idempotently and the
-  existing enrollment is reactivated when it is not currently `:enrolled`.
-  """
-  @spec ensure_student_enrollment(number(), number()) ::
-          {:ok, %{enrollment: Enrollment.t(), outcome: :created | :reused}}
-          | {:error, term()}
-  def ensure_student_enrollment(user_id, section_id) do
-    now = DateTime.utc_now() |> DateTime.truncate(:second)
-
-    Repo.transaction(fn ->
-      {count, rows} =
-        Repo.insert_all(
-          Enrollment,
-          [
-            %{
-              user_id: user_id,
-              section_id: section_id,
-              inserted_at: now,
-              updated_at: now,
-              status: :enrolled,
-              state: %{}
-            }
-          ],
-          returning: [:id],
-          on_conflict: :nothing,
-          conflict_target: [:user_id, :section_id]
-        )
-
-      {enrollment_id, outcome} =
-        case {count, rows} do
-          {1, [%{id: id}]} ->
-            {id, :created}
-
-          _ ->
-            enrollment =
-              Repo.one!(
-                from e in Enrollment,
-                  where: e.user_id == ^user_id and e.section_id == ^section_id,
-                  lock: "FOR UPDATE"
-              )
-
-            if enrollment.status != :enrolled do
-              enrollment
-              |> Enrollment.changeset(%{status: :enrolled})
-              |> Repo.update!()
-            end
-
-            {enrollment.id, :reused}
-        end
-
-      Repo.insert_all(
-        EnrollmentContextRole,
-        [%{enrollment_id: enrollment_id, context_role_id: @student_role_id}],
-        on_conflict: :nothing,
-        conflict_target: [:enrollment_id, :context_role_id]
-      )
-
-      enrollment =
-        Enrollment
-        |> Repo.get!(enrollment_id)
-        |> Repo.preload(:context_roles)
-
-      {:ok, %{enrollment: enrollment, outcome: outcome}}
-    end)
-    |> case do
-      {:ok, {:ok, result}} -> {:ok, result}
-      {:error, reason} -> {:error, reason}
-    end
   end
 
   @doc """

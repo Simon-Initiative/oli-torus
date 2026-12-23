@@ -66,6 +66,37 @@ export const shouldHideLessonFinishedCloseButton = (
   displayApplicationChrome: boolean | undefined,
 ) => !!displayApplicationChrome && !previewMode;
 
+// Asks the browser to confirm leaving the page. The gating preview toggle reloads the page with a
+// GET form (see OliWeb.Delivery.Student.GatingPreview) and is part of the preview, so its submit
+// does not ask. Returns the function that removes the warning.
+export const addLeaveWarning = () => {
+  let togglingGatingPreview = false;
+
+  const submitCallback = (event: Event) => {
+    const form = event.target as HTMLFormElement;
+    togglingGatingPreview = form.querySelector('#gating-preview-toggle') !== null;
+  };
+
+  const unloadCallback = (event: any) => {
+    if (togglingGatingPreview) {
+      togglingGatingPreview = false;
+      return;
+    }
+
+    event.preventDefault();
+    event.returnValue = '';
+    return '';
+  };
+
+  document.addEventListener('submit', submitCallback);
+  window.addEventListener('beforeunload', unloadCallback);
+
+  return () => {
+    document.removeEventListener('submit', submitCallback);
+    window.removeEventListener('beforeunload', unloadCallback);
+  };
+};
+
 // Instructor tools appear in preview, or when a privileged viewer reviews someone else's
 // attempt. Reviewing one's own attempt (as in Student Preview) keeps the learner presentation.
 export const shouldShowPreviewTools = ({
@@ -347,14 +378,7 @@ const Delivery: React.FC<DeliveryProps> = ({
 
     // Only show the prompt if it's not in preview mode and not in review mode
     if (displayRefreshWarningPopup && isInstructor && !previewMode && !reviewMode) {
-      const unloadCallback = (event: any) => {
-        event.preventDefault();
-        event.returnValue = '';
-        return '';
-      };
-
-      window.addEventListener('beforeunload', unloadCallback);
-      return () => window.removeEventListener('beforeunload', unloadCallback);
+      return addLeaveWarning();
     }
   }, [content?.custom?.displayRefreshWarningPopup]);
 
