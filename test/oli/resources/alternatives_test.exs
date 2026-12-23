@@ -621,6 +621,36 @@ defmodule Oli.Resources.AlternativesTest do
       assert Repo.aggregate(Assignment, :count, :id) == 0
     end
 
+    test "synthetic users get the first option without joining the experiment" do
+      for attrs <- [[hidden: true], [is_preview: true, author_id: nil]] do
+        %{context: context, element: element} =
+          native_decision_point_setup(children: [{"alt-b", 222}, {"alt-a", 111}])
+
+        # Same user as the enrollment, so that only being synthetic keeps it out.
+        user = context.user |> Ecto.Changeset.change(attrs) |> Repo.update!()
+        context = %{context | user: user}
+
+        for mode <- [:delivery, :review] do
+          assert [
+                   %{alternative: %{"value" => "alt-b"}, hidden: false},
+                   %{alternative: %{"value" => "alt-a"}, hidden: true}
+                 ] = Alternatives.select(%{context | mode: mode}, element)
+        end
+
+        # In review, what the user actually attempted wins.
+        assert [
+                 %{alternative: %{"value" => "alt-b"}, hidden: true},
+                 %{alternative: %{"value" => "alt-a"}, hidden: false}
+               ] =
+                 Alternatives.select(
+                   %{context | mode: :review, activity_resource_ids: [111]},
+                   element
+                 )
+      end
+
+      assert Repo.aggregate(Assignment, :count, :id) == 0
+    end
+
     test "preview modes return every branch without assignment or exposure state" do
       %{context: context, element: element} = native_decision_point_setup([])
 

@@ -77,6 +77,18 @@ defmodule Oli.Delivery.Experiments.AssessmentRewardHandoffTest do
       assert policy_state.state["condition-a"]["posterior_beta"] == 1.0
     end
 
+    test "attempts of synthetic users assigned in the past are not rewarded" do
+      context = setup_context(score: 1.0, out_of: 1.0)
+
+      context.resource_attempt
+      |> Oli.Delivery.Attempts.Core.get_user_from_attempt()
+      |> Ecto.Changeset.change(hidden: true)
+      |> Repo.update!()
+
+      assert :ok = RewardHandoff.record_evaluated_resource_attempt(context.resource_attempt.id)
+      assert Repo.aggregate(AcceptedReward, :count) == 0
+    end
+
     test "records a failure below a binding-specific threshold and accepts threshold zero" do
       below = setup_context(score: 0.74, out_of: 1.0, threshold: "0.75")
       assert :ok = RewardHandoff.record_evaluated_resource_attempt(below.resource_attempt.id)
