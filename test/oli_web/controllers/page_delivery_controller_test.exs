@@ -6,12 +6,14 @@ defmodule OliWeb.PageDeliveryControllerTest do
   import Oli.Utils.Seeder.Utils
   import Phoenix.LiveViewTest
 
+  alias Lti_1p3.Roles.ContextRoles
   alias Oli.Seeder
   alias Oli.Accounts
   alias Oli.Activities
   alias Oli.Delivery.{Sections, Settings}
   alias Oli.Delivery.Attempts.{Core, PageLifecycle}
   alias Oli.Delivery.Attempts.Core.{ResourceAttempt, PartAttempt, ResourceAccess}
+  alias Oli.Delivery.Page.PageContext
   alias Oli.Resources.Collaboration
   alias OliWeb.Delivery.Instructor.PreviewRoutes
   alias OliWeb.Common.{FormatDateTime, Utils}
@@ -24,6 +26,18 @@ defmodule OliWeb.PageDeliveryControllerTest do
     |> element("#eventIntercept")
     |> render_hook("survey_scripts_loaded", %{"loaded" => true})
   end
+
+  # Visiting an ungraded page realizes its bank selection into a new page attempt.
+  defp visit_bank_page(section, bank_page, user) do
+    %PageContext{resource_attempts: [attempt | _]} =
+      PageContext.create_for_visit(section, bank_page.slug, user, UUID.uuid4())
+
+    attempt
+  end
+
+  defp review_path(section, bank_page, attempt),
+    do:
+      ~p"/sections/#{section.slug}/page/#{bank_page.slug}/attempt/#{attempt.attempt_guid}/review"
 
   defp create_attempt(student, section, revision, resource_attempt_data) do
     resource_access = get_or_insert_resource_access(student, section, revision)
@@ -2250,6 +2264,52 @@ defmodule OliWeb.PageDeliveryControllerTest do
     end
   end
 
+  describe "instructor preview notes in review" do
+    setup [:user_conn]
+
+    setup do
+      bank_selection_section_fixture()
+    end
+
+    test "shows a note before each bank-selected question when instructors review their own attempt",
+         %{conn: conn, user: user, section: section, bank_page: bank_page} do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      attempt = visit_bank_page(section, bank_page, user)
+
+      html =
+        conn
+        |> get(review_path(section, bank_page, attempt))
+        |> html_response(200)
+
+      notes = html |> Floki.parse_document!() |> Floki.find("[data-instructor-preview-note]")
+
+      assert length(notes) == 2
+
+      assert html =~
+               "This is one example of a question students may receive from the activity bank."
+    end
+
+    test "does not show notes when instructors review a student's attempt", %{
+      conn: conn,
+      user: user,
+      section: section,
+      bank_page: bank_page
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      student = insert(:user)
+      Sections.enroll(student.id, section.id, [ContextRoles.get_role(:context_learner)])
+      attempt = visit_bank_page(section, bank_page, student)
+
+      html =
+        conn
+        |> get(review_path(section, bank_page, attempt))
+        |> html_response(200)
+
+      assert html =~ "activity-container"
+      refute html =~ "data-instructor-preview-note"
+    end
+  end
+
   describe "preview redirects to not authorized when not logged in" do
     setup [:section_with_assessment]
 
@@ -2511,6 +2571,29 @@ defmodule OliWeb.PageDeliveryControllerTest do
                "<div data-react-class=\"Components.Delivery\" data-react-props=\""
     end
 
+    test "page preview - adaptive renders through the admin's preview user", %{
+      map: %{adaptive_page_revision: revision},
+      section: section
+    } do
+      # A shared hidden instructor left by the old preview flow is never selected.
+      hidden_user = insert(:user, hidden: true)
+      Sections.enroll(hidden_user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      {:ok, conn: conn, admin: admin} = admin_conn(%{conn: build_conn()})
+
+      conn =
+        get(conn, Routes.page_delivery_path(conn, :page_preview, section.slug, revision.slug))
+
+      {:ok, preview_user} = Accounts.PreviewUsers.resolve_preview_user(admin)
+
+      assert html_response(conn, 200) =~
+               "<div data-react-class=\"Components.Delivery\" data-react-props=\""
+
+      assert conn.assigns.current_user.id == preview_user.id
+      refute conn.assigns.current_user.id == hidden_user.id
+      assert Sections.is_instructor?(hidden_user, section.slug)
+      refute get_session(conn, :current_user_id)
+    end
+
     test "adaptive screen preview - renders a single-screen adaptive delivery for instructor", %{
       conn: conn,
       user: user
@@ -2533,10 +2616,22 @@ defmodule OliWeb.PageDeliveryControllerTest do
           )
         )
 
-      html = html_response(conn, 200)
+      [props] =
+        conn
+        |> html_response(200)
+        |> Floki.parse_document!()
+        |> Floki.attribute(~s([data-react-class="Components.Delivery"]), "data-react-props")
 
-      refute html =~
-               "Instructor preview of adaptive activities by admin accounts is not supported"
+      # Only the requested screen is delivered.
+      assert [
+               %{
+                 "type" => "group",
+                 "children" => [%{"activity_id" => activity_id, "custom" => custom}]
+               }
+             ] = Jason.decode!(props)["content"]["model"]
+
+      assert activity_id == revision.resource_id
+      assert custom["sequenceName"] == revision.title
     end
 
     test "page preview - graded basic pages redirect to instructor preview lesson", %{

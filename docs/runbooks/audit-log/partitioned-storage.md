@@ -7,7 +7,8 @@ Design: `docs/exec-plans/current/features/audit-log-expansion/design/pr-01-event
 ## Key Constraints
 
 - `audit_log_events` is partitioned by half-year on `inserted_at` (`audit_log_events_y2026h1` holds January to June 2026 UTC). There is no default partition: an insert outside every partition fails.
-- Rows are append-only. A trigger rejects `UPDATE`, `DELETE`, and `TRUNCATE` unless the transaction ran `SET LOCAL oli.audit_log_allow_mutation = 'on'`.
+- Rows are append-only. Triggers reject `UPDATE`, `DELETE`, and `TRUNCATE` unless the transaction ran `SET LOCAL oli.audit_log_allow_mutation = 'on'`.
+- PostgreSQL 12 does not allow `BEFORE` row triggers on a partitioned table, so the `UPDATE`/`DELETE` guard (`audit_log_events_append_only`) is created on each partition. Databases migrated before that change keep it on the parent, and PostgreSQL clones it onto each partition; `ensure_through/1` handles both.
 - Migration `20261030155349_migrate_audit_log_events_to_partitioned` runs in one transaction and holds `ACCESS EXCLUSIVE` on the audit table from start to swap. Every read and write of `audit_log_events` waits for it (rehearsal: about 0.6s at production volume).
 - An old application binary cannot write to the new table: its inserts violate the version 2 checks, and for section creation that rolls back the user's operation.
 
@@ -137,13 +138,13 @@ Two migrations rename events in `audit_log_events`; both are part of the normal 
 - `Oli.Auditing.PartitionMaintenanceWorker` runs monthly in both Oban configurations and calls `Partitions.ensure_through/1` for two years ahead.
 - `Partitions.status/0` returns `:warning` when fewer than three future half-years exist, and `:error` when the current half-year has no partition.
 - A missing partition makes inserts fail with `partition_missing`; each failure logs one line with the event type, interval, and correlation ID, and emits `[:oli, :auditing, :append, :error]`.
-- `ensure_through/1` creates each partition as a standalone table and attaches it with `ATTACH PARTITION`, which takes only `SHARE UPDATE EXCLUSIVE` on the parent, so reads and inserts continue while it runs. Avoid `CREATE TABLE ... PARTITION OF` for manual provisioning: it needs `ACCESS EXCLUSIVE`, and behind a long query every insert queues for up to the lock timeout.
+- `ensure_through/1` creates each partition as a standalone table and attaches it with `ATTACH PARTITION`, which takes only `SHARE UPDATE EXCLUSIVE` on the parent, so reads and inserts continue while it runs. To provision manually, call `Oli.Auditing.Partitions.ensure_through/1` rather than writing DDL: it also installs the append-only guards, which a bare `ATTACH PARTITION` can leave out. Avoid `CREATE TABLE ... PARTITION OF`: it needs `ACCESS EXCLUSIVE`, and behind a long query every insert queues for up to the lock timeout.
 - `ATTACH PARTITION` still conflicts with `VACUUM`, `ANALYZE`, `CREATE INDEX`, and `DETACH ... CONCURRENTLY` on the parent. If one of them holds the parent for more than five seconds, `ensure_through/1` returns a provisioning error; Oban retries the job up to three times and it runs again the next month. Avoid scheduling parent maintenance at 08:00 UTC on the 1st.
 - Autovacuum never analyzes the partitioned parent. Run `ANALYZE audit_log_events` after a bulk change such as removing a partition, and periodically as history grows, because queries that cannot prune (such as the admin list) plan with the parent's statistics.
 
 ## Removing The Oldest Partition
 
-There is no retention automation. Removing history destroys audit records permanently, so it needs the same review and approval as the append-only override, and a retention decision that allows it. To remove history, run outside a transaction, for example in `psql`:
+There is no retention automation. Removing history destroys audit records permanently, so it needs the same review and approval as the append-only override, and a retention decision that allows it. On PostgreSQL 14 or later, remove history outside a transaction, for example in `psql`:
 
 ```sql
 ALTER TABLE audit_log_events DETACH PARTITION audit_log_events_y2025h2 CONCURRENTLY;
@@ -154,7 +155,8 @@ ANALYZE audit_log_events;
 
 - Exports contain names and emails from event snapshots. Store them only in encrypted, access-controlled storage with a defined retention period, never on workstations or in tickets.
 - `DETACH ... CONCURRENTLY` does not block reads or writes of newer partitions, but it waits for every transaction that started before it. If it is interrupted, finish it with `ALTER TABLE audit_log_events DETACH PARTITION <name> FINALIZE`.
-- `Oli.Auditing.Partitions.detach/1` uses a plain `DETACH`, which needs `ACCESS EXCLUSIVE` on the parent: behind a long query, every read and write would queue behind it. It gives up after a five-second lock timeout; prefer the SQL above in production.
+- `DETACH ... CONCURRENTLY` and `FINALIZE` need PostgreSQL 14. On PostgreSQL 12 or 13, run a plain `DETACH` in its own transaction with `SET LOCAL lock_timeout = '5s'`, during low traffic, and retry if it times out. Commit it before exporting, so the lock on the parent is released, then export and drop the detached table.
+- `Oli.Auditing.Partitions.detach/1` uses a plain `DETACH`, which needs `ACCESS EXCLUSIVE` on the parent: behind a long query, every read and write would queue behind it. It gives up after a five-second lock timeout; on PostgreSQL 14 or later, prefer the SQL above in production.
 - Do not leave a detached partition undropped: it blocks the migration's rollback and roll-forward, and `ensure_through/1` cannot recreate a partition with that name.
 
 ## Append-Only Override

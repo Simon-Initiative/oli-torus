@@ -1116,6 +1116,115 @@ defmodule Oli.Content.Activity.HtmlTest do
     end
   end
 
+  describe "instructor preview notes" do
+    setup do
+      %{author: author_fixture()}
+    end
+
+    test "renders a note before each activity realized from a bank selection", %{author: author} do
+      html =
+        render_activities(
+          %Context{
+            user: author,
+            activity_map: activity_map([1, 2]),
+            show_instructor_preview_notes: true
+          },
+          [bank_reference(1), bank_reference(2)]
+        )
+
+      fragment = Floki.parse_fragment!(html)
+
+      assert [_, _] = Floki.find(fragment, "[data-instructor-preview-note]")
+
+      assert fragment |> Floki.find("#instructor-preview-note-1-message") |> Floki.text() ==
+               "This is one example of a question students may receive from the activity bank."
+
+      assert html =~
+               ~r/id="instructor-preview-note-1".*id="activity-1".*id="instructor-preview-note-2".*id="activity-2"/s
+    end
+
+    test "keeps each note in the same element as its activity", %{author: author} do
+      # One-at-a-time assessments pick the elements that contain an activity container.
+      [element] =
+        Activity.render(
+          %Context{
+            user: author,
+            activity_map: activity_map([1]),
+            show_instructor_preview_notes: true
+          },
+          bank_reference(1),
+          Activity.Html
+        )
+        |> List.flatten()
+        |> Enum.filter(&String.contains?(&1, "activity-container"))
+
+      assert element =~ ~s|id="instructor-preview-note-1"|
+    end
+
+    test "does not render notes for activities that are not from a bank selection", %{
+      author: author
+    } do
+      html =
+        render_activities(
+          %Context{
+            user: author,
+            activity_map: activity_map([1]),
+            show_instructor_preview_notes: true
+          },
+          [Map.delete(bank_reference(1), "source-selection")]
+        )
+
+      refute html =~ "data-instructor-preview-note"
+      assert html =~ ~s|id="activity-1"|
+    end
+
+    test "does not render notes outside Student Preview", %{author: author} do
+      html =
+        render_activities(
+          %Context{user: author, activity_map: activity_map([1])},
+          [bank_reference(1)]
+        )
+
+      refute html =~ "data-instructor-preview-note"
+      refute html =~ "Instructor preview note"
+      assert html =~ ~s|id="activity-1"|
+    end
+  end
+
+  defp bank_reference(activity_id) do
+    %{
+      "type" => "activity-reference",
+      "id" => "reference-#{activity_id}",
+      "activity_id" => activity_id,
+      "purpose" => "",
+      "children" => [],
+      "source-selection" => "selection-1"
+    }
+  end
+
+  defp activity_map(activity_ids) do
+    Map.new(activity_ids, fn id ->
+      {id,
+       %ActivitySummary{
+         id: id,
+         graded: false,
+         state: "{ \"active\": true }",
+         model: "{ \"stem\": \"\"}",
+         delivery_element: "oli-multiple-choice-delivery",
+         authoring_element: "oli-multiple-choice-authoring",
+         script: "./authoring-entry.ts",
+         attempt_guid: "guid-#{id}",
+         lifecycle_state: :active
+       }}
+    end)
+  end
+
+  defp render_activities(context, elements) do
+    elements
+    |> Enum.map(&Activity.render(context, &1, Activity.Html))
+    |> IO.iodata_to_binary()
+  end
+
   defp attach_telemetry(events) do
     handler_id = "adaptive-html-telemetry-test-#{System.unique_integer([:positive])}"
     parent = self()

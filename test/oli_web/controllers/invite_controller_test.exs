@@ -326,8 +326,14 @@ defmodule OliWeb.InviteControllerTest do
           )
         )
 
-      assert redirected_to(conn) ==
-               ~p"/sections/#{section.slug}/instructor_dashboard/overview/students?filter_by=pending_confirmation"
+      # The admin runs as their preview user here, so the redirect also keeps `preview_ctx`.
+      %URI{path: path, query: query} = URI.parse(redirected_to(conn))
+      assert path == ~p"/sections/#{section.slug}/instructor_dashboard/overview/students"
+
+      assert %{"filter_by" => "pending_confirmation", "preview_ctx" => token} =
+               URI.decode_query(query)
+
+      assert token == conn.assigns.preview_token
 
       assert 1 ==
                from(u in Oli.Accounts.User,

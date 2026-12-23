@@ -74,11 +74,8 @@ defmodule Oli.Scenarios.SectionOps do
             section
 
           assessment_params ->
-            # The section's hidden instructor passes the secure-delivery editor check.
-            {:ok, {actor, _token}} = Sections.fetch_hidden_instructor(section.id)
-
             case SettingsAudited.update_assessment_settings(
-                   Context.for_actor(actor, source: :scenario),
+                   context,
                    section,
                    section_resource.resource_id,
                    Map.new(assessment_params),

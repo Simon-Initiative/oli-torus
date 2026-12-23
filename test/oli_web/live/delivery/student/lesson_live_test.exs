@@ -9,9 +9,13 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
   import Oli.TestHelpers
 
   alias Lti_1p3.Roles.ContextRoles
+  alias Oli.Accounts.Audited, as: AccountsAudited
+  alias Oli.Accounts.SystemRole
+  alias Oli.Auditing.Context, as: AuditContext
   alias Oli.Delivery.Attempts.Core
   alias Oli.Delivery.Attempts.Core.ResourceAccess
   alias Oli.Delivery.Page.PageContext
+  alias Oli.Delivery.PreviewContext
   alias Oli.Delivery.Sections
   alias Oli.Resources.Collaboration
   alias Oli.Resources.ResourceType
@@ -164,6 +168,8 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
 
     %{section: section, adaptive_page: adaptive_page_revision}
   end
+
+  defp create_bank_selection_project(_), do: bank_selection_section_fixture()
 
   defp create_elixir_project(_) do
     author = insert(:author)
@@ -2808,6 +2814,76 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
     end
   end
 
+  describe "instructor preview notes" do
+    setup [:user_conn, :create_bank_selection_project]
+
+    test "shows a note before each bank-selected question in Student Preview", %{
+      conn: conn,
+      section: section,
+      user: user,
+      bank_page: bank_page
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, bank_page.slug))
+
+      ensure_content_is_visible(view)
+
+      assert has_element?(view, "#instructor-preview-header[data-preview-view='student']")
+
+      notes =
+        view
+        |> render()
+        |> Floki.parse_document!()
+        |> Floki.find("[data-instructor-preview-note][role=note]")
+
+      assert length(notes) == 2
+
+      assert notes |> Floki.find("[id$='-message']") |> Floki.text(sep: "|") ==
+               "This is one example of a question students may receive from the activity bank.|" <>
+                 "This is one example of a question students may receive from the activity bank."
+
+      refute has_element?(view, "[data-instructor-preview-note] button")
+    end
+
+    test "does not show notes in Instructor View", %{
+      conn: conn,
+      section: section,
+      user: user,
+      bank_page: bank_page
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
+      {:ok, view, _html} =
+        live(
+          conn,
+          OliWeb.Delivery.Instructor.PreviewRoutes.lesson_path(section.slug, bank_page.slug)
+        )
+
+      assert has_element?(view, "#instructor-preview-header[data-preview-view='instructor']")
+      assert has_element?(view, ".instructor-preview-activity-bank-selection-wrapper")
+      refute has_element?(view, "[data-instructor-preview-note]")
+    end
+
+    test "does not show notes to learners", %{
+      conn: conn,
+      section: section,
+      user: user,
+      bank_page: bank_page
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+      Sections.mark_section_visited_for_student(section, user)
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, bank_page.slug))
+
+      ensure_content_is_visible(view)
+
+      assert has_element?(view, ".activity-container")
+      refute render(view) =~ "Instructor preview note"
+      refute has_element?(view, "[data-instructor-preview-note]")
+    end
+  end
+
   describe "annotations panel" do
     setup [:user_conn, :create_elixir_project]
 
@@ -3513,6 +3589,146 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
 
       assert outline =~ "Introduction"
       refute outline =~ "Unit 1: Introduction"
+    end
+  end
+
+  describe "adaptive with chrome in a preview tab" do
+    setup [:user_conn]
+
+    test "keeps the preview context in the iframe URL", %{conn: conn} do
+      %{section: section, adaptive_page: adaptive_page} = create_adaptive_with_chrome_section()
+      admin = insert(:author, system_role_id: SystemRole.role_id().system_admin)
+      {:ok, context} = PreviewContext.establish(admin, section)
+      Sections.mark_section_visited_for_student(section, context.preview_user)
+      token = OliWeb.PreviewContext.sign(context)
+
+      path =
+        section.slug
+        |> Utils.lesson_live_path(adaptive_page.slug)
+        |> OliWeb.PreviewContext.with_token(token)
+
+      {:ok, view, _html} = conn |> log_in_author(admin) |> live(path)
+      ensure_content_is_visible(view)
+
+      assert has_element?(view, ~s{#adaptive_content_iframe[src*="preview_ctx=#{token}"]})
+    end
+  end
+
+  describe "full-screen adaptive page in a preview tab" do
+    setup [:user_conn, :create_elixir_project]
+
+    setup %{conn: conn, user: user, section: section, exploration_1: exploration_1} do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+      admin = insert(:author, system_role_id: SystemRole.role_id().system_admin)
+      {:ok, context} = PreviewContext.establish(admin, section)
+      create_attempt(context.preview_user, section, exploration_1, %{lifecycle_state: :active})
+
+      %{
+        conn: log_in_author(conn, admin),
+        admin: admin,
+        context: context,
+        token: OliWeb.PreviewContext.sign(context),
+        path: "/sections/#{section.slug}/adaptive_lesson/#{exploration_1.slug}"
+      }
+    end
+
+    test "runs the AI assistant as the preview user, not the session's learner", %{
+      conn: conn,
+      user: user,
+      section: section,
+      exploration_1: exploration_1,
+      context: context,
+      token: token,
+      path: path
+    } do
+      html = conn |> get(OliWeb.PreviewContext.with_token(path, token)) |> html_response(200)
+
+      assert html =~ "ai_bot_collapsed"
+
+      # The dialogue window mounts statically in this process and subscribes to its user's
+      # triggers, so a broadcast reveals which user it runs as.
+      for {user_id, probe} <- [
+            {context.preview_user.id, :preview_probe},
+            {user.id, :learner_probe}
+          ] do
+        Phoenix.PubSub.broadcast(
+          Oli.PubSub,
+          "trigger:#{user_id}:#{section.id}:#{exploration_1.resource_id}",
+          probe
+        )
+      end
+
+      assert_receive :preview_probe
+      refute_receive :learner_probe
+    end
+
+    test "renders the tab's preview context for the client", %{
+      conn: conn,
+      token: token,
+      path: path
+    } do
+      html = conn |> get(OliWeb.PreviewContext.with_token(path, token)) |> html_response(200)
+
+      assert html =~ ~s(<meta name="preview-context" content="#{token}")
+    end
+
+    test "after a reset, a reload renders the new preview user's context", %{
+      conn: conn,
+      admin: admin,
+      token: token,
+      path: path
+    } do
+      {:ok, new_user} =
+        AccountsAudited.reset_preview_user(AuditContext.for_actor(admin, source: :ui), admin)
+
+      conn = get(conn, OliWeb.PreviewContext.with_token(path, token))
+      html = html_response(conn, 200)
+
+      assert conn.assigns.current_user.id == new_user.id
+      new_token = conn.assigns.preview_token
+      refute new_token == token
+      assert html =~ ~s(<meta name="preview-context" content="#{new_token}")
+
+      # The client sends the rendered token, so the page's saves go to the new preview user.
+      conn
+      |> recycle()
+      |> put_req_header(OliWeb.PreviewContext.header(), new_token)
+      |> put(~p"/api/v1/state", %{"key" => "value"})
+      |> json_response(200)
+
+      assert {:ok, %{"key" => "value"}} = Oli.Delivery.ExtrinsicState.read_global(new_user.id)
+    end
+  end
+
+  describe "AI assistant in an admin preview" do
+    setup [:user_conn, :create_elixir_project]
+
+    test "runs the dialogue as the preview user, not the session's learner", %{
+      conn: conn,
+      user: user,
+      section: section,
+      page_1: page_1
+    } do
+      admin = insert(:author, system_role_id: SystemRole.role_id().system_admin)
+      {:ok, context} = PreviewContext.establish(admin, section)
+      Sections.mark_section_visited_for_student(section, context.preview_user)
+      token = OliWeb.PreviewContext.sign(context)
+
+      path =
+        section.slug
+        |> Utils.lesson_live_path(page_1.slug)
+        |> OliWeb.PreviewContext.with_token(token)
+
+      {:ok, view, _html} = conn |> log_in_author(admin) |> live(path)
+      ensure_content_is_visible(view)
+
+      assert has_element?(view, "div[id=ai_bot_collapsed]")
+
+      dialogue = find_live_child(view, "dialogue-window")
+      dialogue_user = :sys.get_state(dialogue.pid).socket.assigns.current_user
+
+      assert dialogue_user.id == context.preview_user.id
+      refute dialogue_user.id == user.id
     end
   end
 
@@ -4481,6 +4697,36 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
 
       assert socket.assigns.view == :adaptive_chromeless
       assert %{screenIdleTimeOutInSeconds: 0, signoutUrl: nil} = socket.assigns.app_params
+    end
+
+    test "keeps a preview tab's context in the overview URL", %{
+      section: section,
+      exploration_1: exploration_1
+    } do
+      admin = insert(:author, system_role_id: SystemRole.role_id().system_admin)
+      {:ok, context} = PreviewContext.establish(admin, section)
+      token = OliWeb.PreviewContext.sign(context)
+      preview_user = context.preview_user
+      create_attempt(preview_user, section, exploration_1, %{lifecycle_state: :active})
+
+      page_context =
+        PageContext.create_for_visit(section, exploration_1.slug, preview_user, UUID.uuid4())
+
+      socket = %Socket{
+        endpoint: @endpoint,
+        transport_pid: self(),
+        assigns: %{
+          __changed__: %{},
+          page_context: page_context,
+          section: section,
+          preview_token: token
+        }
+      }
+
+      assert {:cont, socket} = InitPage.on_mount(:init_context_state, %{}, %{}, socket)
+
+      assert socket.assigns.app_params.overviewURL ==
+               OliWeb.PreviewContext.with_token(~p"/sections/#{section.slug}", token)
     end
   end
 

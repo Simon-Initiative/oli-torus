@@ -198,7 +198,7 @@ defmodule OliWeb.Workspaces.Instructor.IndexLive do
           <h3 class="dark:text-violet-100 text-xl font-bold font-['Open Sans'] leading-normal whitespace-nowrap">
             My courses
           </h3>
-          <%!-- Hidden instructor sessions can come from admin section access or template preview fallback. --%>
+          <%!-- Hidden instructor sessions only remain from the removed admin section access and template preview fallback, until they expire. --%>
           <.delivery_account_panel
             :if={@current_user.hidden}
             current_user={@current_user}

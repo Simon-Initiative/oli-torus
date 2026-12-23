@@ -428,7 +428,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.Products.DetailsLiveTest do
                elem(:binary.match(html, "Preview Template"), 0)
     end
 
-    test "prepares template preview, creates an enrollment, and pushes controller launch event",
+    test "prepares template preview, enrolls the preview user, and pushes controller launch event",
          ctx do
       %{conn: conn, author: author, project: project, product: product} = ctx
       user = insert(:user, author: author, email: author.email)
@@ -441,8 +441,12 @@ defmodule OliWeb.Workspaces.CourseAuthor.Products.DetailsLiveTest do
 
       assert_push_event(live, "template-preview-open", %{url: ^preview_url})
 
+      {:ok, preview_user} = Oli.Accounts.PreviewUsers.resolve_preview_user(author)
+
       enrollment =
-        Oli.Delivery.Sections.get_enrollment(product.slug, user.id, filter_by_status: false)
+        Oli.Delivery.Sections.get_enrollment(product.slug, preview_user.id,
+          filter_by_status: false
+        )
         |> Oli.Repo.preload(:context_roles)
 
       assert enrollment.status == :enrolled
@@ -451,6 +455,8 @@ defmodule OliWeb.Workspaces.CourseAuthor.Products.DetailsLiveTest do
                enrollment.context_roles,
                &(&1.id == Lti_1p3.Roles.ContextRoles.get_role(:context_learner).id)
              )
+
+      refute Oli.Delivery.Sections.get_enrollment(product.slug, user.id, filter_by_status: false)
 
       assert has_element?(live, "a[href='#{preview_url}']", "Open Preview")
     end
@@ -469,10 +475,12 @@ defmodule OliWeb.Workspaces.CourseAuthor.Products.DetailsLiveTest do
       render_click(element(live, "button[phx-click='template_preview']"))
       assert_push_event(live, "template-preview-open", %{url: ^preview_url})
 
+      {:ok, preview_user} = Oli.Accounts.PreviewUsers.resolve_preview_user(author)
+
       count =
         Oli.Repo.aggregate(
           from(e in Oli.Delivery.Sections.Enrollment,
-            where: e.user_id == ^user.id and e.section_id == ^product.id
+            where: e.user_id == ^preview_user.id and e.section_id == ^product.id
           ),
           :count,
           :id
@@ -481,7 +489,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.Products.DetailsLiveTest do
       assert count == 1
     end
 
-    test "uses hidden instructor fallback when no current user is present", ctx do
+    test "launches without a current user", ctx do
       %{conn: conn, project: project, product: product} = ctx
 
       {:ok, live, _html} = live(conn, live_view_route(project.slug, product.slug, %{}))

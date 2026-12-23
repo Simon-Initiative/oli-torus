@@ -1,4 +1,5 @@
 import { ActivityModelSchema } from 'components/activities/types';
+import { withPreviewContextHeader } from '../../phoenix/preview_context';
 
 export type LTIExternalToolDetails = {
   request_id?: string;
@@ -34,6 +35,7 @@ export function getLtiExternalToolDetails(
   const query = options ? '?' + new URLSearchParams(options).toString() : '';
   return fetch(`/api/v1/lti/${projectsOrSections}/${slug}/launch_details/${activityId}${query}`, {
     method: 'GET',
+    headers: withPreviewContextHeader(),
   }).then((response) => {
     if (!response.ok) return Promise.reject(new Error('Failed to fetch external tool details'));
 
@@ -47,7 +49,7 @@ export function getLtiExternalToolDeepLinkingDetails(
 ): Promise<LTIExternalToolDetails> {
   return fetch(`/api/v1/lti/sections/${slug}/deep_linking_launch_details/${activityId}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: withPreviewContextHeader({ 'Content-Type': 'application/json' }),
   }).then((response) => {
     if (!response.ok)
       return Promise.reject(new Error('Failed to fetch external tool deep linking details'));
@@ -64,7 +66,7 @@ export async function cancelLtiExternalToolDeepLinking(
 ): Promise<'cancelled' | 'completed'> {
   const response = await fetch(`/api/v1/lti/sections/${slug}/cancel_deep_linking/${activityId}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: withPreviewContextHeader({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ request_token: requestToken }),
   });
   if (!response.ok) throw new Error('Could not close configuration. Please try Close again.');

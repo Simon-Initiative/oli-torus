@@ -14,6 +14,7 @@ defmodule Oli.Rendering.Activity.Html do
   alias Oli.Rendering.Error
   alias Oli.Rendering.Activity.ActivitySummary
   alias Oli.Adaptive.DynamicLinks.Telemetry, as: DynamicLinksTelemetry
+  alias OliWeb.Components.Delivery.InstructorPreviewNote
 
   require Logger
 
@@ -692,12 +693,36 @@ defmodule Oli.Rendering.Activity.Html do
     end
   end
 
+  # In Student Preview, explains that a bank-selected question is one example of what students may
+  # receive. The note shares the activity's binary so views that pick activity elements out of the
+  # rendered page (e.g. one-at-a-time assessments) keep it next to its question.
+  defp possibly_prepend_bank_selection_note(
+         activity_html,
+         %Context{show_instructor_preview_notes: true},
+         %{"source-selection" => selection_id, "activity_id" => activity_id}
+       )
+       when not is_nil(selection_id) do
+    note =
+      InstructorPreviewNote.note_html(
+        "instructor-preview-note-#{activity_id}",
+        "Activity bank selection",
+        "This is one example of a question students may receive from the activity bank.",
+        "mb-3"
+      )
+
+    [IO.iodata_to_binary([note, activity_html])]
+  end
+
+  defp possibly_prepend_bank_selection_note(activity_html, _context, _activity),
+    do: activity_html
+
   defp render_activity(
          %Context{} = context,
          %ActivitySummary{} = summary,
          activity
        ) do
     render_activity_html(context, summary, activity)
+    |> possibly_prepend_bank_selection_note(context, activity)
     |> possibly_wrap_with_numbering(summary)
     |> possibly_wrap_in_purpose(activity)
   end

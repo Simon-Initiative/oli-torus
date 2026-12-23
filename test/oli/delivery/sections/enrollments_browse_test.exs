@@ -2,7 +2,10 @@ defmodule Oli.Delivery.Sections.EnrollmentsBrowseTest do
   use Oli.DataCase
 
   import Ecto.Query, warn: false
+  import Oli.Factory
 
+  alias Oli.Accounts.SystemRole
+  alias Oli.Delivery.PreviewContext
   alias Oli.Delivery.Sections
   alias Oli.Repo.{Paging, Sorting}
   alias Oli.Delivery.Sections.{EnrollmentBrowseOptions}
@@ -139,6 +142,42 @@ defmodule Oli.Delivery.Sections.EnrollmentsBrowseTest do
       # Verify that zero enrollments return for section2
       results = browse(section2, 00, :enrollment_date, :desc, nil, false, false)
       assert length(results) == 0
+    end
+  end
+
+  describe "excluding hidden users" do
+    test "leaves out hidden and preview users before paging" do
+      section = insert(:section)
+      admin = insert(:author, system_role_id: SystemRole.role_id().content_admin)
+      # Sorted by name, the hidden and preview users come first.
+      hidden_user = insert(:user, name: "A Hidden", hidden: true)
+      instructor = insert(:user, name: "Z Instructor")
+
+      for user <- [hidden_user, instructor] do
+        Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      end
+
+      {:ok, %{preview_user: preview_user}} = PreviewContext.establish(admin, section)
+
+      browse_first = fn exclude_hidden ->
+        Sections.browse_enrollments(
+          section,
+          %Paging{offset: 0, limit: 1},
+          %Sorting{field: :name, direction: :asc},
+          %EnrollmentBrowseOptions{
+            is_student: false,
+            is_instructor: true,
+            text_search: nil,
+            exclude_hidden: exclude_hidden
+          }
+        )
+      end
+
+      assert [%{id: first_id}] = browse_first.(false)
+      assert first_id in [hidden_user.id, preview_user.id]
+
+      assert [%{id: id, total_count: 1}] = browse_first.(true)
+      assert id == instructor.id
     end
   end
 end
