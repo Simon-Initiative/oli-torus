@@ -76,7 +76,7 @@ defmodule OliWeb.Projects.ReviewCards do
             "mb-2.5 inline-flex w-fit items-center rounded-full py-1 pl-3 pr-4 text-sm font-semibold leading-4",
             if(@publication,
               do: "bg-Fill-Accent-fill-accent-teal text-Text-text-accent-teal",
-              else: "bg-Fill-Accent-fill-accent-muted text-Text-text-high"
+              else: "bg-Fill-Accent-fill-accent-muted text-Text-text-high dark:!bg-white/20"
             )
           ]}
         >
@@ -185,7 +185,7 @@ defmodule OliWeb.Projects.ReviewCards do
       id="go-to-publish"
       variant={:secondary}
       size={:sm}
-      class="!bg-transparent hover:!bg-Fill-Buttons-fill-tertiary-hover"
+      class="!bg-transparent hover:!bg-Fill-Buttons-fill-tertiary-hover hover:!no-underline dark:focus-visible:!outline-white"
       navigate={@path}
     >
       Go to Publish
@@ -193,9 +193,11 @@ defmodule OliWeb.Projects.ReviewCards do
     """
   end
 
-  # Figma uses fill-primary, while the Button primitive defaults to fill-primary-bold.
+  # Figma uses fill-primary, while the Button primitive defaults to fill-primary-bold. The
+  # default focus ring has too little contrast on the dark card.
   defp primary_class,
-    do: "!bg-Fill-Buttons-fill-primary hover:!bg-Fill-Buttons-fill-primary-hover"
+    do:
+      "!bg-Fill-Buttons-fill-primary hover:!bg-Fill-Buttons-fill-primary-hover dark:focus-visible:!outline-white"
 
   defp draft_changes_text(1), do: "1 draft change is not included."
   defp draft_changes_text(count), do: "#{count} draft changes are not included."

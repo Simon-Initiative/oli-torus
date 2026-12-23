@@ -427,6 +427,14 @@ Verification:
 
 Before the MER-6239 PR, run format, `mix compile --warnings-as-errors` and the suites above. Record evidence in `requirements.yml` for AC-031 to AC-033 and the Review part of AC-017, and validate the trace. Run one final review of the complete MER-6239 diff using the applicable `.review/` guidelines (security, performance, Elixir, UI) and record the results here.
 
+MER-6239 results (2026-12-22):
+
+- The legacy Review page crashed as soon as a review had warnings, because its filter components had no `id`. The new tests exposed it, and it is fixed here.
+- The "Publish to unlock" badge blended into the dark card, so it uses a translucent white fill (`white/20`) in dark mode.
+- Regression run (`requirements.yml` command for AC-031 to AC-033): 502 tests, 0 failures (1 excluded), seed 127502, with clean ExUnit output. `mix format --check-formatted` and `MIX_ENV=test mix compile --warnings-as-errors` are clean.
+- Final review, with separate security, performance, Elixir and UI reviewers following `.review/`: no blocking findings. The only finding, the dark badge, is fixed.
+- The three buttons use a white focus ring in dark mode, like Exit preview, because the default ring of `Button` has 2.79:1 contrast on the dark card. The primitive itself is unchanged.
+
 ## Final completion
 
 - [ ] Integration checks on the integration branch, synced with `master`:

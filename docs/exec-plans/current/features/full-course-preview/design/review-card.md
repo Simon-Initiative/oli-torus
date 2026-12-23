@@ -95,7 +95,7 @@
 - Dark mode:
   - Every color is a semantic token with a dark value.
   - The dark card border equals the dark card background. The card still stands out from the page background (`#2B282E` on `#0D0C0F`).
-  - The muted badge almost matches the dark card (`#2F2C33` on `#2B282E`). Its text stays readable, but the pill outline is nearly lost. See open questions.
+  - The muted badge almost matches the dark card (`#2F2C33` on `#2B282E`). It uses `dark:!bg-white/20` instead.
 - Token gaps requiring approval: none.
 
 ## Icon Mapping
@@ -140,7 +140,7 @@ The user approved the proposals below on 2026-12-22.
 - Missing design states:
   - Results after a review has run are not designed. Proposal: keep their markup, styles and behavior, and place them below the cards with consistent spacing.
   - The narrow layout is not designed. Proposal: stack the cards below `lg`.
-  - Dark mode is not designed. Proposal: use the tokens above, and add a subtle border to the "Publish to unlock" badge in dark mode if the browser check confirms that the pill is lost.
+  - Dark mode is not designed. Proposal: use the tokens above, except for the "Publish to unlock" badge, whose muted fill is lost on the dark card. It uses `dark:!bg-white/20` instead (text contrast 6.45:1).
 - Ambiguous interactions:
   - Figma says "Individual pages can be previewed before publishing". That is still true through the page editor's preview.
 - Reuse/extraction decisions needing confirmation: none.

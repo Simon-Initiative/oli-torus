@@ -333,7 +333,7 @@ requirements:
       supports: A ready preview redirects to Learn on mount, and a remount after it became
         ready does too; an updating preview waits and redirects to Learn in the same view
         once the creation, or a Publish made while the view is open, completes. The Publish entry point opening it in a new tab is covered in MER-6238 (AC-028); the
-        Review entry point is pending MER-6239.
+        Review entry point is covered in MER-6239 (AC-032).
       command: mix test test/oli/delivery/project_preview_test.exs test/oli/delivery/project_preview_exclusion_test.exs
         test/oli/delivery/sections/preview_section_updates_test.exs test/oli_web/live/workspaces/course_author/
         test/oli_web/live/sections/preview_section_management_test.exs test/oli/publishing_test.exs
@@ -554,9 +554,38 @@ requirements:
     title: The card shows the never-published, published-without-drafts and published-with-drafts
       states with the matching text and actions, including the published version and
       excluded draft-change count
+    evidence:
+    - path: repo:test/oli_web/live/projects/review_cards_test.exs
+      supports: Both Review pages show the never-published, published and published-with-drafts
+        states with their text, version and actions, with one and with several draft changes. The
+        count equals the Publish diff for every kind of change
+        (repo:test/oli/publishing_test.exs).
+      command: mix test test/oli_web/live/projects/review_cards_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/qa_logic_test.exs test/oli_web/live/publish_live_test.exs
+        test/oli_web/live/workspaces/course_author_test.exs test/oli_web/live/workspaces/course_author
+      result: '2026-12-28: 502 tests, 0 failures (1 excluded), seed 127502'
   - id: AC-032
     title: Open full course preview opens the shared launch view in an announced new
       tab, and existing Review checks, warnings and chart keep working
+    evidence:
+    - path: repo:test/oli_web/live/projects/review_cards_test.exs
+      supports: On both Review pages the action opens the project's launch route from script and
+        announces the new tab, and the working-content preview link is gone. Running a review and
+        selecting, dismissing and filtering warnings keep working. Neither page has a chart; the
+        criterion is read as the results area.
+      command: mix test test/oli_web/live/projects/review_cards_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/qa_logic_test.exs test/oli_web/live/publish_live_test.exs
+        test/oli_web/live/workspaces/course_author_test.exs test/oli_web/live/workspaces/course_author
+      result: '2026-12-28: 502 tests, 0 failures (1 excluded), seed 127502'
   - id: AC-033
     title: The card has a programmatic heading, descriptive action names, text-based
       status and non-focus-stealing announcements
+    evidence:
+    - path: repo:test/oli_web/live/projects/review_cards_test.exs
+      supports: Each card is a section labelled by its heading, the actions have descriptive names
+        and the status and draft notice are text. The card state is resolved on mount and does not
+        change while the page is open, so there is nothing to announce.
+      command: mix test test/oli_web/live/projects/review_cards_test.exs test/oli/publishing_test.exs
+        test/oli_web/live/qa_logic_test.exs test/oli_web/live/publish_live_test.exs
+        test/oli_web/live/workspaces/course_author_test.exs test/oli_web/live/workspaces/course_author
+      result: '2026-12-28: 502 tests, 0 failures (1 excluded), seed 127502'
