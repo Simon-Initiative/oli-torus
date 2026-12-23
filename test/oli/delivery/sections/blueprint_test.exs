@@ -4,6 +4,7 @@ defmodule Oli.Delivery.Sections.BlueprintTest do
   import Oli.Factory
   import Ecto.Query, warn: false
 
+  alias Oli.Accounts.SystemRole
   alias Oli.Authoring.Course.Project
   alias Oli.Delivery.InstructorCustomizations
   alias Oli.Delivery.InstructorCustomizations.ActivityExclusion
@@ -15,6 +16,64 @@ defmodule Oli.Delivery.Sections.BlueprintTest do
   alias Oli.Publishing.DeliveryResolver
 
   alias Oli.Resources.ResourceType
+
+  describe "get_authorized_blueprint_id/2" do
+    setup do
+      author = insert(:author)
+      project = insert(:project, authors: [author])
+      blueprint = insert(:section, type: :blueprint, base_project: project)
+
+      %{author: author, project: project, blueprint: blueprint}
+    end
+
+    test "returns the blueprint ID for a project author", %{author: author, blueprint: blueprint} do
+      assert Blueprint.get_authorized_blueprint_id(blueprint.id, author) == blueprint.id
+    end
+
+    test "admin access does not imply project authorship", %{blueprint: blueprint} do
+      admin = insert(:author, system_role_id: SystemRole.role_id().content_admin)
+
+      assert Blueprint.get_authorized_blueprint_id(blueprint.id, admin) == blueprint.id
+      refute Blueprint.is_author_of_blueprint?(blueprint.slug, admin.id)
+    end
+
+    test "denies an author of a different project", %{blueprint: blueprint} do
+      other = insert(:author)
+      insert(:project, authors: [other])
+
+      assert is_nil(Blueprint.get_authorized_blueprint_id(blueprint.id, other))
+    end
+
+    for status <- [:pending_confirmation, :rejected] do
+      test "denies certificate downloads for a #{status} invitation", %{
+        project: project,
+        blueprint: blueprint
+      } do
+        invitee = insert(:author)
+
+        insert(:author_project,
+          author_id: invitee.id,
+          project_id: project.id,
+          status: unquote(status)
+        )
+
+        assert is_nil(Blueprint.get_authorized_blueprint_id(blueprint.id, invitee))
+      end
+    end
+
+    test "rejects a course section even for its project author", %{
+      author: author,
+      project: project
+    } do
+      section = insert(:section, type: :enrollable, base_project: project)
+
+      assert is_nil(Blueprint.get_authorized_blueprint_id(section.id, author))
+    end
+
+    test "returns nil for a missing blueprint", %{author: author} do
+      assert is_nil(Blueprint.get_authorized_blueprint_id(-1, author))
+    end
+  end
 
   describe "duplicate/2" do
     @page_type_id ResourceType.get_id_by_type("page")
