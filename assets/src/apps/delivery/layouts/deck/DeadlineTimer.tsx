@@ -1,8 +1,8 @@
 import React, { useEffect } from 'react';
 import { useSelector } from 'react-redux';
-import type { DeadlineTiming } from '../../../../phoenix/deadline_channel';
 import { useToggle } from 'components/hooks/useToggle';
 import { finalizePageAttempt } from 'data/persistence/page_lifecycle';
+import type { DeadlineTiming } from '../../../../phoenix/deadline_channel';
 import {
   selectIsGraded,
   selectPageSlug,

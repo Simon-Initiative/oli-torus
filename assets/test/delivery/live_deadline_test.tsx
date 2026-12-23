@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, render } from '@testing-library/react';
-import { DeadlineTiming } from '../../src/phoenix/deadline_channel';
 import { LiveDeadlineOptions, useLiveDeadline } from 'apps/delivery/useLiveDeadline';
+import { DeadlineTiming } from '../../src/phoenix/deadline_channel';
 
 const MINUTE = 60000;
 const NOW = Date.UTC(2026, 11, 21, 11, 0, 0);

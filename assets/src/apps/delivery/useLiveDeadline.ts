@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { DeadlineTiming, watchDeadline } from '../../phoenix/deadline_channel';
 import {
   NOTICE_MS,
   extensionNotice,
   recallDeadline,
   rememberDeadline,
 } from 'utils/deadline_notice';
+import { DeadlineTiming, watchDeadline } from '../../phoenix/deadline_channel';
 
 type LateSubmit = 'allow' | 'disallow';
 
