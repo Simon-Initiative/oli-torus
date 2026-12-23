@@ -369,6 +369,18 @@ defmodule Oli.Auditing.EventExamples do
       v1: [legacy_source: "settings_changes", legacy_id: 120_331]
     ]
 
+  defp spec(:in_progress_time_extended),
+    do: [
+      actor: :instructor,
+      entity: {:resource, @resource},
+      scope: [section_id: 301, resource_id: 4512],
+      key: "assessment:4512:time_extended",
+      details: %{
+        "minutes" => 20,
+        "in_progress_attempts" => %{"extended" => 28, "shortened" => 0, "unchanged" => 2}
+      }
+    ]
+
   # Student exceptions
 
   defp spec(:student_exception_created),

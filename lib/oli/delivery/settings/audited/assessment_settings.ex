@@ -74,6 +74,57 @@ defmodule Oli.Delivery.Settings.Audited.AssessmentSettings do
     end)
   end
 
+  # Extend time
+
+  @doc """
+  Adds `minutes` to the open attempts of one assessment, records the extension and
+  broadcasts the new deadlines after commit. Returns how many attempts were extended.
+  """
+  def extend_time(%Context{} = context, %Section{} = section, resource_id, minutes) do
+    with {:ok, {count, summary}} <- extend_write(context, section, resource_id, minutes) do
+      InProgressDeadlines.broadcast(summary)
+      {:ok, count}
+    end
+  end
+
+  defp extend_write(context, section, resource_id, minutes) do
+    Command.run(:result, fn multi ->
+      multi
+      # The settings row first, as the other settings writers lock it before the attempts
+      |> Multi.run(:before, fn _repo, _changes -> lock(section.id, [resource_id]) end)
+      |> Multi.run(:result, fn _repo, %{before: [section_resource]} ->
+        summary = InProgressDeadlines.extend(section, section_resource, minutes)
+        {:ok, {length(summary.attempts), summary}}
+      end)
+      |> Multi.run(:event, fn _repo, %{result: {count, summary}} ->
+        record_extension(context, section, resource_id, minutes, count, summary)
+      end)
+    end)
+  end
+
+  # Nothing was extended when no student had the assessment open at confirm time.
+  defp record_extension(_context, _section, _resource_id, _minutes, 0, _summary),
+    do: {:ok, nil}
+
+  defp record_extension(context, section, resource_id, minutes, _count, summary) do
+    proposal = %{
+      event_type: :in_progress_time_extended,
+      entity: {:resource, resource_id, nil},
+      scope: %{section_id: section.id, resource_id: resource_id},
+      event_key: "assessment:#{resource_id}:time_extended",
+      details:
+        summary
+        |> Map.take([:extended, :shortened, :unchanged])
+        |> InProgressDeadlines.audit_details()
+        |> Map.put("minutes", minutes)
+    }
+
+    case Support.record_many(context, [proposal]) do
+      :ok -> {:ok, nil}
+      error -> error
+    end
+  end
+
   # Bulk apply
 
   @doc "Copies settings and reconciles target jobs atomically, then broadcasts committed deadlines."

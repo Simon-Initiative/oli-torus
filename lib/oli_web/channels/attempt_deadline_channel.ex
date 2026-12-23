@@ -22,11 +22,12 @@ defmodule OliWeb.AttemptDeadlineChannel do
 
   @impl true
   def join("deadline:" <> guid, _payload, socket) do
+    # Subscribe before reading the attempt, so a change saved meanwhile still arrives.
+    # This PubSub topic differs from the channel topic, which Phoenix also subscribes to.
+    # A refused join ends the channel process, which drops the subscription.
     with :ok <- authorize(socket, guid),
+         :ok <- InProgressDeadlines.subscribe(guid),
          %{revision: %{graded: true}} = attempt <- open_attempt(guid) do
-      # Subscribe before reading the deadline, so a change saved meanwhile still arrives.
-      # This PubSub topic differs from the channel topic, which Phoenix also subscribes to.
-      :ok = InProgressDeadlines.subscribe(guid)
       send(self(), {:snapshot, attempt})
       {:ok, assign(socket, attempt_guid: guid, deadline_version: 0)}
     else

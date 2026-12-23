@@ -529,6 +529,9 @@ defmodule Oli.Auditing.EventCatalog.Fields do
             date_submitted: "submission time set by the system",
             was_late: "computed by the system at submission",
             auto_submit_job_id: "background job reference",
+            extended_minutes:
+              "accumulated \"Extend time\" minutes; each extension is recorded as " <>
+                "in_progress_time_extended on the assessment",
             resource_access_id: "parent access record; recorded in details",
             revision_id: "page version attempted, fixed at start"
           })

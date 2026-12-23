@@ -555,21 +555,21 @@ Verification:
 
 Goal: an instructor adds X minutes to every student currently taking an exam.
 
-- [ ] Migration created with `mix ecto.gen.migration`, with explicit `up/0` and `down/0`: a nullable
-  integer column on `resource_attempts` (for example `extended_minutes`). No default, so the change is
-  metadata-only on the large table.
-- [ ] `Settings.determine_effective_deadline/2` adds the attempt's extension on top of the effective
+- [x] Migration created with `mix ecto.gen.migration`, with explicit `up/0` and `down/0`: an integer column
+  `resource_attempts.extended_minutes`, `null: false, default: 0`. A constant default is stored in
+  the catalog, so the large table is not rewritten.
+- [x] `Settings.determine_effective_deadline/2` adds the attempt's extension on top of the effective
   deadline, whichever cap binds, so a due-date-bound student can submit after the due date.
   Extensions accumulate.
-- [ ] `Settings.was_late?/3` also includes the extension. Its `read_by` + late-submit-allowed clause
+- [x] `Settings.was_late?/3` also includes the extension. Its `read_by` + late-submit-allowed clause
   computes its own `inserted_at + time_limit + grace_period` instead of calling
   `determine_effective_deadline/2`, so without this, extended students would be marked late inside
   their extension.
-- [ ] Domain action: in one transaction, apply the extension to the open attempts at confirm time,
+- [x] Domain action: in one transaction, apply the extension to the open attempts at confirm time,
   reconcile, record an audit event, and broadcast after commit. Expose it as a public command on the
   `Oli.Delivery.Settings.Audited` facade taking an `Oli.Auditing.Context`; the LiveView must not call
   it directly.
-- [ ] Audit catalog work:
+- [x] Audit catalog work:
   - classify the new column for `ResourceAttempt` in
     `lib/oli/auditing/event_catalog/fields.ex` (otherwise
     `test/oli/auditing/field_policy_drift_test.exs` fails),
@@ -577,9 +577,27 @@ Goal: an instructor adds X minutes to every student currently taking an exam.
     `lib/oli/auditing/event_catalog/definitions.ex` with its example in
     `Oli.Auditing.EventExamples`,
   - regenerate `docs/design-docs/audit-log-events.md`.
-- [ ] UI: an "N in progress" indicator and an "Extend time" button on the settings row, visible only
+- [x] UI: an "N in progress" indicator and an "Extend time" button on the settings row, visible only
   with open attempts, and a confirmation "Add [15] minutes to the N students currently taking this
   exam." Report the applied count after confirmation.
+
+Decisions (agreed before implementation):
+- Phase 8 stays in this ticket. The reporter confirmed the Phase 9 blocking on the ticket
+  (2026-12-22).
+- The indicator and button sit under the assessment name ("N in progress · Extend time"), not in
+  a new column, and only when N > 0. N comes from one grouped count on load; the applied count
+  is recomputed at confirm time and reported.
+- Minutes: a whole number from 1 to 1440, default 15.
+- Once time has been added, the row and the dialog show it ("up to +N min added") while students
+  are still taking the exam. N is the largest extension among open attempts, from the same grouped
+  query as the count. A permanent history of extensions for instructors is out of scope.
+- A help tooltip on the row (`OliWeb.Components.Tooltip`, hover, focus and touch) explains extra
+  time; the dialog repeats that it adds up, cannot be undone and skips later or submitted students.
+- Every open attempt is extended, including one whose cutoff passed while its auto-submit has not
+  run yet (a student offline at zero gets time back if the new cutoff is in the future). A
+  submitted attempt is not reopened.
+- Students are notified only after the transaction commits, with the extension, the job repair
+  and the audit event in it.
 
 Verification:
 - Migration up and down verified locally.
@@ -588,6 +606,29 @@ Verification:
 - ExUnit: `read_by` + late submit allowed + extended → not late within the extension.
 - Audit catalog tests pass, including the field policy drift test.
 - LiveView test for the button and modal.
+
+### Phase 8 review fixes
+
+- "Extend time" checks the instructor's permission again at confirm time, because the role can
+  change while the page is open and an extension cannot be undone. The other settings actions of
+  that table still check only at mount.
+- The adaptive deadline channel subscribes before it reads the attempt, so a change committed
+  during the join is not lost. No automated test: the window cannot be forced reliably.
+- The home's latest assignments take the last attempt from the current section only. Sections can
+  share revisions, so state, start time and extension could come from another section.
+- The home's latest assignments use the student's effective due date (with exceptions), and a
+  timed exam that disallows late submissions but has no due date no longer fails to render.
+- If the last student submits while the dialog is open, focus moves to the assessment link, since
+  the "Extend time" button is gone.
+
+### Phase 8 verification
+
+- Migration run, rolled back and run again locally.
+- Manual check on a local server: the instructor adds 20 minutes, the student's open exam shows
+  the notice and the new time, and the home's "Time Remaining" includes it.
+- Accessibility checked by hand in Chrome: keyboard path, focus trap, Escape, focus return
+  (including to the assessment link) and AA contrast in light and dark mode. Not tested with a
+  screen reader.
 
 ## Phase 9: Block time reductions for in-progress attempts (revertible guard)
 
@@ -626,7 +667,4 @@ Record concise verification results, material deviations and remaining blockers 
 
 ## Unresolved decisions
 
-- Reporter confirmation of the blocking (Phase 9). If declined, revert or drop the Phase 9 commit. Showing a
-  "time reduced" notice to students would then be a follow-up.
 - Inline notice versus toast for students (Phase 6), decided on a live preview.
-- Whether Phase 8 (bulk "Extend time") stays in this ticket or becomes a follow-up.

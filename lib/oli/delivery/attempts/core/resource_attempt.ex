@@ -20,6 +20,8 @@ defmodule Oli.Delivery.Attempts.Core.ResourceAttempt do
     field(:errors, {:array, :string}, default: [])
     field(:was_late, :boolean, default: false)
     field(:auto_submit_job_id, :integer)
+    # Minutes added to this attempt's deadline with "Extend time"
+    field(:extended_minutes, :integer, default: 0)
     field(:alternative_groups_by_id, :map, virtual: true)
     field(:experiment_decisions, :map, virtual: true)
     field(:experiment_attributions, {:array, :map}, virtual: true)

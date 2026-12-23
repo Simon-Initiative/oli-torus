@@ -16,7 +16,8 @@ defmodule Oli.Auditing.EventCatalogTest do
         preview_user_reset account_internal_flag_changed)a,
     project: ~w(project_created project_duplicated project_imported project_deleted
         project_collaborator_changed project_published)a,
-    assessment_settings: ~w(assessment_settings_changed assessment_setting_changed)a,
+    assessment_settings:
+      ~w(assessment_settings_changed assessment_setting_changed in_progress_time_extended)a,
     student_exceptions:
       ~w(student_exception_created student_exception_updated student_exception_deleted)a,
     dot_activation:
@@ -82,7 +83,7 @@ defmodule Oli.Auditing.EventCatalogTest do
       end)
 
     assert actual == @expected
-    assert length(EventCatalog.names()) == 112
+    assert length(EventCatalog.names()) == 113
     assert length(EventCatalog.families()) == 25
   end
 

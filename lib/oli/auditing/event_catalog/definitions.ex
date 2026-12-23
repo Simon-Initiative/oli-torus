@@ -176,7 +176,11 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
           detail_keys: ~w(in_progress_attempts)},
          {:assessment_setting_changed, "Assessment setting changed (history)",
           "Migrated history of one assessment setting change; never written by the application.",
-          v1_only: true, change_fields: Map.delete(Fields.assessment_settings(), :scheduling_type)}
+          v1_only: true, change_fields: Map.delete(Fields.assessment_settings(), :scheduling_type)},
+         {:in_progress_time_extended, "In-progress time extended",
+          "An instructor added minutes to every attempt in progress on one assessment; " <>
+            "the settings did not change.",
+          no_op: :lifecycle, detail_keys: ~w(minutes in_progress_attempts)}
        ]},
       {:student_exceptions, "Student exceptions",
        [

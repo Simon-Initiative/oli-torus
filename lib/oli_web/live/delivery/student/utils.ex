@@ -1134,6 +1134,8 @@ defmodule OliWeb.Delivery.Student.Utils do
     - `time_limit`: The time limit in minutes for the attempt.
     - `late_submit`: The policy for late submission, either `:allow` or `:disallow`.
     - `end_date`: The `DateTime` representing the end date of the resource.
+    - `extended_minutes`: Minutes an instructor added to the attempt with "Extend time", added
+      to the result whichever limit binds.
 
     ## Returns:
     - The effective expiration date for the attempt, which is the earlier of the time limit expiration and the end date (for the case late submissions are not allowed).
@@ -1146,9 +1148,26 @@ defmodule OliWeb.Delivery.Student.Utils do
         iex> effective_attempt_expiration_date(~U[2024-05-12T00:00:00Z], 15, :disallow, ~U[2024-05-12T00:30:00Z])
         ~U[2024-05-12 00:15:00Z]
   """
-  @spec effective_attempt_expiration_date(DateTime.t(), integer(), atom(), DateTime.t()) ::
-          DateTime.t()
-  def effective_attempt_expiration_date(inserted_at, time_limit, late_submit, end_date) do
+  @spec effective_attempt_expiration_date(
+          DateTime.t(),
+          integer(),
+          atom(),
+          DateTime.t(),
+          non_neg_integer()
+        ) :: DateTime.t()
+  def effective_attempt_expiration_date(
+        inserted_at,
+        time_limit,
+        late_submit,
+        end_date,
+        extended_minutes \\ 0
+      ) do
+    inserted_at
+    |> expiration_date(time_limit, late_submit, end_date)
+    |> DateTime.add(extended_minutes, :minute)
+  end
+
+  defp expiration_date(inserted_at, time_limit, late_submit, end_date) do
     case {inserted_at, time_limit, late_submit, end_date} do
       {_inserted_at, 0, :disallow, end_date} ->
         end_date
@@ -1159,9 +1178,11 @@ defmodule OliWeb.Delivery.Student.Utils do
       {inserted_at, time_limit, :disallow, end_date} when time_limit > 0 ->
         datetime_with_limit = Timex.shift(inserted_at, minutes: time_limit)
 
-        if DateTime.compare(datetime_with_limit, end_date) == :lt,
-          do: datetime_with_limit,
-          else: end_date
+        # without an end date only the time limit applies
+        case end_date && DateTime.compare(datetime_with_limit, end_date) do
+          result when result in [nil, :lt] -> datetime_with_limit
+          _ -> end_date
+        end
     end
   end
 

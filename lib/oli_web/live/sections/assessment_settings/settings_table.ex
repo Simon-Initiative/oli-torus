@@ -10,6 +10,7 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTable do
   alias Oli.Delivery.Settings.Audited, as: SettingsAudited
   alias Oli.Delivery.Sections.SectionResource
   alias Oli.Utils
+  alias OliWeb.ViewHelpers
   alias OliWeb.Common.FormatDateTime
   alias OliWeb.Common.PagedTable
   alias OliWeb.Common.Paging
@@ -17,6 +18,7 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTable do
   alias OliWeb.Common.Utils, as: CommonUtils
   alias OliWeb.Common.SearchInput
   alias OliWeb.Components.Modal
+  alias OliWeb.Components.DesignTokens.Primitives.Button
   alias OliWeb.Router.Helpers, as: Routes
   alias OliWeb.Sections.AssessmentSettings.SettingsTableModel
   alias Phoenix.LiveView.JS
@@ -53,6 +55,7 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTable do
         JS.push("no_edit_password", target: socket.assigns.myself),
         nil,
         include_student_exceptions?: assigns.section.type != :blueprint,
+        on_extend_time: JS.push("open_extend_time", target: socket.assigns.myself),
         return_to: assigns.return_to
       )
 
@@ -430,6 +433,74 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTable do
     """
   end
 
+  def modal(%{show: "extend_time"} = assigns) do
+    ~H"""
+    <%!-- Closing replaces the row, so restore focus by selector on the new button. --%>
+    <span id="extend_time_focus_return" hidden phx-remove={JS.focus(to: @return_focus)}></span>
+    <Modal.modal
+      id="extend_time_modal"
+      show={true}
+      disable_click_away={true}
+      class="max-w-lg"
+      header_level={2}
+      on_cancel={JS.push("hide_modal", target: @myself)}
+    >
+      <:title>Extend time</:title>
+      <.form
+        for={%{}}
+        id="extend_time_form"
+        phx-submit="confirm_extend_time"
+        phx-target={@myself}
+        class="flex flex-col gap-4"
+      >
+        <div id="extend_time_modal-description" class="flex flex-col gap-3">
+          <p>
+            Add minutes to the {@count} {if @count == 1, do: "student", else: "students"} currently taking this exam.
+          </p>
+          <p :if={@extended_minutes > 0} class="font-semibold">
+            Extra time already added: up to {@extended_minutes} minutes.
+          </p>
+          <ul class="list-disc pl-5 text-sm text-Text-text-low">
+            <li>The minutes are added to each student's deadline, even past the due date.</li>
+            <li>Extensions add up and can't be undone.</li>
+            <li>Students who start later, or already submitted, are not affected.</li>
+          </ul>
+        </div>
+        <label for="extend_time_minutes" class="flex flex-col gap-1">
+          Minutes to add
+          <input
+            id="extend_time_minutes"
+            name="minutes"
+            type="number"
+            min="1"
+            max="1440"
+            step="1"
+            required
+            value={@minutes}
+            aria-describedby={@error && "extend_time_error"}
+            aria-invalid={@error && "true"}
+            class="torus-input w-32"
+          />
+        </label>
+        <p
+          :if={@error}
+          id="extend_time_error"
+          class="text-sm text-red-700 dark:text-red-300"
+          role="alert"
+        >
+          {@error}
+        </p>
+        <div class="flex justify-end gap-3">
+          <Button.button variant={:text} size={:sm} phx-click="hide_modal" phx-target={@myself}>
+            Cancel
+          </Button.button>
+          <Button.button type="submit" variant={:primary} size={:sm}>Extend time</Button.button>
+        </div>
+      </.form>
+    </Modal.modal>
+    """
+  end
+
   def modal(%{show: false}), do: nil
 
   def handle_event("edit_date", %{"assessment_id" => assessment_id}, socket) do
@@ -455,6 +526,44 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTable do
     case socket.assigns.modal_assigns do
       %{show: "confirm_extension", edit: edit} ->
         save_edit(assign(socket, modal_assigns: %{show: false}), edit, false)
+
+      _ ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("open_extend_time", %{"assessment_id" => assessment_id}, socket) do
+    id = String.to_integer(assessment_id)
+
+    case Enum.find(socket.assigns.assessments, &(&1.resource_id == id)) do
+      nil ->
+        {:noreply, socket}
+
+      assessment ->
+        {:noreply,
+         assign(socket,
+           modal_assigns: %{
+             show: "extend_time",
+             resource_id: id,
+             count: assessment.in_progress_count,
+             extended_minutes: assessment.in_progress_extended_minutes,
+             minutes: "15",
+             error: nil,
+             return_focus: "#settings_table button[data-setting='extend_time-#{id}']",
+             myself: socket.assigns.myself
+           }
+         )}
+    end
+  end
+
+  def handle_event("confirm_extend_time", %{"minutes" => minutes}, socket) do
+    case {socket.assigns.modal_assigns, Integer.parse(String.trim(minutes))} do
+      {%{show: "extend_time", resource_id: id}, {value, ""}} when value in 1..1440 ->
+        authorize_and_extend_time(socket, id, value)
+
+      {%{show: "extend_time"} = modal, _} ->
+        error = "Enter a whole number of minutes from 1 to 1440."
+        {:noreply, assign(socket, modal_assigns: %{modal | minutes: minutes, error: error})}
 
       _ ->
         {:noreply, socket}
@@ -602,6 +711,7 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTable do
         JS.push("no_edit_password", target: socket.assigns.myself),
         edit_password_id,
         include_student_exceptions?: socket.assigns.section.type != :blueprint,
+        on_extend_time: JS.push("open_extend_time", target: socket.assigns.myself),
         return_to: socket.assigns.return_to
       )
 
@@ -906,6 +1016,64 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTable do
       error ->
         process_updated_result(error, socket)
     end
+  end
+
+  # An extension can't be undone, and the role may have changed since the page was
+  # mounted, so permission is checked again at confirm time.
+  defp authorize_and_extend_time(socket, id, minutes) do
+    %{section: section, user: user} = socket.assigns
+
+    case ViewHelpers.is_section_instructor_or_admin?(section.slug, user) do
+      true ->
+        extend_time(socket, id, minutes)
+
+      false ->
+        {:noreply,
+         socket
+         |> assign(modal_assigns: %{show: false})
+         |> flash_to_liveview(
+           :error,
+           "You no longer have permission to extend time in this section."
+         )}
+    end
+  end
+
+  # The count is taken again at confirm time: students may have started or submitted
+  # while the dialog was open.
+  defp extend_time(socket, id, minutes) do
+    %{section: section, user: user} = socket.assigns
+    socket = assign(socket, modal_assigns: %{show: false})
+
+    case SettingsAudited.extend_in_progress_time(
+           Context.for_actor(user, source: :ui),
+           section,
+           id,
+           minutes
+         ) do
+      {:ok, 0} ->
+        {:noreply,
+         socket
+         |> update_assessments(id, [], false)
+         |> focus_assessment_link(id)
+         |> flash_to_liveview(:info, "No students are taking this exam now; nothing was changed.")}
+
+      {:ok, count} ->
+        students = if count == 1, do: "1 student", else: "#{count} students"
+
+        {:noreply,
+         socket
+         |> update_assessments(id, [], false)
+         |> flash_to_liveview(:info, "Added #{minutes} minutes for #{students}.")}
+
+      {:error, _reason} ->
+        {:noreply, flash_to_liveview(socket, :error, "The time could not be extended.")}
+    end
+  end
+
+  # With nobody left taking the exam, the row no longer has the "Extend time" button
+  # that the closing dialog returns focus to.
+  defp focus_assessment_link(socket, id) do
+    push_event(socket, "js-exec", %{to: "#assessment_link_#{id}", attr: "data-focus"})
   end
 
   defp edit_selector(id, key) when key in [:start_date, :end_date],

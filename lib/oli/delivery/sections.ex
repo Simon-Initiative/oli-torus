@@ -5537,12 +5537,13 @@ defmodule Oli.Delivery.Sections do
   def get_last_completed_or_started_assignments(section, user_id, pages_count) do
     page_resource_type_id = Oli.Resources.ResourceType.get_id_by_type("page")
 
-    # Subquery to fetch the last attempt for each page
+    # Subquery to fetch the last attempt for each page. Sections can share revisions,
+    # so the attempt must come from this section.
     last_attempt_query =
       from(
         r_att in ResourceAttempt,
         join: ra in assoc(r_att, :resource_access),
-        where: ra.user_id == ^user_id,
+        where: ra.section_id == ^section.id and ra.user_id == ^user_id,
         select: %{
           r_att
           | row_number:
@@ -5571,7 +5572,8 @@ defmodule Oli.Delivery.Sections do
           sr.end_date,
           sr.batch_scoring,
           last_att.lifecycle_state,
-          last_att.inserted_at
+          last_att.inserted_at,
+          last_att.extended_minutes
         ],
         select:
           map(rev, [
@@ -5594,6 +5596,7 @@ defmodule Oli.Delivery.Sections do
           batch_scoring: sr.batch_scoring,
           progress: max(ra.progress),
           last_attempt_started_at: last_att.inserted_at,
+          last_attempt_extended_minutes: last_att.extended_minutes,
           last_attempt_state: last_att.lifecycle_state
         }
       )
@@ -6945,7 +6948,8 @@ defmodule Oli.Delivery.Sections do
          %{
            state: ra1.lifecycle_state,
            date_submitted: ra1.date_submitted,
-           inserted_at: ra1.inserted_at
+           inserted_at: ra1.inserted_at,
+           extended_minutes: ra1.extended_minutes
          }}
       )
     )

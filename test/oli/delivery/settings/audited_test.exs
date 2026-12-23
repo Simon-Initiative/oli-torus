@@ -262,6 +262,14 @@ defmodule Oli.Delivery.Settings.AuditedTest do
       assert_job(ctx, DateTime.add(now, 71, :minute))
     end
 
+    test "a settings change keeps the time an attempt was extended by",
+         %{save: save, now: now, attempt: attempt} = ctx do
+      Repo.update!(Ecto.Changeset.change(attempt, extended_minutes: 20))
+      schedule(ctx)
+      save.(%{end_date: DateTime.add(now, 60, :minute)})
+      assert_job(ctx, DateTime.add(now, 91, :minute))
+    end
+
     test "moving the due date respects a binding time limit", %{save: save, now: now} = ctx do
       save.(%{time_limit: 30})
       schedule(ctx)
@@ -398,6 +406,113 @@ defmodule Oli.Delivery.Settings.AuditedTest do
       Repo.update!(Ecto.Changeset.change(attempt, lifecycle_state: :submitted))
       assert %{deadline_impact: %{attempts: []}} = save.(%{time_limit: 10})
       assert is_nil(Repo.reload!(attempt).auto_submit_job_id)
+    end
+  end
+
+  describe "extend in-progress time" do
+    setup %{section: section, resource_id: id, context: context} do
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+      {:ok, _} =
+        Audited.update_assessment_settings(context, section, id, %{
+          end_date: DateTime.add(now, 1, :day),
+          grace_period: 10,
+          time_limit: 60,
+          late_submit: :disallow
+        })
+
+      revision = Oli.Publishing.DeliveryResolver.from_resource_id(section.slug, id)
+
+      access =
+        insert(:resource_access,
+          section: section,
+          resource: Repo.get!(Oli.Resources.Resource, id)
+        )
+
+      attempt =
+        insert(:resource_attempt, resource_access: access, revision: revision, inserted_at: now)
+
+      schedule(%{attempt: attempt, section: section})
+
+      extend = fn minutes ->
+        Audited.extend_in_progress_time(context, section, id, minutes)
+      end
+
+      %{now: now, attempt: attempt, revision: revision, extend: extend}
+    end
+
+    test "adds the minutes to every open attempt and accumulates them", c do
+      # 60 minutes, 10 of grace and one of slack: the job starts at 71 minutes
+      assert {:ok, 1} = c.extend.(10)
+      assert_job(c, minutes_after(c, 81))
+      assert {:ok, 1} = c.extend.(5)
+      assert_job(c, minutes_after(c, 86))
+      assert Repo.reload!(c.attempt).extended_minutes == 15
+    end
+
+    test "moves a due-date-bound student past the due date", c do
+      {:ok, _} =
+        Audited.update_assessment_settings(c.context, c.section, c.resource_id, %{
+          end_date: minutes_after(c, 30)
+        })
+
+      assert {:ok, 1} = c.extend.(20)
+      assert_job(c, minutes_after(c, 61))
+    end
+
+    test "gives time back to an attempt whose cutoff passed before it was submitted", c do
+      started = DateTime.add(c.now, -80, :minute)
+      Repo.update!(Ecto.Changeset.change(c.attempt, inserted_at: started))
+
+      assert {:ok, 1} = c.extend.(30)
+      # Started 80 minutes ago: 60 + 10 of grace + 30 leaves 20 minutes, plus one of slack
+      assert_job(c, minutes_after(c, 21))
+    end
+
+    test "publishes the new deadline only after it is saved", c do
+      InProgressDeadlines.subscribe(c.attempt.attempt_guid)
+      expected = minutes_after(c, 85)
+
+      assert {:ok, 1} = c.extend.(15)
+      assert_receive {:deadline_changed, %{deadline: ^expected, auto_submit: true}}
+    end
+
+    test "records the minutes and how many attempts were extended", c do
+      assert {:ok, 1} = c.extend.(15)
+
+      assert [event] = audit_events(:in_progress_time_extended, resource_id: c.resource_id)
+      assert event.section_id == c.section.id
+
+      assert event.details == %{
+               "minutes" => 15,
+               "in_progress_attempts" => %{"extended" => 1, "shortened" => 0, "unchanged" => 0}
+             }
+    end
+
+    test "leaves submitted attempts alone", c do
+      Repo.update!(Ecto.Changeset.change(c.attempt, lifecycle_state: :evaluated))
+
+      assert {:ok, 0} = c.extend.(15)
+      assert Repo.reload!(c.attempt).extended_minutes == 0
+      assert audit_events(:in_progress_time_extended, resource_id: c.resource_id) == []
+    end
+
+    test "rejects minutes outside 1 to 1440 without writing", c do
+      for minutes <- [0, -5, 1441, 2.5, "15"] do
+        assert {:error, :invalid_request} = c.extend.(minutes)
+      end
+
+      assert Repo.reload!(c.attempt).extended_minutes == 0
+    end
+
+    test "nothing is written when the event cannot be recorded", c do
+      reject_audit_inserts()
+
+      assert {:error, %Oli.Auditing.Error{code: :insert_failed}} =
+               capture_log_result(fn -> c.extend.(15) end)
+
+      assert Repo.reload!(c.attempt).extended_minutes == 0
+      assert_job(c, minutes_after(c, 71))
     end
   end
 

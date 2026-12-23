@@ -92,6 +92,26 @@ defmodule Oli.Delivery.Settings.Audited do
     do: {:error, :invalid_request}
 
   @doc """
+  Adds `minutes` (a whole number from 1 to 1440) to the deadline of every attempt in progress
+  on the assessment with `resource_id` in `section`, for example after a power outage.
+  Attempts started later are not affected, and extensions accumulate. An open attempt whose
+  cutoff passed before its auto-submit ran gets the time back; a submitted one is not reopened.
+
+  The extension, the repaired auto-submits and `in_progress_time_extended` (with the minutes
+  and the impact on open attempts) are written in one transaction; students' open pages are
+  notified after commit. Without open attempts nothing is written. Returns how many attempts
+  were extended.
+  """
+  @spec extend_in_progress_time(Context.t(), Section.t(), pos_integer(), pos_integer()) ::
+          {:ok, non_neg_integer()} | {:error, command_error()}
+  def extend_in_progress_time(%Context{} = context, %Section{} = section, resource_id, minutes)
+      when is_integer(resource_id) and is_integer(minutes) and minutes in 1..1440,
+      do: AssessmentSettings.extend_time(context, section, resource_id, minutes)
+
+  def extend_in_progress_time(_context, _section, _resource_id, _minutes),
+    do: {:error, :invalid_request}
+
+  @doc """
   Creates the exception of the student with `user_id` for the assessment with `resource_id`, or
   updates the existing one, with `attrs` (atom or string keys; `late_policy` and the
   `due_date` alias of `end_date` are accepted). Records `student_exception_created`, with the

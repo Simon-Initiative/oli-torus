@@ -87,7 +87,7 @@ defmodule Oli.Delivery.Settings.InProgressDeadlines do
   """
   def reconcile_exceptions(section, resource, previous) do
     id = resource.resource_id
-    impacts = impacts(section.id, %{id => {resource, resource}}, previous)
+    impacts = impacts(section.id, %{id => {resource, resource}}, previous: previous)
     {reconcile(section, impacts), Map.new(impacts, &{&1.user_id, effect(&1)})}
   end
 
@@ -108,10 +108,35 @@ defmodule Oli.Delivery.Settings.InProgressDeadlines do
     }
   end
 
-  defp impacts(section_id, changes, previous \\ nil)
+  @doc """
+  Adds `minutes` to every open graded attempt of the locked section resource, as
+  "Extend time" does after a power outage. Locks the attempts in ID order, stores the
+  accumulated extension, repairs their jobs and returns the summary to broadcast after
+  commit. An attempt whose cutoff passed before its auto-submit ran gets the time back.
+  """
+  def extend(section, section_resource, minutes) do
+    impacts =
+      impacts(section.id, %{section_resource.resource_id => {section_resource, section_resource}},
+        extension: minutes
+      )
+
+    ids = Enum.map(impacts, & &1.attempt.id)
+
+    from(a in ResourceAttempt,
+      where: a.id in ^ids,
+      update: [inc: [extended_minutes: ^minutes]]
+    )
+    |> Repo.update_all([])
+
+    reconcile(section, impacts)
+  end
+
+  defp impacts(section_id, changes, opts \\ [])
   defp impacts(_, changes, _) when map_size(changes) == 0, do: []
 
-  defp impacts(section_id, changes, previous) do
+  defp impacts(section_id, changes, opts) do
+    previous = Keyword.get(opts, :previous)
+    extension = Keyword.get(opts, :extension, 0)
     ids = Map.keys(changes)
     worker = Oban.Worker.to_string(Worker)
 
@@ -140,7 +165,7 @@ defmodule Oli.Delivery.Settings.InProgressDeadlines do
       lock: fragment("FOR NO KEY UPDATE OF ?", a),
       select:
         {access.resource_id, access.user_id,
-         struct(a, [:id, :attempt_guid, :inserted_at, :auto_submit_job_id]),
+         struct(a, [:id, :attempt_guid, :inserted_at, :auto_submit_job_id, :extended_minutes]),
          struct(rev, [:resource_id, :max_attempts, :explanation_strategy, :collab_space_config]),
          ex, struct(job, [:id, :state, :scheduled_at, :args])}
     )
@@ -154,8 +179,10 @@ defmodule Oli.Delivery.Settings.InProgressDeadlines do
           rows -> Map.fetch!(rows, user_id)
         end
 
+      extended = %{attempt | extended_minutes: attempt.extended_minutes + extension}
+
       old = deadline(attempt, Settings.combine(revision, before, old_exception))
-      new = deadline(attempt, Settings.combine(revision, updated, exception))
+      new = deadline(extended, Settings.combine(revision, updated, exception))
 
       %{
         resource_id: id,

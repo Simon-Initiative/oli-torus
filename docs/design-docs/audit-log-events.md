@@ -50,7 +50,7 @@ columns an event sets; omitted columns are `NULL`, `{}`, or `[]`.
 | Authentication | `user_logged_in`, `author_logged_in`, `user_logged_out`, `author_logged_out`, `session_revoked` |
 | Account | `account_created`, `account_updated`, `account_locked`, `account_unlocked`, `author_account_link_changed`, `account_identity_linked`, `account_identity_unlinked`, `account_permissions_changed`, `section_creation_rights_changed`, `account_recovery_requested`, `account_credential_recovered`, `user_deleted`, `author_deleted`, `author_role_changed`, `preview_user_reset`, `account_internal_flag_changed` |
 | Project | `project_created`, `project_duplicated`, `project_imported`, `project_deleted`, `project_collaborator_changed`, `project_published` |
-| Assessment settings | `assessment_settings_changed`, `assessment_setting_changed` |
+| Assessment settings | `assessment_settings_changed`, `assessment_setting_changed`, `in_progress_time_extended` |
 | Student exceptions | `student_exception_created`, `student_exception_updated`, `student_exception_deleted` |
 | DOT and activation points | `dot_settings_changed`, `activation_settings_changed`, `instructor_ai_recommendation_changed` |
 | Remix | `section_remix_saved` |
@@ -1304,6 +1304,49 @@ Example:
   "legacy_source": "settings_changes",
   "legacy_id": 120331,
   "search_text": "Unit 1 Quiz"
+}
+```
+
+### `in_progress_time_extended`
+
+**In-progress time extended.** An instructor added minutes to every attempt in progress on one assessment; the settings did not change.
+
+| Rule | Value |
+| --- | --- |
+| Actors | `user`, `author` |
+| Entity types | `resource` |
+| Required columns | `section_id`, `resource_id` |
+| At least one of | none |
+| Affected person | none |
+| Outcomes | `succeeded` |
+| No-op policy | `lifecycle` (written without changes) |
+| Change fields | `allow_hints`, `assessment_mode`, `batch_scoring`, `end_date`, `explanation_strategy`, `feedback_mode`, `feedback_scheduled_date`, `grace_period`, `late_policy`, `late_start`, `late_submit`, `max_attempts`, `password` (secret), `replacement_strategy`, `retake_mode`, `review_submission`, `scheduling_type`, `scoring_strategy_id`, `secure_delivery`, `start_date`, `time_limit` |
+| Detail keys | `minutes`, `in_progress_attempts` |
+| Reference roles | none |
+| Status | active |
+
+Example:
+
+```json
+{
+  "inserted_at": "2026-10-29T14:05:08.123456Z",
+  "occurred_at": "2026-10-29T14:05:08.123456Z",
+  "schema_version": 2,
+  "event_type": "in_progress_time_extended",
+  "outcome": "succeeded",
+  "actor_type": "user",
+  "user_id": 41,
+  "actor_snapshot": {"email":"grace.hopper@example.edu","id":41,"name":"Grace Hopper"},
+  "entity_type": "resource",
+  "entity_id": "4512",
+  "entity_snapshot": {"id":4512,"title":"Unit 1 Quiz"},
+  "section_id": 301,
+  "resource_id": 4512,
+  "details": {"in_progress_attempts":{"extended":28,"shortened":0,"unchanged":2},"minutes":20},
+  "source": "ui",
+  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "event_key": "assessment:4512:time_extended",
+  "search_text": "Grace Hopper grace.hopper@example.edu Unit 1 Quiz"
 }
 ```
 

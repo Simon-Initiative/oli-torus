@@ -3042,6 +3042,211 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsLiveTest do
     end
   end
 
+  describe "extend time for students taking an exam" do
+    setup [:user_conn, :create_project]
+
+    setup %{section: section, page_1: page, student_1: student} do
+      resource = Sections.get_section_resource(section.id, page.resource_id)
+
+      {:ok, _} =
+        put_section_resource_fields(resource, %{
+          time_limit: 30,
+          grace_period: 0,
+          late_submit: :disallow,
+          end_date: nil
+        })
+
+      access = insert(:resource_access, section: section, resource: page.resource, user: student)
+
+      attempt =
+        insert(:resource_attempt,
+          resource_access: access,
+          revision: page,
+          lifecycle_state: :active
+        )
+
+      %{attempt: attempt}
+    end
+
+    test "shows the count only on exams with students taking them", %{
+      conn: conn,
+      section: section,
+      page_1: page,
+      page_2: other
+    } do
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+
+      assert has_element?(view, "#in_progress_#{page.resource_id}", "1 in progress")
+      assert has_element?(view, "#in_progress_#{page.resource_id} button", "Extend time")
+      refute has_element?(view, "#in_progress_#{other.resource_id}")
+    end
+
+    test "adds the confirmed minutes to the students taking the exam", %{
+      conn: conn,
+      section: section,
+      page_1: page,
+      attempt: attempt
+    } do
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+
+      view |> element("#in_progress_#{page.resource_id} button", "Extend time") |> render_click()
+
+      assert has_element?(
+               view,
+               "#extend_time_modal",
+               "Add minutes to the 1 student currently taking this exam."
+             )
+
+      assert has_element?(view, ~s{#extend_time_form input[name="minutes"][value="15"]})
+
+      view |> form("#extend_time_form", %{"minutes" => "20"}) |> render_submit()
+
+      refute has_element?(view, "#extend_time_modal")
+      assert render(view) =~ "Added 20 minutes for 1 student."
+      assert Repo.reload!(attempt).extended_minutes == 20
+
+      assert [_event] =
+               audit_events(:in_progress_time_extended, resource_id: page.resource_id)
+    end
+
+    test "rejects minutes outside 1 to 1440 and keeps the dialog open", %{
+      conn: conn,
+      section: section,
+      page_1: page,
+      attempt: attempt
+    } do
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+      view |> element("#in_progress_#{page.resource_id} button", "Extend time") |> render_click()
+
+      view |> form("#extend_time_form", %{"minutes" => "0"}) |> render_submit()
+
+      assert has_element?(
+               view,
+               "#extend_time_modal",
+               "Enter a whole number of minutes from 1 to 1440."
+             )
+
+      assert Repo.reload!(attempt).extended_minutes == 0
+    end
+
+    test "refuses a user who stopped being an instructor while the page was open", %{
+      conn: conn,
+      section: section,
+      user: user,
+      page_1: page,
+      attempt: attempt
+    } do
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+      view |> element("#in_progress_#{page.resource_id} button", "Extend time") |> render_click()
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+
+      view |> form("#extend_time_form", %{"minutes" => "20"}) |> render_submit()
+
+      assert render(view) =~ "You no longer have permission to extend time in this section."
+      assert Repo.reload!(attempt).extended_minutes == 0
+      assert audit_events(:in_progress_time_extended, resource_id: page.resource_id) == []
+    end
+
+    test "reports when nobody is taking the exam anymore at confirm time", %{
+      conn: conn,
+      section: section,
+      page_1: page,
+      attempt: attempt
+    } do
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+      view |> element("#in_progress_#{page.resource_id} button", "Extend time") |> render_click()
+      Repo.update!(Ecto.Changeset.change(attempt, lifecycle_state: :evaluated))
+
+      view |> form("#extend_time_form", %{"minutes" => "20"}) |> render_submit()
+
+      assert render(view) =~ "No students are taking this exam now; nothing was changed."
+      link = "#assessment_link_#{page.resource_id}"
+      assert_push_event(view, "js-exec", %{to: ^link, attr: "data-focus"})
+      refute has_element?(view, "#in_progress_#{page.resource_id}")
+      assert audit_events(:in_progress_time_extended, resource_id: page.resource_id) == []
+    end
+
+    test "shows the extra time already added, in the row and in the dialog", %{
+      conn: conn,
+      section: section,
+      page_1: page
+    } do
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+      row = "#in_progress_#{page.resource_id}"
+      refute has_element?(view, row, "min added")
+
+      view |> element("#{row} button", "Extend time") |> render_click()
+      refute has_element?(view, "#extend_time_modal", "Extra time already added")
+      view |> form("#extend_time_form", %{"minutes" => "20"}) |> render_submit()
+
+      assert has_element?(view, row, "up to +20 min added")
+
+      view |> element("#{row} button", "Extend time") |> render_click()
+
+      assert has_element?(
+               view,
+               "#extend_time_modal",
+               "Extra time already added: up to 20 minutes."
+             )
+    end
+
+    test "explains how extra time works in the row tooltip and in the dialog", %{
+      conn: conn,
+      section: section,
+      page_1: page
+    } do
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+      row = "#in_progress_#{page.resource_id}"
+
+      assert has_element?(view, "#{row} button[aria-label^='About extra time for']")
+      assert has_element?(view, "#{row} [role=tooltip]", "can't be undone")
+      assert has_element?(view, "#{row} button[aria-label^='Extend time for']")
+
+      view |> element("#{row} button", "Extend time") |> render_click()
+
+      for text <- [
+            "added to each student's deadline, even past the due date",
+            "Extensions add up and can't be undone",
+            "Students who start later, or already submitted, are not affected"
+          ] do
+        assert render(element(view, "#extend_time_modal"))
+               |> Floki.parse_fragment!()
+               |> Floki.text() =~
+                 text
+      end
+    end
+
+    test "the dialog can be closed with its X button", %{
+      conn: conn,
+      section: section,
+      page_1: page,
+      attempt: attempt
+    } do
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+      view |> element("#in_progress_#{page.resource_id} button", "Extend time") |> render_click()
+
+      view |> element("#extend_time_modal button[aria-label=close]") |> render_click()
+
+      refute has_element?(view, "#extend_time_modal")
+      assert Repo.reload!(attempt).extended_minutes == 0
+    end
+
+    test "cancel closes the dialog without changes", %{
+      conn: conn,
+      section: section,
+      page_1: page,
+      attempt: attempt
+    } do
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+      view |> element("#in_progress_#{page.resource_id} button", "Extend time") |> render_click()
+
+      view |> element("#extend_time_modal button", "Cancel") |> render_click()
+
+      refute has_element?(view, "#extend_time_modal")
+      assert Repo.reload!(attempt).extended_minutes == 0
+    end
+  end
+
   describe "student exceptions tab" do
     setup [:user_conn, :create_project]
 

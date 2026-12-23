@@ -715,5 +715,74 @@ defmodule Oli.Delivery.SettingsTest do
 
       assert Settings.determine_effective_deadline(ra, settings) == nil
     end
+
+    test "adds the attempt's extension after grace when the time limit binds" do
+      ra = %ResourceAttempt{inserted_at: ~U[2024-01-01 00:00:00Z], extended_minutes: 15}
+
+      settings = %Combined{
+        end_date: ~U[2024-01-01 02:00:00Z],
+        time_limit: 60,
+        grace_period: 5,
+        scheduling_type: :due_by
+      }
+
+      assert Settings.determine_effective_deadline(ra, settings) == ~U[2024-01-01 01:20:00Z]
+    end
+
+    test "adds the attempt's extension past the due date when the due date binds" do
+      ra = %ResourceAttempt{inserted_at: ~U[2024-01-01 00:00:00Z], extended_minutes: 20}
+
+      settings = %Combined{
+        end_date: ~U[2024-01-01 00:30:00Z],
+        time_limit: 60,
+        grace_period: 0,
+        scheduling_type: :due_by
+      }
+
+      assert Settings.determine_effective_deadline(ra, settings) == ~U[2024-01-01 00:50:00Z]
+    end
+
+    test "an extension does not create a deadline where there is none" do
+      ra = %ResourceAttempt{inserted_at: ~U[2024-01-01 00:00:00Z], extended_minutes: 20}
+
+      settings = %Combined{
+        end_date: nil,
+        time_limit: 0,
+        grace_period: 0,
+        scheduling_type: :due_by
+      }
+
+      assert Settings.determine_effective_deadline(ra, settings) == nil
+    end
+  end
+
+  test "was_late/2 counts the extension for :read_by pages with a time limit and late submit allowed" do
+    ra = %ResourceAttempt{inserted_at: ~U[2020-01-15 00:00:00Z], extended_minutes: 30}
+
+    settings = %Combined{
+      late_submit: :allow,
+      time_limit: 10,
+      grace_period: 0,
+      scheduling_type: :read_by,
+      end_date: ~U[2020-01-12 00:00:00Z]
+    }
+
+    refute Settings.was_late?(ra, settings, ~U[2020-01-15 00:35:00Z])
+    assert Settings.was_late?(ra, settings, ~U[2020-01-15 00:41:00Z])
+  end
+
+  test "was_late/2 counts the extension when the due date binds and late submit is allowed" do
+    ra = %ResourceAttempt{inserted_at: ~U[2020-01-15 00:00:00Z], extended_minutes: 30}
+
+    settings = %Combined{
+      late_submit: :allow,
+      time_limit: 0,
+      grace_period: 0,
+      scheduling_type: :due_by,
+      end_date: ~U[2020-01-15 01:00:00Z]
+    }
+
+    refute Settings.was_late?(ra, settings, ~U[2020-01-15 01:20:00Z])
+    assert Settings.was_late?(ra, settings, ~U[2020-01-15 01:31:00Z])
   end
 end

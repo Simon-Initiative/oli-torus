@@ -172,6 +172,7 @@ defmodule Oli.Delivery.Settings.AssessmentSettings do
     page_ids = Enum.map(assessments, fn {rev, _sr} -> rev.resource_id end)
     parent_containers_map = Sections.get_parent_containers_map(section, page_ids)
     student_started_resource_ids = student_started_resource_ids(section.id, page_ids)
+    in_progress = in_progress_summaries(section.id, page_ids)
     customizations = section.customizations
 
     assessments
@@ -179,6 +180,9 @@ defmodule Oli.Delivery.Settings.AssessmentSettings do
     |> Enum.map(fn {{rev, sr}, index} ->
       parent_container_info = Map.get(parent_containers_map, rev.resource_id)
       has_student_attempts = MapSet.member?(student_started_resource_ids, rev.resource_id)
+
+      open_attempts =
+        Map.get(in_progress, rev.resource_id, %{count: 0, extended_minutes: 0})
 
       name_with_container_label =
         Sections.name_with_container_label(
@@ -196,6 +200,8 @@ defmodule Oli.Delivery.Settings.AssessmentSettings do
         revision_slug: rev.slug,
         is_adaptive: Map.get(rev.content || %{}, "advancedDelivery") == true,
         has_student_attempts: has_student_attempts,
+        in_progress_count: open_attempts.count,
+        in_progress_extended_minutes: open_attempts.extended_minutes,
         scheduling_type: sr.scheduling_type,
         password: sr.password,
         exceptions_count:
@@ -232,6 +238,34 @@ defmodule Oli.Delivery.Settings.AssessmentSettings do
     )
     |> Repo.all()
     |> MapSet.new()
+  end
+
+  @doc """
+  Summarizes the open graded attempts of each assessment in one grouped query: how many
+  "Extend time" would extend now, and the most minutes any of them has already received.
+  Assessments without open attempts are left out of the map.
+  """
+  def in_progress_summaries(_section_id, []), do: %{}
+
+  def in_progress_summaries(section_id, resource_ids) when is_list(resource_ids) do
+    from(resource_access in ResourceAccess,
+      join: resource_attempt in ResourceAttempt,
+      on: resource_attempt.resource_access_id == resource_access.id,
+      join: revision in assoc(resource_attempt, :revision),
+      where:
+        resource_access.section_id == ^section_id and
+          resource_access.resource_id in ^resource_ids and
+          resource_attempt.lifecycle_state == :active and revision.graded,
+      group_by: resource_access.resource_id,
+      select:
+        {resource_access.resource_id,
+         %{
+           count: count(resource_attempt.id),
+           extended_minutes: max(resource_attempt.extended_minutes)
+         }}
+    )
+    |> Repo.all()
+    |> Map.new()
   end
 
   def student_started?(section_id, resource_id) do
