@@ -239,7 +239,8 @@ defmodule Oli.Delivery.Settings.AuditedTest do
         section_id: section.id,
         resource_id: id,
         user_id: access.user_id,
-        late_submit: :allow
+        late_submit: :allow,
+        time_limit: 90
       })
 
       save.(%{time_limit: 30})
@@ -794,6 +795,29 @@ defmodule Oli.Delivery.Settings.AuditedTest do
       end
 
       %{section: section, base: base, same: same, other: other}
+    end
+
+    test "asks to confirm more time for students who may submit late, only while it is still ahead",
+         c do
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+      scheduled_attempt(c.section, c.other, insert(:user), 30, now)
+      # Opened days ago and never submitted: both its old and new deadlines have passed
+      abandoned = scheduled_attempt(c.section, c.other, insert(:user), 30, now)
+      Repo.update!(Ecto.Changeset.change(abandoned, inserted_at: DateTime.add(now, -2, :day)))
+
+      put_section_resource_fields(
+        Sections.get_section_resource(c.section.id, c.other),
+        %{late_submit: :allow}
+      )
+
+      assert {:error, {:confirm_extension, 1}} =
+               Audited.update_assessment_settings(
+                 c.context,
+                 c.section,
+                 c.other,
+                 %{time_limit: 60},
+                 %{confirm_extensions: true}
+               )
     end
 
     test "reconciles each target and publishes only committed changes", c do

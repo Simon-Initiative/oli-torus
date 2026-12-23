@@ -191,7 +191,7 @@ defmodule Oli.Delivery.Settings.InProgressDeadlines do
         job: job,
         previous: old,
         current: new,
-        change: compare(old.cutoff, new.cutoff)
+        change: change(old, new)
       }
     end)
   end
@@ -231,6 +231,23 @@ defmodule Oli.Delivery.Settings.InProgressDeadlines do
       grace_period: settings.grace_period || 0
     }
   end
+
+  # Late submissions leave no cutoff to compare, but a later or removed deadline still gives the
+  # student more time. One that stays in the past does not: an attempt nobody submitted stays
+  # open long after its student left.
+  defp change(%{cutoff: nil, deadline: old}, %{cutoff: nil, deadline: new}) do
+    now = DateTime.utc_now()
+
+    cond do
+      is_nil(old) -> :unchanged
+      is_nil(new) and DateTime.compare(old, now) == :gt -> :extended
+      is_nil(new) -> :unchanged
+      DateTime.compare(new, old) == :gt and DateTime.compare(new, now) == :gt -> :extended
+      true -> :unchanged
+    end
+  end
+
+  defp change(old, new), do: compare(old.cutoff, new.cutoff)
 
   defp compare(nil, nil), do: :unchanged
   defp compare(nil, _), do: :shortened

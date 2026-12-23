@@ -31,7 +31,8 @@
   are disallowed, it always returns `false`, even if the auto-submit job runs after the cutoff.
 - **Impact of a change:** for each open attempt, the cutoff before vs. after the change. An attempt is
   *extended* (later cutoff), *shortened* (earlier cutoff, including unbounded to bounded) or
-  *unchanged*.
+  *unchanged*. With late submissions allowed before and after there is no cutoff, so the deadline
+  decides: it is also *extended* when it moves later, or is removed, while still ahead of now.
 
 For example, Bruno's exam is due at 11:00 with five minutes of grace and no earlier
 individual limit. His deadline stays at 11:05 under either policy.
