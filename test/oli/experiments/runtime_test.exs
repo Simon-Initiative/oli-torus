@@ -890,6 +890,19 @@ defmodule Oli.Experiments.RuntimeTest do
       assert Repo.aggregate(Assignment, :count, :id) == 1
     end
 
+    test "delivery preparation gives synthetic users no assignment nor exposure" do
+      {context, [placement]} = batch_delivery_fixture(1)
+
+      for attrs <- [[hidden: true], [is_preview: true, author: nil]] do
+        context = %{context | user: insert(:user, attrs)}
+
+        assert {%{"placement-1" => %{status: :no_experiment}}, []} =
+                 Alternatives.prepare_delivery_decisions(context, %{"model" => [placement]})
+      end
+
+      assert Repo.aggregate(Assignment, :count, :id) == 0
+    end
+
     test "delivery preparation never assigns an experiment nested within Alternatives" do
       {context, [nested_experiment]} = batch_delivery_fixture(1)
       outer_group_id = System.unique_integer([:positive])

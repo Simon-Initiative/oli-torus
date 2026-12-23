@@ -1,6 +1,8 @@
 defmodule Oli.Resources.Alternatives.ExperimentControlledStrategy do
   import Ecto.Query, warn: false
 
+  alias Oli.Accounts.SyntheticUsers
+
   alias Oli.Experiments.{
     AssignmentDecision,
     AssignConditionRequest,
@@ -76,6 +78,9 @@ defmodule Oli.Resources.Alternatives.ExperimentControlledStrategy do
   @doc """
   Uses A/B testing assignment for a delivered Alternatives Group and falls back to the
   first option when no active experiment applies.
+
+  Synthetic users (see `Oli.Accounts.SyntheticUsers`) never take part in an experiment: they get
+  the first option, without an assignment nor an exposure.
   """
   def select(
         %AlternativesStrategyContext{
@@ -89,7 +94,8 @@ defmodule Oli.Resources.Alternatives.ExperimentControlledStrategy do
       ) do
     decision_point = Map.get(by_id, alternatives_id)
 
-    with nil <- prepared_decision(context, alternatives_element),
+    with false <- SyntheticUsers.synthetic?(context.user),
+         nil <- prepared_decision(context, alternatives_element),
          {%Scope{} = scope, decision_point} <- scoped_decision_point(context, decision_point),
          {:ok, %AssignmentDecision{status: :assigned} = decision} <-
            assign_condition(scope, decision_point, context, alternatives_element),
@@ -150,6 +156,7 @@ defmodule Oli.Resources.Alternatives.ExperimentControlledStrategy do
     decision_point = Map.get(by_id, alternatives_id)
 
     with [] <- select_attempted_activity_branch(children, activity_resource_ids),
+         false <- SyntheticUsers.synthetic?(context.user),
          {%Scope{} = scope, decision_point} <-
            scoped_decision_point(context, decision_point, false),
          {:ok, %AssignmentDecision{status: :assigned} = decision} <-
@@ -160,6 +167,10 @@ defmodule Oli.Resources.Alternatives.ExperimentControlledStrategy do
     else
       selections when is_list(selections) and selections != [] ->
         selections
+
+      # Synthetic user
+      true ->
+        display_first(children)
 
       {:ok, %AssignmentDecision{status: :no_experiment}} ->
         []
@@ -253,7 +264,14 @@ defmodule Oli.Resources.Alternatives.ExperimentControlledStrategy do
        when not is_integer(page_resource_id),
        do: {%{}, []}
 
-  defp prepare_decisions(
+  defp prepare_decisions(%AlternativesStrategyContext{user: user} = context, elements) do
+    case SyntheticUsers.synthetic?(user) do
+      true -> fallback_classified_delivery_decisions(elements)
+      false -> assign_and_expose(context, elements)
+    end
+  end
+
+  defp assign_and_expose(
          %AlternativesStrategyContext{alternative_groups_by_id: by_id} = context,
          elements
        ) do

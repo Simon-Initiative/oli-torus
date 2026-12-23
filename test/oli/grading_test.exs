@@ -1,8 +1,26 @@
 defmodule Oli.GradingTest do
   use Oli.DataCase
 
+  import Oli.Factory
+
+  alias Oli.Delivery.Attempts.Core.ResourceAccess
   alias Oli.Grading
   alias Oli.Publishing
+
+  test "send_score_to_lms/4 only contacts the LMS for real users" do
+    section = build(:section, grade_passback_enabled: true)
+
+    # Stops right after the LMS is contacted.
+    token_provider = fn -> {:error, :lms_contacted} end
+
+    send_score = fn user ->
+      Grading.send_score_to_lms(section, user, %ResourceAccess{}, token_provider)
+    end
+
+    assert send_score.(build(:user)) == {:error, :lms_contacted}
+    assert send_score.(build(:user, hidden: true)) == {:ok, :not_synced}
+    assert send_score.(build(:user, is_preview: true)) == {:ok, :not_synced}
+  end
 
   describe "grading" do
     defp set_resources_as_graded(%{revision1: revision1, revision2: revision2} = map) do

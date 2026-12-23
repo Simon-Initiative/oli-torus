@@ -10,6 +10,7 @@ defmodule Oli.Delivery.Experiments.RewardHandoff do
 
   require Logger
 
+  alias Oli.Accounts.SyntheticUsers
   alias Oli.Delivery.Attempts.Core.{ResourceAccess, ResourceAttempt}
   alias Oli.Delivery.Sections.Section
 
@@ -33,7 +34,8 @@ defmodule Oli.Delivery.Experiments.RewardHandoff do
 
   The first attempt in canonical `(attempt_number, id)` order governs eligibility.
   Pending attempts block later attempts, and accepted rewards are claimed and applied
-  to the experiment posterior in one transaction.
+  to the experiment posterior in one transaction. Attempts of synthetic users (see
+  `Oli.Accounts.SyntheticUsers`) are never rewarded.
   """
   @spec record_evaluated_resource_attempt(integer()) :: :ok | {:error, term()}
   def record_evaluated_resource_attempt(resource_attempt_id)
@@ -44,7 +46,10 @@ defmodule Oli.Delivery.Experiments.RewardHandoff do
         :ok
 
       context ->
-        process_resource_attempt_context(context)
+        case SyntheticUsers.synthetic?(context.user_id) do
+          true -> :ok
+          false -> process_resource_attempt_context(context)
+        end
     end
   end
 
