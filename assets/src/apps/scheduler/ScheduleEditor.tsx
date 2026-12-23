@@ -5,6 +5,7 @@ import { useMultiStepModal } from 'components/misc/MultiStepModal';
 import { Alert } from '../../components/misc/Alert';
 import { ContextMenuProvider } from './ContextMenuController';
 import { ErrorDisplay } from './ErrorDisplay';
+import { RefusedSaveDialog, SaveNotice } from './RefusedSaveDialog';
 import { ScheduleGrid } from './ScheduleGrid';
 import { ScheduleSaveBar } from './SchedulerSaveBar';
 import { WeekDayPicker } from './WeekdayPicker';
@@ -17,6 +18,7 @@ import {
 } from './scheduler-slice';
 import {
   clearSectionSchedule,
+  saveAndOpenView,
   scheduleAppFlushChanges,
   scheduleAppStartup,
 } from './scheduling-thunk';
@@ -93,14 +95,16 @@ export const ScheduleEditor: React.FC<SchedulerProps> = ({
     changeView(view);
   };
 
-  const changeView = (view: ViewMode) => {
+  const viewUrl = (view: ViewMode) => {
     const url = new URL(window.location.href);
     url.pathname = `/sections/${section_slug}/instructor/student_schedule`;
     if (view === ViewMode.AGENDA) {
       url.pathname = `/sections/${section_slug}/instructor`;
     }
-    window.open(url.href, '_blank');
+    return url.href;
   };
+
+  const changeView = (view: ViewMode) => window.open(viewUrl(view), '_blank');
 
   const handlePendingNavigation = () => {
     if (pendingNavigationUrl.current) {
@@ -332,8 +336,7 @@ export const ScheduleEditor: React.FC<SchedulerProps> = ({
     </div>,
     () => {},
     () => {
-      dispatch(scheduleAppFlushChanges());
-      changeView(viewMode || ViewMode.SCHEDULE);
+      saveAndOpenView(dispatch, viewUrl(viewMode || ViewMode.SCHEDULE));
     },
     'You have unsaved changes',
     'Keep editing',
@@ -385,6 +388,8 @@ export const ScheduleEditor: React.FC<SchedulerProps> = ({
   return (
     <ContextMenuProvider>
       <ErrorDisplay />
+      <SaveNotice />
+      <RefusedSaveDialog />
       {wizard_mode || <ScheduleSaveBar onSave={onModification} />}
       <div className="w-full flex justify-center flex-col">
         <ScheduleGrid

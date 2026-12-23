@@ -1409,7 +1409,10 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsLiveTest do
 
       assert element(view, "#confirm_bulk_apply_modal")
              |> render() =~
-               "Are you sure you want to apply the <strong>Page 2</strong>"
+               "Apply the <strong>Page 2</strong> settings to all other assessments?"
+
+      # nobody is taking an exam, so there is nothing to warn about
+      refute has_element?(view, "#confirm_bulk_apply_modal section")
     end
 
     test "confirming the bulk apply modal applies the selected setting to all other assessments",
@@ -1596,12 +1599,12 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsLiveTest do
       |> form(~s{form[for="bulk_apply_settings"]})
       |> render_submit(%{"assessment_id" => page_3.resource.id})
 
-      modal = render(element(view, "#confirm_bulk_apply_modal"))
-
-      assert modal =~
-               "Scoring mode will not be applied to assignments where students have already started work. Those assignments will keep their current scoring mode. All other selected settings will be applied."
-
-      refute modal =~ "Started student attempts keep their current scoring mode."
+      modal = "#confirm_bulk_apply_modal"
+      assert has_element?(view, modal, "Scoring mode will not change on 2 exams")
+      assert has_element?(view, modal, "It can't change once students have started an exam.")
+      assert has_element?(view, "#{modal} details li", page_1.title)
+      assert has_element?(view, "#{modal} details li", page_2.title)
+      assert has_element?(view, modal, "All other selected settings will be applied.")
 
       view
       |> form(~s{form[phx-submit=confirm_bulk_apply]})
@@ -1628,6 +1631,7 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsLiveTest do
       conn: conn,
       section: section,
       page_1: page_1,
+      page_2: page_2,
       page_3: page_3,
       student_1: student_1
     } do
@@ -1647,12 +1651,28 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsLiveTest do
         allow_hints: true
       })
 
+      section.id
+      |> Sections.get_section_resource(page_2.resource.id)
+      |> put_section_resource_fields(%{batch_scoring: false})
+
       {:ok, view, _html} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+
+      # Started with the table already on screen: the dialog must still report it
+      insert(:resource_attempt,
+        resource_access:
+          insert(:resource_access, section: section, resource: page_2.resource, user: student_1),
+        revision: page_2
+      )
 
       view
       |> form(~s{form[for="bulk_apply_settings"]})
       |> render_submit(%{"assessment_id" => page_3.resource.id})
 
+      modal = "#confirm_bulk_apply_modal"
+      assert has_element?(view, modal, "Scoring mode will not change on 1 exam")
+      assert has_element?(view, "#{modal} details li", page_2.title)
+
+      # Started with the dialog open: the write must still leave it alone
       resource_access =
         insert(:resource_access,
           section: section,
@@ -2635,6 +2655,241 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsLiveTest do
       assert assessment_2.due_date =~ "No due date"
     end
 
+    test "a debounced grace period edit cannot replace a pending time limit extension",
+         %{conn: conn, section: section, page_1: page, student_1: student} do
+      resource = Sections.get_section_resource(section.id, page.resource_id)
+
+      {:ok, _} =
+        put_section_resource_fields(resource, %{
+          time_limit: 30,
+          grace_period: 5,
+          late_submit: :disallow,
+          end_date: nil
+        })
+
+      access = insert(:resource_access, section: section, resource: page.resource, user: student)
+      insert(:resource_attempt, resource_access: access, revision: page, lifecycle_state: :active)
+
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+      limit = "time_limit-#{page.resource_id}"
+      grace = "grace_period-#{page.resource_id}"
+      selector = ~s{form[for="settings_table"]}
+
+      view |> form(selector) |> render_change(%{"_target" => [limit], limit => "45"})
+      assert has_element?(view, "#confirm_extension_modal")
+
+      view
+      |> form(selector)
+      |> render_change(%{"_target" => [grace], limit => "45", grace => "10"})
+
+      view |> element("#confirm_extension_modal button", "Confirm") |> render_click()
+
+      updated = Repo.reload!(resource)
+      assert {updated.time_limit, updated.grace_period} == {45, 5}
+      assert has_element?(view, ~s{input[name="#{grace}"][value="5"]})
+    end
+
+    test "only extending open attempts requires confirmation and cancellation leaves jobs alone",
+         %{
+           conn: conn,
+           section: section,
+           page_1: page,
+           student_1: student,
+           student_2: second_student
+         } do
+      resource = Sections.get_section_resource(section.id, page.resource_id)
+
+      {:ok, _} =
+        put_section_resource_fields(resource, %{
+          time_limit: 25,
+          late_submit: :disallow,
+          end_date: nil
+        })
+
+      access = insert(:resource_access, section: section, resource: page.resource, user: student)
+
+      attempt =
+        insert(:resource_attempt,
+          resource_access: access,
+          revision: page,
+          lifecycle_state: :active
+        )
+
+      {:ok, job_id} =
+        Oli.Delivery.Attempts.AutoSubmit.Worker.maybe_schedule_auto_submit(
+          Settings.get_combined_settings(attempt),
+          section.slug,
+          attempt,
+          "session"
+        )
+
+      Repo.update!(Ecto.Changeset.change(attempt, auto_submit_job_id: job_id))
+
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+      key = "time_limit-#{page.resource_id}"
+
+      change_limit = fn minutes ->
+        view
+        |> form(~s{form[for="settings_table"]})
+        |> render_change(%{"_target" => [key], key => minutes})
+      end
+
+      change_limit.("45")
+
+      assert has_element?(
+               view,
+               "#confirm_extension_modal",
+               "This change will extend the time for 1 student currently taking this exam. Continue?"
+             )
+
+      assert has_element?(
+               view,
+               "#confirm_extension_modal-container[phx-hook='Phoenix.FocusWrap'] #confirm_extension_modal-confirm"
+             )
+
+      view |> element("#confirm_extension_modal button", "Cancel") |> render_click()
+      refute has_element?(view, "#confirm_extension_modal")
+
+      change_limit.("45")
+
+      view
+      |> element("#confirm_extension_modal-container")
+      |> render_keydown(%{"key" => "Escape"})
+
+      refute has_element?(view, "#confirm_extension_modal")
+      assert Repo.reload!(resource).time_limit == 25
+      assert Repo.reload!(attempt).auto_submit_job_id == job_id
+      assert Repo.get!(Oban.Job, job_id).state == "scheduled"
+
+      second_access =
+        insert(:resource_access, section: section, resource: page.resource, user: second_student)
+
+      insert(:resource_attempt,
+        resource_access: second_access,
+        revision: page,
+        lifecycle_state: :active
+      )
+
+      change_limit.("45")
+
+      assert has_element?(
+               view,
+               "#confirm_extension_modal",
+               "This change will extend the time for 2 students currently taking this exam. Continue?"
+             )
+
+      view |> element("#confirm_extension_modal button", "Confirm") |> render_click()
+      refute has_element?(view, "#confirm_extension_modal")
+      assert Repo.reload!(resource).time_limit == 45
+      assert Repo.get!(Oban.Job, job_id).state == "cancelled"
+      assert Repo.get!(Oban.Job, Repo.reload!(attempt).auto_submit_job_id).state == "scheduled"
+      assert render(view) =~ "Extended time for 2 students."
+    end
+
+    test "confirming a due date extension reports only attempts still open at save time",
+         %{conn: conn, section: section, page_1: page, student_1: student} do
+      resource = Sections.get_section_resource(section.id, page.resource_id)
+      due = ~U[2030-10-10 16:00:00Z]
+
+      {:ok, _} =
+        put_section_resource_fields(resource, %{
+          time_limit: 0,
+          late_submit: :disallow,
+          scheduling_type: :due_by,
+          end_date: due
+        })
+
+      access = insert(:resource_access, section: section, resource: page.resource, user: student)
+
+      attempt =
+        insert(:resource_attempt,
+          resource_access: access,
+          revision: page,
+          lifecycle_state: :active
+        )
+
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+
+      view
+      |> with_target("#settings_table")
+      |> render_click("edit_date", %{assessment_id: to_string(page.resource_id)})
+
+      view |> with_target("#assessment_due_date_modal") |> render_click("open", %{})
+
+      view
+      |> element("#assessment-due-date-form")
+      |> render_submit(%{end_date: ~U[2030-10-11 16:00:00Z]})
+
+      assert has_element?(view, "#confirm_extension_modal", "1 student")
+      assert Repo.reload!(resource).end_date == due
+      assert audit_events(:assessment_settings_changed, section_id: section.id) == []
+
+      attempt |> Ecto.Changeset.change(lifecycle_state: :submitted) |> Repo.update!()
+      view |> element("#confirm_extension_modal button", "Confirm") |> render_click()
+      assert DateTime.after?(Repo.reload!(resource).end_date, due)
+      assert render(view) =~ "Extended time for 0 students."
+    end
+
+    test "saving a prefilled suggested date as a due date audits only the type change and its impact",
+         %{
+           conn: conn,
+           section: section,
+           page_1: page,
+           student_1: student,
+           instructor: instructor
+         } do
+      # The Scheduler can set a suggested date without imposing a cutoff.
+      date = ~U[2030-10-10 16:00:00Z]
+      resource = Sections.get_section_resource(section.id, page.resource_id)
+
+      {:ok, _} =
+        put_section_resource_fields(resource, %{
+          scheduling_type: :read_by,
+          end_date: date,
+          late_submit: :allow,
+          time_limit: 0
+        })
+
+      access = insert(:resource_access, section: section, resource: page.resource, user: student)
+      insert(:resource_attempt, resource_access: access, revision: page)
+
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+      [row | _] = table_as_list_of_maps(view, :settings)
+      assert row.due_date == "No due date"
+
+      view
+      |> with_target("#settings_table")
+      |> render_click("edit_date", %{assessment_id: to_string(page.resource_id)})
+
+      view |> with_target("#assessment_due_date_modal") |> render_click("open", %{})
+      assert has_element?(view, "#end_date_input[value^='2030-10-10']")
+      view |> form("#assessment-due-date-form") |> render_submit()
+
+      updated = Repo.reload!(resource)
+      assert updated.end_date == date
+      assert updated.scheduling_type == :due_by
+
+      event =
+        assert_audited(:assessment_settings_changed,
+          section_id: section.id,
+          resource_id: page.resource_id,
+          actor: instructor,
+          source: :ui
+        )
+
+      assert event.changes == %{
+               "scheduling_type" => %{
+                 "operation" => "set",
+                 "before" => "read_by",
+                 "after" => "due_by"
+               }
+             }
+
+      assert event.details == %{
+               "in_progress_attempts" => %{"extended" => 0, "shortened" => 0, "unchanged" => 1}
+             }
+    end
+
     test "changing an assessment setting persists that action in the database", %{
       conn: conn,
       user: user,
@@ -2802,6 +3057,419 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsLiveTest do
 
       assert allowed.changes["allow_hints"]["after"] == true
       assert disallowed.changes["allow_hints"]["after"] == false
+    end
+  end
+
+  describe "extend time for students taking an exam" do
+    setup [:user_conn, :create_project]
+
+    setup %{section: section, page_1: page, student_1: student} do
+      resource = Sections.get_section_resource(section.id, page.resource_id)
+
+      {:ok, _} =
+        put_section_resource_fields(resource, %{
+          time_limit: 30,
+          grace_period: 0,
+          late_submit: :disallow,
+          end_date: nil
+        })
+
+      access = insert(:resource_access, section: section, resource: page.resource, user: student)
+
+      attempt =
+        insert(:resource_attempt,
+          resource_access: access,
+          revision: page,
+          lifecycle_state: :active
+        )
+
+      %{attempt: attempt}
+    end
+
+    for {limit, shown, hidden} <- [
+          {10, "Time settings will not change on 1 exam", "Will get more time"},
+          {60, "Will get more time", "will not change"}
+        ] do
+      test "the bulk apply dialog previews a #{limit} minute limit", %{
+        conn: conn,
+        section: section,
+        page_2: base,
+        student_1: student
+      } do
+        {:ok, _} =
+          put_section_resource_fields(
+            Sections.get_section_resource(section.id, base.resource_id),
+            %{time_limit: unquote(limit), late_submit: :disallow}
+          )
+
+        {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+
+        view
+        |> with_target("#settings_table")
+        |> render_click("bulk_apply", %{"assessment_id" => to_string(base.resource_id)})
+
+        modal = "#confirm_bulk_apply_modal"
+        assert has_element?(view, modal, unquote(shown))
+        refute has_element?(view, modal, unquote(hidden))
+        assert has_element?(view, "#{modal} details li", Utils.name(student))
+
+        case unquote(limit) do
+          10 ->
+            assert has_element?(
+                     view,
+                     modal,
+                     "You can't take time away from students while they are taking an exam."
+                   )
+
+            assert has_element?(view, modal, "Would be cut off earlier")
+
+            assert has_element?(
+                     view,
+                     modal,
+                     "Time limit, grace period and late submission stay as they are."
+                   )
+
+            assert has_element?(view, modal, "All other selected settings will be applied.")
+
+          60 ->
+            assert has_element?(
+                     view,
+                     modal,
+                     "1 student taking an exam right now will get more time as soon as you apply."
+                   )
+
+            refute has_element?(view, modal, "All other selected settings will be applied.")
+        end
+      end
+    end
+
+    test "bulk apply reports the exams that keep their time settings", %{
+      conn: conn,
+      section: section,
+      page_1: page,
+      page_2: base
+    } do
+      {:ok, _} =
+        put_section_resource_fields(
+          Sections.get_section_resource(section.id, base.resource_id),
+          %{
+            time_limit: 10,
+            late_submit: :disallow
+          }
+        )
+
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+
+      view
+      |> with_target("#settings_table")
+      |> render_click("bulk_apply", %{"assessment_id" => to_string(base.resource_id)})
+
+      view |> with_target("#settings_table") |> render_click("confirm_bulk_apply", %{})
+
+      {_path, flash} = assert_redirect(view)
+
+      assert flash["info"] ==
+               "Settings applied. Time settings were not changed for 1 exam that students are taking."
+
+      assert Sections.get_section_resource(section.id, page.resource_id).time_limit == 30
+    end
+
+    test "a change that takes time away is not saved and says who is taking the exam", %{
+      conn: conn,
+      section: section,
+      page_1: page,
+      student_1: student
+    } do
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+      key = "time_limit-#{page.resource_id}"
+
+      view
+      |> form(~s{form[for="settings_table"]})
+      |> render_change(%{"_target" => [key], key => "20"})
+
+      modal = "#time_reduction_modal"
+      assert has_element?(view, modal, "This change was not saved")
+      assert has_element?(view, modal, "Time settings cannot change on this exam")
+
+      assert has_element?(
+               view,
+               modal,
+               "You can't take time away from students while they are taking an exam."
+             )
+
+      assert has_element?(view, "#{modal} details summary", "Show details")
+      assert has_element?(view, "#{modal} details", "Would be cut off earlier")
+      assert has_element?(view, "#{modal} details li", Utils.name(student))
+      assert has_element?(view, ~s{input[name="#{key}"][value="30"]})
+      assert Sections.get_section_resource(section.id, page.resource_id).time_limit == 30
+
+      view |> element("#{modal}-close") |> render_click()
+      refute has_element?(view, modal)
+    end
+
+    test "an exception edit that takes time away is not saved", %{
+      conn: conn,
+      section: section,
+      page_1: page,
+      student_1: student
+    } do
+      # A due date only cuts students off on a "due by" assessment
+      section.id
+      |> Sections.get_section_resource(page.resource_id)
+      |> put_section_resource_fields(%{scheduling_type: :due_by})
+
+      set_student_exception(section, page.resource, student, %{time_limit: 60})
+
+      {:ok, view, _} =
+        live(
+          conn,
+          live_view_overview_route(section.slug, "student_exceptions", page.resource_id)
+        )
+
+      key = "time_limit-#{student.id}"
+
+      view
+      |> form(~s{form[for="student_exceptions_table"]})
+      |> render_change(%{"_target" => [key], key => "20"})
+
+      assert has_element?(view, "#time_reduction_modal", "This exception was not saved")
+      assert has_element?(view, "#time_reduction_modal details li", Utils.name(student))
+      assert has_element?(view, ~s{input[name="#{key}"][value="60"]})
+      assert_focus_returns_to(view, "#student_exceptions_table [name='#{key}']")
+
+      view |> element("#time_reduction_modal-close") |> render_click()
+      view |> element(~s{button[data-setting="end_date-#{student.id}"]}) |> render_click()
+
+      # Far enough back to be earlier than the attempt's cutoff in any time zone
+      earlier =
+        DateTime.utc_now() |> DateTime.add(-2, :day) |> Calendar.strftime("%Y-%m-%dT%H:%M")
+
+      view |> form("#student-due-date-form") |> render_submit(%{"end_date" => earlier})
+
+      assert has_element?(view, "#time_reduction_modal", "This exception was not saved")
+
+      assert_focus_returns_to(
+        view,
+        "#student_exceptions_table button[data-setting='end_date-#{student.id}']"
+      )
+    end
+
+    test "an exception whose removal takes time away is not removed", %{
+      conn: conn,
+      section: section,
+      page_1: page,
+      student_1: student
+    } do
+      set_student_exception(section, page.resource, student, %{time_limit: 60})
+
+      {:ok, view, _} =
+        live(
+          conn,
+          live_view_overview_route(section.slug, "student_exceptions", page.resource_id)
+        )
+
+      view
+      |> form(~s{form[for="student_exceptions_table"]})
+      |> render_change(%{
+        "_target" => ["checkbox-#{student.id}"],
+        "checkbox-#{student.id}" => "on"
+      })
+
+      view |> element(~s{button[phx-click=show_modal]}, "Remove Selected") |> render_click()
+      view |> form(~s{form[phx-submit=remove_student_exceptions]}) |> render_submit()
+
+      assert has_element?(view, "#time_reduction_modal", "This exception was not removed")
+      assert_focus_returns_to(view, "#remove_selected_exceptions_button")
+      assert [_] = table_as_list_of_maps(view, :student_exceptions)
+    end
+
+    # Refusing redraws the table, so closing the dialog has to find the control again
+    defp assert_focus_returns_to(view, selector) do
+      [command] =
+        view
+        |> render()
+        |> Floki.parse_document!()
+        |> Floki.attribute("#time_reduction_focus_return", "phx-remove")
+
+      assert command =~ ~s("#{selector}")
+    end
+
+    test "shows the count only on exams with students taking them", %{
+      conn: conn,
+      section: section,
+      page_1: page,
+      page_2: other
+    } do
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+
+      assert has_element?(view, "#in_progress_#{page.resource_id}", "1 in progress")
+      assert has_element?(view, "#in_progress_#{page.resource_id} button", "Extend time")
+      refute has_element?(view, "#in_progress_#{other.resource_id}")
+    end
+
+    test "adds the confirmed minutes to the students taking the exam", %{
+      conn: conn,
+      section: section,
+      page_1: page,
+      attempt: attempt
+    } do
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+
+      view |> element("#in_progress_#{page.resource_id} button", "Extend time") |> render_click()
+
+      assert has_element?(
+               view,
+               "#extend_time_modal",
+               "Add minutes to the 1 student currently taking this exam."
+             )
+
+      assert has_element?(view, ~s{#extend_time_form input[name="minutes"][value="15"]})
+
+      view |> form("#extend_time_form", %{"minutes" => "20"}) |> render_submit()
+
+      refute has_element?(view, "#extend_time_modal")
+      assert render(view) =~ "Added 20 minutes for 1 student."
+      assert Repo.reload!(attempt).extended_minutes == 20
+
+      assert [_event] =
+               audit_events(:in_progress_time_extended, resource_id: page.resource_id)
+    end
+
+    test "rejects minutes outside 1 to 1440 and keeps the dialog open", %{
+      conn: conn,
+      section: section,
+      page_1: page,
+      attempt: attempt
+    } do
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+      view |> element("#in_progress_#{page.resource_id} button", "Extend time") |> render_click()
+
+      view |> form("#extend_time_form", %{"minutes" => "0"}) |> render_submit()
+
+      assert has_element?(
+               view,
+               "#extend_time_modal",
+               "Enter a whole number of minutes from 1 to 1440."
+             )
+
+      assert Repo.reload!(attempt).extended_minutes == 0
+    end
+
+    test "refuses a user who stopped being an instructor while the page was open", %{
+      conn: conn,
+      section: section,
+      user: user,
+      page_1: page,
+      attempt: attempt
+    } do
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+      view |> element("#in_progress_#{page.resource_id} button", "Extend time") |> render_click()
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+
+      view |> form("#extend_time_form", %{"minutes" => "20"}) |> render_submit()
+
+      assert render(view) =~ "You no longer have permission to extend time in this section."
+      assert Repo.reload!(attempt).extended_minutes == 0
+      assert audit_events(:in_progress_time_extended, resource_id: page.resource_id) == []
+    end
+
+    test "reports when nobody is taking the exam anymore at confirm time", %{
+      conn: conn,
+      section: section,
+      page_1: page,
+      attempt: attempt
+    } do
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+      view |> element("#in_progress_#{page.resource_id} button", "Extend time") |> render_click()
+      Repo.update!(Ecto.Changeset.change(attempt, lifecycle_state: :evaluated))
+
+      view |> form("#extend_time_form", %{"minutes" => "20"}) |> render_submit()
+
+      assert render(view) =~ "No students are taking this exam now; nothing was changed."
+      link = "#assessment_link_#{page.resource_id}"
+      assert_push_event(view, "js-exec", %{to: ^link, attr: "data-focus"})
+      refute has_element?(view, "#in_progress_#{page.resource_id}")
+      assert audit_events(:in_progress_time_extended, resource_id: page.resource_id) == []
+    end
+
+    test "shows the extra time already added, in the row and in the dialog", %{
+      conn: conn,
+      section: section,
+      page_1: page
+    } do
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+      row = "#in_progress_#{page.resource_id}"
+      refute has_element?(view, row, "min added")
+
+      view |> element("#{row} button", "Extend time") |> render_click()
+      refute has_element?(view, "#extend_time_modal", "Extra time already added")
+      view |> form("#extend_time_form", %{"minutes" => "20"}) |> render_submit()
+
+      assert has_element?(view, row, "up to +20 min added")
+
+      view |> element("#{row} button", "Extend time") |> render_click()
+
+      assert has_element?(
+               view,
+               "#extend_time_modal",
+               "Extra time already added: up to 20 minutes."
+             )
+    end
+
+    test "explains how extra time works in the row tooltip and in the dialog", %{
+      conn: conn,
+      section: section,
+      page_1: page
+    } do
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+      row = "#in_progress_#{page.resource_id}"
+
+      assert has_element?(view, "#{row} button[aria-label^='About extra time for']")
+      assert has_element?(view, "#{row} [role=tooltip]", "can't be undone")
+      assert has_element?(view, "#{row} button[aria-label^='Extend time for']")
+
+      view |> element("#{row} button", "Extend time") |> render_click()
+
+      for text <- [
+            "added to each student's deadline, even past the due date",
+            "Extensions add up and can't be undone",
+            "Students who start later, or already submitted, are not affected"
+          ] do
+        assert render(element(view, "#extend_time_modal"))
+               |> Floki.parse_fragment!()
+               |> Floki.text() =~
+                 text
+      end
+    end
+
+    test "the dialog can be closed with its X button", %{
+      conn: conn,
+      section: section,
+      page_1: page,
+      attempt: attempt
+    } do
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+      view |> element("#in_progress_#{page.resource_id} button", "Extend time") |> render_click()
+
+      view |> element("#extend_time_modal button[aria-label=close]") |> render_click()
+
+      refute has_element?(view, "#extend_time_modal")
+      assert Repo.reload!(attempt).extended_minutes == 0
+    end
+
+    test "cancel closes the dialog without changes", %{
+      conn: conn,
+      section: section,
+      page_1: page,
+      attempt: attempt
+    } do
+      {:ok, view, _} = live(conn, live_view_overview_route(section.slug, "settings", "all"))
+      view |> element("#in_progress_#{page.resource_id} button", "Extend time") |> render_click()
+
+      view |> element("#extend_time_modal button", "Cancel") |> render_click()
+
+      refute has_element?(view, "#extend_time_modal")
+      assert Repo.reload!(attempt).extended_minutes == 0
     end
   end
 

@@ -513,7 +513,8 @@ defmodule OliWeb.Delivery.Student.Home.Components.ScheduleComponent do
       resource.last_attempt[:inserted_at],
       resource.effective_settings.time_limit,
       resource.effective_settings.late_submit,
-      resource.effective_settings.end_date
+      resource.effective_settings.end_date,
+      resource.last_attempt[:extended_minutes]
     )
   end
 end

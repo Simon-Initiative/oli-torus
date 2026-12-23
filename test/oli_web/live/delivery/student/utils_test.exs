@@ -392,6 +392,32 @@ defmodule OliWeb.Delivery.Student.UtilsTest do
                :disallow,
                ~U[2024-05-12 10:00:00Z]
              ) == ~U[2024-05-12 09:45:00.000000Z]
+
+      # without an end date only the time limit applies
+      assert Utils.effective_attempt_expiration_date(
+               ~U[2024-05-12 09:30:00Z],
+               15,
+               :disallow,
+               nil
+             ) == ~U[2024-05-12 09:45:00.000000Z]
+    end
+
+    test "adds the minutes an instructor extended the attempt by, whichever limit binds" do
+      assert Utils.effective_attempt_expiration_date(
+               ~U[2024-05-12 09:30:00Z],
+               15,
+               :disallow,
+               ~U[2024-05-12 10:00:00Z],
+               20
+             ) == ~U[2024-05-12 10:05:00.000000Z]
+
+      assert Utils.effective_attempt_expiration_date(
+               ~U[2024-05-12 09:30:00Z],
+               0,
+               :disallow,
+               ~U[2024-05-12 09:40:00Z],
+               20
+             ) == ~U[2024-05-12 10:00:00Z]
     end
   end
 

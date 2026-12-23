@@ -10,6 +10,31 @@ defmodule Oli.Delivery.Settings do
   alias Oli.Publishing.DeliveryResolver
 
   @doc """
+  Reads current graded start settings inside the attempt transaction. Concurrent starts
+  can share the resource lock. A settings writer must wait until their attempts are visible.
+
+  Lock order when applicable is section, section resources by ID, then attempts by ID.
+  Starting one attempt only needs the resource lock, including before a revision rollover.
+  """
+  def lock_for_attempt_start(%Revision{} = revision, section_slug, user_id) do
+    from(sr in SectionResource,
+      join: section in assoc(sr, :section),
+      left_join: exception in StudentException,
+      on:
+        exception.section_id == sr.section_id and exception.resource_id == sr.resource_id and
+          exception.user_id == ^user_id,
+      where: section.slug == ^section_slug and sr.resource_id == ^revision.resource_id,
+      lock: fragment("FOR SHARE OF ?", sr),
+      select: {sr, exception}
+    )
+    |> Repo.one()
+    |> case do
+      nil -> Repo.rollback({:not_found})
+      {resource, exception} -> combine(revision, resource, exception)
+    end
+  end
+
+  @doc """
   For a resolved delivery revision of a page and a course section id and user id, return
   the combined settings for that page, section, and user. This is the settings that will
   be used for the user when they are viewing the page. This takes into account any
@@ -284,6 +309,7 @@ defmodule Oli.Delivery.Settings do
       effective_deadline =
         DateTime.add(resource_attempt.inserted_at, time_limit, :minute)
         |> DateTime.add(effective_settings.grace_period, :minute)
+        |> DateTime.add(resource_attempt.extended_minutes, :minute)
 
       DateTime.compare(now, effective_deadline) == :gt
     end
@@ -364,6 +390,9 @@ defmodule Oli.Delivery.Settings do
       effective_deadline = start time + time limit + grace period
     - If there is no time limit:
       effective_deadline = nil
+
+  Minutes an instructor added to the attempt with "Extend time" go on top of the
+  result, whichever limit binds. They do not create a deadline where there is none.
   """
 
   def determine_effective_deadline(nil, _), do: nil
@@ -407,8 +436,13 @@ defmodule Oli.Delivery.Settings do
       end
 
     case deadline do
-      nil -> nil
-      deadline -> DateTime.add(deadline, effective_settings.grace_period, :minute)
+      nil ->
+        nil
+
+      deadline ->
+        deadline
+        |> DateTime.add(effective_settings.grace_period, :minute)
+        |> DateTime.add(resource_attempt.extended_minutes, :minute)
     end
   end
 

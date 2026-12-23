@@ -1832,62 +1832,49 @@ defmodule OliWeb.Delivery.Student.PrologueLiveTest do
                Utils.prologue_live_path(section.slug, graded_adaptive_page.slug)
     end
 
-    test "auto-submits active attempt on adaptive page when re-entering after due date has passed",
-         ctx do
-      %{
-        conn: conn,
-        user: user,
-        section: section,
-        graded_adaptive_page_revision: graded_adaptive_page
-      } = ctx
-
+    test "expired chromeless attempt reaches finalization instead of getting stuck on Begin",
+         %{conn: conn, user: user, section: section, graded_adaptive_page_revision: page} do
       enroll_and_mark_visited(user, section)
 
-      # Set due date in the future (1 hour from now)
-      start_date = DateTime.utc_now() |> DateTime.add(-7, :day)
-      due_date = DateTime.utc_now() |> DateTime.add(1, :hour)
+      attempt = create_expired_adaptive_attempt(user, section, page)
 
-      params = %{
-        start_date: start_date,
-        end_date: due_date,
-        late_start: :disallow,
+      {:error, {:redirect, %{to: path}}} =
+        live(conn, Utils.lesson_live_path(section.slug, page.slug))
+
+      assert path =~ "/adaptive_lesson/"
+      assert redirected_to(get(conn, path)) == Utils.prologue_live_path(section.slug, page.slug)
+      assert Oli.Repo.reload!(attempt).lifecycle_state in [:submitted, :evaluated]
+    end
+
+    test "expired chromeless attempt preserves the instructor's return_to on the prologue",
+         %{conn: conn, user: user, section: section, graded_adaptive_page_revision: page} do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      Sections.mark_section_visited_for_student(section, user)
+      create_expired_adaptive_attempt(user, section, page)
+      return_to = "/sections/#{section.slug}/manage"
+
+      launch = get(conn, Utils.lesson_live_path(section.slug, page.slug, return_to: return_to))
+      adaptive_path = redirected_to(launch)
+      assert adaptive_path == ~p"/sections/#{section.slug}/adaptive_lesson/#{page.slug}"
+
+      assert redirected_to(get(recycle(launch), adaptive_path)) ==
+               Utils.prologue_live_path(section.slug, page.slug, return_to: return_to)
+    end
+
+    defp create_expired_adaptive_attempt(user, section, page) do
+      get_and_update_section_resource(section.id, page.resource_id, %{
+        late_start: :allow,
         late_submit: :disallow,
+        end_date: DateTime.add(DateTime.utc_now(), -2, :minute),
         scheduling_type: :due_by
-      }
+      })
 
-      get_and_update_section_resource(section.id, graded_adaptive_page.resource_id, params)
-
-      # Create an active attempt (simulating user starting the lesson before deadline)
-      _active_attempt =
-        create_attempt(user, section, graded_adaptive_page, %{lifecycle_state: :active})
-
-      # Now simulate the due date passing by updating it to the past
-      past_due_date = DateTime.utc_now() |> DateTime.add(-30, :second)
-
-      params = %{
-        end_date: past_due_date,
-        late_start: :disallow,
-        late_submit: :disallow,
-        scheduling_type: :due_by
-      }
-
-      get_and_update_section_resource(section.id, graded_adaptive_page.resource_id, params)
-
-      # Try to access the lesson URL (user re-entering after deadline)
-      result = live(conn, Utils.lesson_live_path(section.slug, graded_adaptive_page.slug))
-
-      # The system should auto-submit the attempt and redirect to review
-      case result do
-        {:error, {:redirect, %{to: redirect_path}}} ->
-          # Should redirect to the review page or prologue, not allow continuing the attempt
-          assert redirect_path =~ "review" or redirect_path =~ "prologue",
-                 "Expected redirect to review or prologue, got: #{redirect_path}"
-
-        {:ok, _view, _html} ->
-          flunk(
-            "User should not be able to continue the active attempt after the deadline has passed. The attempt should be auto-submitted."
-          )
-      end
+      insert(:resource_attempt,
+        resource_access: get_or_insert_resource_access(user, section, page),
+        revision: page,
+        lifecycle_state: :active,
+        content: %{"model" => []}
+      )
     end
 
     defp enroll_and_mark_visited(user, section) do

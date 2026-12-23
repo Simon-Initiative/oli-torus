@@ -86,10 +86,12 @@ defmodule Oli.Auditing.EventCatalog.Fields do
   """
   @spec assessment_settings() :: policy()
   def assessment_settings do
-    values(~w(start_date end_date max_attempts retake_mode assessment_mode late_submit
+    values(
+      ~w(start_date end_date scheduling_type max_attempts retake_mode assessment_mode late_submit
       late_start late_policy time_limit grace_period scoring_strategy_id review_submission
       feedback_mode feedback_scheduled_date batch_scoring replacement_strategy allow_hints
-      secure_delivery explanation_strategy)a)
+      secure_delivery explanation_strategy)a
+    )
     |> Map.merge(secrets([:password]))
   end
 
@@ -527,6 +529,9 @@ defmodule Oli.Auditing.EventCatalog.Fields do
             date_submitted: "submission time set by the system",
             was_late: "computed by the system at submission",
             auto_submit_job_id: "background job reference",
+            extended_minutes:
+              "accumulated \"Extend time\" minutes; each extension is recorded as " <>
+                "in_progress_time_extended on the assessment",
             resource_access_id: "parent access record; recorded in details",
             revision_id: "page version attempted, fixed at start"
           })

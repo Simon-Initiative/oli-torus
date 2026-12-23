@@ -135,6 +135,12 @@ defmodule OliWeb.LiveSessionPlugs.SecureAssessment do
         {:question_answered, %{activity_attempt_guid: guid}} ->
           not scoped? or authorize_question_message(socket, guid) == :ok
 
+        # The server reports an instructor's deadline change, for example extra time
+        # after a power outage. It only updates the timer of the attempt this
+        # session is taking; a change for any other attempt is still denied.
+        {:deadline_changed, %{attempt_guid: guid}} ->
+          not scoped? or guid == socket.assigns[:attempt_guid]
+
         _ ->
           not scoped?
       end

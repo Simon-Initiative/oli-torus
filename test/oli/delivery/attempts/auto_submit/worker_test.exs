@@ -52,21 +52,91 @@ defmodule Oli.Delivery.Attempts.AutoSubmit.WorkerTest do
       reward_context =
         ExperimentRewardSetup.create(context.project, context.section, context.attempt1)
 
-      Map.put(context, :reward_context, reward_context)
+      args = %{
+        "attempt_guid" => context.attempt1.attempt_guid,
+        "section_slug" => context.section.slug,
+        "datashop_session_id" => UUID.uuid4()
+      }
+
+      job = Worker.new(args) |> Oban.insert!()
+      attempt = Repo.update!(Ecto.Changeset.change(context.attempt1, auto_submit_job_id: job.id))
+
+      sr =
+        Oli.Delivery.Sections.get_section_resource(
+          context.section.id,
+          context.revision2.resource_id
+        )
+
+      {:ok, sr} =
+        put_section_resource_fields(sr, %{
+          late_submit: :disallow,
+          scheduling_type: :due_by,
+          end_date: DateTime.add(DateTime.utc_now(), -5, :minute)
+        })
+
+      %{attempt1: attempt, reward_context: reward_context, sr: sr, job: job}
     end
 
-    @tag capture_log: true
+    test "an obsolete job cannot submit or replace the current job even after expiry", %{
+      job: job,
+      attempt1: attempt
+    } do
+      assert {:ok, :ok} = Worker.perform(%{job | id: job.id + 1})
+      assert %{lifecycle_state: :active, auto_submit_job_id: id} = Repo.reload!(attempt)
+      assert id == job.id
+    end
+
+    test "an early linked job schedules the extended deadline with slack", %{
+      job: job,
+      attempt1: attempt,
+      sr: sr
+    } do
+      deadline = DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.add(30, :minute)
+      {:ok, _} = put_section_resource_fields(sr, %{end_date: deadline})
+      assert {:ok, :ok} = Worker.perform(job)
+      assert %{lifecycle_state: :active, auto_submit_job_id: id} = Repo.reload!(attempt)
+      refute id == job.id
+      assert DateTime.diff(Repo.get!(Oban.Job, id).scheduled_at, deadline) == 60
+    end
+
+    test "an unlinked attempt gets a replacement even when overdue", %{
+      job: job,
+      attempt1: attempt
+    } do
+      Repo.update!(Ecto.Changeset.change(attempt, auto_submit_job_id: nil))
+      assert {:ok, :ok} = Worker.perform(job)
+      assert %{lifecycle_state: :active, auto_submit_job_id: id} = Repo.reload!(attempt)
+      assert is_integer(id) and id != job.id
+    end
+
+    test "allowing late submission clears the link without submitting", %{
+      job: job,
+      attempt1: attempt,
+      sr: sr
+    } do
+      {:ok, _} = put_section_resource_fields(sr, %{late_submit: :allow})
+      assert {:ok, :ok} = Worker.perform(job)
+      assert %{lifecycle_state: :active, auto_submit_job_id: nil} = Repo.reload!(attempt)
+    end
+
+    test "leaves grade passback to the grade job", %{job: job, sr: sr} do
+      section = Oli.Repo.get!(Oli.Delivery.Sections.Section, sr.section_id)
+      Repo.update!(Ecto.Changeset.change(section, grade_passback_enabled: true))
+
+      assert {:ok, :ok} = Worker.perform(job)
+
+      assert_enqueued(
+        worker: Oli.Delivery.Attempts.PageLifecycle.GradeUpdateWorker,
+        args: %{section_id: sr.section_id, type: :inline}
+      )
+    end
+
     test "applies the reward in the evaluated auto-submit transaction", %{
-      section: section,
+      job: job,
       attempt1: attempt,
       reward_context: reward_context
     } do
-      assert {:ok, :ok} =
-               perform_job(Worker, %{
-                 "attempt_guid" => attempt.attempt_guid,
-                 "section_slug" => section.slug,
-                 "datashop_session_id" => UUID.uuid4()
-               })
+      assert {:ok, :ok} = Worker.perform(job)
 
       resource_attempt = Oli.Repo.reload!(attempt)
       assert resource_attempt.lifecycle_state == :evaluated

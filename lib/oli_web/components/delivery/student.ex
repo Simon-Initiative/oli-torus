@@ -443,7 +443,8 @@ defmodule OliWeb.Components.Delivery.Student do
       attempt.inserted_at,
       effective_settings.time_limit,
       effective_settings.late_submit,
-      effective_settings.end_date
+      effective_settings.end_date,
+      attempt.extended_minutes
     )
   end
 

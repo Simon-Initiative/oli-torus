@@ -1,8 +1,9 @@
-import { createAction, createSlice } from '@reduxjs/toolkit';
+import { createAction, createSlice, current } from '@reduxjs/toolkit';
 import type { PayloadAction } from '@reduxjs/toolkit';
 import { DateWithoutTime } from 'epoq';
 import { toDateWithoutTime } from './date-utils';
 import { clearScheduleItem, resetScheduleItem } from './schedule-reset';
+import type { RefusedExam } from './scheduling-service';
 import {
   clearSectionSchedule,
   scheduleAppFlushChanges,
@@ -66,6 +67,8 @@ export interface SchedulerState {
   dirty: number[];
   sectionSlug: string;
   errorMessage: string | null;
+  refusedExams: RefusedExam[];
+  notice: string | null;
   weekdays: boolean[];
   preferredSchedulingTime: TimeParts;
   expandedContainers: Record<number, boolean>;
@@ -87,6 +90,8 @@ export const initSchedulerState = (): SchedulerState => ({
   dirty: [],
   sectionSlug: '',
   errorMessage: null,
+  refusedExams: [],
+  notice: null,
   weekdays: [false, true, true, true, true, true, false],
   preferredSchedulingTime: {
     hour: 23,
@@ -147,6 +152,20 @@ const buildHierarchyItems = (
     endDateTime: toDateTime(item.end_date, preferredSchedulingTime),
     startDateTime: toDateTime(item.start_date, preferredSchedulingTime),
   }));
+};
+
+const undoNotice = (exams: RefusedExam[], otherChanges: boolean) => {
+  const [{ title, end_date, scheduling_type }] = exams;
+  const day =
+    scheduling_type === 'due_by' && end_date
+      ? new Date(end_date).toLocaleString('en-US', { month: 'short', day: 'numeric' })
+      : 'its saved dates';
+  const restored =
+    exams.length === 1
+      ? `${title} is back to ${day}.`
+      : `${exams.length} exams are back to their saved dates.`;
+
+  return otherChanges ? `${restored} Click Save Changes to save your other changes.` : restored;
 };
 
 const initialState = { schedule: [] as HierarchyItem[] } as SchedulerState;
@@ -456,6 +475,27 @@ const schedulerSlice = createSlice({
     dismissError(state) {
       state.errorMessage = null;
     },
+    dismissRefusal(state) {
+      state.refusedExams = [];
+    },
+    dismissNotice(state) {
+      state.notice = null;
+    },
+    // Puts the saved dates of the refused exams back on screen, without saving anything
+    undoRefusedDates(state) {
+      const refused = state.refusedExams;
+      refused.forEach(({ cut_off, marked_late, ...saved }) => {
+        const item = getScheduleItem(saved.id, state.schedule);
+        if (item) {
+          const restored = { ...current(item), ...saved } as HierarchyItemSrc;
+          Object.assign(item, buildHierarchyItems([restored], state.preferredSchedulingTime)[0]);
+        }
+      });
+      const ids = refused.map((exam) => exam.id);
+      state.dirty = state.dirty.filter((id) => !ids.includes(id));
+      state.notice = undoNotice(refused, state.dirty.length > 0);
+      state.refusedExams = [];
+    },
     toggleContainer(state, action: PayloadAction<number>) {
       const id = action.payload;
       state.expandedContainers[id] = !state.expandedContainers[id];
@@ -504,6 +544,7 @@ const schedulerSlice = createSlice({
 
     builder.addCase(scheduleAppFlushChanges.pending, (state, action) => {
       state.saving = true;
+      state.notice = null;
     });
 
     builder.addCase(scheduleAppFlushChanges.fulfilled, (state, action) => {
@@ -513,7 +554,12 @@ const schedulerSlice = createSlice({
     });
 
     builder.addCase(scheduleAppFlushChanges.rejected, (state, action) => {
-      state.errorMessage = 'Could not save changes.';
+      state.saving = false;
+      if (action.payload) {
+        state.refusedExams = action.payload as RefusedExam[];
+      } else {
+        state.errorMessage = 'Could not save changes.';
+      }
     });
     builder.addCase(scheduleAppStartup.rejected, (state, action) => {
       state.errorMessage = 'Could not load schedule.';
@@ -586,6 +632,9 @@ export const {
   reAddScheduleItem,
   changeScheduleType,
   dismissError,
+  dismissRefusal,
+  dismissNotice,
+  undoRefusedDates,
   toggleContainer,
   expandAllContainers,
   collapseAllContainers,

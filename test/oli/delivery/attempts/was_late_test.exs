@@ -266,6 +266,9 @@ defmodule Oli.Delivery.Attempts.WasLateTest do
         Ecto.Enum.values(SectionResource, :scheduling_type) |> List.delete(:read_by)
 
       for scheduling_type <- scheduling_types do
+        # Start reloads the persisted policy even when the prologue supplied settings.
+        {:ok, _} = put_section_resource_fields(sr, %{scheduling_type: scheduling_type})
+
         assert {:error, {:end_date_passed}} ==
                  PageLifecycle.start(
                    page.revision.slug,
