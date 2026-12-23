@@ -119,6 +119,18 @@ defmodule Oli.Delivery.Attempts.AutoSubmit.WorkerTest do
       assert %{lifecycle_state: :active, auto_submit_job_id: nil} = Repo.reload!(attempt)
     end
 
+    test "leaves grade passback to the grade job", %{job: job, sr: sr} do
+      section = Oli.Repo.get!(Oli.Delivery.Sections.Section, sr.section_id)
+      Repo.update!(Ecto.Changeset.change(section, grade_passback_enabled: true))
+
+      assert {:ok, :ok} = Worker.perform(job)
+
+      assert_enqueued(
+        worker: Oli.Delivery.Attempts.PageLifecycle.GradeUpdateWorker,
+        args: %{section_id: sr.section_id, type: :inline}
+      )
+    end
+
     test "applies the reward in the evaluated auto-submit transaction", %{
       job: job,
       attempt1: attempt,

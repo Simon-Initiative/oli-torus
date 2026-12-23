@@ -118,7 +118,13 @@ defmodule OliWeb.Sections.AssessmentSettings.TimeReductionNotice do
           <span class="group-open:hidden">Show details</span>
           <span class="hidden group-open:inline">Hide details</span>
         </summary>
-        <div class="mt-2 flex max-h-64 flex-col gap-3 overflow-y-auto">
+        <%!-- Focusable, so the keyboard can scroll a long list --%>
+        <div
+          tabindex="0"
+          role="group"
+          aria-label={"#{@title}: details"}
+          class="mt-2 flex max-h-64 flex-col gap-3 overflow-y-auto focus-visible:outline focus-visible:outline-2 focus-visible:outline-Text-text-link"
+        >
           {render_slot(@inner_block)}
         </div>
       </details>

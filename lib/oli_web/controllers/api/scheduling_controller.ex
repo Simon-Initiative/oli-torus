@@ -238,10 +238,13 @@ defmodule OliWeb.Api.SchedulingController do
   # The assessments of a refused update with their saved schedule, so that the editor can put
   # their dates back, and the students who would lose time
   defp refused_exams(section, conflicts, local_tz) do
+    refused = MapSet.new(conflicts, & &1.resource_id)
+
     saved =
-      section
-      |> Scheduling.retrieve()
-      |> Map.new(&{&1.resource_id, serialize_resource(&1, local_tz, %{})})
+      for resource <- Scheduling.retrieve(section),
+          MapSet.member?(refused, resource.resource_id),
+          into: %{},
+          do: {resource.resource_id, serialize_resource(resource, local_tz, %{})}
 
     titles = Map.new(saved, fn {resource_id, resource} -> {resource_id, resource["title"]} end)
 

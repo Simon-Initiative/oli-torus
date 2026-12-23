@@ -86,7 +86,13 @@ export const RefusedSaveDialog: React.FC = () => {
             <span className="group-open:hidden">Show details</span>
             <span className="hidden group-open:inline">Hide details</span>
           </summary>
-          <div className="mt-2 flex max-h-64 flex-col gap-3 overflow-y-auto">
+          {/* Focusable, so the keyboard can scroll a long list */}
+          <div
+            tabIndex={0}
+            role="group"
+            aria-label="Affected exams: details"
+            className="mt-2 flex max-h-64 flex-col gap-3 overflow-y-auto focus-visible:outline focus-visible:outline-2 focus-visible:outline-Text-text-link"
+          >
             {exams.map((exam) => (
               <ExamDetails key={exam.id} exam={exam} />
             ))}

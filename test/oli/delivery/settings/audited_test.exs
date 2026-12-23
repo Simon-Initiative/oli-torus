@@ -9,6 +9,7 @@ defmodule Oli.Delivery.Settings.AuditedTest do
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.Audited, as: SectionsAudited
   alias Oli.Delivery.Sections.SectionResource
+  alias Oli.Delivery.Settings.AssessmentSettings
   alias Oli.Delivery.Settings.Audited
   alias Oli.Delivery.Settings.{AssessmentSettings, InProgressDeadlines, StudentException}
   alias Oli.Utils.Seeder
@@ -659,6 +660,33 @@ defmodule Oli.Delivery.Settings.AuditedTest do
                "minutes" => 15,
                "in_progress_attempts" => %{"extended" => 1, "shortened" => 0, "unchanged" => 0}
              }
+    end
+
+    test "gives nothing to an attempt without a countdown", c do
+      set_timing(c, %{time_limit: 0, end_date: nil})
+      section_id = c.section.id
+
+      assert AssessmentSettings.in_progress_summaries(section_id, [c.resource_id]) == %{}
+      assert {:ok, 0} = c.extend.(15)
+      assert Repo.reload!(c.attempt).extended_minutes == 0
+      assert audit_events(:in_progress_time_extended, resource_id: c.resource_id) == []
+    end
+
+    test "offers late work a countdown only while its deadline is ahead", c do
+      set_timing(c, %{late_submit: :allow})
+
+      summaries = fn ->
+        AssessmentSettings.in_progress_summaries(c.section.id, [c.resource_id])
+      end
+
+      assert %{count: 1} = summaries.()[c.resource_id]
+
+      started = DateTime.add(c.now, -80, :minute)
+      Repo.update!(Ecto.Changeset.change(c.attempt, inserted_at: started))
+
+      assert summaries.() == %{}
+      assert {:ok, 0} = c.extend.(30)
+      assert Repo.reload!(c.attempt).extended_minutes == 0
     end
 
     test "leaves submitted attempts alone", c do

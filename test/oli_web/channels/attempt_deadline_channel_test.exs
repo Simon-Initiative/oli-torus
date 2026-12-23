@@ -157,6 +157,19 @@ defmodule OliWeb.AttemptDeadlineChannelTest do
       refute_push "deadline_changed", _
     end
 
+    test "stops instead of sending the snapshot after the session was revoked", c do
+      {token, socket} = connect_as(c.student)
+      {:ok, _, channel} = join_attempt(socket, c.attempt)
+      assert_push "deadline_changed", _snapshot
+      ref = Process.monitor(channel.channel_pid)
+
+      Accounts.Audited.revoke_session(:user, token)
+      send(channel.channel_pid, {:snapshot, c.attempt})
+
+      assert_receive {:DOWN, ^ref, :process, _, _}
+      refute_push "deadline_changed", _
+    end
+
     test "stops instead of forwarding a change once the exam became secure", c do
       {_token, socket} = connect_as(c.student)
       {:ok, _, channel} = join_attempt(socket, c.attempt)

@@ -243,19 +243,58 @@ defmodule Oli.Delivery.Settings.AssessmentSettings do
   @doc """
   Summarizes the open graded attempts of each assessment in one grouped query: how many
   "Extend time" would extend now, and the most minutes any of them has already received.
-  Assessments without open attempts are left out of the map.
+
+  Only attempts with a countdown count, using each student's exception over the section
+  settings: a time limit or due date whose deadline is still ahead or, when late work is not
+  allowed, one that passed and was not submitted yet. Assessments without any are left out
+  of the map.
   """
   def in_progress_summaries(_section_id, []), do: %{}
 
   def in_progress_summaries(section_id, resource_ids) when is_list(resource_ids) do
+    now = DateTime.utc_now()
+
     from(resource_access in ResourceAccess,
       join: resource_attempt in ResourceAttempt,
       on: resource_attempt.resource_access_id == resource_access.id,
       join: revision in assoc(resource_attempt, :revision),
+      join: section_resource in SectionResource,
+      on:
+        section_resource.section_id == resource_access.section_id and
+          section_resource.resource_id == resource_access.resource_id,
+      left_join: exception in StudentException,
+      on:
+        exception.section_id == resource_access.section_id and
+          exception.resource_id == resource_access.resource_id and
+          exception.user_id == resource_access.user_id,
       where:
         resource_access.section_id == ^section_id and
           resource_access.resource_id in ^resource_ids and
           resource_attempt.lifecycle_state == :active and revision.graded,
+      # The deadline as `Settings.determine_effective_deadline/2` computes it: the earlier of
+      # the time limit and a "due by" date, plus grace and extra minutes. It is null, and
+      # matches neither condition, without a time limit and a "due by" date. Attempt times
+      # carry a zone and dates do not, so both are compared as UTC.
+      where:
+        (coalesce(exception.late_submit, section_resource.late_submit) == "disallow" and
+           (coalesce(exception.time_limit, section_resource.time_limit) > 0 or
+              (section_resource.scheduling_type == :due_by and
+                 not is_nil(coalesce(exception.end_date, section_resource.end_date))))) or
+          fragment(
+            "LEAST(CASE WHEN ? > 0 THEN (? AT TIME ZONE 'UTC') + make_interval(mins => ?) END, CASE WHEN ? = 'due_by' THEN ? END) + make_interval(mins => ?) > ?",
+            coalesce(exception.time_limit, section_resource.time_limit),
+            resource_attempt.inserted_at,
+            coalesce(exception.time_limit, section_resource.time_limit),
+            section_resource.scheduling_type,
+            coalesce(exception.end_date, section_resource.end_date),
+            fragment(
+              "COALESCE(?, ?, 0) + ?",
+              exception.grace_period,
+              section_resource.grace_period,
+              resource_attempt.extended_minutes
+            ),
+            type(^now, :utc_datetime_usec)
+          ),
       group_by: resource_access.resource_id,
       select:
         {resource_access.resource_id,
@@ -264,7 +303,9 @@ defmodule Oli.Delivery.Settings.AssessmentSettings do
            extended_minutes: max(resource_attempt.extended_minutes)
          }}
     )
-    |> Repo.all()
+    # Planned on each call: after five runs Postgres would reuse a generic plan, about eight
+    # times slower with thousands of students taking assessments.
+    |> Repo.all(prepare: :unnamed)
     |> Map.new()
   end
 

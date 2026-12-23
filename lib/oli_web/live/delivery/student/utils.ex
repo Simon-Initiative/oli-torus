@@ -1155,7 +1155,7 @@ defmodule OliWeb.Delivery.Student.Utils do
           atom(),
           DateTime.t(),
           non_neg_integer()
-        ) :: DateTime.t()
+        ) :: DateTime.t() | nil
   def effective_attempt_expiration_date(
         inserted_at,
         time_limit,
@@ -1163,9 +1163,10 @@ defmodule OliWeb.Delivery.Student.Utils do
         end_date,
         extended_minutes \\ 0
       ) do
-    inserted_at
-    |> expiration_date(time_limit, late_submit, end_date)
-    |> DateTime.add(extended_minutes, :minute)
+    case expiration_date(inserted_at, time_limit, late_submit, end_date) do
+      nil -> nil
+      date -> DateTime.add(date, extended_minutes, :minute)
+    end
   end
 
   defp expiration_date(inserted_at, time_limit, late_submit, end_date) do

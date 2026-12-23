@@ -6,6 +6,7 @@ defmodule Oli.Delivery.Attempts.AutoSubmit.Worker do
   alias Oli.Delivery.Attempts.Core.ResourceAttempt
   alias Oli.Repo
   alias Oli.Delivery.Attempts.PageLifecycle.{FinalizationSummary, FinalizationContext}
+  alias Oli.Delivery.Attempts.PageLifecycle.GradeUpdateWorker
   alias Oli.Delivery.Experiments.RewardHandoff
   alias Oli.Delivery.Settings
   alias Oli.Delivery.Sections
@@ -92,9 +93,6 @@ defmodule Oli.Delivery.Attempts.AutoSubmit.Worker do
           "Auto submit: finalized as :evaluated for guid #{resource_attempt_guid} and section slug #{section_slug}"
         )
 
-        section = Sections.get_section_by(slug: section_slug)
-        user = Oli.Accounts.get_user!(resource_access.user_id)
-
         case RewardHandoff.record_if_active_thompson(
                resource_attempt.id,
                resource_access.section_id
@@ -112,31 +110,15 @@ defmodule Oli.Delivery.Attempts.AutoSubmit.Worker do
           "Auto submit: snapshots created for guid #{resource_attempt_guid} and section slug #{section_slug}"
         )
 
+        # A separate job sends the grade after this commits, so a slow LMS never holds
+        # the attempt lock.
+        section = Sections.get_section_by(slug: section_slug)
+
         if section.grade_passback_enabled do
-          Logger.info(
-            "Auto submit: gradepassback STARTED for guid #{resource_attempt_guid} and section slug #{section_slug}"
-          )
-
-          result =
-            Oli.Grading.send_score_to_lms(
-              section,
-              user,
-              resource_access,
-              Oli.Delivery.Attempts.PageLifecycle.GradeUpdateWorker.access_token_provider(section)
-            )
-
-          Logger.info(
-            "Auto submit: gradepassback FINISHED for guid #{resource_attempt_guid} and section slug #{section_slug}"
-          )
-
-          result
-        else
-          Logger.info(
-            "Auto submit: gradepassback NOT ENABLED for guid #{resource_attempt_guid} and section slug #{section_slug}"
-          )
-
-          :ok
+          {:ok, _} = GradeUpdateWorker.create(section.id, resource_access.id, :inline)
         end
+
+        :ok
 
       {:ok, _} ->
         Logger.info(

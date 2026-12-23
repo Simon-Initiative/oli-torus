@@ -135,10 +135,14 @@ defmodule Oli.Delivery.Settings.InProgressDeadlines do
   commit. An attempt whose cutoff passed before its auto-submit ran gets the time back.
   """
   def extend(section, section_resource, minutes) do
+    now = DateTime.utc_now()
+
     impacts =
-      impacts(section.id, %{section_resource.resource_id => {section_resource, section_resource}},
+      section.id
+      |> impacts(%{section_resource.resource_id => {section_resource, section_resource}},
         extension: minutes
       )
+      |> Enum.filter(&countdown?(&1.previous, now))
 
     ids = Enum.map(impacts, & &1.attempt.id)
 
@@ -150,6 +154,13 @@ defmodule Oli.Delivery.Settings.InProgressDeadlines do
 
     reconcile(section, impacts)
   end
+
+  # Minutes only help an attempt with a countdown: a deadline still ahead or, when late work
+  # is not allowed, one that just passed and was not submitted yet. Keep in step with
+  # `AssessmentSettings.in_progress_summaries/2`, which decides who is offered the action.
+  defp countdown?(%{deadline: nil}, _now), do: false
+  defp countdown?(%{auto_submit: true}, _now), do: true
+  defp countdown?(%{deadline: deadline}, now), do: DateTime.compare(deadline, now) == :gt
 
   defp impacts(section_id, changes, opts \\ [])
   defp impacts(_, changes, _) when map_size(changes) == 0, do: []

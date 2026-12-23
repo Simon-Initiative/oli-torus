@@ -43,11 +43,17 @@ defmodule OliWeb.AttemptDeadlineChannel do
       do: {:noreply, socket}
 
   def handle_info({:snapshot, attempt}, socket) do
-    attempt
-    |> InProgressDeadlines.current_timing()
-    |> push_deadline(socket)
+    case authorize(socket, socket.assigns.attempt_guid) do
+      :ok ->
+        attempt
+        |> InProgressDeadlines.current_timing()
+        |> push_deadline(socket)
 
-    {:noreply, socket}
+        {:noreply, socket}
+
+      _ ->
+        {:stop, :normal, socket}
+    end
   end
 
   # Versions only grow, so a change that arrives after a newer one is stale.
