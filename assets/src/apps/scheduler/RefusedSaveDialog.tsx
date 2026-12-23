@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Modal } from 'components/modal/Modal';
 import { getRefusedExams, getSaveNotice, hasOtherUnsavedChanges } from './schedule-selectors';
@@ -112,13 +112,24 @@ export const RefusedSaveDialog: React.FC = () => {
 export const SaveNotice: React.FC = () => {
   const notice = useSelector(getSaveNotice);
   const dispatch = useDispatch();
+  const dismiss = useRef<HTMLButtonElement>(null);
+
+  // Undoing the only unsaved edits removes Save Changes, which would leave the keyboard nowhere
+  useEffect(() => {
+    if (notice && !document.getElementById(SAVE_BUTTON_ID)) dismiss.current?.focus();
+  }, [notice]);
 
   return (
     <div role="status">
       {notice && (
         <div className="bg-blue-100 text-blue-900 py-2 px-6 mb-1 text-base fixed-top flex flex-row justify-between items-center shadow-lg">
           <span>{notice}</span>
-          <button type="button" className="btn btn-link" onClick={() => dispatch(dismissNotice())}>
+          <button
+            ref={dismiss}
+            type="button"
+            className="btn btn-link"
+            onClick={() => dispatch(dismissNotice())}
+          >
             Dismiss
           </button>
         </div>

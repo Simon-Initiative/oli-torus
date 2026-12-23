@@ -34,7 +34,7 @@ defmodule Oli.Delivery.Attempts.AutoSubmit.Worker do
           %{"attempt_guid" => guid, "section_slug" => slug, "datashop_session_id" => session_id} =
             args
       }) do
-    Repo.transaction(fn ->
+    fn ->
       context = FinalizationContext.lock(slug, guid, session_id)
       attempt = context.resource_attempt
 
@@ -59,8 +59,18 @@ defmodule Oli.Delivery.Attempts.AutoSubmit.Worker do
               replace_job(attempt, args, timing.cutoff)
           end
       end
-    end)
+    end
+    |> Repo.transaction()
+    |> broadcast_grade_update()
   end
+
+  # Subscribers hear about the grade job only once it and the grade are committed.
+  defp broadcast_grade_update({:ok, {:grade_update, section_id, resource_access_id, job}}) do
+    GradeUpdateWorker.broadcast_queued(section_id, resource_access_id, job)
+    {:ok, :ok}
+  end
+
+  defp broadcast_grade_update(result), do: result
 
   defp replace_job(attempt, args, cutoff) do
     id =
@@ -114,11 +124,14 @@ defmodule Oli.Delivery.Attempts.AutoSubmit.Worker do
         # the attempt lock.
         section = Sections.get_section_by(slug: section_slug)
 
-        if section.grade_passback_enabled do
-          {:ok, _} = GradeUpdateWorker.create(section.id, resource_access.id, :inline)
-        end
+        case section.grade_passback_enabled do
+          true ->
+            {:ok, job} = GradeUpdateWorker.enqueue(section.id, resource_access.id, :inline)
+            {:grade_update, section.id, resource_access.id, job}
 
-        :ok
+          false ->
+            :ok
+        end
 
       {:ok, _} ->
         Logger.info(
