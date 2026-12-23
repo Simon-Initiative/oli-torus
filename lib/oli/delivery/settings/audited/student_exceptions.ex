@@ -16,7 +16,7 @@ defmodule Oli.Delivery.Settings.Audited.StudentExceptions do
   alias Ecto.Multi
   alias Oli.Auditing.{Changes, Command, Context, EntityId}
   alias Oli.Delivery.Sections.{Section, SectionResource}
-  alias Oli.Delivery.Settings.{InProgressDeadlines, StudentException}
+  alias Oli.Delivery.Settings.{InProgressDeadlines, StudentException, TimeReductionGuard}
   alias Oli.Delivery.Settings.Audited.Support
 
   @supported_attrs [
@@ -164,8 +164,13 @@ defmodule Oli.Delivery.Settings.Audited.StudentExceptions do
         )
         |> repo.update_all([])
 
-        {summary, effects} = InProgressDeadlines.reconcile_exceptions(section, resource, previous)
-        {:ok, {result, summary, effects}}
+        # Time reduction guard
+        check = &TimeReductionGuard.check/1
+
+        with {:ok, summary, effects} <-
+               InProgressDeadlines.reconcile_exceptions(section, resource, previous, check) do
+          {:ok, {result, summary, effects}}
+        end
 
       _ ->
         {:ok, {result, nil, %{}}}

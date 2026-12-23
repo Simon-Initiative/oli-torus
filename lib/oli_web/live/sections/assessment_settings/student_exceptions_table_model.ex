@@ -167,6 +167,7 @@ defmodule OliWeb.Sections.AssessmentSettings.StudentExceptionsTableModel do
           class="hover:underline whitespace-nowrap"
           type="button"
           phx-click={edit_date_and_show_modal(@on_edit_date, "available_date")}
+          data-setting={"start_date-#{@id}"}
           phx-value-user_id={@id}
         >
           <%= if is_nil(@available_date) do %>
@@ -194,6 +195,7 @@ defmodule OliWeb.Sections.AssessmentSettings.StudentExceptionsTableModel do
           class="hover:underline whitespace-nowrap"
           type="button"
           phx-click={edit_date_and_show_modal(@on_edit_date, "due_date")}
+          data-setting={"end_date-#{@id}"}
           phx-value-user_id={@id}
         >
           <%= if @due_date do %>

@@ -19,6 +19,7 @@ defmodule Oli.Delivery.Sections.Audited.Schedule do
   alias Oli.Delivery.Sections.SectionResourceDepot
   alias Oli.Delivery.Sections.Audited.Support
   alias Oli.Delivery.Settings.InProgressDeadlines
+  alias Oli.Delivery.Settings.TimeReductionGuard
   alias Oli.Repo
   alias Oli.Resources.Revision
 
@@ -32,7 +33,7 @@ defmodule Oli.Delivery.Sections.Audited.Schedule do
              before = schedule(section.id, :id, ids),
              {:ok, result} <- write_schedule(sql, section.id, params),
              after_write = written(result, before),
-             {summary, counts} = reconcile(section, before, after_write),
+             {:ok, summary, counts} <- reconcile(section, before, after_write),
              :ok <- record(context, section.id, before, after_write, counts) do
           {result.num_rows, summary}
         else
@@ -65,7 +66,7 @@ defmodule Oli.Delivery.Sections.Audited.Schedule do
                before = schedule(section.id, :dated, nil),
                {count, rows} <- clear_dates(Map.keys(before)),
                after_write = cleared(rows, before),
-               {summary, counts} = reconcile(section, before, after_write),
+               {:ok, summary, counts} <- reconcile(section, before, after_write),
                :ok <- record(context, section.id, before, after_write, counts) do
             {count, summary}
           else
@@ -107,7 +108,12 @@ defmodule Oli.Delivery.Sections.Audited.Schedule do
   # against the locked settings so time limits and student overrides still apply.
   # Runs before the audit so each event can carry its open-attempt counts.
   defp reconcile(section, before, after_write) do
-    InProgressDeadlines.reconcile_bulk(section, pairs(before, after_write))
+    # Time reduction guard: nothing of the schedule is saved if any change takes time away
+    InProgressDeadlines.reconcile_bulk(
+      section,
+      pairs(before, after_write),
+      &TimeReductionGuard.check/1
+    )
   end
 
   defp pairs(before, after_write) do

@@ -282,3 +282,7 @@ export const isAnyVisibleContainerExpanded = createSelector(
     return false;
   },
 );
+export const getRefusedExams = (state: SchedulerAppState) => state.scheduler.refusedExams;
+export const getSaveNotice = (state: SchedulerAppState) => state.scheduler.notice;
+export const hasOtherUnsavedChanges = (state: SchedulerAppState) =>
+  state.scheduler.dirty.some((id) => !state.scheduler.refusedExams.some((exam) => exam.id === id));

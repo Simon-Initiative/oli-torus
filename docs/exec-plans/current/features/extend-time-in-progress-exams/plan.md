@@ -33,6 +33,7 @@
   *extended* (later cutoff), *shortened* (earlier cutoff, including unbounded to bounded) or
   *unchanged*. With late submissions allowed before and after there is no cutoff, so the deadline
   decides: it is also *extended* when it moves later, or is removed, while still ahead of now.
+  (Added in Phase 9, so that giving time is judged like taking it away.)
 
 For example, Bruno's exam is due at 11:00 with five minutes of grace and no earlier
 individual limit. His deadline stays at 11:05 under either policy.
@@ -636,24 +637,78 @@ Verification:
 Goal: a change cannot shorten the cutoff of any open attempt. Last commit of the PR, self-contained
 so that it can be reverted on its own.
 
-- [ ] Add the guard module. Given a Phase 1 impact, it returns `:ok` or
+- [x] Add the guard module. Given a Phase 1 impact, it returns `:ok` or
   `{:error, {:shortens_in_progress, count}}`.
-- [ ] Wire it at one hook point per writer, inside the transaction: single assessment settings
+- [x] Wire it at one hook point per writer, inside the transaction: single assessment settings
   update, scheduler update/clear, and student exceptions: `StudentExceptions.set/6` for both the
   create and the edit branch, and delete. Creating an exception with an earlier due date or a smaller
   time limit for a student mid-exam also shortens their cutoff.
-- [ ] Bulk apply: following the existing scoring-mode pattern, skip the time settings (time limit,
-  grace period, late submit) on target assessments where they would shorten an open attempt, apply
+- [x] Bulk apply: following the existing scoring-mode pattern, skip the time settings (time limit,
+  grace period, late start and late submit) on target assessments where they would shorten an open attempt, apply
   the rest, and report which assessments were skipped. Add the matching warning to the bulk apply
   confirmation.
-- [ ] UI messages: "This change would reduce the time of N students currently taking this exam."
+- [x] UI messages: "This change would reduce the time of N students currently taking this exam."
   Define how a blocked scheduler change is shown (the scheduler moves many dates at once).
+
+Decisions (agreed before implementation; they replace the bullets above where they differ):
+
+- **What is blocked**, per open attempt:
+  - its cutoff appears, or moves earlier than a cutoff still in the future;
+  - its deadline is still in the future and moves earlier, even with late submissions allowed,
+    because the work would be marked late.
+  Adding a deadline where there was none, with late submissions allowed, is permitted: abandoned
+  attempts stay open forever and would otherwise block the assessment's settings. A deadline that
+  already passed does not count.
+- **Single setting and student exceptions** (create, edit, delete): the whole change is rejected.
+- **Scheduler:** nothing is saved. The dialog names the exams and students, keeps the unsaved
+  changes on screen and offers to undo only the blocked date changes; the instructor then saves
+  again.
+- **Bulk apply:** time limit, grace period and late submission are all skipped on an affected
+  assessment; everything else applies. A dry run when the dialog opens reports who gets more time
+  and which assessments are skipped, and it is recomputed on confirm.
+- The guard returns the conflicts per assessment with the affected user ids, not only a count.
+  Names are read only when there is something to report, up to 10 students and then "and N more".
+
+Dialog copy (both use collapsed "Show details" sections):
+
+- Bulk apply, "Confirm Bulk Apply": "Apply the {name} settings to all other assessments?", then up
+  to three sections, each shown only when it applies:
+  - "Will get more time": "{n} students taking an exam right now will get more time as soon as you
+    apply."
+  - "Time settings will not change on {n} exam(s)": "You can't take time away from students while
+    they are taking an exam." Details: "Time limit, grace period and late submission stay as they
+    are." and "Would be cut off earlier" or "Would be marked late", with names.
+  - "Scoring mode will not change on {n} exam(s)": "It can't change once students have started an
+    exam." Details: exam names.
+  - "All other selected settings will be applied." only when a "will not change" section shows.
+- Bulk apply, message after confirming, only when something was skipped: "Settings applied. Time
+  settings were not changed for {n} exam(s) that students are taking." No names: the dialog lists
+  them. The dialog lists every exam; the cap of 10 applies to student names only.
+- Scheduler, "Your schedule was not saved": section "Due date cannot change on {n} exam(s)" with
+  the same rule sentence; details per exam: current due date, new date, consequence and names.
+  Footer: "Your other changes are still on screen, but nothing has been saved yet." Buttons:
+  "Close" and "Undo all changes to this exam only" (plural: "Undo all changes to these {n}
+  exams only"). Undo restores the whole saved exam, not only its due date, so its dates can never
+  end up crossed; the label says so.
+- Both show the consequence that matches the exam's late submission policy.
 
 Verification:
 - ExUnit for every guarded writer: shortened (blocked), extended or unchanged (allowed), no open
   attempts (allowed), late submit allowed (adding a limit allowed), creating a shortening student
   exception (blocked).
 - Revert check: on a scratch branch, revert this commit and run the suite. Phases 1–8 must stay green.
+
+Results:
+- Full `mix test`: 12,071 tests, 1 intermittent failure in `JSONValidationTest` (passes alone).
+  Full Jest: 2,208 tests passed. Formatting, ESLint and the scheduler type check are clean.
+- Revert check: without this commit the tree is the previous commit, run on its own: 12,050
+  tests, 1 intermittent secure reconnect failure in `PrologueLiveTest` (passes alone).
+- Manual browser pass: every blocked and allowed flow, and secure assessments launched from a
+  local Moodle with the plugin's diagnostic bypass. Not run inside Safe Exam Browser.
+- Independent review: eight findings; six fixed, the screen-wide permission re-check (preexisting)
+  and gates and enrollment transfers (out of the ticket's scope) left as they are.
+- Secure adaptive exams do not load their content in a secure session (preexisting, not changed);
+  their countdown and extensions work.
 
 ## Final completion
 

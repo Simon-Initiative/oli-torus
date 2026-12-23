@@ -86,6 +86,8 @@ defmodule Oli.Delivery.Settings.AuditedTest do
 
     for minutes <- [120, 2880] do
       test "scheduler moves an open attempt's due date to #{minutes} minutes from start", c do
+        # Both moves give the student more time than the current due date
+        set_timing(c, %{end_date: DateTime.add(c.now, 60, :minute)})
         schedule(c)
         guid = c.attempt.attempt_guid
         InProgressDeadlines.subscribe(guid)
@@ -108,13 +110,10 @@ defmodule Oli.Delivery.Settings.AuditedTest do
         deadline = DateTime.add(due, 10, :minute)
         assert_received {:deadline_changed, %{attempt_guid: ^guid, deadline: ^deadline}}
 
-        # The original due date is one day after the start
-        expected = if unquote(minutes) < 1440, do: {0, 1}, else: {1, 0}
-
         event =
           List.last(audit_events(:curriculum_schedule_changed, resource_id: c.resource_id))
 
-        assert event.details == impact_details(elem(expected, 0), elem(expected, 1), 0)
+        assert event.details == impact_details(1, 0, 0)
       end
     end
 
@@ -132,6 +131,7 @@ defmodule Oli.Delivery.Settings.AuditedTest do
     end
 
     test "creating and editing an exception updates only its owner's open attempt", c do
+      set_timing(c, %{time_limit: 5})
       schedule(c)
       user = c.attempt.resource_access.user_id
 
@@ -161,11 +161,10 @@ defmodule Oli.Delivery.Settings.AuditedTest do
         refute_received {:deadline_changed, _}
       end
 
-      # 30 minutes is earlier than the day-long due date; 60 extends it again.
-      # Cutoffs include the 10-minute grace period.
+      # The section allows 5 minutes. Cutoffs include the 10-minute grace period.
       [created] = audit_events(:student_exception_created, resource_id: c.resource_id)
       [updated] = audit_events(:student_exception_updated, resource_id: c.resource_id)
-      assert_effect(created, "shortened", minutes_after(c, 1450), minutes_after(c, 40))
+      assert_effect(created, "extended", minutes_after(c, 15), minutes_after(c, 40))
       assert_effect(updated, "extended", minutes_after(c, 40), minutes_after(c, 70))
 
       # A student without an open attempt gets no effect in the event
@@ -202,7 +201,7 @@ defmodule Oli.Delivery.Settings.AuditedTest do
             section_id: c.section.id,
             resource_id: c.resource_id,
             user_id: user,
-            late_submit: :allow
+            time_limit: 5
           })
 
           InProgressDeadlines.subscribe(attempt.attempt_guid)
@@ -218,10 +217,13 @@ defmodule Oli.Delivery.Settings.AuditedTest do
         assert_received {:deadline_changed, %{attempt_guid: ^guid, auto_submit: true}}
       end
 
-      # Late submission was allowed (no cutoff), so restoring the section cutoff shortens both
       events = audit_events(:student_exception_deleted, resource_id: c.resource_id)
       assert length(events) == 2
-      Enum.each(events, &assert_effect(&1, "shortened", nil, minutes_after(c, 1450)))
+
+      Enum.each(
+        events,
+        &assert_effect(&1, "extended", minutes_after(c, 15), minutes_after(c, 1450))
+      )
     end
 
     test "audits only the aggregate cutoff impact of each timing change", %{
@@ -243,15 +245,18 @@ defmodule Oli.Delivery.Settings.AuditedTest do
         time_limit: 90
       })
 
-      save.(%{time_limit: 30})
+      {:ok, _} =
+        put_section_resource_fields(Sections.get_section_resource(section.id, id), %{
+          time_limit: 30
+        })
+
       save.(%{time_limit: 60})
       save.(%{max_attempts: 7})
 
-      [initial, shortened, extended, unrelated] =
+      [initial, extended, unrelated] =
         audit_events(:assessment_settings_changed, resource_id: id)
 
       assert initial.details == impact_details(0, 0, 0)
-      assert shortened.details == impact_details(0, 1, 1)
       assert extended.details == impact_details(1, 0, 1)
       assert extended.changes["time_limit"]["after"] == 60
       assert unrelated.details == %{}
@@ -259,45 +264,34 @@ defmodule Oli.Delivery.Settings.AuditedTest do
 
     test "moving the due date retains grace", %{save: save, now: now} = ctx do
       schedule(ctx)
-      save.(%{end_date: DateTime.add(now, 60, :minute)})
-      assert_job(ctx, DateTime.add(now, 71, :minute))
+      save.(%{end_date: DateTime.add(now, 2, :day)})
+      assert_job(ctx, DateTime.add(now, 2891, :minute))
     end
 
     test "a settings change keeps the time an attempt was extended by",
          %{save: save, now: now, attempt: attempt} = ctx do
       Repo.update!(Ecto.Changeset.change(attempt, extended_minutes: 20))
       schedule(ctx)
-      save.(%{end_date: DateTime.add(now, 60, :minute)})
-      assert_job(ctx, DateTime.add(now, 91, :minute))
+      save.(%{end_date: DateTime.add(now, 2, :day)})
+      assert_job(ctx, DateTime.add(now, 2911, :minute))
     end
 
     test "moving the due date respects a binding time limit", %{save: save, now: now} = ctx do
-      save.(%{time_limit: 30})
+      set_timing(ctx, %{time_limit: 30, end_date: DateTime.add(now, 20, :minute)})
       schedule(ctx)
       save.(%{end_date: DateTime.add(now, 60, :minute)})
       assert_job(ctx, DateTime.add(now, 41, :minute))
     end
 
-    test "a past due date still allows remaining grace", %{save: save, now: now} = ctx do
-      schedule(ctx)
-      save.(%{end_date: DateTime.add(now, -5, :minute)})
-      assert_job(ctx, DateTime.add(now, 6, :minute))
-    end
-
-    test "disallowing late submission schedules an unlinked attempt",
-         %{save: save, now: now} = ctx do
-      save.(%{late_submit: :allow})
-      save.(%{late_submit: :disallow})
-      assert_job(ctx, DateTime.add(now, 1451, :minute))
-    end
-
-    test "a time limit alone can create, move and remove the cutoff",
+    test "a time limit alone can move and remove the cutoff",
          %{save: save, now: now, attempt: attempt} = ctx do
-      save.(%{end_date: nil})
-      assert %{deadline_impact: %{shortened: 1}} = save.(%{time_limit: 20})
+      set_timing(ctx, %{end_date: nil, time_limit: 20})
+      schedule(ctx)
       assert_job(ctx, DateTime.add(now, 31, :minute))
       assert %{deadline_impact: %{extended: 1}} = save.(%{grace_period: 12})
       assert_job(ctx, DateTime.add(now, 33, :minute))
+      assert %{deadline_impact: %{extended: 1}} = save.(%{time_limit: 30})
+      assert_job(ctx, DateTime.add(now, 43, :minute))
       previous_id = Repo.reload!(attempt).auto_submit_job_id
       save.(%{time_limit: 0})
       assert is_nil(Repo.reload!(attempt).auto_submit_job_id)
@@ -306,6 +300,7 @@ defmodule Oli.Delivery.Settings.AuditedTest do
 
     test "changes while late submission is allowed still publish display deadlines",
          %{save: save, attempt: attempt, now: now} = ctx do
+      set_timing(ctx, %{time_limit: 5})
       schedule(ctx)
       guid = attempt.attempt_guid
       InProgressDeadlines.subscribe(guid)
@@ -315,7 +310,7 @@ defmodule Oli.Delivery.Settings.AuditedTest do
       assert_receive {:deadline_changed,
                       %{attempt_guid: ^guid, auto_submit: false, version: first}}
 
-      assert %{deadline_impact: %{unchanged: 1, attempts: [%{cutoff: nil}]}} =
+      assert %{deadline_impact: %{extended: 1, attempts: [%{cutoff: nil}]}} =
                save.(%{time_limit: 15})
 
       expected = DateTime.add(now, 25, :minute)
@@ -324,13 +319,11 @@ defmodule Oli.Delivery.Settings.AuditedTest do
                       %{deadline: ^expected, auto_submit: false, version: second}}
 
       assert second > first
-      save.(%{late_submit: :disallow})
-      assert_receive {:deadline_changed, %{deadline: ^expected, auto_submit: true}}
-      assert_job(ctx, DateTime.add(now, 26, :minute))
     end
 
     test "an elapsed cutoff keeps the actual deadline plus slack",
          %{now: now, save: save} = ctx do
+      set_timing(ctx, %{end_date: DateTime.add(now, -60, :minute)})
       save.(%{end_date: DateTime.add(now, -30, :minute)})
       assert_job(ctx, DateTime.add(now, -19, :minute))
     end
@@ -338,6 +331,7 @@ defmodule Oli.Delivery.Settings.AuditedTest do
     test "repairs missing and cancelled jobs even when the binding cap stays put",
          %{now: now, save: save, attempt: attempt} = ctx do
       Repo.update!(Ecto.Changeset.change(attempt, auto_submit_job_id: -1))
+      set_timing(ctx, %{time_limit: 5})
       save.(%{time_limit: 15})
       assert_job(ctx, DateTime.add(now, 26, :minute))
       id = Repo.reload!(attempt).auto_submit_job_id
@@ -377,15 +371,21 @@ defmodule Oli.Delivery.Settings.AuditedTest do
       assert_job(ctx, DateTime.add(now, 14, :minute))
     end
 
-    test "changing only the schedule type removes and restores the due-date cap",
-         %{save: save, now: now, attempt: attempt} = ctx do
+    test "changing only the schedule type removes the due-date cap and cannot restore it mid-exam",
+         %{save: save, attempt: attempt, section: section, resource_id: id, context: context} =
+           ctx do
       schedule(ctx)
       InProgressDeadlines.subscribe(attempt.attempt_guid)
       assert %{deadline_impact: %{extended: 1}} = save.(%{scheduling_type: :read_by})
       assert_receive {:deadline_changed, %{deadline: nil, auto_submit: true}}
       assert is_nil(Repo.reload!(attempt).auto_submit_job_id)
-      assert %{deadline_impact: %{shortened: 1}} = save.(%{scheduling_type: :due_by})
-      assert_job(ctx, DateTime.add(now, 1451, :minute))
+
+      assert {:error, {:shortens_in_progress, _}} =
+               Audited.update_assessment_settings(context, section, id, %{
+                 scheduling_type: :due_by
+               })
+
+      assert is_nil(Repo.reload!(attempt).auto_submit_job_id)
     end
 
     test "an unrelated job linked by mistake is never cancelled",
@@ -398,6 +398,7 @@ defmodule Oli.Delivery.Settings.AuditedTest do
         |> Oban.insert!()
 
       Repo.update!(Ecto.Changeset.change(attempt, auto_submit_job_id: other.id))
+      set_timing(ctx, %{time_limit: 5})
       save.(%{time_limit: 15})
       assert_job(ctx, DateTime.add(now, 26, :minute))
       assert Repo.reload!(other).state == "scheduled"
@@ -408,6 +409,179 @@ defmodule Oli.Delivery.Settings.AuditedTest do
       assert %{deadline_impact: %{attempts: []}} = save.(%{time_limit: 10})
       assert is_nil(Repo.reload!(attempt).auto_submit_job_id)
     end
+  end
+
+  describe "time reductions for open attempts" do
+    setup %{section: section, resource_id: id, context: context} do
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+      save = fn attrs ->
+        Audited.update_assessment_settings(context, section, id, attrs)
+      end
+
+      {:ok, _} =
+        save.(%{
+          end_date: DateTime.add(now, 1, :day),
+          grace_period: 10,
+          time_limit: 60,
+          late_submit: :disallow
+        })
+
+      revision = Oli.Publishing.DeliveryResolver.from_resource_id(section.slug, id)
+
+      access =
+        insert(:resource_access,
+          section: section,
+          resource: Repo.get!(Oli.Resources.Resource, id)
+        )
+
+      attempt =
+        insert(:resource_attempt, resource_access: access, revision: revision, inserted_at: now)
+
+      schedule(%{attempt: attempt, section: section})
+
+      %{
+        save: save,
+        now: now,
+        attempt: Repo.reload!(attempt),
+        user_id: access.user_id
+      }
+    end
+
+    for {change, attrs} <- [
+          {"a lower time limit", %{time_limit: 30}},
+          {"a lower grace period", %{grace_period: 0}}
+        ] do
+      test "blocks #{change} and saves nothing", c do
+        before = Sections.get_section_resource(c.section.id, c.resource_id)
+        events = audit_events(:assessment_settings_changed, resource_id: c.resource_id)
+
+        assert {:error, {:shortens_in_progress, [conflict]}} =
+                 c.save.(unquote(Macro.escape(attrs)))
+
+        assert conflict == conflict(c, cut_off: [c.user_id])
+        assert Sections.get_section_resource(c.section.id, c.resource_id) == before
+        assert_job(c, minutes_after(c, 71))
+        assert audit_events(:assessment_settings_changed, resource_id: c.resource_id) == events
+      end
+    end
+
+    test "blocks an earlier due date that would cut the student off", c do
+      assert {:error, {:shortens_in_progress, [conflict]}} =
+               c.save.(%{end_date: minutes_after(c, 20)})
+
+      assert conflict == conflict(c, cut_off: [c.user_id])
+    end
+
+    test "blocks an earlier due date that would mark the work late", c do
+      {:ok, _} = c.save.(%{late_submit: :allow})
+
+      assert {:error, {:shortens_in_progress, [conflict]}} =
+               c.save.(%{end_date: minutes_after(c, 20)})
+
+      assert conflict == conflict(c, marked_late: [c.user_id])
+    end
+
+    test "blocks disallowing late submissions", c do
+      {:ok, _} = c.save.(%{late_submit: :allow})
+
+      assert {:error, {:shortens_in_progress, [conflict]}} =
+               c.save.(%{late_submit: :disallow})
+
+      assert conflict == conflict(c, cut_off: [c.user_id])
+    end
+
+    test "with late submissions, allows a deadline where there was none", c do
+      {:ok, _} = c.save.(%{late_submit: :allow})
+      {:ok, _} = c.save.(%{end_date: nil})
+      {:ok, _} = c.save.(%{time_limit: 0})
+
+      assert {:ok, _} = c.save.(%{end_date: minutes_after(c, 20)})
+    end
+
+    test "without late submissions, blocks a time limit where there was none", c do
+      # No limit and no due date first: each step gives the student more time
+      {:ok, _} = c.save.(%{end_date: nil})
+      {:ok, _} = c.save.(%{time_limit: 0})
+
+      assert {:error, {:shortens_in_progress, [conflict]}} = c.save.(%{time_limit: 30})
+      assert conflict == conflict(c, cut_off: [c.user_id])
+    end
+
+    test "ignores a deadline that already passed", c do
+      {:ok, _} = c.save.(%{late_submit: :allow})
+      Repo.update!(Ecto.Changeset.change(c.attempt, inserted_at: minutes_after(c, -120)))
+
+      assert {:ok, _} = c.save.(%{time_limit: 30})
+    end
+
+    test "allows a change the student's exception shields them from", c do
+      Repo.insert!(%StudentException{
+        section_id: c.section.id,
+        resource_id: c.resource_id,
+        user_id: c.user_id,
+        time_limit: 90
+      })
+
+      assert {:ok, _} = c.save.(%{time_limit: 30})
+    end
+
+    test "allows a reduction once the student has submitted", c do
+      Repo.update!(Ecto.Changeset.change(c.attempt, lifecycle_state: :evaluated))
+
+      assert {:ok, _} = c.save.(%{time_limit: 30})
+    end
+
+    test "blocks creating or editing an exception that takes time away", c do
+      set = fn attrs ->
+        Audited.set_student_exception(c.context, c.section, c.resource_id, c.user_id, attrs)
+      end
+
+      assert {:error, {:shortens_in_progress, [conflict]}} = set.(%{time_limit: 30})
+      assert conflict == conflict(c, cut_off: [c.user_id])
+      assert Repo.all(StudentException) == []
+
+      assert {:ok, _} = set.(%{time_limit: 90})
+      assert {:error, {:shortens_in_progress, _}} = set.(%{time_limit: 75})
+      assert [%{time_limit: 90}] = Repo.all(StudentException)
+    end
+
+    test "blocks deleting an exception that gave more time", c do
+      {:ok, _} =
+        Audited.set_student_exception(c.context, c.section, c.resource_id, c.user_id, %{
+          time_limit: 90
+        })
+
+      assert {:error, {:shortens_in_progress, [conflict]}} =
+               Audited.remove_student_exceptions(c.context, c.section, c.resource_id, [c.user_id])
+
+      assert conflict == conflict(c, cut_off: [c.user_id])
+      assert [_] = Repo.all(StudentException)
+    end
+
+    test "blocks a schedule update that takes time away", c do
+      resource = Sections.get_section_resource(c.section.id, c.resource_id)
+      due = minutes_after(c, 20)
+
+      update = %{
+        id: resource.id,
+        scheduling_type: "due_by",
+        start_date: Calendar.strftime(DateTime.add(due, -1, :day), "%Y-%m-%d %H:%M:%S"),
+        end_date: Calendar.strftime(due, "%Y-%m-%d %H:%M:%S"),
+        manually_scheduled: true,
+        removed_from_schedule: false
+      }
+
+      assert {:error, {:shortens_in_progress, [conflict]}} =
+               SectionsAudited.update_schedule(c.context, c.section, [update], "Etc/UTC")
+
+      assert conflict == conflict(c, cut_off: [c.user_id])
+      assert Sections.get_section_resource(c.section.id, c.resource_id) == resource
+    end
+  end
+
+  defp conflict(c, students) do
+    Map.merge(%{resource_id: c.resource_id, cut_off: [], marked_late: []}, Map.new(students))
   end
 
   describe "extend in-progress time" do
@@ -452,10 +626,7 @@ defmodule Oli.Delivery.Settings.AuditedTest do
     end
 
     test "moves a due-date-bound student past the due date", c do
-      {:ok, _} =
-        Audited.update_assessment_settings(c.context, c.section, c.resource_id, %{
-          end_date: minutes_after(c, 30)
-        })
+      set_timing(c, %{end_date: minutes_after(c, 30)})
 
       assert {:ok, 1} = c.extend.(20)
       assert_job(c, minutes_after(c, 61))
@@ -518,6 +689,14 @@ defmodule Oli.Delivery.Settings.AuditedTest do
   end
 
   defp minutes_after(c, minutes), do: DateTime.add(c.now, minutes, :minute)
+
+  # Writes the settings a test starts from, without the checks of the settings commands
+  defp set_timing(c, attrs) do
+    section_resource =
+      Sections.get_section_resource(c.attempt.resource_access.section_id, c.resource_id)
+
+    {:ok, _} = put_section_resource_fields(section_resource, attrs)
+  end
 
   defp assert_effect(event, change, previous_cutoff, cutoff) do
     assert %{"in_progress_attempt" => effect} = event.details
@@ -797,19 +976,54 @@ defmodule Oli.Delivery.Settings.AuditedTest do
       %{section: section, base: base, same: same, other: other}
     end
 
-    test "asks to confirm more time for students who may submit late, only while it is still ahead",
-         c do
+    test "skips the time settings of an assessment where they would take time away", c do
       now = DateTime.utc_now() |> DateTime.truncate(:second)
-      scheduled_attempt(c.section, c.other, insert(:user), 30, now)
+      student = insert(:user)
+      scheduled_attempt(c.section, c.base, student, 30, now)
+      shorter = scheduled_attempt(c.section, c.same, student, 15, now)
+      longer = scheduled_attempt(c.section, c.other, student, 45, now)
+
+      # The base allows late starts; the skipped assessment must keep its whole late policy
+      put_section_resource_fields(
+        Sections.get_section_resource(c.section.id, c.other),
+        %{late_start: :disallow}
+      )
+
+      assert {:ok, 2, [skipped]} =
+               Audited.bulk_apply_assessment_settings(c.context, c.section, c.base)
+
+      assert skipped == %{resource_id: c.other, cut_off: [student.id], marked_late: []}
+
+      assert %{time_limit: 45, late_start: :disallow, late_submit: :disallow, max_attempts: 4} =
+               Sections.get_section_resource(c.section.id, c.other)
+
+      assert %{time_limit: 30} = Sections.get_section_resource(c.section.id, c.same)
+      assert_job(%{attempt: longer}, DateTime.add(now, 46, :minute))
+      assert_job(%{attempt: shorter}, DateTime.add(now, 31, :minute))
+    end
+
+    test "previews more time for students who may submit late, only while it is still ahead", c do
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+      working = insert(:user)
+      scheduled_attempt(c.section, c.base, insert(:user), 60, now)
+      scheduled_attempt(c.section, c.other, working, 30, now)
       # Opened days ago and never submitted: both its old and new deadlines have passed
       abandoned = scheduled_attempt(c.section, c.other, insert(:user), 30, now)
       Repo.update!(Ecto.Changeset.change(abandoned, inserted_at: DateTime.add(now, -2, :day)))
 
-      put_section_resource_fields(
-        Sections.get_section_resource(c.section.id, c.other),
-        %{late_submit: :allow}
-      )
+      for id <- [c.base, c.other] do
+        put_section_resource_fields(
+          Sections.get_section_resource(c.section.id, id),
+          %{late_submit: :allow}
+        )
+      end
 
+      assert {:ok, %{extended: extended, skipped: []}} =
+               Audited.preview_bulk_apply(c.section, c.base)
+
+      assert extended == [%{resource_id: c.other, user_ids: [working.id]}]
+
+      # Changing that one assessment asks the instructor to confirm the same extension
       assert {:error, {:confirm_extension, 1}} =
                Audited.update_assessment_settings(
                  c.context,
@@ -820,13 +1034,34 @@ defmodule Oli.Delivery.Settings.AuditedTest do
                )
     end
 
+    test "previews without locking the attempts students are working on", c do
+      scheduled_attempt(c.section, c.other, insert(:user), 45, DateTime.utc_now(:second))
+      handler = "preview-queries-#{System.unique_integer()}"
+
+      :telemetry.attach(
+        handler,
+        [:oli, :repo, :query],
+        fn _, _, %{query: query}, pid -> send(pid, {:query, query}) end,
+        self()
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      assert {:ok, _preview} = Audited.preview_bulk_apply(c.section, c.base)
+
+      {:messages, messages} = Process.info(self(), :messages)
+      queries = for {:query, query} <- messages, do: query
+      assert Enum.any?(queries, &(&1 =~ ~s("resource_attempts")))
+      refute Enum.any?(queries, &(&1 =~ "FOR NO KEY UPDATE"))
+    end
+
     test "reconciles each target and publishes only committed changes", c do
       now = DateTime.utc_now() |> DateTime.truncate(:second)
 
       student = insert(:user)
       base = scheduled_attempt(c.section, c.base, student, 30, now)
       shorter = scheduled_attempt(c.section, c.same, student, 15, now)
-      longer = scheduled_attempt(c.section, c.other, student, 45, now)
+      longer = scheduled_attempt(c.section, c.other, student, 20, now)
 
       assert {:error, _} =
                Audited.bulk_apply_assessment_settings(
@@ -847,7 +1082,7 @@ defmodule Oli.Delivery.Settings.AuditedTest do
 
       for {attempt, id, details} <- [
             {shorter, c.same, impact_details(1, 0, 0)},
-            {longer, c.other, impact_details(0, 1, 0)}
+            {longer, c.other, impact_details(1, 0, 0)}
           ] do
         assert Repo.get!(Oban.Job, attempt.auto_submit_job_id).state == "cancelled"
 
@@ -919,6 +1154,14 @@ defmodule Oli.Delivery.Settings.AuditedTest do
           on: job.id == a.auto_submit_job_id,
           where: access.section_id == ^c.section.id and job.state == "scheduled",
           select: {a.attempt_guid, job.id, job.args, job.scheduled_at}
+
+      for id <- [c.same, c.other] do
+        {:ok, _} =
+          put_section_resource_fields(
+            Sections.get_section_resource(c.section.id, id),
+            %{time_limit: 15, grace_period: 0, late_submit: :disallow}
+          )
+      end
 
       apply_limit = fn minutes ->
         {:ok, _} =

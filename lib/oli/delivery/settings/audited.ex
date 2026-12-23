@@ -81,15 +81,40 @@ defmodule Oli.Delivery.Settings.Audited do
   no student has started. Records one `assessment_settings_changed` per assessment that
   changed and returns how many changed. Reconciles open attempts across targets in the
   same transaction and publishes deadline changes after commit.
+
+  An assessment where the new time limit, grace period or late policy would take time away
+  from a student who has it open keeps all three; those are returned as the third element.
+
+  The other settings writers reject such a change whole, with
+  `{:error, {:shortens_in_progress, conflicts}}`. See `TimeReductionGuard`.
   """
   @spec bulk_apply_assessment_settings(Context.t(), Section.t(), pos_integer()) ::
-          {:ok, non_neg_integer()} | {:error, command_error()}
+          {:ok, non_neg_integer()}
+          | {:ok, non_neg_integer(), [Oli.Delivery.Settings.TimeReductionGuard.conflict()]}
+          | {:error, command_error()}
   def bulk_apply_assessment_settings(%Context{} = context, %Section{} = section, base_resource_id)
       when is_integer(base_resource_id),
       do: AssessmentSettings.bulk_apply(context, section, base_resource_id)
 
   def bulk_apply_assessment_settings(_context, _section, _base_resource_id),
     do: {:error, :invalid_request}
+
+  @doc """
+  Reports, without writing, what `bulk_apply_assessment_settings/3` would do to the open
+  attempts (who gets more time, and which assessments keep their time settings) and which
+  assessments keep their scoring mode because students have started them.
+  """
+  @spec preview_bulk_apply(Section.t(), pos_integer()) ::
+          {:ok,
+           %{
+             extended: [%{resource_id: pos_integer(), user_ids: [pos_integer()]}],
+             skipped: [Oli.Delivery.Settings.TimeReductionGuard.conflict()],
+             scoring_locked: [pos_integer()]
+           }}
+          | {:error, :not_found}
+  def preview_bulk_apply(%Section{} = section, base_resource_id)
+      when is_integer(base_resource_id),
+      do: AssessmentSettings.preview_bulk_apply(section, base_resource_id)
 
   @doc """
   Adds `minutes` (a whole number from 1 to 1440) to the deadline of every attempt in progress

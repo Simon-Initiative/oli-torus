@@ -38,11 +38,16 @@ defmodule Oli.Delivery.Settings.InProgressDeadlines do
   def plan_changes(before, updated, require_confirmation) do
     impacts = if timing_changed?(before, updated), do: impact(before, updated), else: []
 
+    with :ok <- confirm_extension(impacts, require_confirmation), do: {:ok, impacts}
+  end
+
+  @doc "Asks for confirmation when the changes would give open attempts more time."
+  def confirm_extension(impacts, require_confirmation) do
     extended = Enum.count(impacts, &(&1.change == :extended))
 
     if require_confirmation and extended > 0,
       do: {:error, {:confirm_extension, extended}},
-      else: {:ok, impacts}
+      else: :ok
   end
 
   @doc "Repairs jobs for the changes planned in the same transaction and returns their summary."
@@ -60,35 +65,50 @@ defmodule Oli.Delivery.Settings.InProgressDeadlines do
     do: impacts(before.section_id, %{before.resource_id => {before, updated}})
 
   @doc """
-  Locks attempts across all timing changes in a single ID order. Keep the jobs in
-  one stream for batched writes, but count their impact separately for each audit event.
+  Computes the impact of the timing changes among `{before, updated}` pairs. Writers lock the
+  attempts; a preview passes `lock: false`, since it writes nothing and students would wait.
   """
-  def reconcile_bulk(section, pairs) do
+  def impact_bulk(section_id, pairs, opts \\ []) do
     changes =
       for {before, updated} <- pairs,
           timing_changed?(before, updated),
           into: %{},
           do: {before.resource_id, {before, updated}}
 
-    impacts = impacts(section.id, changes)
+    impacts(section_id, changes, opts)
+  end
 
-    counts =
-      impacts
-      |> Enum.group_by(& &1.resource_id)
-      |> Map.new(fn {id, rows} -> {id, counts(rows)} end)
+  @doc """
+  Locks attempts across all timing changes in a single ID order. Keep the jobs in
+  one stream for batched writes, but count their impact separately for each audit event.
+  `check` receives the impacts before any job is repaired and can refuse them.
+  """
+  def reconcile_bulk(section, pairs, check \\ fn _impacts -> :ok end) do
+    impacts = impact_bulk(section.id, pairs)
 
-    {reconcile(section, impacts), counts}
+    with :ok <- check.(impacts) do
+      counts =
+        impacts
+        |> Enum.group_by(& &1.resource_id)
+        |> Map.new(fn {id, rows} -> {id, counts(rows)} end)
+
+      {:ok, reconcile(section, impacts), counts}
+    end
   end
 
   @doc """
   Reconciles only students whose timing overrides changed. The caller holds the
   resource lock and has already written the exceptions, so the join sees the new
   values. The old values (including nil for a creation) come from the locked rows.
+  `check` receives the impacts before any job is repaired and can refuse them.
   """
-  def reconcile_exceptions(section, resource, previous) do
+  def reconcile_exceptions(section, resource, previous, check \\ fn _impacts -> :ok end) do
     id = resource.resource_id
     impacts = impacts(section.id, %{id => {resource, resource}}, previous: previous)
-    {reconcile(section, impacts), Map.new(impacts, &{&1.user_id, effect(&1)})}
+
+    with :ok <- check.(impacts) do
+      {:ok, reconcile(section, impacts), Map.new(impacts, &{&1.user_id, effect(&1)})}
+    end
   end
 
   @doc """
@@ -162,13 +182,13 @@ defmodule Oli.Delivery.Settings.InProgressDeadlines do
           a.lifecycle_state == :active and rev.graded,
       where: ^students,
       order_by: a.id,
-      lock: fragment("FOR NO KEY UPDATE OF ?", a),
       select:
         {access.resource_id, access.user_id,
          struct(a, [:id, :attempt_guid, :inserted_at, :auto_submit_job_id, :extended_minutes]),
          struct(rev, [:resource_id, :max_attempts, :explanation_strategy, :collab_space_config]),
          ex, struct(job, [:id, :state, :scheduled_at, :args])}
     )
+    |> lock_attempts(Keyword.get(opts, :lock, true))
     |> Repo.all()
     |> Enum.map(fn {id, user_id, attempt, revision, exception, job} ->
       {before, updated} = Map.fetch!(changes, id)
@@ -195,6 +215,11 @@ defmodule Oli.Delivery.Settings.InProgressDeadlines do
       }
     end)
   end
+
+  defp lock_attempts(query, false), do: query
+
+  defp lock_attempts(query, true),
+    do: lock(query, [a], fragment("FOR NO KEY UPDATE OF ?", a))
 
   @doc """
   Checks the mandatory cutoff, including grace. Routing may use this as a hint,

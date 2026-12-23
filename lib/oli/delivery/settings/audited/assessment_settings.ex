@@ -22,6 +22,7 @@ defmodule Oli.Delivery.Settings.Audited.AssessmentSettings do
   alias Oli.Delivery.Settings
   alias Oli.Delivery.Settings.AssessmentSettings
   alias Oli.Delivery.Settings.InProgressDeadlines
+  alias Oli.Delivery.Settings.TimeReductionGuard
   alias Oli.Delivery.Settings.Audited.Support
   alias Oli.Delivery.DepotCoordinator
   alias Oli.Publishing.DeliveryResolver
@@ -58,8 +59,10 @@ defmodule Oli.Delivery.Settings.Audited.AssessmentSettings do
         changeset = SectionResource.changeset(before, changes)
 
         with {:ok, proposed} <- Ecto.Changeset.apply_action(changeset, :update),
-             {:ok, impacts} <-
-               InProgressDeadlines.plan_changes(before, proposed, require_confirmation) do
+             {:ok, impacts} <- InProgressDeadlines.plan_changes(before, proposed, false),
+             # Time reduction guard: refused before asking to confirm any extension
+             :ok <- TimeReductionGuard.check(impacts),
+             :ok <- InProgressDeadlines.confirm_extension(impacts, require_confirmation) do
           {:ok, {changeset, impacts}}
         end
       end)
@@ -127,19 +130,71 @@ defmodule Oli.Delivery.Settings.Audited.AssessmentSettings do
 
   # Bulk apply
 
-  @doc "Copies settings and reconciles target jobs atomically, then broadcasts committed deadlines."
+  @doc """
+  Copies settings and reconciles target jobs atomically, then broadcasts committed deadlines.
+  Returns the skipped assessments too when their time settings would take time away.
+  """
   def bulk_apply(%Context{} = context, %Section{} = section, base_resource_id) do
     assessments = graded_pages(section)
 
     with {:ok, base} <- find_base(assessments, base_resource_id),
-         {:ok, {changed, summary}} <- bulk_write(context, section, base, assessments) do
+         {:ok, {changed, summary, skipped}} <- bulk_write(context, section, base, assessments) do
       section.id
       |> section_resources(Enum.map(assessments, & &1.resource_id))
       |> then(&DepotCoordinator.update_all(SectionResourceDepot.depot_desc(), &1))
 
       InProgressDeadlines.broadcast(summary)
-      {:ok, changed}
+
+      case skipped do
+        [] -> {:ok, changed}
+        skipped -> {:ok, changed, skipped}
+      end
     end
+  end
+
+  @doc "What a bulk apply would do to open attempts, without writing anything."
+  def preview_bulk_apply(%Section{} = section, base_resource_id) do
+    assessments = graded_pages(section)
+
+    with {:ok, base} <- find_base(assessments, base_resource_id) do
+      target_ids = for a <- assessments, a.resource_id != base.resource_id, do: a.resource_id
+      rows = section_resources(section.id, target_ids)
+      impacts = time_impacts(section.id, base, rows, lock: false)
+      skipped = TimeReductionGuard.conflicts(impacts)
+      skipped_ids = MapSet.new(skipped, & &1.resource_id)
+
+      extended =
+        impacts
+        |> Enum.filter(&(&1.change == :extended and &1.resource_id not in skipped_ids))
+        |> Enum.group_by(& &1.resource_id, & &1.user_id)
+        |> Enum.map(fn {id, user_ids} -> %{resource_id: id, user_ids: Enum.uniq(user_ids)} end)
+
+      {:ok,
+       %{
+         extended: extended,
+         skipped: skipped,
+         scoring_locked: scoring_locked(section.id, base, assessments)
+       }}
+    end
+  end
+
+  # The basic assessments whose scoring mode would change but no longer can
+  defp scoring_locked(section_id, base, assessments) do
+    ids =
+      for a <- assessments,
+          a.resource_id != base.resource_id,
+          not a.is_adaptive,
+          a.batch_scoring != base.batch_scoring,
+          do: a.resource_id
+
+    started = AssessmentSettings.student_started_resource_ids(section_id, ids)
+    Enum.filter(ids, &MapSet.member?(started, &1))
+  end
+
+  # The impact of giving `rows` the time settings of `base`, the same for preview and write
+  defp time_impacts(section_id, base, rows, opts \\ []) do
+    pairs = Enum.map(rows, &{&1, struct(&1, time_settings(base))})
+    InProgressDeadlines.impact_bulk(section_id, pairs, opts)
   end
 
   # The settings of every graded page of the section, and whether it is adaptive: what the bulk
@@ -183,22 +238,27 @@ defmodule Oli.Delivery.Settings.Audited.AssessmentSettings do
       |> Multi.run(:started, fn _repo, _changes ->
         {:ok, AssessmentSettings.student_started_resource_ids(section.id, basic_ids)}
       end)
-      |> Multi.run(:written, fn repo, %{started: started} ->
+      # Time reduction guard: assessments keeping their time settings
+      |> Multi.run(:skipped, fn _repo, %{before: before} ->
+        {:ok, TimeReductionGuard.conflicts(time_impacts(section.id, base, before))}
+      end)
+      |> Multi.run(:written, fn repo, %{started: started, skipped: skipped} ->
         unstarted_ids = Enum.reject(basic_ids, &MapSet.member?(started, &1))
-        {:ok, bulk_update(repo, section, base, target_ids, basic_ids, unstarted_ids)}
+        timed_ids = target_ids -- Enum.map(skipped, & &1.resource_id)
+        :ok = bulk_update(repo, section, base, target_ids, basic_ids, unstarted_ids)
+        {:ok, update_targets(repo, section, timed_ids, Map.to_list(time_settings(base)))}
       end)
       |> Multi.run(:after, fn _repo, _changes ->
         {:ok, section_resources(section.id, target_ids)}
       end)
-      |> Multi.run(:changed, fn _repo, %{before: before, after: after_rows} ->
+      |> Multi.run(:changed, fn _repo, %{before: before, after: after_rows, skipped: skipped} ->
         after_by_id = Map.new(after_rows, &{&1.id, &1})
         pairs = Enum.map(before, &{&1, Map.fetch!(after_by_id, &1.id)})
 
-        {summary, counts} = InProgressDeadlines.reconcile_bulk(section, pairs)
-
-        with {:ok, _} <- record(context, section, pairs, counts) do
+        with {:ok, summary, counts} <- InProgressDeadlines.reconcile_bulk(section, pairs),
+             {:ok, _} <- record(context, section, pairs, counts) do
           changed = Enum.count(pairs, fn {old, new} -> diff(old, new) != %{} end)
-          {:ok, {changed, summary}}
+          {:ok, {changed, summary, skipped}}
         end
       end)
     end)
@@ -217,10 +277,6 @@ defmodule Oli.Delivery.Settings.Audited.AssessmentSettings do
           max_attempts: base.max_attempts,
           retake_mode: base.retake_mode,
           assessment_mode: base.assessment_mode,
-          late_submit: base.late_submit,
-          late_start: base.late_start,
-          time_limit: base.time_limit,
-          grace_period: base.grace_period,
           scoring_strategy_id: base.scoring_strategy_id,
           review_submission: base.review_submission,
           feedback_mode: base.feedback_mode,
@@ -228,13 +284,7 @@ defmodule Oli.Delivery.Settings.Audited.AssessmentSettings do
           allow_hints: base.allow_hints
         ]
 
-    from([sr, _s, _spp, _pr, rev] in DeliveryResolver.section_resource_revisions(section.slug),
-      where:
-        rev.resource_type_id == 1 and rev.graded == true and
-          sr.resource_id in ^target_ids,
-      select: sr
-    )
-    |> repo.update_all(set: common)
+    update_targets(repo, section, target_ids, common)
 
     from(sr in SectionResource,
       where: sr.section_id == ^section.id and sr.resource_id in ^basic_ids
@@ -245,6 +295,24 @@ defmodule Oli.Delivery.Settings.Audited.AssessmentSettings do
       where: sr.section_id == ^section.id and sr.resource_id in ^unstarted_ids
     )
     |> repo.update_all(set: [batch_scoring: base.batch_scoring])
+
+    :ok
+  end
+
+  # The settings that decide when an assessment ends, copied or skipped together. `late_start`
+  # does not move a deadline, but it is one late policy with `late_submit`: copying only one
+  # half can leave a combination that no screen offers.
+  defp time_settings(base),
+    do: Map.take(base, [:time_limit, :grace_period, :late_start, :late_submit])
+
+  defp update_targets(repo, section, resource_ids, fields) do
+    from([sr, _s, _spp, _pr, rev] in DeliveryResolver.section_resource_revisions(section.slug),
+      where:
+        rev.resource_type_id == 1 and rev.graded == true and
+          sr.resource_id in ^resource_ids,
+      select: sr
+    )
+    |> repo.update_all(set: fields)
 
     :ok
   end

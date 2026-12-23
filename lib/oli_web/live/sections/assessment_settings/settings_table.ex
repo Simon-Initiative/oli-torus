@@ -21,6 +21,7 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTable do
   alias OliWeb.Components.DesignTokens.Primitives.Button
   alias OliWeb.Router.Helpers, as: Routes
   alias OliWeb.Sections.AssessmentSettings.SettingsTableModel
+  alias OliWeb.Sections.AssessmentSettings.TimeReductionNotice
   alias Phoenix.LiveView.JS
 
   @default_params %{
@@ -338,73 +339,80 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTable do
 
   def modal(%{show: "confirm_bulk_apply"} = assigns) do
     ~H"""
-    <div
-      id="confirm_bulk_apply_modal"
-      class="modal fade show bg-gray-900 bg-opacity-50"
-      tabindex="-1"
-      role="dialog"
-      aria-hidden="true"
-      style="display: block;"
-      phx-window-keydown={JS.dispatch("click", to: "#cancel_bulk_apply_button")}
-      phx-key="Escape"
+    <span
+      id="bulk_apply_focus_return"
+      hidden
+      phx-remove={JS.focus(to: "form[for='bulk_apply_settings'] button[type='submit']")}
     >
-      <div class="modal-dialog modal-dialog-centered" role="document">
-        <div class="modal-content">
-          <div class="modal-header">
-            <h5 class="modal-title">Confirm Bulk Apply</h5>
-            <button
-              type="button"
-              class="btn-close box-content w-4 h-4 p-1 border-none rounded-none opacity-50 focus:shadow-none focus:outline-none focus:opacity-100 hover:opacity-75 hover:no-underline"
-              aria-label="Close"
-              phx-click={JS.dispatch("click", to: "#cancel_bulk_apply_button")}
-            >
-              <i class="fa-solid fa-xmark fa-xl" />
-            </button>
-          </div>
-          <div class="modal-body">
-            <.form
-              for={%{}}
-              as={:confirm_bulk_apply}
-              phx-submit="confirm_bulk_apply"
-              phx-target={@myself}
-            >
-              <div class="flex flex-col space-y-2">
-                <p>
-                  Are you sure you want to apply the <strong>{@base_assessment.name}</strong>
-                  settings to all other assessments?
-                </p>
-                <p>
-                  Changes to time settings will also apply to students currently taking these exams.
-                </p>
-                <div
-                  :if={@scoring_mode_warning}
-                  class="alert alert-warning mb-0"
-                  role="status"
-                  aria-live="polite"
-                >
-                  <p class="mb-0">
-                    {@scoring_mode_warning.message}
-                  </p>
-                </div>
-              </div>
-              <div class="flex space-x-3 mt-6 justify-end">
-                <button
-                  type="button"
-                  id="cancel_bulk_apply_button"
-                  class="btn btn-link"
-                  phx-click="hide_modal"
-                  phx-target={@myself}
-                >
-                  Cancel
-                </button>
-
-                <button type="submit" class="btn btn-primary">Confirm</button>
-              </div>
-            </.form>
-          </div>
+    </span>
+    <Modal.modal
+      id="confirm_bulk_apply_modal"
+      show={true}
+      disable_click_away={true}
+      class="max-w-lg"
+      header_level={2}
+      on_cancel={JS.push("hide_modal", target: @myself)}
+    >
+      <:title>Confirm Bulk Apply</:title>
+      <.form
+        for={%{}}
+        as={:confirm_bulk_apply}
+        phx-submit="confirm_bulk_apply"
+        phx-target={@myself}
+        class="flex flex-col gap-4"
+      >
+        <div id="confirm_bulk_apply_modal-description" class="flex flex-col gap-4">
+          <p>
+            Apply the <strong>{@base_assessment.name}</strong> settings to all other assessments?
+          </p>
+          <TimeReductionNotice.section
+            :if={@preview.extended != []}
+            mark="✓"
+            title="Will get more time"
+            text={more_time_text(@preview.extended_count)}
+          >
+            <div :for={exam <- @preview.extended}>
+              <p class="font-semibold">{exam.name}</p>
+              <TimeReductionNotice.students names={exam.students} />
+            </div>
+          </TimeReductionNotice.section>
+          <TimeReductionNotice.section
+            :if={@preview.skipped != []}
+            title={"Time settings will not change on #{exam_count(@preview.skipped)}"}
+            text={TimeReductionNotice.rule()}
+          >
+            <TimeReductionNotice.conflicts
+              exams={@preview.skipped}
+              note="Time limit, grace period and late submission stay as they are."
+            />
+          </TimeReductionNotice.section>
+          <TimeReductionNotice.section
+            :if={@scoring_locked != []}
+            title={"Scoring mode will not change on #{exam_count(@scoring_locked)}"}
+            text="It can't change once students have started an exam."
+          >
+            <ul class="ml-5 list-disc">
+              <li :for={name <- @scoring_locked}>{name}</li>
+            </ul>
+          </TimeReductionNotice.section>
+          <p :if={@preview.skipped != [] or @scoring_locked != []}>
+            All other selected settings will be applied.
+          </p>
         </div>
-      </div>
-    </div>
+        <div class="flex justify-end gap-3">
+          <Button.button
+            id="cancel_bulk_apply_button"
+            type="button"
+            variant={:text}
+            phx-click="hide_modal"
+            phx-target={@myself}
+          >
+            Cancel
+          </Button.button>
+          <Button.button type="submit" variant={:primary}>Apply</Button.button>
+        </div>
+      </.form>
+    </Modal.modal>
     """
   end
 
@@ -430,6 +438,17 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTable do
       <:cancel>Cancel</:cancel>
       <:confirm>Confirm</:confirm>
     </Modal.modal>
+    """
+  end
+
+  def modal(%{show: "time_reduction"} = assigns) do
+    ~H"""
+    <span id="time_reduction_focus_return" hidden phx-remove={JS.focus(to: @return_focus)}></span>
+    <TimeReductionNotice.rejection_modal
+      title="This change was not saved"
+      exams={@exams}
+      on_close={JS.push("hide_modal", target: @myself)}
+    />
     """
   end
 
@@ -578,25 +597,29 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTable do
   end
 
   def handle_event("bulk_apply", %{"assessment_id" => assessment_id}, socket) do
-    base_assessment =
-      Enum.find(socket.assigns.assessments, fn a ->
-        a.resource_id == String.to_integer(assessment_id)
-      end)
+    %{section: section, assessments: assessments} = socket.assigns
+    id = String.to_integer(assessment_id)
+    base_assessment = Enum.find(assessments, &(&1.resource_id == id))
 
-    {:noreply,
-     assign(socket,
-       modal_assigns: %{
-         show: "confirm_bulk_apply",
-         myself: socket.assigns.myself,
-         base_assessment: base_assessment,
-         scoring_mode_warning:
-           scoring_mode_bulk_apply_warning(
-             base_assessment,
-             socket.assigns.assessments
-           )
-       },
-       bulk_apply_selected_assessment_id: base_assessment.resource_id
-     )}
+    case SettingsAudited.preview_bulk_apply(section, id) do
+      {:ok, preview} ->
+        names = Map.new(assessments, &{&1.resource_id, &1.name})
+
+        {:noreply,
+         assign(socket,
+           modal_assigns: %{
+             show: "confirm_bulk_apply",
+             myself: socket.assigns.myself,
+             base_assessment: base_assessment,
+             preview: TimeReductionNotice.preview(preview, names),
+             scoring_locked: Enum.map(preview.scoring_locked, &Map.fetch!(names, &1))
+           },
+           bulk_apply_selected_assessment_id: base_assessment.resource_id
+         )}
+
+      {:error, :not_found} ->
+        {:noreply, flash_to_liveview(socket, :error, "Could not find section resource")}
+    end
   end
 
   def handle_event("select_assessment", %{"assessment_id" => assessment_id}, socket) do
@@ -641,8 +664,14 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTable do
              section,
              base_assessment.resource_id
            ) do
-        {:ok, _changed} -> socket
-        {:error, _reason} -> put_flash(socket, :error, "The settings could not be applied")
+        {:ok, _changed} ->
+          socket
+
+        {:ok, _changed, skipped} ->
+          put_flash(socket, :info, skipped_message(skipped))
+
+        {:error, _reason} ->
+          put_flash(socket, :error, "The settings could not be applied")
       end
 
     {:noreply,
@@ -934,24 +963,12 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTable do
     |> assign(form_id: UUID.uuid4())
   end
 
-  defp scoring_mode_bulk_apply_warning(base_assessment, assessments) do
-    locked_assignments_count =
-      assessments
-      |> Enum.reject(&(&1.resource_id == base_assessment.resource_id))
-      |> Enum.reject(& &1.is_adaptive)
-      |> Enum.filter(&(&1.batch_scoring != base_assessment.batch_scoring))
-      |> Enum.count(&scoring_mode_locked?/1)
+  defp exam_count([_]), do: "1 exam"
+  defp exam_count(exams), do: "#{length(exams)} exams"
 
-    case locked_assignments_count do
-      0 ->
-        nil
-
-      _count ->
-        %{
-          message:
-            "Scoring mode will not be applied to assignments where students have already started work. Those assignments will keep their current scoring mode. All other selected settings will be applied."
-        }
-    end
+  defp more_time_text(count) do
+    students = if count == 1, do: "1 student", else: "#{count} students"
+    "#{students} taking an exam right now will get more time as soon as you apply."
   end
 
   defp scoring_mode_locked?(%{has_student_attempts: true}), do: true
@@ -991,6 +1008,21 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTable do
            }
          )}
 
+      {:error, {:shortens_in_progress, conflicts}} ->
+        names = Map.new(assessments, &{&1.resource_id, &1.name})
+
+        {:noreply,
+         assign(socket,
+           modal_assigns: %{
+             show: "time_reduction",
+             exams: TimeReductionNotice.exams(conflicts, names),
+             return_focus: edit_selector(id, key),
+             myself: socket.assigns.myself
+           },
+           # re-renders the row, so the control no longer shows the refused value
+           form_id: UUID.uuid4()
+         )}
+
       {:ok, %{assessment: assessment, applied_changes: changes, deadline_impact: impact}} ->
         message =
           case key do
@@ -1016,6 +1048,12 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTable do
       error ->
         process_updated_result(error, socket)
     end
+  end
+
+  # The dialog already listed the exams and students, so this only confirms the outcome
+  defp skipped_message(skipped) do
+    exams = if length(skipped) == 1, do: "1 exam", else: "#{length(skipped)} exams"
+    "Settings applied. Time settings were not changed for #{exams} that students are taking."
   end
 
   # An extension can't be undone, and the role may have changed since the page was

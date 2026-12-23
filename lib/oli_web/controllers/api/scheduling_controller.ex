@@ -14,6 +14,7 @@ defmodule OliWeb.Api.SchedulingController do
   alias Oli.Accounts
   alias Oli.Resources.Numbering
   alias Oli.Resources.ResourceType
+  alias OliWeb.Sections.AssessmentSettings.TimeReductionNotice
 
   import OliWeb.Api.Helpers
 
@@ -178,6 +179,15 @@ defmodule OliWeb.Api.SchedulingController do
         {:error, :missing_update_parameters} ->
           error(conn, 400, "Missing update parameters")
 
+        {:error, {:shortens_in_progress, conflicts}} ->
+          conn
+          |> put_status(:conflict)
+          |> json(%{
+            "result" => "error",
+            "error" => "shortens_in_progress",
+            "exams" => refused_exams(section, conflicts, ctx.local_tz)
+          })
+
         {:error, _reason} ->
           error(conn, 500, "Failed to update the schedule")
       end
@@ -223,6 +233,28 @@ defmodule OliWeb.Api.SchedulingController do
       false ->
         error(conn, 401, "Unauthorized")
     end
+  end
+
+  # The assessments of a refused update with their saved schedule, so that the editor can put
+  # their dates back, and the students who would lose time
+  defp refused_exams(section, conflicts, local_tz) do
+    saved =
+      section
+      |> Scheduling.retrieve()
+      |> Map.new(&{&1.resource_id, serialize_resource(&1, local_tz, %{})})
+
+    titles = Map.new(saved, fn {resource_id, resource} -> {resource_id, resource["title"]} end)
+
+    conflicts
+    |> TimeReductionNotice.exams(titles)
+    |> Enum.zip_with(conflicts, fn exam, %{resource_id: resource_id} ->
+      saved
+      |> Map.fetch!(resource_id)
+      |> Map.take(
+        ~w(id title start_date end_date scheduling_type manually_scheduled removed_from_schedule)
+      )
+      |> Map.merge(%{"cut_off" => exam.cut_off, "marked_late" => exam.marked_late})
+    end)
   end
 
   # The account the access check authorized: an admin author first (admin requests also sign

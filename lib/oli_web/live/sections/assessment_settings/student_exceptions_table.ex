@@ -6,6 +6,7 @@ defmodule OliWeb.Sections.AssessmentSettings.StudentExceptionsTable do
 
   alias OliWeb.Common.{FormatDateTime, PagedTable, Paging, Params}
   alias OliWeb.Sections.AssessmentSettings.StudentExceptionsTableModel
+  alias OliWeb.Sections.AssessmentSettings.TimeReductionNotice
   alias OliWeb.Common.Utils, as: CommonUtils
   alias Phoenix.LiveView.JS
   alias OliWeb.Router.Helpers, as: Routes
@@ -132,6 +133,7 @@ defmodule OliWeb.Sections.AssessmentSettings.StudentExceptionsTable do
         </div>
         <div class="flex space-x-4">
           <button
+            id="remove_selected_exceptions_button"
             class="torus-button flex justify-center primary h-9 w-48"
             disabled={@selected_student_exceptions == []}
             phx-click="show_modal"
@@ -275,6 +277,18 @@ defmodule OliWeb.Sections.AssessmentSettings.StudentExceptionsTable do
   end
 
   def modal(%{show: false}), do: nil
+
+  def modal(%{show: "time_reduction"} = assigns) do
+    ~H"""
+    <%!-- Refusing redraws the table, so restore focus by selector on the new control. --%>
+    <span id="time_reduction_focus_return" hidden phx-remove={JS.focus(to: @return_focus)}></span>
+    <TimeReductionNotice.rejection_modal
+      title={@title}
+      exams={@exams}
+      on_close={JS.push("hide_modal", target: @myself)}
+    />
+    """
+  end
 
   def modal(%{show: "add_student_exception"} = assigns) do
     ~H"""
@@ -605,6 +619,15 @@ defmodule OliWeb.Sections.AssessmentSettings.StudentExceptionsTable do
          |> flash_to_liveview(:info, "Student Exception/s removed!")
          |> assign(modal_assigns: %{show: false}, selected_student_exceptions: [])}
 
+      {:error, {:shortens_in_progress, conflicts}} ->
+        title =
+          case socket.assigns.selected_student_exceptions do
+            [_] -> "This exception was not removed"
+            _ -> "These exceptions were not removed"
+          end
+
+        {:noreply, refused(socket, title, conflicts, "#remove_selected_exceptions_button")}
+
       {:error, _reason} ->
         {:noreply,
          socket
@@ -826,6 +849,12 @@ defmodule OliWeb.Sections.AssessmentSettings.StudentExceptionsTable do
 
         {:noreply, socket |> flash_to_liveview(:info, "Student Exception updated!.#{message}")}
 
+      {:error, {:shortens_in_progress, conflicts}} ->
+        selector = "button[data-setting='#{date_field}-#{selected_setting.user_id}']"
+
+        {:noreply,
+         refused(socket, "This exception was not saved", conflicts, edit_selector(selector))}
+
       _ ->
         {:noreply,
          socket
@@ -887,6 +916,12 @@ defmodule OliWeb.Sections.AssessmentSettings.StudentExceptionsTable do
       changes
     )
     |> case do
+      {:error, {:shortens_in_progress, conflicts}} ->
+        selector = "[name='#{key}-#{user_id}']"
+
+        {:noreply,
+         refused(socket, "This exception was not saved", conflicts, edit_selector(selector))}
+
       {:error, _changeset} ->
         {:noreply,
          socket
@@ -903,6 +938,25 @@ defmodule OliWeb.Sections.AssessmentSettings.StudentExceptionsTable do
          socket
          |> flash_to_liveview(:info, "Student Exception updated!")}
     end
+  end
+
+  defp edit_selector(control), do: "#student_exceptions_table #{control}"
+
+  # A new form ID re-renders the rows from the saved exceptions, so no control keeps a
+  # refused value.
+  defp refused(socket, title, conflicts, return_focus) do
+    names = Map.new(socket.assigns.assessments, &{&1.resource_id, &1.name})
+
+    assign(socket,
+      modal_assigns: %{
+        show: "time_reduction",
+        title: title,
+        exams: TimeReductionNotice.exams(conflicts, names),
+        return_focus: return_focus,
+        myself: socket.assigns.myself
+      },
+      form_id: UUID.uuid4()
+    )
   end
 
   # The instructor or admin the view authorized for this section.
