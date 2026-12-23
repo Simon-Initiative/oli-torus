@@ -34,6 +34,7 @@ defmodule Oli.Delivery.Sections.Audited.Enrollments do
   alias Oli.Auditing.{Changes, Context}
   alias Oli.Auditing.EventCatalog.Fields
   alias Oli.Delivery.Sections
+  alias Oli.Delivery.Sections.RoleDesignation
   alias Oli.Delivery.Sections.{Enrollment, EnrollmentContextRole, InvitePartitioner}
   alias Oli.Delivery.Sections.{Section, SectionInvite}
   alias Oli.Delivery.Sections.Audited.Support
@@ -283,6 +284,67 @@ defmodule Oli.Delivery.Sections.Audited.Enrollments do
     end)
   end
 
+  @doc "Rechecks management rights and applies a manual role choice under lock."
+  def designate_role(actor, section_id, user_id, choice) do
+    Repo.transact(fn ->
+      with %Section{status: :active} = section <-
+             Repo.one(from s in Section, where: s.id == ^section_id, lock: "FOR SHARE"),
+           true <- RoleDesignation.can_manage?(actor, section),
+           %Enrollment{status: :enrolled} = enrollment <- locked_enrollment(user_id, section_id) do
+        with {:ok, changeset} <- designate(enrollment, section, choice) do
+          save_designation(Context.for_actor(actor, source: :ui), section, changeset)
+        end
+      else
+        _ -> {:error, :not_allowed}
+      end
+    end)
+  end
+
+  defp designate(enrollment, section, :clear_override) do
+    case RoleDesignation.lti?(section) do
+      true -> {:ok, Ecto.Changeset.change(enrollment, role_overridden: false)}
+      false -> {:error, :not_allowed}
+    end
+  end
+
+  defp designate(enrollment, section, role_id) do
+    case Enum.find(RoleDesignation.options(section), fn {_label, role} -> role.id == role_id end) do
+      nil ->
+        {:error, :invalid_role}
+
+      {_label, role} ->
+        changeset =
+          if RoleDesignation.lti?(section),
+            do: Ecto.Changeset.change(enrollment, role_overridden: true),
+            else: Ecto.Changeset.change(enrollment)
+
+        {:ok,
+         Ecto.Changeset.put_assoc(changeset, :context_roles, EctoProvider.Marshaler.to([role]))}
+    end
+  end
+
+  defp locked_enrollment(user_id, section_id) do
+    Repo.one(
+      from e in Enrollment,
+        where: e.user_id == ^user_id and e.section_id == ^section_id,
+        lock: "FOR UPDATE",
+        preload: :context_roles
+    )
+  end
+
+  defp save_designation(
+         %Context{} = context,
+         section,
+         %{data: %Enrollment{user_id: user_id}} = changeset
+       ) do
+    before = states(section.id, [user_id])
+
+    with {:ok, enrollment} <- Repo.update(changeset),
+         :ok <- record(context, section, [user_id], before, states(section.id, [user_id])) do
+      {:ok, enrollment}
+    end
+  end
+
   # The raw write of a role change (from `Oli.Accounts.update_user_context_role/2`)
   defp write_roles(enrollment_id, context_roles) do
     Enrollment
@@ -362,7 +424,8 @@ defmodule Oli.Delivery.Sections.Audited.Enrollments do
             {:ok, :suspended}
 
           _ ->
-            with {:ok, enrollment} <- Sections.enroll(user.id, section.id, context_roles),
+            with {:ok, enrollment} <-
+                   apply_lms_roles(section.id, user.id, context_roles, before[user.id]),
                  :ok <- record(context, section, [user.id], before, states(section.id, [user.id])) do
               {:ok, enrollment}
             end
@@ -370,6 +433,31 @@ defmodule Oli.Delivery.Sections.Audited.Enrollments do
       end,
       :join
     )
+  end
+
+  defp apply_lms_roles(section_id, user_id, roles, previous) do
+    if is_nil(previous) do
+      Repo.insert!(%Enrollment{user_id: user_id, section_id: section_id},
+        on_conflict: :nothing,
+        conflict_target: [:user_id, :section_id]
+      )
+    end
+
+    enrollment = locked_enrollment(user_id, section_id)
+
+    case enrollment do
+      %{status: :suspended} ->
+        {:ok, :suspended}
+
+      %{role_overridden: true} ->
+        enrollment |> Ecto.Changeset.change(status: :enrolled) |> Repo.update()
+
+      _ ->
+        enrollment
+        |> Ecto.Changeset.change(status: :enrolled)
+        |> Ecto.Changeset.put_assoc(:context_roles, EctoProvider.Marshaler.to(roles))
+        |> Repo.update()
+    end
   end
 
   @doc """
@@ -459,7 +547,12 @@ defmodule Oli.Delivery.Sections.Audited.Enrollments do
       from(e in Enrollment,
         where: e.section_id == ^section_id and e.user_id in ^user_ids,
         order_by: e.id,
-        select: %{enrollment_id: e.id, user_id: e.user_id, status: e.status}
+        select: %{
+          enrollment_id: e.id,
+          user_id: e.user_id,
+          status: e.status,
+          role_overridden: e.role_overridden
+        }
       )
 
     enrollments =
@@ -530,8 +623,9 @@ defmodule Oli.Delivery.Sections.Audited.Enrollments do
     Support.record_many(context, proposals)
   end
 
-  defp fields(nil), do: nil
-  defp fields(state), do: Map.take(state, [:status, :context_roles])
+  # New enrollments start without an override. Record only explicit changes to that default.
+  defp fields(nil), do: %{role_overridden: false}
+  defp fields(state), do: Map.take(state, [:status, :context_roles, :role_overridden])
 
   defp access_event(old, new) do
     instructor? = fn state -> state != nil and @instructor_role_id in state.role_ids end

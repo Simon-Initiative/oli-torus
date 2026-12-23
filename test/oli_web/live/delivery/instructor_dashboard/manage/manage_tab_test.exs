@@ -5,7 +5,8 @@ defmodule OliWeb.Delivery.InstructorDashboard.ManageTabTest do
   import Phoenix.LiveViewTest
   import Oli.Factory
 
-  alias Lti_1p3.Roles.ContextRoles
+  alias Lti_1p3.Roles.{ContextRoles, PlatformRoles}
+  alias Oli.Accounts
   alias Oli.Delivery.Sections
 
   defp live_view_manage_route(section_slug) do
@@ -36,6 +37,35 @@ defmodule OliWeb.Delivery.InstructorDashboard.ManageTabTest do
       assert {:error, {:redirect, %{to: ^redirect_path}}} =
                live(conn, live_view_manage_route(section.slug))
     end
+  end
+
+  test "an LMS administrator enrolled as a learner can open Manage only within their institution",
+       %{conn: conn} do
+    home = insert(:section, type: :enrollable)
+    other = insert(:section, type: :enrollable)
+    admin = insert(:user, independent_learner: false, lti_institution_id: home.institution_id)
+
+    {:ok, admin} =
+      Accounts.Audited.sync_platform_roles(
+        Oli.Auditing.Context.for_system(:provider_provisioning),
+        admin.id,
+        [
+          PlatformRoles.get_role(:institution_administrator)
+        ]
+      )
+
+    learner = ContextRoles.get_role(:context_learner)
+    {:ok, _} = Sections.enroll(admin.id, home.id, [learner])
+    {:ok, _} = Sections.enroll(admin.id, other.id, [learner])
+    conn = log_in_user(conn, admin)
+
+    assert {:ok, _view, _html} = live(conn, live_view_manage_route(home.slug))
+
+    assert {:error, {:redirect, %{to: "/unauthorized"}}} =
+             live(conn, live_view_manage_route(other.slug))
+
+    {:ok, _} = Sections.enroll(admin.id, other.id, [ContextRoles.get_role(:context_instructor)])
+    assert {:ok, _view, _html} = live(conn, live_view_manage_route(other.slug))
   end
 
   describe "instructor" do

@@ -7,51 +7,52 @@ defmodule OliWeb.Components.Delivery.Actions do
   alias Oli.Delivery.Sections.Audited, as: SectionsAudited
   alias Oli.Delivery.Paywall
   alias Oli.Delivery.Sections
-  alias Oli.Delivery.Sections.Enrollment
+  alias Oli.Delivery.Sections.{Enrollment, RoleDesignation}
+  alias Oli.Repo
   alias OliWeb.Common.Confirm
   alias OliWeb.Components.DesignTokens.Primitives.Button
   alias OliWeb.Components.Modal
   alias Phoenix.LiveView.JS
 
-  @user_role_data [
-    %{id: 3, name: :instructor, title: "Instructor"},
-    %{id: 4, name: :student, title: "Student"}
-  ]
-
-  def update(
-        %{
-          user: user,
-          section: section,
-          enrollment_info: enrollment_info,
-          is_admin: is_admin,
-          actor: actor
-        },
-        socket
-      ) do
-    %{
-      enrollment: enrollment,
-      user_role_id: user_role_id,
-      bypassed_by_user_id: bypassed_by_user_id,
-      is_suspended?: is_suspended?
-    } =
-      enrollment_info
-
-    payment_scope = {is_admin, section.id, user.id, enrollment && enrollment.id, is_suspended?}
-
+  def update(assigns, socket) do
     {:ok,
-     assign(socket,
-       enrollment: enrollment,
-       section: section,
-       user: user,
-       user_role_id: user_role_id,
-       user_role_data: @user_role_data,
-       bypassed_by_user_id: bypassed_by_user_id,
-       is_admin: is_admin,
-       actor: actor,
-       is_suspended?: is_suspended?,
-       payment_status_uuid: UUID.uuid4()
+     socket
+     |> assign(
+       Map.take(assigns, [
+         :section,
+         :user,
+         :actor,
+         :role_editor_actor,
+         :bypassed_by_user_id,
+         :is_admin
+       ])
      )
-     |> maybe_load_payment_details(payment_scope)}
+     |> assign_new(:pending_role, fn -> nil end)
+     |> assign_new(:payment_status_uuid, fn -> UUID.uuid4() end)
+     |> refresh_enrollment()}
+  end
+
+  defp refresh_enrollment(socket) do
+    %{section: section, user: user, is_admin: is_admin} = socket.assigns
+    section = Sections.get_section!(section.id)
+
+    enrollment =
+      Sections.get_enrollment(section.slug, user.id) |> Repo.preload(:context_roles)
+
+    role_id = enrollment && RoleDesignation.selected_role_id(section, enrollment.context_roles)
+    suspended? = is_nil(enrollment)
+    payment_scope = {is_admin, section.id, user.id, enrollment && enrollment.id, suspended?}
+
+    socket
+    |> assign(
+      section: section,
+      enrollment: enrollment,
+      user_role_id: role_id,
+      user_role_data: RoleDesignation.options(section),
+      can_manage_role: RoleDesignation.can_manage?(socket.assigns[:role_editor_actor], section),
+      is_suspended?: suspended?
+    )
+    |> maybe_load_payment_details(payment_scope)
   end
 
   defp maybe_load_payment_details(%{assigns: %{payment_scope: scope}} = socket, scope),
@@ -88,7 +89,6 @@ defmodule OliWeb.Components.Delivery.Actions do
     assign(socket, payment_details: nil, has_payment: false)
   end
 
-  attr(:enrollment_info, :map, required: true)
   attr(:section, :map, required: true)
   attr(:user, :map, required: true)
 
@@ -96,6 +96,33 @@ defmodule OliWeb.Components.Delivery.Actions do
     ~H"""
     <div id="student_actions">
       <div id="modals">
+        <Modal.modal
+          :if={is_tuple(@pending_role) and @can_manage_role}
+          id="change_role_modal"
+          show
+          on_cancel={JS.push("cancel_role_change", target: @myself)}
+          on_confirm={JS.push("change_user_role", target: @myself)}
+        >
+          <:title>Change role</:title>
+          Change the role for {@user.name} to {elem(@pending_role, 0)}?
+          <span :if={RoleDesignation.lti?(@section)}>
+            This overrides the role supplied by the LMS.
+          </span>
+          <:cancel>Cancel</:cancel>
+          <:confirm>Change role</:confirm>
+        </Modal.modal>
+        <Modal.modal
+          :if={@pending_role == :clear_override and @can_manage_role}
+          id="clear_role_override_modal"
+          show
+          on_cancel={JS.push("cancel_role_change", target: @myself)}
+          on_confirm={JS.push("change_user_role", target: @myself)}
+        >
+          <:title>Clear role override?</:title>
+          The current role will stay in place. The next LMS launch or roster sync can update it.
+          <:cancel>Cancel</:cancel>
+          <:confirm>Clear role override</:confirm>
+        </Modal.modal>
         <Modal.modal
           id="unenroll_user_modal"
           class="w-5/6"
@@ -153,22 +180,52 @@ defmodule OliWeb.Components.Delivery.Actions do
               <h4 class="torus-h4 !py-0 mr-auto dark:text-white">Actions</h4>
             </div>
 
-            <div class="flex justify-between items-center">
+            <div :if={@can_manage_role} class="flex flex-wrap justify-between items-center gap-3">
               <div class="flex flex-col">
-                <span class="dark:text-white">Change enrolled user role</span>
-                <span class="text-xs text-gray-400 dark:text-gray-950">
-                  Select the role to change for the user in this section.
+                <label for="enrollment-role" class="dark:text-white">Change enrolled user role</label>
+                <span :if={RoleDesignation.lti?(@section) and @enrollment.role_overridden}>
+                  Role override active
                 </span>
               </div>
-              <form phx-change="display_confirm_modal" phx-target={@myself}>
-                <select class="torus-select pr-32" name="filter_by_role_id">
-                  <%= for elem <- @user_role_data do %>
-                    <option selected={elem.id == @user_role_id} value={elem.id}>
-                      {elem.title}
-                    </option>
-                  <% end %>
+              <form
+                id={"role-editor-#{if @pending_role, do: "pending", else: "saved"}"}
+                phx-change="display_confirm_modal"
+                phx-target={@myself}
+              >
+                <select id="enrollment-role" class="torus-select pr-32" name="filter_by_role_id">
+                  <option :if={is_nil(@user_role_id)} selected disabled value="">
+                    Select a role
+                  </option>
+                  <option
+                    :for={{label, role} <- @user_role_data}
+                    selected={role.id == @user_role_id}
+                    value={role.id}
+                  >
+                    {label}
+                  </option>
                 </select>
               </form>
+              <button
+                :if={RoleDesignation.lti?(@section) and @enrollment.role_overridden}
+                type="button"
+                class="btn btn-secondary"
+                phx-click="confirm_clear_override"
+                phx-target={@myself}
+              >
+                Clear role override
+              </button>
+              <button
+                :if={
+                  RoleDesignation.lti?(@section) and !@enrollment.role_overridden and @user_role_id
+                }
+                type="button"
+                class="btn btn-secondary"
+                phx-click="display_confirm_modal"
+                phx-value-filter_by_role_id={@user_role_id}
+                phx-target={@myself}
+              >
+                Override current role
+              </button>
             </div>
             <.payment_row :if={@is_admin} {assigns} />
             <%= if @section.requires_payment and @is_admin do %>
@@ -363,79 +420,32 @@ defmodule OliWeb.Components.Delivery.Actions do
     end
   end
 
-  # Change user role
+  def handle_event("display_confirm_modal", %{"filter_by_role_id" => id}, socket) do
+    choice =
+      Enum.find(socket.assigns.user_role_data, fn {_label, role} -> to_string(role.id) == id end)
 
-  def handle_event(
-        "change_user_role",
-        %{"filter_by_role_id" => filter_by_role_id},
-        socket
-      ) do
-    role =
-      case String.to_integer(filter_by_role_id) do
-        3 -> :instructor
-        4 -> :student
-      end
-
-    %{section: section, user: user} = socket.assigns
-
-    case SectionsAudited.change_enrollment_role(audit_context(socket), section, user.id, role) do
-      {:ok, _enrollment} ->
-        {:noreply,
-         socket
-         |> assign(user_role_id: String.to_integer(filter_by_role_id))
-         |> hide_modal(modal_assigns: nil)}
-
-      {:error, _reason} ->
-        send(self(), {:put_flash, :error, "Could not change the role."})
-        {:noreply, hide_modal(socket, modal_assigns: nil)}
-    end
+    {:noreply, assign(socket, :pending_role, choice)}
   end
 
-  def handle_event("display_confirm_modal", %{"filter_by_role_id" => filter_by_role_id}, socket) do
-    modal_assigns = %{
-      title: "Change role",
-      id: "change_role_modal",
-      ok:
-        JS.push("change_user_role",
-          target: socket.assigns.myself,
-          value: %{"filter_by_role_id" => filter_by_role_id}
-        ),
-      cancel:
-        JS.push("cancel_confirm_modal",
-          target: socket.assigns.myself,
-          value: %{"previous_role_id" => socket.assigns.user_role_id}
-        ),
-      myself: socket.assigns.myself
-    }
+  def handle_event("cancel_role_change", _, socket),
+    do: {:noreply, assign(socket, :pending_role, nil)}
 
-    modal = fn assigns ->
-      assigns =
-        Map.merge(assigns, %{
-          given_name: socket.assigns.user.given_name,
-          family_name: socket.assigns.user.family_name
-        })
+  def handle_event("change_user_role", _, %{assigns: %{pending_role: {_label, role}}} = socket),
+    do: save_role(socket, role.id)
 
-      ~H"""
-      <Confirm.render
-        title={@modal_assigns.title}
-        ok={@modal_assigns.ok}
-        cancel={@modal_assigns.cancel}
-        id={@modal_assigns.id}
-      >
-        {"Are you sure you want to change user role to #{@given_name} #{@family_name}?"}
-      </Confirm.render>
-      """
+  def handle_event("change_user_role", _, %{assigns: %{pending_role: :clear_override}} = socket),
+    do: save_role(socket, :clear_override)
+
+  def handle_event("change_user_role", _, socket), do: {:noreply, socket}
+
+  def handle_event("confirm_clear_override", _, socket) do
+    %{enrollment: enrollment, section: section, can_manage_role: allowed?} = socket.assigns
+
+    case allowed? and RoleDesignation.lti?(section) and
+           match?(%{role_overridden: true}, enrollment) do
+      true -> {:noreply, assign(socket, :pending_role, :clear_override)}
+      false -> {:noreply, socket}
     end
-
-    send(self(), {:show_modal, modal, modal_assigns})
-
-    {:noreply, assign(socket, user_role_id: filter_by_role_id)}
-  end
-
-  def handle_event("cancel_confirm_modal", %{"previous_role_id" => previous_role_id}, socket) do
-    send(self(), {:hide_modal})
-
-    {:noreply, assign(socket, user_role_id: previous_role_id)}
   end
 
   # Bypass payment
@@ -497,6 +507,23 @@ defmodule OliWeb.Components.Delivery.Actions do
     send(self(), {:hide_modal})
 
     {:noreply, socket}
+  end
+
+  defp save_role(socket, choice) do
+    %{role_editor_actor: actor, section: section, user: user} = socket.assigns
+
+    case RoleDesignation.change_role(actor, section.id, user.id, choice) do
+      {:ok, _} ->
+        :ok
+
+      {:error, :invalid_role} ->
+        send(self(), {:put_flash, :error, "This role is no longer available in this section."})
+
+      {:error, _} ->
+        send(self(), {:put_flash, :error, "Could not update this enrollment's role."})
+    end
+
+    {:noreply, socket |> assign(:pending_role, nil) |> refresh_enrollment()}
   end
 
   defp audit_context(socket), do: Context.for_actor(socket.assigns.actor, source: :ui)

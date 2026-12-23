@@ -2639,7 +2639,7 @@ Example:
 | Affected person | none |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `agenda`, `apply_major_updates`, `brand_id`, `class_days`, `class_modality`, `contains_deliberate_practice`, `contains_discussions`, `contains_explorations`, `course_section_number`, `cover_image`, `customizations`, `description`, `display_curriculum_item_numbering`, `encouraging_subtitle`, `end_date`, `institution_id`, `invite_token` (secret), `open_and_free`, `passcode` (secret), `preferred_scheduling_time`, `publisher_id`, `registration_open`, `required_survey_resource_id`, `requires_enrollment`, `skip_email_verification`, `start_date`, `status`, `timezone`, `title`, `unnumbered_unit_ids`, `visibility`, `welcome_title` |
+| Change fields | `agenda`, `apply_major_updates`, `brand_id`, `class_days`, `class_modality`, `contains_deliberate_practice`, `contains_discussions`, `contains_explorations`, `course_section_number`, `cover_image`, `customizations`, `description`, `display_curriculum_item_numbering`, `encouraging_subtitle`, `end_date`, `institution_id`, `invite_token` (secret), `open_and_free`, `passcode` (secret), `preferred_scheduling_time`, `publisher_id`, `registration_open`, `required_survey_resource_id`, `requires_enrollment`, `skip_email_verification`, `start_date`, `status`, `timezone`, `title`, `unnumbered_unit_ids`, `uses_facilitator`, `visibility`, `welcome_title` |
 | Detail keys | `section_title`, `type`, `base_project_id`, `creation_source`, `copied_groups`, `blueprint_id` |
 | Reference roles | none |
 | Status | active |
@@ -2807,7 +2807,7 @@ Example:
 | Affected person | none |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `agenda`, `apply_major_updates`, `brand_id`, `class_days`, `class_modality`, `contains_deliberate_practice`, `contains_discussions`, `contains_explorations`, `course_section_number`, `cover_image`, `customizations`, `description`, `display_curriculum_item_numbering`, `encouraging_subtitle`, `end_date`, `institution_id`, `invite_token` (secret), `open_and_free`, `passcode` (secret), `preferred_scheduling_time`, `publisher_id`, `registration_open`, `required_survey_resource_id`, `requires_enrollment`, `skip_email_verification`, `start_date`, `status`, `timezone`, `title`, `unnumbered_unit_ids`, `visibility`, `welcome_title` |
+| Change fields | `agenda`, `apply_major_updates`, `brand_id`, `class_days`, `class_modality`, `contains_deliberate_practice`, `contains_discussions`, `contains_explorations`, `course_section_number`, `cover_image`, `customizations`, `description`, `display_curriculum_item_numbering`, `encouraging_subtitle`, `end_date`, `institution_id`, `invite_token` (secret), `open_and_free`, `passcode` (secret), `preferred_scheduling_time`, `publisher_id`, `registration_open`, `required_survey_resource_id`, `requires_enrollment`, `skip_email_verification`, `start_date`, `status`, `timezone`, `title`, `unnumbered_unit_ids`, `uses_facilitator`, `visibility`, `welcome_title` |
 | Detail keys | `section_title`, `type`, `base_project_id`, `creation_source`, `copied_groups`, `blueprint_id` |
 | Reference roles | none |
 | Status | active |
@@ -2851,7 +2851,7 @@ Example:
 | Affected person | `user`, `author` (optional) |
 | Outcomes | `succeeded` |
 | No-op policy | `lifecycle` (written without changes) |
-| Change fields | `context_roles`, `date_expires`, `status` |
+| Change fields | `context_roles`, `date_expires`, `role_overridden`, `status` |
 | Detail keys | none |
 | Reference roles | none |
 | Status | active |
@@ -2893,7 +2893,7 @@ Example:
 | Affected person | `user`, `author` (optional) |
 | Outcomes | `succeeded` |
 | No-op policy | `lifecycle` (written without changes) |
-| Change fields | `context_roles`, `date_expires`, `status` |
+| Change fields | `context_roles`, `date_expires`, `role_overridden`, `status` |
 | Detail keys | none |
 | Reference roles | none |
 | Status | active |
@@ -2934,7 +2934,7 @@ Example:
 | Affected person | `user`, `author` (required) |
 | Outcomes | `succeeded` |
 | No-op policy | `lifecycle` (written without changes) |
-| Change fields | `context_roles`, `date_expires`, `status` |
+| Change fields | `context_roles`, `date_expires`, `role_overridden`, `status` |
 | Detail keys | none |
 | Reference roles | none |
 | Status | active |
@@ -2976,7 +2976,7 @@ Example:
 | Affected person | `user`, `author` (required) |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `context_roles`, `date_expires`, `status` |
+| Change fields | `context_roles`, `date_expires`, `role_overridden`, `status` |
 | Detail keys | none |
 | Reference roles | none |
 | Status | active |
@@ -3018,7 +3018,7 @@ Example:
 | Affected person | `user`, `author` (required) |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `context_roles`, `date_expires`, `status` |
+| Change fields | `context_roles`, `date_expires`, `role_overridden`, `status` |
 | Detail keys | none |
 | Reference roles | none |
 | Status | active |

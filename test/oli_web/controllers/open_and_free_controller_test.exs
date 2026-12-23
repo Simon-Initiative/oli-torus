@@ -1,8 +1,9 @@
 defmodule OliWeb.OpenAndFreeControllerTest do
   use OliWeb.ConnCase
 
-  import Oli.Factory
+  import Oli.Factory, only: [insert: 1, insert: 2]
 
+  alias Lti_1p3.Roles.ContextRoles
   alias Oli.Authoring.Course.Project
   alias Oli.Delivery.Sections
   alias Oli.Repo
@@ -36,6 +37,7 @@ defmodule OliWeb.OpenAndFreeControllerTest do
         insert(:section,
           type: :enrollable,
           open_and_free: true,
+          lti_1p3_deployment: nil,
           registration_open: false,
           context_id: "original"
         )
@@ -82,8 +84,8 @@ defmodule OliWeb.OpenAndFreeControllerTest do
     } do
       section = insert(:section, type: :enrollable, open_and_free: true, title: "Not mine")
 
-      assert conn |> get(~p"/sections/independent/#{section.id}") |> response(403)
-      assert conn |> get(~p"/sections/independent/#{section.id}/edit") |> response(403)
+      assert conn |> get(~p"/sections/independent/#{section.id}") |> response(404)
+      assert conn |> get(~p"/sections/independent/#{section.id}/edit") |> response(404)
 
       assert conn
              |> put(~p"/sections/independent/#{section.id}",
@@ -93,7 +95,7 @@ defmodule OliWeb.OpenAndFreeControllerTest do
                  "end_date" => ""
                }
              )
-             |> response(403)
+             |> response(404)
 
       assert Sections.get_section!(section.id).title == "Not mine"
       assert audit_events(:section_settings_changed, section_id: section.id) == []
@@ -145,6 +147,9 @@ defmodule OliWeb.OpenAndFreeControllerTest do
       refute Phoenix.Flash.get(conn.assigns.flash, :section_created_setup)
       refute Phoenix.Flash.get(conn.assigns.flash, :info)
 
+      assert %{open_and_free: true, lti_1p3_deployment_id: nil} =
+               Sections.get_section_by_slug(section_slug)
+
       conn = get(recycle(conn), redirected_to(conn))
       html = html_response(conn, 200)
 
@@ -175,7 +180,9 @@ defmodule OliWeb.OpenAndFreeControllerTest do
       %{section_slug: section_slug} = redirected_params(conn)
 
       section = Sections.get_section_by_slug(section_slug)
-      assert section.learning_model_version == :lkt_aoa
+
+      assert %{open_and_free: true, lti_1p3_deployment_id: nil, learning_model_version: :lkt_aoa} =
+               section
 
       assert_audited(:section_created,
         section_id: section.id,
@@ -199,6 +206,82 @@ defmodule OliWeb.OpenAndFreeControllerTest do
         )
 
       assert html_response(conn, 200) =~ "Create Section"
+    end
+  end
+
+  describe "manage an independent section" do
+    setup [:instructor_conn]
+
+    test "a section instructor can edit the fields on the form", %{
+      conn: conn,
+      instructor: instructor
+    } do
+      section = insert(:section, type: :enrollable, open_and_free: true, lti_1p3_deployment: nil)
+
+      {:ok, _} =
+        Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
+      assert html_response(get(conn, ~p"/sections/independent/#{section.id}/edit"), 200) =~
+               "Edit Section"
+
+      saved_conn =
+        patch(conn, ~p"/sections/independent/#{section.id}",
+          section: %{
+            title: "Updated title",
+            registration_open: false,
+            start_date: "",
+            end_date: "",
+            lti_1p3_deployment_id: insert(:lti_deployment).id
+          }
+        )
+
+      assert redirected_to(saved_conn) == ~p"/sections/independent/#{section.id}"
+
+      assert %{
+               title: "Updated title",
+               registration_open: false,
+               lti_1p3_deployment_id: nil
+             } = Repo.reload!(section)
+    end
+
+    test "creation permission and learner enrollment do not grant edit access", %{
+      conn: conn,
+      instructor: instructor
+    } do
+      section = insert(:section, type: :enrollable, open_and_free: true, lti_1p3_deployment: nil)
+
+      {:ok, _} =
+        Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_learner)])
+
+      assert response(get(conn, ~p"/sections/independent/#{section.id}/edit"), 404)
+
+      assert response(
+               patch(conn, ~p"/sections/independent/#{section.id}",
+                 section: %{title: "Updated title", start_date: "", end_date: ""}
+               ),
+               404
+             )
+
+      assert Repo.reload!(section).title == section.title
+    end
+
+    test "the independent editor rejects a deployment-bound section marked open and free", %{
+      conn: conn,
+      instructor: instructor
+    } do
+      section = insert(:section, type: :enrollable, open_and_free: true)
+
+      {:ok, _} =
+        Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
+      assert response(
+               patch(conn, ~p"/sections/independent/#{section.id}",
+                 section: %{title: "Updated title", start_date: "", end_date: ""}
+               ),
+               404
+             )
+
+      assert Repo.reload!(section).title == section.title
     end
   end
 end

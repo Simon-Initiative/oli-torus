@@ -192,6 +192,7 @@ defmodule OliWeb.LtiController do
           destination =
             LtiRedirect.launch_destination(lti_params,
               target: target,
+              user: user,
               allow_new_section_creation: true,
               source: :current_launch,
               transport_method: :session_storage
@@ -318,31 +319,18 @@ defmodule OliWeb.LtiController do
     end
   end
 
+  defp enroll_user(_user, nil, _lti_params), do: :ok
+
   defp enroll_user(user, section, lti_params) do
-    case section do
-      nil ->
-        # No section to enroll in, return :ok
-        :ok
+    roles =
+      ContextRoles.get_roles_by_uris(
+        lti_params["https://purl.imsglobal.org/spec/lti/claim/roles"]
+      )
 
-      section ->
-        context_roles =
-          ContextRoles.get_roles_by_uris(
-            lti_params["https://purl.imsglobal.org/spec/lti/claim/roles"]
-          )
-
-        # Composed into the launch transaction. A suspended enrollment is left as it is, and a
-        # launch that changes nothing records nothing.
-        with :ok <- Sections.ensure_enrollment_allowed(user, section) do
-          case Sections.Audited.provision_lti_enrollment(
-                 Context.for_system(:provider_provisioning),
-                 section,
-                 user,
-                 context_roles
-               ) do
-            {:ok, _enrollment_or_suspended} -> :ok
-            {:error, _reason} -> {:error, :failed_to_enroll_user_in_section}
-          end
-        end
+    case Sections.RoleDesignation.reconcile_lms_enrollment(user, section, roles) do
+      {:ok, _} -> :ok
+      {:error, %Ecto.Changeset{}} -> {:error, :failed_to_enroll_user_in_section}
+      error -> error
     end
   end
 

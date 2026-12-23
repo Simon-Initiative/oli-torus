@@ -6,6 +6,7 @@ defmodule OliWeb.Sections.EditView do
   alias Oli.Authoring.Course.Project
   alias OliWeb.Sections.StartEnd
   alias Oli.Delivery.Sections
+  alias Oli.Delivery.Sections.RoleDesignation
   alias Oli.Delivery.Sections.Audited, as: SectionsAudited
   alias Oli.Delivery.Sections.Section
   alias OliWeb.Common.{Breadcrumb, FormatDateTime, CustomLabelsForm}
@@ -92,9 +93,10 @@ defmodule OliWeb.Sections.EditView do
            institutions: available_institutions,
            changeset: Sections.change_section(section),
            is_admin: user_type == :admin,
-           actor: actor,
            is_blueprint: section.type == :blueprint,
            user_type: user_type,
+           actor: actor,
+           can_edit_facilitator: RoleDesignation.can_manage?(actor, section),
            section: section,
            labels: labels,
            base_project: base_project
@@ -128,6 +130,7 @@ defmodule OliWeb.Sections.EditView do
       as={:section}
       for={@form}
       phx-change="validate"
+      phx-auto-recover="recover_details"
       phx-submit="save"
       autocomplete="off"
     >
@@ -159,9 +162,19 @@ defmodule OliWeb.Sections.EditView do
         </Group.render>
         <%= if !@is_blueprint do %>
           <%= if @section.open_and_free do %>
-            <OpenFreeSettings.render is_admin={@is_admin} form={@form} disabled={false} ctx={@ctx} />
+            <OpenFreeSettings.render
+              is_admin={@is_admin}
+              form={@form}
+              disabled={false}
+              ctx={@ctx}
+              can_edit_facilitator={@can_edit_facilitator}
+            />
           <% else %>
-            <LtiSettings.render section={@section} />
+            <LtiSettings.render
+              section={@section}
+              form={@form}
+              can_edit_facilitator={@can_edit_facilitator}
+            />
           <% end %>
         <% end %>
         <PaywallSettings.render form={@form} disabled={!@is_admin} />
@@ -176,6 +189,11 @@ defmodule OliWeb.Sections.EditView do
     """
   end
 
+  def handle_event("recover_details", %{"section" => params}, socket) do
+    # A reconnect mounts the latest section before LiveView replays the old form values.
+    handle_event("validate", %{"section" => Map.delete(params, "uses_facilitator")}, socket)
+  end
+
   def handle_event("validate", %{"section" => params}, socket) do
     params =
       params
@@ -183,7 +201,9 @@ defmodule OliWeb.Sections.EditView do
       |> convert_dates(socket.assigns.ctx)
       |> decode_welcome_title()
 
-    {:noreply, assign(socket, changeset: Sections.change_section(socket.assigns.section, params))}
+    changeset = Sections.change_section_details(socket.assigns.section, params)
+
+    {:noreply, assign(socket, changeset: changeset)}
   end
 
   def handle_event("save", %{"section" => params}, socket) do
@@ -196,13 +216,14 @@ defmodule OliWeb.Sections.EditView do
     save_message =
       if socket.assigns.is_blueprint, do: "Template changes saved", else: "Section changes saved"
 
-    case SectionsAudited.update_section_settings(
-           audit_context(socket),
+    case Sections.update_section_details(
            socket.assigns.section,
            params,
+           socket.assigns.actor,
            form_fields(socket.assigns.section, socket.assigns.is_admin)
          ) do
       {:ok, section} ->
+        section = Sections.get_section_by_slug(section.slug)
         socket = put_flash(socket, :info, save_message)
 
         {:noreply, assign(socket, section: section, changeset: Sections.change_section(section))}
@@ -274,6 +295,7 @@ defmodule OliWeb.Sections.EditView do
   # when no LTI deployment sets it.
   defp form_fields(%Section{} = section, is_admin) do
     [
+      :uses_facilitator,
       :title,
       :description,
       :welcome_title,

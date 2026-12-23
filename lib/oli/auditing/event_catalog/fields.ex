@@ -167,19 +167,21 @@ defmodule Oli.Auditing.EventCatalog.Fields do
   @doc "Section, product, and blueprint settings (`Oli.Delivery.Sections.Section`)."
   @spec section_settings() :: policy()
   def section_settings do
-    values(~w(title description start_date end_date registration_open open_and_free
+    values(
+      ~w(title description start_date end_date registration_open uses_facilitator open_and_free
       requires_enrollment skip_email_verification status cover_image visibility
       display_curriculum_item_numbering contains_discussions contains_explorations
       contains_deliberate_practice required_survey_resource_id class_modality class_days
       course_section_number preferred_scheduling_time apply_major_updates welcome_title
       encouraging_subtitle agenda timezone brand_id publisher_id customizations institution_id
-      unnumbered_unit_ids)a)
+      unnumbered_unit_ids)a
+    )
     |> Map.merge(secrets(~w(invite_token passcode)a))
   end
 
   @doc "Enrollment and instructor access state."
   @spec enrollment() :: policy()
-  def enrollment, do: values(~w(status context_roles date_expires)a)
+  def enrollment, do: values(~w(status context_roles role_overridden date_expires)a)
 
   @doc "Publication application and update policy."
   @spec publication() :: policy()

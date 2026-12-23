@@ -3,6 +3,9 @@ defmodule OliWeb.LtiRedirectTest do
 
   import Oli.Factory
 
+  alias Lti_1p3.Roles.{ContextRoles, PlatformRoles}
+  alias Oli.Accounts
+  alias Oli.Delivery.Sections
   alias OliWeb.LtiRedirect
 
   @telemetry_prefix [:oli, :lti]
@@ -44,6 +47,66 @@ defmodule OliWeb.LtiRedirectTest do
 
       assert redirected_to(conn) == "/sections/#{second_section.slug}"
       refute redirected_to(conn) == "/sections/#{first_section.slug}"
+    end
+
+    test "saved launch roles cannot restore instructor routing after designation or clearing", %{
+      conn: conn
+    } do
+      section = insert(:section, type: :enrollable)
+      user = insert(:user, independent_learner: false)
+      admin = insert(:author, system_role_id: Oli.Accounts.SystemRole.role_id().system_admin)
+      learner = Lti_1p3.Roles.ContextRoles.get_role(:context_learner)
+      {:ok, _} = Oli.Delivery.Sections.enroll(user.id, section.id, [learner])
+      claims = lti_params(section, "Instructor", %{})
+
+      for choice <- [learner.id, :clear_override] do
+        assert {:ok, _} =
+                 Oli.Delivery.Sections.RoleDesignation.change_role(
+                   admin,
+                   section.id,
+                   user.id,
+                   choice
+                 )
+
+        response =
+          conn
+          |> assign(:current_user, user)
+          |> LtiRedirect.redirect_from_lti_params(claims, source: :latest_user_lti_params)
+
+        assert redirected_to(response) == "/sections/#{section.slug}"
+      end
+    end
+
+    for role <- [:institution_administrator, :system_administrator] do
+      @admin_role PlatformRoles.get_role(role)
+
+      test "an enrolled LMS #{role} lands on Manage only within its institution" do
+        home = insert(:section, type: :enrollable)
+        other = insert(:section, type: :enrollable)
+        admin = insert(:user, independent_learner: false, lti_institution_id: home.institution_id)
+
+        {:ok, admin} =
+          Accounts.Audited.sync_platform_roles(
+            Oli.Auditing.Context.for_system(:provider_provisioning),
+            admin.id,
+            [@admin_role]
+          )
+
+        learner = ContextRoles.get_role(:context_learner)
+        {:ok, _} = Sections.enroll(admin.id, home.id, [learner])
+        {:ok, _} = Sections.enroll(admin.id, other.id, [learner])
+
+        assert LtiRedirect.launch_destination(lti_params(home, "Learner", %{}), user: admin) ==
+                 {:redirect, "/sections/#{home.slug}/manage"}
+
+        assert LtiRedirect.launch_destination(lti_params(other, "Learner", %{}), user: admin) ==
+                 {:redirect, "/sections/#{other.slug}"}
+
+        {:ok, _} = Sections.enroll(admin.id, home.id, [learner], :suspended)
+
+        assert LtiRedirect.launch_destination(lti_params(home, "Learner", %{}), user: admin) ==
+                 {:redirect, "/sections/#{home.slug}"}
+      end
     end
 
     test "emits redirect resolution telemetry with transport method", %{conn: conn} do
@@ -274,6 +337,12 @@ defmodule OliWeb.LtiRedirectTest do
         user = insert(:user, independent_learner: false)
         section = insert(:section)
 
+        role = if @role == "Instructor", do: :context_instructor, else: :context_learner
+
+        Oli.Delivery.Sections.enroll(user.id, section.id, [
+          Lti_1p3.Roles.ContextRoles.get_role(role)
+        ])
+
         claims =
           lti_params(section, @role, %{
             "torus_resource_type" => "page",
@@ -289,8 +358,8 @@ defmodule OliWeb.LtiRedirectTest do
 
         assert redirected_to(response) == "/sections/#{section.slug}#{@suffix}"
 
-        assert LtiRedirect.launch_destination(claims) ==
-                 LtiRedirect.launch_destination(lti_params(section, @role, %{}))
+        assert LtiRedirect.launch_destination(claims, user: user) ==
+                 LtiRedirect.launch_destination(lti_params(section, @role, %{}), user: user)
       end
     end
 
