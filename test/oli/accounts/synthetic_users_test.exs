@@ -17,15 +17,13 @@ defmodule Oli.Accounts.SyntheticUsersTest do
     }
   end
 
-  test "synthetic?/1 tells generated users apart from real ones, by struct and by id", ctx do
+  test "synthetic?/1 tells generated users apart from real ones", ctx do
     for user <- [ctx.hidden, ctx.preview] do
       assert SyntheticUsers.synthetic?(user)
-      assert SyntheticUsers.synthetic?(user.id)
     end
 
     for user <- [ctx.real, ctx.real_without_hidden] do
       refute SyntheticUsers.synthetic?(user)
-      refute SyntheticUsers.synthetic?(user.id)
     end
 
     refute SyntheticUsers.synthetic?(nil)

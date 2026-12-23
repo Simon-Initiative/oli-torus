@@ -2,8 +2,8 @@ defmodule Oli.Delivery.Snapshots.Worker do
   use Oban.Worker, queue: :snapshots, max_attempts: 3
 
   import Ecto.Query, warn: false
+  import Oli.Accounts.SyntheticUsers, only: [is_synthetic: 1]
   alias Oli.Repo
-  alias Oli.Accounts.SyntheticUsers
   alias Oli.Analytics.Summary
   alias Oli.Analytics.Summary.AttemptGroup
   alias Oli.Analytics.XAPI.StatementBundle
@@ -54,7 +54,7 @@ defmodule Oli.Delivery.Snapshots.Worker do
 
   defp perform_for_section(part_attempt_guids, section, emit_fn) do
     # Fetch all the necessary context information to be able to create snapshots
-    results =
+    {results, synthetic_flags} =
       from(pa in PartAttempt,
         join: aa in ActivityAttempt,
         on: pa.activity_attempt_id == aa.id,
@@ -62,17 +62,22 @@ defmodule Oli.Delivery.Snapshots.Worker do
         on: aa.resource_attempt_id == ra.id,
         join: a in ResourceAccess,
         on: ra.resource_access_id == a.id,
+        left_join: u in assoc(a, :user),
         join: r2 in Revision,
         on: aa.revision_id == r2.id,
         where: pa.attempt_guid in ^part_attempt_guids and pa.lifecycle_state == :evaluated,
-        select: {pa, aa, ra, a, r2}
+        select: {{pa, aa, ra, a, r2}, is_synthetic(u)}
       )
       |> Repo.all()
+      |> Enum.unzip()
 
-    create_and_emit_snapshot(results, section, emit_fn)
+    # The flag is nil when the user was deleted
+    synthetic? = List.first(synthetic_flags) == true
+
+    create_and_emit_snapshot(results, synthetic?, section, emit_fn)
   end
 
-  defp create_and_emit_snapshot(results, section, emit_fn) do
+  defp create_and_emit_snapshot(results, synthetic?, section, emit_fn) do
     # Determine the project id
     project_id =
       case results do
@@ -84,7 +89,6 @@ defmodule Oli.Delivery.Snapshots.Worker do
       end
 
     attempt_group = AttemptGroup.from_attempt_summary(results, project_id, host_name())
-    synthetic? = synthetic_user?(attempt_group)
 
     # LearningModel owns model-version dispatch. The AttemptGroup is intentionally
     # built once and reused so learning model, summaries, and xAPI share the same
@@ -107,11 +111,6 @@ defmodule Oli.Delivery.Snapshots.Worker do
       e -> e
     end
   end
-
-  defp synthetic_user?(nil), do: false
-
-  defp synthetic_user?(%AttemptGroup{context: context}),
-    do: SyntheticUsers.synthetic?(context.user_id)
 
   # Synthetic users keep their own progress and proficiency, but add nothing to the course
   # statistics.

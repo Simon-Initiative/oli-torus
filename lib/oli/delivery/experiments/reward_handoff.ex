@@ -7,10 +7,10 @@ defmodule Oli.Delivery.Experiments.RewardHandoff do
   """
 
   import Ecto.Query, warn: false
+  import Oli.Accounts.SyntheticUsers, only: [is_synthetic: 1]
 
   require Logger
 
-  alias Oli.Accounts.SyntheticUsers
   alias Oli.Delivery.Attempts.Core.{ResourceAccess, ResourceAttempt}
   alias Oli.Delivery.Sections.Section
 
@@ -46,7 +46,7 @@ defmodule Oli.Delivery.Experiments.RewardHandoff do
         :ok
 
       context ->
-        case SyntheticUsers.synthetic?(context.user_id) do
+        case context.synthetic? do
           true -> :ok
           false -> process_resource_attempt_context(context)
         end
@@ -111,6 +111,7 @@ defmodule Oli.Delivery.Experiments.RewardHandoff do
       on: section.id == resource_access.section_id,
       join: enrollment in Oli.Delivery.Sections.Enrollment,
       on: enrollment.section_id == section.id and enrollment.user_id == resource_access.user_id,
+      join: user in assoc(resource_access, :user),
       where: resource_attempt.id == ^resource_attempt_id,
       select: %{
         resource_attempt: resource_attempt,
@@ -118,7 +119,8 @@ defmodule Oli.Delivery.Experiments.RewardHandoff do
         section_id: section.id,
         project_id: section.base_project_id,
         enrollment_id: enrollment.id,
-        user_id: resource_access.user_id
+        user_id: resource_access.user_id,
+        synthetic?: is_synthetic(user)
       }
     )
     |> Repo.one()
