@@ -8,19 +8,12 @@ export const objectivesForAttachment = (
   attachmentType?: AttachmentType,
   loWellFormed?: boolean,
 ): ObjectiveOption[] => {
-  if (!loWellFormed) return objectives;
+  if (!loWellFormed || attachmentType !== 'activity') return objectives;
 
-  switch (attachmentType) {
-    case 'page':
-      return objectives.filter((objective) => !objective.parentIds?.length);
-    case 'activity':
-      return objectives.map((objective) => ({
-        ...objective,
-        disabled: !objective.parentIds?.length,
-      }));
-    default:
-      return objectives;
-  }
+  return objectives.map((objective) => ({
+    ...objective,
+    disabled: !objective.parentIds?.length,
+  }));
 };
 
 export const canCreateObjective = (
