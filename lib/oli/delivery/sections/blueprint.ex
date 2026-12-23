@@ -1,7 +1,9 @@
 defmodule Oli.Delivery.Sections.Blueprint do
   import Ecto.Query, warn: false
 
+  alias Oli.Accounts
   alias Oli.Accounts.Author
+  alias Oli.Authoring.Authors.AuthorProject
   alias Oli.Authoring.Course.Project
   alias Oli.Authoring.Course.ProjectVisibility
   alias Oli.Publishing.Publications.Publication
@@ -55,22 +57,43 @@ defmodule Oli.Delivery.Sections.Blueprint do
     |> Repo.all()
   end
 
+  @doc """
+  Checks whether the author belongs to the blueprint's base project.
+  """
   def is_author_of_blueprint?(section_slug, author_id) do
-    query =
-      from(
-        s in Oli.Delivery.Sections.Section,
-        join: p in Project,
-        on: s.base_project_id == p.id,
-        join: a in Oli.Authoring.Authors.AuthorProject,
-        on: a.project_id == p.id,
-        where: s.slug == ^section_slug and s.type == :blueprint and a.author_id == ^author_id,
-        select: s
-      )
+    authored_blueprints(author_id)
+    |> where([s], s.slug == ^section_slug)
+    |> Repo.exists?()
+  end
 
-    case Repo.aggregate(query, :count, :id) do
-      0 -> false
-      _ -> true
-    end
+  @doc """
+  Returns the blueprint ID for certificate downloads by admins or authors with
+  accepted membership in its base project. Returns nil when access is denied.
+  """
+  def get_authorized_blueprint_id(product_id, %Author{} = author) do
+    query =
+      case Accounts.at_least_content_admin?(author) do
+        true ->
+          blueprints()
+
+        false ->
+          authored_blueprints(author.id) |> where([_, membership], membership.status == :accepted)
+      end
+
+    query
+    |> where([s], s.id == ^product_id)
+    |> select([s], s.id)
+    |> Repo.one()
+  end
+
+  defp blueprints do
+    from s in Section, where: s.type == :blueprint
+  end
+
+  defp authored_blueprints(author_id) do
+    from s in blueprints(),
+      join: a in AuthorProject,
+      on: a.project_id == s.base_project_id and a.author_id == ^author_id
   end
 
   @doc """

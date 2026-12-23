@@ -1,9 +1,8 @@
 defmodule OliWeb.GrantedCertificatesController do
   use OliWeb, :controller
 
-  alias Oli.Accounts
   alias Oli.Analytics.DataTables.DataTable
-  alias Oli.Delivery.{Certificates, Sections}
+  alias Oli.Delivery.Certificates
   alias Oli.Delivery.Sections.Blueprint
   alias OliWeb.Common.Utils
 
@@ -12,16 +11,9 @@ defmodule OliWeb.GrantedCertificatesController do
   authors of the template's base project.
   """
   def download_granted_certificates(conn, %{"product_id" => product_id}) do
-    author = conn.assigns.current_author
-
-    with %Sections.Section{} = product <-
-           Sections.get_section_by(id: product_id, type: :blueprint),
-         true <-
-           Accounts.at_least_content_admin?(author) or
-             Blueprint.is_author_of_blueprint?(product.slug, author.id) do
-      send_certificates_csv(conn, product.id)
-    else
-      _ -> send_resp(conn, :not_found, "")
+    case Blueprint.get_authorized_blueprint_id(product_id, conn.assigns.current_author) do
+      nil -> send_resp(conn, :not_found, "")
+      id -> send_certificates_csv(conn, id)
     end
   end
 
