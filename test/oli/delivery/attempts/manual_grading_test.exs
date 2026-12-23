@@ -256,6 +256,41 @@ defmodule Oli.Delivery.Attempts.ManualGradingTest do
       |> add_evaluated_activity(:attempt2, :activity_e, :attempt_2e)
     end
 
+    test "attempts of hidden and preview users are left out", %{
+      section: section,
+      user1: user1,
+      user2: user2
+    } do
+      browse = fn ->
+        ManualGrading.browse_submitted_attempts(
+          section,
+          %Paging{limit: 10, offset: 0},
+          %Sorting{field: :date_submitted, direction: :desc},
+          %BrowseOptions{
+            user_ids: [],
+            activity_ids: [],
+            page_ids: [],
+            graded: nil,
+            text_search: nil
+          }
+        )
+      end
+
+      assert length(browse.()) == 8
+
+      user2 |> Ecto.Changeset.change(is_preview: true, author_id: nil) |> Repo.update!()
+
+      attempts = browse.()
+      assert length(attempts) == 4
+      assert Enum.all?(attempts, &(&1.user.id == user1.id and &1.total_count == 4))
+      assert ManualGrading.has_submitted_attempts(section)
+
+      user1 |> Ecto.Changeset.change(hidden: true) |> Repo.update!()
+
+      assert browse.() == []
+      refute ManualGrading.has_submitted_attempts(section)
+    end
+
     test "basic browsing", %{
       section: section,
       user1: user1,

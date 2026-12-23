@@ -1,5 +1,6 @@
 defmodule Oli.Accounts do
   import Ecto.Query, warn: false
+  import Oli.Accounts.SyntheticUsers, only: [is_synthetic: 1]
   import Oli.Utils, only: [value_or: 2]
 
   alias Ecto.Multi
@@ -32,6 +33,10 @@ defmodule Oli.Accounts do
 
   @invitation_validity_in_days 30
 
+  @doc """
+  Browses the real users of the system. Synthetic users (see `Oli.Accounts.SyntheticUsers`) are
+  never listed.
+  """
   @spec browse_users(
           Oli.Repo.Paging.t(),
           Oli.Repo.Sorting.t(),
@@ -70,6 +75,7 @@ defmodule Oli.Accounts do
       |> join(:left, [u, _e], a in "authors", on: u.author_id == a.id)
       |> where(^filter_by_text)
       |> where(^filter_by_guest)
+      |> where([u], not is_synthetic(u))
       |> limit(^limit)
       |> offset(^offset)
       |> preload(:author)

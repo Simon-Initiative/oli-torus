@@ -5,10 +5,12 @@ defmodule Oli.Delivery.GrantedCertificates do
   use OliWeb, :verified_routes
 
   import Ecto.Query, warn: false
+  import Oli.Accounts.SyntheticUsers, only: [is_synthetic: 1]
   require Logger
 
   alias Ecto.Changeset
   alias ExAws.Lambda
+  alias Oli.Accounts.SyntheticUsers
   alias Oli.Delivery.Sections.Certificates.Workers.{GeneratePdf, Mailer}
   alias Oli.Delivery.Attempts.Core.ResourceAccess
   alias Oli.Delivery.Certificates.CertificateRenderer
@@ -117,11 +119,19 @@ defmodule Oli.Delivery.GrantedCertificates do
   _docp = """
   Whenever we grant a certificate in a course that requires instructor approval,
   this function will schedule all the jobs to send an email to the instructors of that course.
+  Instructors do not see synthetic users, so they are not asked to approve their certificates.
   """
 
   defp notify_instructors(gc) do
     gc = Repo.preload(gc, [:user, certificate: [:section]])
 
+    case SyntheticUsers.synthetic?(gc.user) do
+      true -> :ok
+      false -> do_notify_instructors(gc)
+    end
+  end
+
+  defp do_notify_instructors(gc) do
     Oli.Delivery.Sections.get_instructors_for_section(gc.certificate.section_id)
     |> Enum.map(fn instructor ->
       Mailer.new(%{
@@ -192,6 +202,7 @@ defmodule Oli.Delivery.GrantedCertificates do
   @doc """
   Fetches all the students that have a granted certificate in the given section with status :earned or :denied,
   and sends them an email with the corresponding template (if they have not been sent yet).
+  Synthetic users (see `Oli.Accounts.SyntheticUsers`) are left out.
   """
   def bulk_send_certificate_status_email(section_slug, instructor_email) do
     granted_certificates =
@@ -203,6 +214,7 @@ defmodule Oli.Delivery.GrantedCertificates do
           where: s.slug == ^section_slug,
           where: gc.state in [:earned, :denied],
           where: gc.student_email_sent == false,
+          where: not is_synthetic(student),
           preload: [
             user: student,
             certificate:
@@ -290,16 +302,19 @@ defmodule Oli.Delivery.GrantedCertificates do
   @doc """
   Counts the number of granted certificates in the given section that have not been emailed to the students yet.
   (that have the student_email_sent field set to false).
-  This count won't include students that haven't yet acomplished the certificate (there is no GrantedCertificate record).
+  This count won't include students that haven't yet acomplished the certificate (there is no GrantedCertificate record)
+  nor synthetic users (see `Oli.Accounts.SyntheticUsers`).
   """
   def certificate_pending_email_notification_count(section_slug) do
     Repo.one(
       from gc in GrantedCertificate,
         join: cert in assoc(gc, :certificate),
         join: s in assoc(cert, :section),
+        join: student in assoc(gc, :user),
         where: gc.state in [:earned, :denied],
         where: s.slug == ^section_slug,
         where: gc.student_email_sent == false,
+        where: not is_synthetic(student),
         select: count(gc.id)
     )
   end
