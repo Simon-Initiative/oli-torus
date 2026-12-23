@@ -1,7 +1,7 @@
 defmodule Oli.Delivery.CustomLogs.LegacyLogsTest do
   use Oli.DataCase
 
-  alias Oli.Delivery.CustomLogs.LegacyLogs
+  alias Oli.Delivery.CustomLogs.{CustomActivityLog, LegacyLogs}
   alias Oli.Delivery.Attempts.Core, as: Attempts
   alias Oli.Delivery.Attempts.PageLifecycle.Hierarchy
   alias Oli.Delivery.Attempts.PageLifecycle.VisitContext
@@ -20,6 +20,31 @@ defmodule Oli.Delivery.CustomLogs.LegacyLogsTest do
       """
 
       assert LegacyLogs.create(xml_doc, "https://test.edu") == :ok
+    end
+
+    test "only stores the logs of real users", %{attempt_guid: attempt_guid, user1: user} do
+      xml_doc = """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <log_action external_object_id="#{attempt_guid}" action_id="SUBMIT_ATTEMPT" info_type="externalId">
+        80
+      </log_action>
+      """
+
+      hidden = user |> Ecto.Changeset.change(hidden: true) |> Repo.update!()
+      assert LegacyLogs.create(xml_doc, "https://test.edu") == :ok
+
+      preview =
+        hidden
+        |> Ecto.Changeset.change(hidden: false, is_preview: true, author_id: nil)
+        |> Repo.update!()
+
+      assert LegacyLogs.create(xml_doc, "https://test.edu") == :ok
+      assert Repo.aggregate(CustomActivityLog, :count) == 0
+
+      preview |> Ecto.Changeset.change(is_preview: false) |> Repo.update!()
+
+      assert LegacyLogs.create(xml_doc, "https://test.edu") == :ok
+      assert Repo.aggregate(CustomActivityLog, :count) == 1
     end
 
     @tag :skip_if_no_python

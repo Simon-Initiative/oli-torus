@@ -8,7 +8,9 @@ defmodule Oli.Analytics.Summary.EventualCorrectness do
   """
 
   import Ecto.Query
+  import Oli.Accounts.SyntheticUsers, only: [is_synthetic: 1]
 
+  alias Oli.Accounts.{SyntheticUsers, User}
   alias Oli.Activities.AdaptiveParts
   alias Oli.Analytics.Summary.ResourceSummary
   alias Oli.Delivery.Sections.{Section, SectionsProjectsPublications}
@@ -105,9 +107,25 @@ defmodule Oli.Analytics.Summary.EventualCorrectness do
 
   # Section-wide counters identify attempted parts whose learner summaries
   # are entirely missing. Keep them as NULL instead of
-  # silently dropping that section from a project-wide denominator.
+  # silently dropping that section from a project-wide denominator. When a
+  # synthetic user attempted the part, the counters are taken as theirs and the
+  # section is left out.
   defp include_missing_sections(counts, scope, resource_type_id, opts) do
+    synthetic_summaries =
+      from(own in ResourceSummary,
+        join: u in User,
+        on: u.id == own.user_id,
+        where:
+          own.project_id == -1 and own.section_id == parent_as(:rollup).section_id and
+            own.resource_id == parent_as(:rollup).resource_id and
+            own.resource_type_id == parent_as(:rollup).resource_type_id and
+            fragment("? IS NOT DISTINCT FROM ?", own.part_id, parent_as(:rollup).part_id),
+        where: is_synthetic(u),
+        select: 1
+      )
+
     from(s in ResourceSummary,
+      as: :rollup,
       left_join: ec in subquery(counts),
       on:
         ec.section_id == s.section_id and ec.resource_id == s.resource_id and
@@ -116,6 +134,7 @@ defmodule Oli.Analytics.Summary.EventualCorrectness do
       where: s.project_id == -1 and s.user_id == -1 and s.section_id != -1 and s.num_attempts > 0,
       where: s.resource_type_id == ^resource_type_id,
       where: ^scope,
+      where: not is_nil(ec.section_id) or not exists(synthetic_summaries),
       distinct: [s.section_id, s.resource_id, s.resource_type_id, s.part_id],
       select: %{
         resource_id: s.resource_id,
@@ -185,6 +204,7 @@ defmodule Oli.Analytics.Summary.EventualCorrectness do
       where: s.resource_type_id == ^activity_type_id,
       where: ^scope
     )
+    |> SyntheticUsers.exclude_synthetic()
   end
 
   defp filter_resources(query, nil), do: query

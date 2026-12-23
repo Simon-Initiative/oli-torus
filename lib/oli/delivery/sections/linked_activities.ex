@@ -12,6 +12,7 @@ defmodule Oli.Delivery.Sections.LinkedActivities do
   """
 
   import Ecto.Query
+  import Oli.Accounts.SyntheticUsers, only: [is_synthetic: 1]
 
   alias Oli.Activities
   alias Oli.Analytics.Summary.{ResourceSummary, ResponseSummary}
@@ -377,10 +378,12 @@ defmodule Oli.Delivery.Sections.LinkedActivities do
       on: activity_attempt.resource_attempt_id == resource_attempt.id,
       join: resource_access in ResourceAccess,
       on: resource_attempt.resource_access_id == resource_access.id,
+      join: user in assoc(resource_access, :user),
       where:
         resource_access.section_id == ^section_id and
           activity_attempt.resource_id in ^activity_ids and
           activity_attempt.lifecycle_state == :evaluated,
+      where: not is_synthetic(user),
       group_by: activity_attempt.resource_id,
       select: {
         activity_attempt.resource_id,
