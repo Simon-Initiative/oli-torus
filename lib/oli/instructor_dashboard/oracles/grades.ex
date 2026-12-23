@@ -8,6 +8,7 @@ defmodule Oli.InstructorDashboard.Oracles.Grades do
   require Logger
 
   import Ecto.Query, warn: false
+  import Oli.Accounts.SyntheticUsers, only: [is_synthetic: 1]
 
   alias Oli.Dashboard.OracleContext
   alias Oli.Delivery.Attempts.Core.ResourceAccess
@@ -131,6 +132,7 @@ defmodule Oli.InstructorDashboard.Oracles.Grades do
           where:
             e.section_id == ^section_id and e.status == :enrolled and ecr.id == ^learner_role_id and
               is_nil(ra.id),
+          where: not is_synthetic(u),
           order_by: [asc: u.family_name, asc: u.given_name, asc: u.email, asc: u.id],
           distinct: u.id,
           select: %{
@@ -234,6 +236,8 @@ defmodule Oli.InstructorDashboard.Oracles.Grades do
       join: e in Enrollment,
       on: e.section_id == ra.section_id and e.user_id == ra.user_id and e.status == :enrolled,
       join: ecr in assoc(e, :context_roles),
+      join: u in assoc(e, :user),
+      where: not is_synthetic(u),
       where:
         ra.section_id == ^section_id and
           ra.resource_id in ^page_ids and
@@ -252,7 +256,9 @@ defmodule Oli.InstructorDashboard.Oracles.Grades do
 
     from(e in Enrollment,
       join: ecr in assoc(e, :context_roles),
+      join: u in assoc(e, :user),
       where: e.section_id == ^section_id and e.status == :enrolled and ecr.id == ^learner_role_id,
+      where: not is_synthetic(u),
       select: count(e.id, :distinct)
     )
     |> Repo.one()

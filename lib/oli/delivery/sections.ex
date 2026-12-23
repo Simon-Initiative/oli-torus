@@ -3,6 +3,7 @@ defmodule Oli.Delivery.Sections do
   The Sections context.
   """
   import Ecto.Query, warn: false
+  import Oli.Accounts.SyntheticUsers, only: [is_synthetic: 1]
 
   alias Oli.Delivery.Sections.MinimalHierarchy
   alias Oli.Delivery.Sections.EnrollmentContextRole
@@ -107,6 +108,7 @@ defmodule Oli.Delivery.Sections do
       on: p.enrollment_id == e.id and not is_nil(p.application_date),
       where: s.slug == ^section_slug,
       where: ecr.id in ^context_ids,
+      where: not is_synthetic(u),
       select: {u, ecr.id, e, p},
       preload: [user: :platform_roles],
       distinct: u.id
@@ -136,6 +138,7 @@ defmodule Oli.Delivery.Sections do
       join: ecr in assoc(e, :context_roles),
       join: u in assoc(e, :user),
       where: s.slug == ^section_slug and e.status == :enrolled and ecr.id == @student_role_id,
+      where: not is_synthetic(u),
       select: u.id
     )
     |> Repo.all()
@@ -147,6 +150,7 @@ defmodule Oli.Delivery.Sections do
   Excluded users are:
   - non-learner context roles (`context_instructor`, `context_content_developer`, `context_administrator`)
   - learners whose enrollment status is not `:enrolled` (e.g. suspended)
+  - synthetic users (see `Oli.Accounts.SyntheticUsers`)
   """
   def excluded_progress_user_ids(section_id) do
     %{excluded_user_ids: excluded_user_ids} = progress_aggregation_inputs(section_id)
@@ -189,11 +193,13 @@ defmodule Oli.Delivery.Sections do
       from(e in Enrollment,
         join: learner_role in EnrollmentContextRole,
         on: learner_role.enrollment_id == e.id,
+        join: u in assoc(e, :user),
         where: e.section_id == ^section_id,
-        group_by: [e.user_id, e.status],
+        group_by: [e.user_id, e.status, u.is_preview, u.hidden],
         select: %{
           user_id: e.user_id,
           enrollment_status: e.status,
+          synthetic: is_synthetic(u),
           has_learner_role:
             fragment("bool_or(? = ?)", learner_role.context_role_id, ^@student_role_id),
           has_non_learner_role:
@@ -208,10 +214,10 @@ defmodule Oli.Delivery.Sections do
       fn row, acc ->
         included? =
           row.enrollment_status == :enrolled and row.has_learner_role and
-            not row.has_non_learner_role
+            not row.has_non_learner_role and not row.synthetic
 
         excluded? =
-          row.has_non_learner_role or
+          row.synthetic or row.has_non_learner_role or
             (row.has_learner_role and row.enrollment_status != :enrolled)
 
         acc =
@@ -298,19 +304,13 @@ defmodule Oli.Delivery.Sections do
         )
       end
 
-    filter_hidden =
-      case options.exclude_hidden do
-        true -> dynamic([u, _], not u.hidden and not u.is_preview)
-        _ -> true
-      end
-
     query =
       User
       |> join(:left, [u], e in Enrollment, on: u.id == e.user_id)
       |> join(:left, [_, e], p in Payment, on: p.enrollment_id == e.id)
       |> where(^filter_by_text)
       |> where(^filter_by_role)
-      |> where(^filter_hidden)
+      |> where([u], not is_synthetic(u))
       |> where([u, e], e.section_id == ^section_id)
       |> limit(^limit)
       |> offset(^offset)
@@ -726,7 +726,8 @@ defmodule Oli.Delivery.Sections do
   end
 
   @doc """
-  Returns a listing of all enrollments for a given section.
+  Returns a listing of all enrollments of real users for a given section. Synthetic users
+  (see `Oli.Accounts.SyntheticUsers`) are left out.
 
   """
   def list_enrollments(section_slug) do
@@ -735,8 +736,10 @@ defmodule Oli.Delivery.Sections do
         e in Enrollment,
         join: s in Section,
         on: e.section_id == s.id,
+        join: u in assoc(e, :user),
         where: s.slug == ^section_slug and s.status == :active and e.status == :enrolled,
-        preload: [:user, :context_roles],
+        where: not is_synthetic(u),
+        preload: [:context_roles, user: u],
         select: e
       )
 
@@ -1246,6 +1249,7 @@ defmodule Oli.Delivery.Sections do
       from(u in User,
         join: e in assoc(u, :enrollments),
         where: e.section_id == parent_as(:section).id,
+        where: not is_synthetic(u),
         order_by: [asc: e.inserted_at],
         limit: 1,
         select: fragment("concat(?, '|', ?, '|', ?)", u.name, u.given_name, u.family_name)
@@ -1258,6 +1262,7 @@ defmodule Oli.Delivery.Sections do
         on: ecr.enrollment_id == e.id,
         where: e.section_id == parent_as(:section).id,
         where: ecr.context_role_id in ^@instructor_role_ids,
+        where: not is_synthetic(u),
         group_by: e.section_id,
         select:
           fragment("array_agg(concat(?, '|', ?, '|', ?))", u.name, u.given_name, u.family_name)
@@ -1744,10 +1749,12 @@ defmodule Oli.Delivery.Sections do
         on: e.section_id == s.id,
         join: ecr in EnrollmentContextRole,
         on: e.id == ecr.enrollment_id,
+        join: u in assoc(e, :user),
         where:
           s.id in ^section_ids and e.status == :enrolled and
             ecr.context_role_id in ^@instructor_role_ids,
-        preload: [:user],
+        where: not is_synthetic(u),
+        preload: [user: u],
         select: {s.id, e}
       )
 
@@ -6582,6 +6589,7 @@ defmodule Oli.Delivery.Sections do
         where:
           enrollment.section_id == ^section_id and
             enrollment_context_role.context_role_id == ^student_context_role_id,
+        where: not is_synthetic(user),
         select: {user, enrollment}
       )
     )
@@ -6604,16 +6612,19 @@ defmodule Oli.Delivery.Sections do
       from(enrollment in Enrollment,
         join: enrollment_context_role in EnrollmentContextRole,
         on: enrollment_context_role.enrollment_id == enrollment.id,
+        join: user in User,
+        on: enrollment.user_id == user.id,
         where:
           enrollment.section_id == ^section_id and
-            enrollment_context_role.context_role_id in ^@instructor_role_ids
+            enrollment_context_role.context_role_id in ^@instructor_role_ids,
+        where: not is_synthetic(user)
       )
 
     query =
       if ids_only do
         from([e, _] in query, select: e.user_id)
       else
-        from([e, _] in query, join: user in User, on: e.user_id == user.id, select: user)
+        from([_, _, user] in query, select: user)
       end
 
     Repo.all(query)

@@ -1,5 +1,6 @@
 defmodule Oli.Delivery.Sections.Browse do
   import Ecto.Query, warn: false
+  import Oli.Accounts.SyntheticUsers, only: [is_synthetic: 1]
 
   alias Oli.Delivery.Sections.EnrollmentContextRole
   alias Lti_1p3.Roles.ContextRoles
@@ -137,6 +138,7 @@ defmodule Oli.Delivery.Sections.Browse do
         on:
           ecr.enrollment_id == e.id and ecr.context_role_id in ^Sections.get_instructor_role_ids() and
             e.status == :enrolled,
+        where: not is_synthetic(u),
         select: %{
           name:
             fragment(
@@ -311,6 +313,7 @@ defmodule Oli.Delivery.Sections.Browse do
         join: e in Enrollment,
         on: e.user_id == u.id,
         where: e.section_id == parent_as(:section).id,
+        where: not is_synthetic(u),
         order_by: [asc: e.inserted_at],
         limit: 1,
         select: %{

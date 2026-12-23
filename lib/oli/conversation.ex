@@ -5,6 +5,7 @@ defmodule Oli.Conversation do
   """
 
   import Ecto.Query, warn: false
+  import Oli.Accounts.SyntheticUsers, only: [is_synthetic: 1]
 
   alias Oli.Repo
   alias Oli.Conversation.ConversationMessage
@@ -24,6 +25,7 @@ defmodule Oli.Conversation do
         cm.section_id == ^section_id and
           cm.role in ^["user", "assistant", "function"] and
           ecr.id == ^learner_context_role_id,
+      where: not is_synthetic(u),
       order_by: [asc: u.name],
       group_by: [u.id, cm.section_id, cm.resource_id, cm.user_id],
       select: %{

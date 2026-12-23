@@ -3,6 +3,7 @@ defmodule Oli.Delivery.Certificates do
   The Certificates context
   """
   import Ecto.Query
+  import Oli.Accounts.SyntheticUsers, only: [is_synthetic: 1]
 
   alias Oli.Accounts.Author
   alias Oli.Accounts.User
@@ -72,6 +73,7 @@ defmodule Oli.Delivery.Certificates do
   In case the section is a blueprint, it will return all granted certificates by all courses created based on that product.
 
   The opts filter_by_state can be provided to filter the granted certificates by their state.
+  Certificates of synthetic users (see `Oli.Accounts.SyntheticUsers`) are left out.
   """
 
   def get_granted_certificates_by_section_id(section_id, opts \\ [filter_by_state: []]) do
@@ -94,6 +96,7 @@ defmodule Oli.Delivery.Certificates do
     )
     |> where([gc, c, s, u, u1, a], s.id == ^section_id or s.blueprint_id == ^section_id)
     |> where(^maybe_filter_by_earned_state)
+    |> where([gc, c, s, u], not is_synthetic(u))
     |> select(
       [gc, c, s, u, u1, a],
       %{
@@ -121,6 +124,7 @@ defmodule Oli.Delivery.Certificates do
   @doc """
   Browse granted certificate records.
   In case the section is a blueprint, it will return all granted certificates by all courses created based on that product.
+  Certificates of synthetic users (see `Oli.Accounts.SyntheticUsers`) are left out.
   """
 
   def browse_granted_certificates(
@@ -151,6 +155,7 @@ defmodule Oli.Delivery.Certificates do
       )
       |> where(^filter_by_section_or_blueprint)
       |> where([gc, c, s, u, u1, a], gc.state == :earned)
+      |> where([gc, c, s, u], not is_synthetic(u))
       |> offset(^offset)
       |> limit(^limit)
       |> select(

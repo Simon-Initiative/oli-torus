@@ -1,8 +1,11 @@
 defmodule Oli.Delivery.Attempts.ManualGrading do
   import Ecto.Query, warn: false
+  import Oli.Accounts.SyntheticUsers, only: [is_synthetic: 1]
 
   @moduledoc """
   Manual activity grading.
+
+  Attempts of synthetic users (see `Oli.Accounts.SyntheticUsers`) are never offered for grading.
   """
 
   alias Oli.Repo
@@ -28,10 +31,12 @@ defmodule Oli.Delivery.Attempts.ManualGrading do
       |> join(:left, [_, resource_attempt], ra in ResourceAccess,
         on: resource_attempt.resource_access_id == ra.id
       )
+      |> join(:inner, [_, _, ra], u in assoc(ra, :user))
       |> where(
         [aa, _resource_attempt, resource_access],
         resource_access.section_id == ^section_id and aa.lifecycle_state == :submitted
       )
+      |> where([_aa, _resource_attempt, _resource_access, user], not is_synthetic(user))
 
     Repo.exists?(query)
   end
@@ -392,6 +397,7 @@ defmodule Oli.Delivery.Attempts.ManualGrading do
     |> where(^filter_by_page)
     |> where(^filter_by_graded)
     |> where(^filter_by_text)
+    |> where([_aa, _ra, _rac, user], not is_synthetic(user))
     |> where(
       [aa, _resource_attempt, resource_access, _u, _activity_revision, _resource_revision],
       resource_access.section_id == ^section_id and aa.lifecycle_state == :submitted
