@@ -158,6 +158,7 @@ defmodule Oli.Scenarios.BulkCreateEnrollUsers do
       password_hash: user.password_hash,
       guest: user.guest,
       independent_learner: user.independent_learner,
+      state: %{},
       inserted_at: now,
       updated_at: now
     }

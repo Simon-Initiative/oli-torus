@@ -116,7 +116,8 @@ defmodule Oli.Accounts.Audited.Mutations do
   def invited_user_row(email) do
     now = DateTime.utc_now() |> DateTime.truncate(:second)
     %{changes: changes} = User.invite_changeset(%User{}, %{email: email})
-    Enum.into(changes, %{inserted_at: now, updated_at: now})
+    # insert_all skips schema defaults, so state must be set explicitly.
+    Enum.into(changes, %{state: %{}, inserted_at: now, updated_at: now})
   end
 
   # One statement for every row, as invitation forms and bulk Scenario setup submit them together.
