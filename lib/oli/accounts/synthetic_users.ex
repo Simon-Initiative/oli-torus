@@ -11,7 +11,6 @@ defmodule Oli.Accounts.SyntheticUsers do
   import Ecto.Query, warn: false
 
   alias Oli.Accounts.User
-  alias Oli.Repo
 
   @doc """
   Query expression that is true when the given `Oli.Accounts.User` binding is a synthetic user.
@@ -39,14 +38,11 @@ defmodule Oli.Accounts.SyntheticUsers do
   end
 
   @doc """
-  Returns true if the given user, or the user with the given id, is synthetic.
+  Returns true if the given user is synthetic.
   """
-  @spec synthetic?(User.t() | integer() | nil) :: boolean()
+  @spec synthetic?(User.t() | nil) :: boolean()
   def synthetic?(%User{is_preview: is_preview, hidden: hidden}),
     do: is_preview == true or hidden == true
-
-  def synthetic?(user_id) when is_integer(user_id),
-    do: Repo.exists?(from(u in User, where: u.id == ^user_id and is_synthetic(u)))
 
   def synthetic?(_user), do: false
 end
