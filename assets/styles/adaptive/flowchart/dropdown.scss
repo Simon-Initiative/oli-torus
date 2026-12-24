@@ -7,7 +7,8 @@ janus-dropdown {
 }
 
 /*-- label --*/
-janus-dropdown label {
+janus-dropdown label,
+janus-dropdown .janus-dropdown-label {
   font-family: 'Open Sans';
   font-weight: 700;
   font-size: 16px;
@@ -20,7 +21,8 @@ janus-dropdown .dropdown-input {
   position: relative;
 }
 
-janus-dropdown label:empty {
+janus-dropdown label:empty,
+janus-dropdown .janus-dropdown-label:empty {
   display: none !important;
 }
 
@@ -64,6 +66,16 @@ janus-dropdown .dropdown-input::before {
   right: 16px;
   border-radius: 1px;
   z-index: 10;
+}
+
+/*-- rich dropdown (options with sup/sub/bold/italic) --*/
+/* DropdownRichSelect draws its own gray chevron as an inline background image. In the simple
+   author (flowchart) theme the arrow above is the only one we want, so hide the built-in one. */
+janus-dropdown .janus-dropdown-rich-trigger {
+  background-image: none !important;
+  // Same height as the native select above, so the text is centered and lines up with the arrow.
+  height: 44px !important;
+  min-height: 44px !important;
 }
 
 // /*-- dropdown focused --*/
