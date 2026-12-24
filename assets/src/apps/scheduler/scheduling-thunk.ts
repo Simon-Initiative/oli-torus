@@ -19,6 +19,7 @@ interface StartupPayload {
   display_curriculum_item_numbering: boolean;
   preferred_scheduling_time: string;
   agenda: boolean;
+  timezone: string;
 }
 
 interface ClearPayload {
@@ -54,11 +55,11 @@ export const scheduleAppFlushChanges = createAsyncThunk(
         if (!item) return null;
         return {
           start_date: item.graded
-            ? dateTimeInTorusFormat(item.startDateTime)
+            ? dateTimeInTorusFormat(item.startDateTime, state.scheduler.timezone)
             : dateWithoutTimeLabel(item.startDate),
           end_date:
             item.scheduling_type === 'due_by'
-              ? dateTimeInTorusFormat(item.endDateTime) // For due-by we need the time as well as the date.
+              ? dateTimeInTorusFormat(item.endDateTime, state.scheduler.timezone) // For due-by we need the time as well as the date.
               : dateWithoutTimeLabel(item.endDate),
           id: item.id,
           scheduling_type: item.scheduling_type,
@@ -96,6 +97,7 @@ export const scheduleAppStartup = createAsyncThunk(
       display_curriculum_item_numbering,
       preferred_scheduling_time,
       agenda,
+      timezone,
     }: StartupPayload,
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     thunkAPI,
@@ -110,6 +112,7 @@ export const scheduleAppStartup = createAsyncThunk(
       display_curriculum_item_numbering,
       section_slug,
       agenda,
+      timezone,
     };
   },
 );

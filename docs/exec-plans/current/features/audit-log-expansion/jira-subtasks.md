@@ -341,4 +341,3 @@ Data impact: Use the shared event model. No generic operation registry or new do
 Exclusions: no unrelated domain behavior, new unsupported endpoints, ordinary learning audit or automatic retention. Other coverage areas remain with their named PR owner. No additional pilot/split is planned.
 
 References: `docs/exec-plans/current/features/audit-log-expansion/plan.md`, phase 7; `docs/exec-plans/current/features/audit-log-expansion/requirements.yml`; `docs/exec-plans/current/features/audit-log-expansion/coverage-inventory.md`.
-

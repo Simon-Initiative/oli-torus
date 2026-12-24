@@ -8,7 +8,8 @@ defmodule OliWeb.Components.Header do
 
   alias OliWeb.Components.Delivery.UserAccount
   alias OliWeb.Breadcrumb.BreadcrumbTrailLive
-  alias OliWeb.Common.SessionContext
+  alias OliWeb.Common.{FormatDateTime, SessionContext}
+  alias OliWeb.Icons
 
   attr(:ctx, SessionContext, required: true)
   attr(:section, Section, default: nil)
@@ -43,6 +44,14 @@ defmodule OliWeb.Components.Header do
             </.tech_support_link>
           </div>
         <% end %>
+
+        <div
+          :if={@ctx.user || @ctx.author}
+          class="flex items-center gap-1 mr-4 text-xs md:text-sm font-medium text-Text-text-low whitespace-nowrap"
+        >
+          <Icons.timezone_world class="w-5 h-5" />
+          <span>{FormatDateTime.timezone_label(@ctx.local_tz)}</span>
+        </div>
 
         <%= cond do %>
           <% assigns[:hide_user] == true -> %>
@@ -122,6 +131,13 @@ defmodule OliWeb.Components.Header do
         >
           Support
         </.tech_support_link>
+      </div>
+      <div
+        :if={@ctx.user || @ctx.author}
+        class="flex items-center gap-1 mr-4 text-xs md:text-sm font-medium text-high-24 whitespace-nowrap"
+      >
+        <Icons.timezone_world class="w-5 h-5" />
+        <span>{FormatDateTime.timezone_label(@ctx.local_tz)}</span>
       </div>
     </nav>
     """

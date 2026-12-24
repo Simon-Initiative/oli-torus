@@ -8,7 +8,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
   import OliWeb.Components.Utils
 
   alias Phoenix.LiveView.JS
-  alias OliWeb.Common.SessionContext
+  alias OliWeb.Common.{FormatDateTime, SessionContext}
   alias Oli.Authoring.Course.Project
   alias Oli.Delivery.Sections.Section
   alias Oli.Delivery.Sections.SectionResourceDepot
@@ -106,6 +106,10 @@ defmodule OliWeb.Components.Delivery.Layouts do
           />
         </div>
         <div class="justify-end items-center flex shrink-0">
+          <div class="flex items-center gap-1 mr-4 text-xs md:text-sm font-medium text-Text-text-low whitespace-nowrap">
+            <Icons.timezone_world class="w-5 h-5" />
+            <span>{FormatDateTime.timezone_label(@ctx.local_tz)}</span>
+          </div>
           <div class={[
             "justify-center items-center",
             if(@sidebar_enabled, do: "hidden md:flex", else: "")

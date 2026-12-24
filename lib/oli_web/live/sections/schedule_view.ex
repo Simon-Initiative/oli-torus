@@ -80,6 +80,7 @@ defmodule OliWeb.Sections.ScheduleView do
          start_date: section.start_date,
          end_date: section.end_date,
          preferred_scheduling_time: section.preferred_scheduling_time,
+         timezone: socket.assigns.ctx.local_tz,
          title: section.title,
          section_slug: section.slug,
          display_curriculum_item_numbering: section.display_curriculum_item_numbering,

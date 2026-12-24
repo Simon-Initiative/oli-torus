@@ -477,7 +477,8 @@ defmodule OliWeb.Sections.SectionsTableModelTest do
       section =
         insert(:section,
           start_date: ~U[2024-01-15 10:30:00Z],
-          end_date: ~U[2024-12-15 15:45:00Z]
+          end_date: ~U[2024-12-15 15:45:00Z],
+          timezone: "America/Chicago"
         )
 
       %{ctx: ctx, section: section}
@@ -489,12 +490,12 @@ defmodule OliWeb.Sections.SectionsTableModelTest do
       start_rendered =
         SectionsTableModel.custom_render(assigns, section, %ColumnSpec{name: :start_date})
 
-      assert rendered_to_string(start_rendered) =~ "January 15, 2024 05:30 AM"
+      assert rendered_to_string(start_rendered) =~ "January 15, 2024 05:30 AM (EST)"
 
       end_rendered =
         SectionsTableModel.custom_render(assigns, section, %ColumnSpec{name: :end_date})
 
-      assert rendered_to_string(end_rendered) =~ "December 15, 2024"
+      assert rendered_to_string(end_rendered) =~ "December 15, 2024 10:45 AM (EST)"
     end
   end
 

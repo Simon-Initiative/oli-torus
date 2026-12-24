@@ -192,6 +192,9 @@ defmodule OliWeb.Users.AuthorsDetailViewTest do
 
       {:ok, view, _html} = live(conn, authors_detail_view(author.id))
 
+      assert render(view) =~ ~r/Date Created \([A-Z]{2,4}\)/
+      assert render(view) =~ ~r/Most Recent Edit \([A-Z]{2,4}\)/
+
       assert view
              |> element("#author_projects table tr[id='#{project_1.id}']")
              |> render() =~
