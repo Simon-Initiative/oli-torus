@@ -6,8 +6,9 @@ defmodule Oli.Delivery.Proficiency.LktAoa do
   instead derive from effective children and require at least one child with
   three attempts. Once eligible, all available children contribute to the
   attempt-weighted score, including children below three attempts.
-  Confidence is calculated from each persisted unique-part count using current
-  configuration before any parent or scope aggregation.
+  Direct confidence is calculated from each persisted unique-part count using
+  current configuration. Parent confidence is the share of effective children
+  with at least three attempts, including unattempted children in the total.
   Parent rows are deliberately ignored because derived state would become stale
   whenever any child changes.
   """
@@ -247,7 +248,12 @@ defmodule Oli.Delivery.Proficiency.LktAoa do
     end
   end
 
-  @doc "Bulk-reads direct and effective-parent estimates using one learning-state query."
+  @doc """
+  Bulk-reads direct and effective-parent estimates using one learning-state query.
+
+  Parent confidence measures the share of effective children with at least three
+  attempts. It is unavailable when the learner has no attempts on any child.
+  """
   def estimates_for_objectives(%Section{id: section_id}, user_ids, objective_ids, _opts) do
     user_ids = normalize_ids(user_ids)
     objective_ids = normalize_ids(objective_ids)
@@ -352,7 +358,7 @@ defmodule Oli.Delivery.Proficiency.LktAoa do
 
   defp build_estimate(section_id, user_id, objective_id, child_ids, states, cutoffs) do
     child_states = Enum.flat_map(child_ids, &List.wrap(Map.get(states, {user_id, &1})))
-    parent_estimate(section_id, user_id, objective_id, child_states, cutoffs)
+    parent_estimate(section_id, user_id, objective_id, child_states, length(child_ids), cutoffs)
   end
 
   defp direct_estimate(section_id, user_id, objective_id, nil, _cutoffs) do
@@ -375,19 +381,22 @@ defmodule Oli.Delivery.Proficiency.LktAoa do
     )
   end
 
-  defp parent_estimate(section_id, user_id, objective_id, states, cutoffs) do
+  defp parent_estimate(section_id, user_id, objective_id, states, child_count, cutoffs) do
     attempt_count = Enum.sum(Enum.map(states, & &1.attempt_count))
     unique_part_count = Enum.sum(Enum.map(states, & &1.unique_activity_part_count))
+    sufficient_child_count = Enum.count(states, &(&1.attempt_count >= @minimum_attempts))
+    score = attempt_weighted_aoa(states, attempt_count)
 
-    # Parent AOA is evidence-weighted by tagged opportunities. Confidence stays
-    # separate and uses the same weights so it never alters proficiency itself.
-    score = weighted_average(states, :aoa, attempt_count)
-    confidence = weighted_average(states, :confidence, attempt_count)
+    confidence =
+      case attempt_count do
+        0 -> nil
+        _ -> sufficient_child_count / child_count
+      end
 
     label =
-      case Enum.any?(states, &(&1.attempt_count >= @minimum_attempts)) do
-        true -> direct_label(score, attempt_count, cutoffs)
-        false -> :not_enough_information
+      case sufficient_child_count do
+        0 -> :not_enough_information
+        _ -> direct_label(score, attempt_count, cutoffs)
       end
 
     visible_score = if label == :not_enough_information, do: nil, else: score
@@ -463,11 +472,11 @@ defmodule Oli.Delivery.Proficiency.LktAoa do
     end
   end
 
-  defp weighted_average(_states, _field, 0), do: nil
+  defp attempt_weighted_aoa(_states, 0), do: nil
 
-  defp weighted_average(states, field, total_attempts) do
+  defp attempt_weighted_aoa(states, total_attempts) do
     Enum.reduce(states, 0.0, fn state, total ->
-      total + Map.fetch!(state, field) * state.attempt_count
+      total + state.aoa * state.attempt_count
     end) / total_attempts
   end
 
