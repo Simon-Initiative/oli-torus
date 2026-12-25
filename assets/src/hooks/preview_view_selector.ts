@@ -3,7 +3,10 @@
 // Implements the listbox pattern: the trigger exposes aria-expanded and controls a listbox whose
 // options expose aria-selected. Choosing the other view navigates with a full page load, so the
 // announcement and the focus restore happen on the next page via sessionStorage.
-import { withPreviewContextUrl } from '../phoenix/preview_context';
+//
+// It also handles the first-use guidance next to the selector, which stays on the page until its
+// dismissal is saved.
+import { withPreviewContextHeader, withPreviewContextUrl } from '../phoenix/preview_context';
 
 const SWITCHED_VIEW_KEY = 'torus-preview-view-switched';
 const ANNOUNCEMENT_DELAY_MS = 500;
@@ -28,10 +31,61 @@ const rememberSwitchedView = (label: string) => {
   }
 };
 
+// Returns true only when the server confirms the write. A followed redirect (for example, to log in
+// after the session expired) also ends in a successful response, so only 204 counts.
+const saveGuidanceDismissal = async (path: string): Promise<boolean> => {
+  const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
+
+  try {
+    const response = await fetch(path, {
+      method: 'POST',
+      credentials: 'same-origin',
+      // Completes the write when the user leaves the page right after dismissing.
+      keepalive: true,
+      headers: withPreviewContextHeader(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+    });
+
+    return response.status === 204;
+  } catch (_error) {
+    return false;
+  }
+};
+
+const initGuidance = (guidance: HTMLElement, trigger: HTMLElement): Cleanup => {
+  const dismissButton = guidance.querySelector('[data-preview-view-guidance-dismiss]');
+
+  const dismiss = async () => {
+    const saved = await saveGuidanceDismissal(guidance.dataset.dismissPath || '');
+    if (!saved) return;
+
+    const hadFocus = guidance.contains(document.activeElement);
+    guidance.remove();
+    if (hadFocus) trigger.focus();
+  };
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape') return;
+
+    event.preventDefault();
+    // The page's side panels also close with Escape, through listeners on the window.
+    event.stopPropagation();
+    dismiss();
+  };
+
+  dismissButton?.addEventListener('click', dismiss);
+  guidance.addEventListener('keydown', onKeyDown);
+
+  return () => {
+    dismissButton?.removeEventListener('click', dismiss);
+    guidance.removeEventListener('keydown', onKeyDown);
+  };
+};
+
 export const initPreviewViewSelector = (root: HTMLElement): Cleanup => {
   const trigger = root.querySelector<HTMLButtonElement>('[data-preview-view-trigger]');
   const listbox = root.querySelector<HTMLElement>('[role="listbox"]');
   const status = root.querySelector<HTMLElement>('[data-preview-view-status]');
+  const guidance = root.querySelector<HTMLElement>('[data-preview-view-guidance]');
 
   if (!trigger || !listbox) return () => undefined;
 
@@ -120,7 +174,8 @@ export const initPreviewViewSelector = (root: HTMLElement): Cleanup => {
   };
 
   const onDocumentClick = (event: MouseEvent) => {
-    if (isOpen() && event.target instanceof Node && !root.contains(event.target)) close(false);
+    if (!isOpen() || !(event.target instanceof Node)) return;
+    if (!root.contains(event.target) || guidance?.contains(event.target)) close(false);
   };
 
   trigger.addEventListener('click', onTriggerClick);
@@ -128,6 +183,7 @@ export const initPreviewViewSelector = (root: HTMLElement): Cleanup => {
   listbox.addEventListener('keydown', onListKeyDown);
   listbox.addEventListener('click', onListClick);
   document.addEventListener('click', onDocumentClick);
+  const cleanupGuidance = guidance ? initGuidance(guidance, trigger) : undefined;
 
   // Screen readers tend to skip live-region changes made while the page is still loading and while
   // they read the newly focused trigger, so the announcement is written a moment later.
@@ -147,6 +203,7 @@ export const initPreviewViewSelector = (root: HTMLElement): Cleanup => {
     listbox.removeEventListener('keydown', onListKeyDown);
     listbox.removeEventListener('click', onListClick);
     document.removeEventListener('click', onDocumentClick);
+    cleanupGuidance?.();
   };
 };
 
