@@ -247,6 +247,10 @@ defmodule OliWeb.Components.Delivery.Layouts do
     default: false,
     doc: "Set on controller-rendered pages, where the selector is initialized without a hook."
 
+  attr :guidance_dismiss_path, :string,
+    default: nil,
+    doc: "Path that dismisses the selector's first-use guidance; nil when it must not be shown."
+
   @doc """
   Renders the preview header with the Instructor View / Student Preview selector and the link back
   to the place where the instructor entered the preview.
@@ -282,7 +286,13 @@ defmodule OliWeb.Components.Delivery.Layouts do
       <div class="mx-auto flex h-full w-full max-w-[1286px] items-center justify-between gap-4 px-4 sm:px-6">
         <div
           id="preview-view-selector"
-          class="relative"
+          class={[
+            "relative",
+            if(@guidance_dismiss_path,
+              do:
+                "[&:has([data-preview-view-guidance])>button]:ring-[4.88px] [&:has([data-preview-view-guidance])>button]:ring-Border-border-bold"
+            )
+          ]}
           phx-hook={if(!@static, do: "PreviewViewSelector")}
           data-preview-view-selector-static={if(@static, do: "true")}
         >
@@ -295,6 +305,7 @@ defmodule OliWeb.Components.Delivery.Layouts do
             phx-mounted={JS.ignore_attributes("aria-expanded")}
             aria-controls="preview-view-selector-options"
             aria-label={"View: #{@current_label}"}
+            aria-describedby={if(@guidance_dismiss_path, do: "preview-view-guidance-message")}
             class={
               [
                 "group inline-flex h-[35px] items-center gap-1.5 rounded-lg border border-transparent px-2.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-Border-border-focus",
@@ -371,6 +382,35 @@ defmodule OliWeb.Components.Delivery.Layouts do
               <Icons.checkmark :if={option.view == @view} class="w-4 h-4" />
             </li>
           </ul>
+          <%!-- phx-update="ignore" keeps later patches from restoring a dismissed guidance. --%>
+          <div :if={@guidance_dismiss_path} id="preview-view-guidance" phx-update="ignore">
+            <%!-- The shadow is invisible in dark mode, so a border outlines the box and its arrow. --%>
+            <div
+              data-preview-view-guidance
+              data-dismiss-path={@guidance_dismiss_path}
+              class="absolute left-0 top-full z-[60] mt-4 flex w-max max-w-[calc(100vw-5rem)] items-center gap-3 rounded-[10px] border-Border-border-default bg-Surface-surface-background dark:border px-3 py-2 drop-shadow-[0px_8px_12px_#0f172a38] lg:left-full lg:top-1/2 lg:ml-[23px] lg:mt-0 lg:min-w-[452px] lg:-translate-y-1/2"
+            >
+              <span
+                aria-hidden="true"
+                class="absolute -top-1.5 left-6 h-3 w-3 rotate-45 border-Border-border-default bg-Surface-surface-background dark:border-l dark:border-t dark:lg:border-b dark:lg:border-t-0 lg:-left-1.5 lg:top-1/2 lg:-translate-y-1/2"
+              >
+              </span>
+              <p
+                id="preview-view-guidance-message"
+                class="relative m-0 font-['Open_Sans'] text-sm leading-5 text-Text-text-high lg:whitespace-nowrap"
+              >
+                Switch between instructor view and student preview.
+              </p>
+              <button
+                type="button"
+                data-preview-view-guidance-dismiss
+                aria-label="Dismiss preview guidance"
+                class="relative min-h-[24px] rounded-sm font-['Open_Sans'] text-base font-bold leading-6 text-Text-text-button underline hover:text-Text-text-button-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-Fill-Buttons-fill-primary"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
           <span
             id="preview-view-selector-status"
             data-preview-view-status

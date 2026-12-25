@@ -29,6 +29,7 @@ defmodule OliWeb.PageDeliveryController do
   alias OliWeb.Components.Delivery.PageAccessConditionsBanner
   alias OliWeb.Delivery.Instructor.PreviewReturn
   alias OliWeb.Delivery.Instructor.PreviewRoutes
+  alias OliWeb.Delivery.Instructor.PreviewViewGuidance
   alias OliWeb.Delivery.Instructor.PreviewViewSwitch
   alias OliWeb.Delivery.Student.Utils, as: StudentUtils
   alias OliWeb.PageDeliveryView
@@ -1051,7 +1052,8 @@ defmodule OliWeb.PageDeliveryController do
           revision.graded,
           Activities.activities_for_section(),
           is_instructor: instructor_preview?,
-          page_access_conditions_banner: true
+          page_access_conditions_banner: true,
+          guidance_dismiss_path: PreviewViewGuidance.dismiss_path(:instructor, conn.assigns)
         )
 
       revision ->
@@ -1216,6 +1218,8 @@ defmodule OliWeb.PageDeliveryController do
       page_access_conditions?:
         Keyword.get(opts, :page_access_conditions_banner, false) and
           PageAccessConditionsBanner.gated?(section, revision.resource_id),
+      # Like the banner, the embedded screen previews never show the selector guidance.
+      guidance_dismiss_path: Keyword.get(opts, :guidance_dismiss_path),
       display_curriculum_item_numbering: section.display_curriculum_item_numbering,
       app_params: %{
         activityTypes: activity_types,
@@ -1747,6 +1751,7 @@ defmodule OliWeb.PageDeliveryController do
 
         assign(conn,
           preview_view: preview_view,
+          guidance_dismiss_path: PreviewViewGuidance.dismiss_path(preview_view, conn.assigns),
           instructor_preview_return: preview_return,
           preview_switch_path:
             with_preview_token(

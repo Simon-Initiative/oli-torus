@@ -199,4 +199,141 @@ describe('PreviewViewSelector', () => {
 
     cleanup();
   });
+
+  describe('first-use guidance', () => {
+    const fetchMock = jest.fn();
+    const originalFetch = global.fetch;
+
+    const renderGuidance = () => {
+      document.head.innerHTML = `
+        <meta name="csrf-token" content="csrf" />
+        <meta name="preview-context" content="tok" />
+      `;
+      document.body.innerHTML = `
+        <div id="preview-view-selector">
+          <button id="trigger" data-preview-view-trigger aria-expanded="false" aria-describedby="message">Instructor view</button>
+          <ul role="listbox" class="hidden">
+            <li role="option" tabindex="-1" aria-selected="true"></li>
+          </ul>
+          <div data-preview-view-guidance data-dismiss-path="/dismiss">
+            <button id="dismiss" data-preview-view-guidance-dismiss>Dismiss</button>
+          </div>
+        </div>
+      `;
+      const root = document.getElementById('preview-view-selector') as HTMLElement;
+
+      return {
+        cleanup: initPreviewViewSelector(root),
+        trigger: document.getElementById('trigger') as HTMLButtonElement,
+        dismiss: document.getElementById('dismiss') as HTMLButtonElement,
+        listbox: root.querySelector('[role="listbox"]') as HTMLElement,
+      };
+    };
+
+    const guidance = () => document.querySelector('[data-preview-view-guidance]');
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    beforeEach(() => {
+      fetchMock.mockReset().mockResolvedValue({ status: 204 });
+      global.fetch = fetchMock;
+    });
+
+    afterEach(() => {
+      global.fetch = originalFetch;
+      document.head.innerHTML = '';
+    });
+
+    it('does not move focus or save anything when it is displayed', () => {
+      const { cleanup } = renderGuidance();
+
+      expect(document.activeElement).toBe(document.body);
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      cleanup();
+    });
+
+    it('saves the dismissal, removes the guidance and focuses the selector', async () => {
+      const { trigger, dismiss, cleanup } = renderGuidance();
+
+      dismiss.focus();
+      dismiss.click();
+      expect(guidance()).not.toBeNull();
+      expect(trigger.hasAttribute('aria-describedby')).toBe(true);
+      await settle();
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/dismiss',
+        expect.objectContaining({
+          method: 'POST',
+          headers: { 'X-CSRF-Token': 'csrf', 'x-torus-preview-context': 'tok' },
+        }),
+      );
+      expect(guidance()).toBeNull();
+      expect(trigger.hasAttribute('aria-describedby')).toBe(false);
+      expect(document.activeElement).toBe(trigger);
+
+      cleanup();
+    });
+
+    it('dismisses with Escape only while focus is within the guidance', async () => {
+      const { trigger, dismiss, cleanup } = renderGuidance();
+
+      trigger.focus();
+      key(trigger, 'Escape');
+      await settle();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(guidance()).not.toBeNull();
+
+      const onWindowKeyDown = jest.fn();
+      window.addEventListener('keydown', onWindowKeyDown);
+      dismiss.focus();
+      key(dismiss, 'Escape');
+      await settle();
+      window.removeEventListener('keydown', onWindowKeyDown);
+      expect(onWindowKeyDown).not.toHaveBeenCalled();
+      expect(guidance()).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+
+      cleanup();
+    });
+
+    it.each([
+      ['the server fails', () => Promise.resolve({ status: 500 })],
+      ['the request is redirected to a page', () => Promise.resolve({ status: 200 })],
+      ['the network fails', () => Promise.reject(new Error('offline'))],
+    ])('stays available to retry when %s', async (_name, response) => {
+      fetchMock.mockImplementationOnce(response);
+      const { dismiss, cleanup } = renderGuidance();
+
+      dismiss.focus();
+      dismiss.click();
+      await settle();
+      expect(guidance()).not.toBeNull();
+      expect(document.activeElement).toBe(dismiss);
+
+      dismiss.click();
+      await settle();
+      expect(guidance()).toBeNull();
+
+      cleanup();
+    });
+
+    it('leaves the selector usable and does not take focus from elsewhere', async () => {
+      const { trigger, dismiss, listbox, cleanup } = renderGuidance();
+
+      trigger.click();
+      expect(listbox.classList.contains('hidden')).toBe(false);
+      expect(guidance()).not.toBeNull();
+
+      dismiss.click();
+      expect(listbox.classList.contains('hidden')).toBe(true);
+      (document.activeElement as HTMLElement).blur();
+      await settle();
+      expect(guidance()).toBeNull();
+      expect(document.activeElement).toBe(document.body);
+
+      cleanup();
+    });
+  });
 });
