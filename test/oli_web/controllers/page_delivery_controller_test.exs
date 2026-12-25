@@ -2472,6 +2472,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
 
       assert html =~ ~s|data-preview-view="instructor"|
       assert html =~ ~s|data-preview-view-selector-static="true"|
+      assert html =~ "data-preview-view-guidance"
 
       assert html =~
                ~s|data-href="/sections/#{section.slug}/container/#{unit_one_revision.slug}?#{query}"|
@@ -2482,6 +2483,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
         |> html_response(200)
 
       assert html =~ ~s|data-preview-view="student"|
+      refute html =~ "data-preview-view-guidance"
 
       assert html =~
                ~s|data-href="#{PreviewRoutes.container_path(section.slug, unit_one_revision.slug)}?#{query}"|
@@ -2666,6 +2668,30 @@ defmodule OliWeb.PageDeliveryControllerTest do
         |> html_response(200)
 
       assert page_html =~ "page-access-conditions-banner"
+    end
+
+    test "adaptive page preview shows the selector guidance, but embedded screens do not", %{
+      conn: conn,
+      user: user
+    } do
+      %{section: section, page_revision: page_revision, revision: revision} =
+        section_with_adaptive_screen_revision()
+
+      enroll_as_instructor(%{section: section, user: user})
+      conn = log_in_user(conn, user)
+      page_path = ~p"/sections/#{section.slug}/instructor/page/#{page_revision.slug}"
+
+      assert conn |> get(page_path) |> html_response(200) =~ "data-preview-view-guidance"
+
+      refute conn
+             |> get("#{page_path}/adaptive_screen/#{revision.slug}")
+             |> html_response(200) =~ "data-preview-view-guidance"
+
+      assert conn
+             |> post(~p"/sections/#{section.slug}/instructor/view_guidance/dismiss")
+             |> response(204)
+
+      refute conn |> get(page_path) |> html_response(200) =~ "data-preview-view-guidance"
     end
 
     test "page preview - graded basic pages redirect to instructor preview lesson", %{
