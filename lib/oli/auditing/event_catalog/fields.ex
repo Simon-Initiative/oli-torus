@@ -288,7 +288,8 @@ defmodule Oli.Auditing.EventCatalog.Fields do
   @spec preferences() :: policy()
   def preferences do
     values(~w(timezone page_outline_panel_active? show_math_previews?
-      assessment_settings_scoring_mode_warning_dismissed admin_show_all_projects
+      assessment_settings_scoring_mode_warning_dismissed preview_view_guidance_dismissed
+      admin_show_all_projects
       admin_show_deleted_projects show_relative_dates editor cookie_consent)a)
   end
 
