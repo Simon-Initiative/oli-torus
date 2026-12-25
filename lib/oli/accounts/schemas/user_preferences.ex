@@ -10,6 +10,7 @@ defmodule Oli.Accounts.UserPreferences do
     field :show_math_previews?, :boolean, default: true
 
     field :assessment_settings_scoring_mode_warning_dismissed, :boolean, default: false
+    field :preview_view_guidance_dismissed, :boolean, default: false
   end
 
   def changeset(preferences, attrs \\ %{}) do
@@ -18,7 +19,8 @@ defmodule Oli.Accounts.UserPreferences do
       :timezone,
       :page_outline_panel_active?,
       :show_math_previews?,
-      :assessment_settings_scoring_mode_warning_dismissed
+      :assessment_settings_scoring_mode_warning_dismissed,
+      :preview_view_guidance_dismissed
     ])
   end
 end
