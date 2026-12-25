@@ -60,6 +60,7 @@ const initGuidance = (guidance: HTMLElement, trigger: HTMLElement): Cleanup => {
 
     const hadFocus = guidance.contains(document.activeElement);
     guidance.remove();
+    trigger.removeAttribute('aria-describedby');
     if (hadFocus) trigger.focus();
   };
 
