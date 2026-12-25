@@ -211,7 +211,7 @@ describe('PreviewViewSelector', () => {
       `;
       document.body.innerHTML = `
         <div id="preview-view-selector">
-          <button id="trigger" data-preview-view-trigger aria-expanded="false">Instructor view</button>
+          <button id="trigger" data-preview-view-trigger aria-expanded="false" aria-describedby="message">Instructor view</button>
           <ul role="listbox" class="hidden">
             <li role="option" tabindex="-1" aria-selected="true"></li>
           </ul>
@@ -258,6 +258,7 @@ describe('PreviewViewSelector', () => {
       dismiss.focus();
       dismiss.click();
       expect(guidance()).not.toBeNull();
+      expect(trigger.hasAttribute('aria-describedby')).toBe(true);
       await settle();
 
       expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -269,6 +270,7 @@ describe('PreviewViewSelector', () => {
         }),
       );
       expect(guidance()).toBeNull();
+      expect(trigger.hasAttribute('aria-describedby')).toBe(false);
       expect(document.activeElement).toBe(trigger);
 
       cleanup();
