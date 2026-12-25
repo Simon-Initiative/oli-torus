@@ -93,6 +93,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLive do
       <Layouts.instructor_preview_header
         view={:instructor}
         switch_path={assigns[:preview_switch_path]}
+        guidance_dismiss_path={@guidance_dismiss_path}
         return_context={@instructor_preview_return}
       />
       <Layouts.header
@@ -188,6 +189,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLive do
       <Layouts.instructor_preview_header
         view={:instructor}
         switch_path={assigns[:preview_switch_path]}
+        guidance_dismiss_path={@guidance_dismiss_path}
         return_context={@instructor_preview_return}
       />
       <Layouts.header

@@ -1532,6 +1532,19 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
       assert has_element?(view, "#instructor-preview-return[href='#{return_to}']")
     end
 
+    test "Instructor View shows the selector guidance on graded and practice lessons", %{
+      conn: conn,
+      section: section,
+      page_revision: page_revision,
+      next_page_revision: next_page_revision
+    } do
+      for revision <- [page_revision, next_page_revision] do
+        {:ok, view, _html} = live(conn, PreviewRoutes.lesson_path(section.slug, revision.slug))
+
+        assert has_element?(view, "[data-preview-view-guidance]")
+      end
+    end
+
     test "Student Preview shows the selector to instructors on ordinary routes", %{
       conn: conn,
       section: section

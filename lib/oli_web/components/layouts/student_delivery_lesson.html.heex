@@ -39,6 +39,7 @@
               :if={assigns[:preview_view] in [:instructor, :student]}
               view={@preview_view}
               switch_path={assigns[:preview_switch_path]}
+              guidance_dismiss_path={assigns[:guidance_dismiss_path]}
               return_context={preview_return_context(assigns)}
             />
             <Components.Delivery.Layouts.header
