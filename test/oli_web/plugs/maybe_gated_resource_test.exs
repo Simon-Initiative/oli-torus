@@ -731,6 +731,133 @@ defmodule Oli.Plugs.MaybeGatedResourceTest do
     end
   end
 
+  describe "maybe_gated_resource plug on page_fullscreen" do
+    setup [:user_conn, :create_elixir_project]
+
+    for gated <- [:exploration_1, :module_1, :unit_1] do
+      test "blocks learners when the gate is on #{gated}, even with preview_gating=revealed",
+           %{conn: conn, user: user, section: section, exploration_1: adaptive_page} = ctx do
+        enroll_student_and_mark_section_visited(%{user: user, section: section})
+        section = gate_resource_fixture(section, ctx[unquote(gated)])
+        path = ~p"/sections/#{section.slug}/page_fullscreen/#{adaptive_page.slug}"
+
+        for params <- [%{}, %{"preview_gating" => "revealed"}] do
+          html = conn |> get(path, params) |> html_response(403)
+
+          assert html =~
+                   "You are trying to access a resource that is gated by the following condition"
+
+          refute html =~ "gating-preview-note"
+          refute html =~ "Components.Delivery"
+        end
+      end
+    end
+
+    test "allows learners without blocking gates", %{
+      conn: conn,
+      user: user,
+      section: section,
+      exploration_1: adaptive_page
+    } do
+      enroll_student_and_mark_section_visited(%{user: user, section: section})
+
+      conn = get(conn, ~p"/sections/#{section.slug}/page_fullscreen/#{adaptive_page.slug}")
+
+      assert html_response(conn, 200) =~ "Components.Delivery"
+    end
+
+    test "allows learners with an exception to the gate", %{
+      conn: conn,
+      user: user,
+      section: section,
+      exploration_1: adaptive_page
+    } do
+      enroll_student_and_mark_section_visited(%{user: user, section: section})
+
+      gate =
+        gating_condition_fixture(%{
+          section_id: section.id,
+          resource_id: adaptive_page.resource_id,
+          data: %{end_datetime: yesterday()}
+        })
+
+      gating_condition_fixture(%{
+        type: :always_open,
+        section_id: section.id,
+        resource_id: adaptive_page.resource_id,
+        user_id: user.id,
+        parent_id: gate.id
+      })
+
+      {:ok, section} = update_resource_gating_index_fixture(section)
+
+      conn = get(conn, ~p"/sections/#{section.slug}/page_fullscreen/#{adaptive_page.slug}")
+
+      assert html_response(conn, 200) =~ "Components.Delivery"
+    end
+
+    for {policy, attempt?, status, content} <- [
+          {:allows_nothing, true, 403, "You are trying to access a resource that is gated"},
+          {:allows_review, false, 403, "You are trying to access a resource that is gated"},
+          {:allows_review, true, 200, "Components.Delivery"}
+        ] do
+      test "responds #{status} on a graded page with #{policy} and active attempt: #{attempt?}",
+           %{conn: conn, user: user, section: section, graded_adaptive_page: graded_page} do
+        enroll_student_and_mark_section_visited(%{user: user, section: section})
+
+        if unquote(attempt?),
+          do: create_attempt(user, section, graded_page, %{lifecycle_state: :active})
+
+        gating_condition_fixture(%{
+          graded_resource_policy: unquote(policy),
+          section_id: section.id,
+          resource_id: graded_page.resource_id,
+          data: %{end_datetime: yesterday()}
+        })
+
+        {:ok, section} = update_resource_gating_index_fixture(section)
+
+        conn = get(conn, ~p"/sections/#{section.slug}/page_fullscreen/#{graded_page.slug}")
+
+        assert html_response(conn, unquote(status)) =~ unquote(content)
+      end
+    end
+
+    test "instructors get the restriction unless they reveal the page", %{
+      conn: conn,
+      user: user,
+      section: section,
+      exploration_1: adaptive_page
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      section = gate_resource_fixture(section, adaptive_page)
+
+      assert_restricted_until_revealed(conn, section, adaptive_page)
+    end
+
+    test "admins get the restriction unless they reveal the page", %{
+      section: section,
+      exploration_1: adaptive_page
+    } do
+      {:ok, conn: conn, admin: _admin} = admin_conn(%{conn: build_conn()})
+      section = gate_resource_fixture(section, adaptive_page)
+
+      assert_restricted_until_revealed(conn, section, adaptive_page)
+    end
+  end
+
+  # The revealed page has no note of its own: `LessonLive` shows it around the iframe.
+  defp assert_restricted_until_revealed(conn, section, page) do
+    path = ~p"/sections/#{section.slug}/page_fullscreen/#{page.slug}"
+
+    assert conn |> get(path) |> html_response(403) =~ "gating-preview-toggle"
+
+    html = conn |> get(path, %{"preview_gating" => "revealed"}) |> html_response(200)
+
+    assert html =~ "Components.Delivery"
+    refute html =~ "gating-preview-note"
+  end
+
   defp create_attempt(student, section, revision, resource_attempt_data) do
     resource_access = get_or_insert_resource_access(student, section, revision)
 

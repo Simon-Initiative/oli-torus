@@ -94,23 +94,29 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
     end
   end
 
-  defp create_adaptive_with_chrome_section do
+  defp create_adaptive_with_chrome_section(page_attrs \\ %{}) do
     author = insert(:author)
     project = insert(:project, authors: [author])
 
     adaptive_page_revision =
-      insert(:revision,
-        resource_type_id: ResourceType.get_id_by_type("page"),
-        title: "Adaptive Chrome Page",
-        purpose: :application,
-        content: %{
-          "model" => [],
-          "advancedDelivery" => true,
-          "displayApplicationChrome" => true,
-          "additionalStylesheets" => [
-            "/css/delivery_adaptive_themes_default_light.css"
-          ]
-        }
+      insert(
+        :revision,
+        Map.merge(
+          %{
+            resource_type_id: ResourceType.get_id_by_type("page"),
+            title: "Adaptive Chrome Page",
+            purpose: :application,
+            content: %{
+              "model" => [],
+              "advancedDelivery" => true,
+              "displayApplicationChrome" => true,
+              "additionalStylesheets" => [
+                "/css/delivery_adaptive_themes_default_light.css"
+              ]
+            }
+          },
+          page_attrs
+        )
       )
 
     module_revision =
@@ -3010,18 +3016,84 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       refute has_element?(view, "div[id='blocking_gates_warning']")
       assert has_element?(view, "button#gating-preview-toggle", "Show Restricted View")
 
-      # The iframe loads the page through `page_fullscreen`, which is not gated, so the
-      # revealed page does not land on the restriction page inside the iframe.
-      assert has_element?(
-               view,
-               "#adaptive_content_iframe[src='/sections/#{section.slug}/page_fullscreen/#{adaptive_page.slug}']"
-             )
+      # `page_fullscreen` is gated, so the iframe asks for the revealed page.
+      assert_iframe_shows_page(conn, view)
+      assert has_element?(view, "#adaptive_content_iframe[title='#{adaptive_page.title}']")
 
       view |> element("#gating-preview-toggle") |> render_click()
 
       assert has_element?(view, "div[id='blocking_gates_warning']")
       assert has_element?(view, "button#gating-preview-toggle", "Preview Page")
       refute has_element?(view, "#adaptive_with_chrome_container")
+    end
+
+    test "instructors can reveal a restricted graded adaptive page with chrome", %{conn: conn} do
+      %{section: section, adaptive_page: adaptive_page} =
+        create_adaptive_with_chrome_section(%{graded: true})
+
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      create_attempt(user, section, adaptive_page, %{lifecycle_state: :active})
+
+      gating_condition_fixture(%{
+        graded_resource_policy: :allows_nothing,
+        section_id: section.id,
+        resource_id: adaptive_page.resource_id,
+        data: %{end_datetime: yesterday()}
+      })
+
+      {:ok, section} = update_resource_gating_index_fixture(section)
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, adaptive_page.slug))
+      ensure_content_is_visible(view)
+
+      assert has_element?(view, "div[id='blocking_gates_warning']")
+
+      view |> element("#gating-preview-toggle") |> render_click()
+
+      assert_iframe_shows_page(conn, view)
+      assert has_element?(view, "#adaptive_content_iframe[title='#{adaptive_page.title}']")
+    end
+
+    test "the iframe of an ungated adaptive page does not ask for a reveal", %{conn: conn} do
+      %{section: section, adaptive_page: adaptive_page} = create_adaptive_with_chrome_section()
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, adaptive_page.slug))
+      ensure_content_is_visible(view)
+
+      assert has_element?(
+               view,
+               "#adaptive_content_iframe[src='/sections/#{section.slug}/page_fullscreen/#{adaptive_page.slug}']"
+             )
+    end
+
+    # Finishing a practice adaptive page opens this review, which embeds `page_fullscreen`.
+    for {role, status, content} <- [
+          {:context_instructor, 200, "Components.Delivery"},
+          {:context_learner, 403, "You are trying to access a resource that is gated"}
+        ] do
+      test "the iframe of a finished gated adaptive page responds #{status} to #{role}", %{
+        conn: conn
+      } do
+        %{section: section, adaptive_page: adaptive_page} = create_adaptive_with_chrome_section()
+        {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+        Sections.enroll(user.id, section.id, [ContextRoles.get_role(unquote(role))])
+        Sections.mark_section_visited_for_student(section, user)
+
+        attempt =
+          create_attempt(user, section, adaptive_page, %{
+            lifecycle_state: :evaluated,
+            content: adaptive_page.content
+          })
+
+        section = gate_resource_fixture(section, adaptive_page)
+
+        src = review_iframe_src(conn, section, adaptive_page, attempt)
+
+        assert conn |> get(src) |> html_response(unquote(status)) =~ unquote(content)
+      end
     end
 
     test "learners see the restriction on an adaptive page with chrome", %{conn: conn} do
@@ -3038,6 +3110,34 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       refute has_element?(view, "#gating-preview-note")
       refute has_element?(view, "#adaptive_with_chrome_container")
     end
+  end
+
+  defp review_iframe_src(conn, section, page, attempt, params \\ %{}) do
+    [src] =
+      conn
+      |> get(
+        ~p"/sections/#{section.slug}/page/#{page.slug}/attempt/#{attempt.attempt_guid}/review",
+        params
+      )
+      |> html_response(200)
+      |> Floki.parse_document!()
+      |> Floki.attribute("iframe[src*='/page_fullscreen/']", "src")
+
+    src
+  end
+
+  # Requests the URL the iframe really has, so a missing reveal shows up as a 403.
+  defp assert_iframe_shows_page(conn, view) do
+    [src] =
+      view
+      |> render()
+      |> Floki.parse_document!()
+      |> Floki.attribute("#adaptive_content_iframe", "src")
+
+    html = conn |> get(src) |> html_response(200)
+
+    assert html =~ "Components.Delivery"
+    refute html =~ "gating-preview-note"
   end
 
   defp assert_restricted_view(view) do
@@ -3899,6 +3999,55 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       ensure_content_is_visible(view)
 
       assert has_element?(view, ~s{#adaptive_content_iframe[src*="preview_ctx=#{token}"]})
+    end
+
+    test "keeps the preview context in the iframe URL of a revealed page", %{conn: conn} do
+      %{section: section, adaptive_page: adaptive_page} = create_adaptive_with_chrome_section()
+      admin = insert(:author, system_role_id: SystemRole.role_id().system_admin)
+      {:ok, context} = PreviewContext.establish(admin, section)
+      Sections.mark_section_visited_for_student(section, context.preview_user)
+      section = gate_resource_fixture(section, adaptive_page)
+      token = OliWeb.PreviewContext.sign(context)
+      conn = log_in_author(conn, admin)
+
+      path =
+        section.slug
+        |> Utils.lesson_live_path(adaptive_page.slug)
+        |> OliWeb.PreviewContext.with_token(token)
+
+      {:ok, view, _html} = live(conn, path)
+      ensure_content_is_visible(view)
+      view |> element("#gating-preview-toggle") |> render_click()
+
+      assert has_element?(view, ~s{#adaptive_content_iframe[src*="preview_ctx=#{token}"]})
+      assert_iframe_shows_page(conn, view)
+    end
+
+    test "keeps the preview context in the iframe of a finished gated page", %{
+      conn: conn,
+      user: user
+    } do
+      %{section: section, adaptive_page: adaptive_page} = create_adaptive_with_chrome_section()
+      # A learner of the section is logged in to the same browser.
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+      Sections.mark_section_visited_for_student(section, user)
+      admin = insert(:author, system_role_id: SystemRole.role_id().system_admin)
+      {:ok, context} = PreviewContext.establish(admin, section)
+      Sections.mark_section_visited_for_student(section, context.preview_user)
+
+      attempt =
+        create_attempt(context.preview_user, section, adaptive_page, %{
+          lifecycle_state: :evaluated,
+          content: adaptive_page.content
+        })
+
+      section = gate_resource_fixture(section, adaptive_page)
+      conn = log_in_author(conn, admin)
+      params = %{"preview_ctx" => OliWeb.PreviewContext.sign(context)}
+
+      src = review_iframe_src(conn, section, adaptive_page, attempt, params)
+
+      assert conn |> get(src) |> html_response(200) =~ "Components.Delivery"
     end
   end
 
