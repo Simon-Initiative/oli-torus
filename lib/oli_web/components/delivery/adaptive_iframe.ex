@@ -1,4 +1,6 @@
 defmodule OliWeb.Components.Delivery.AdaptiveIFrame do
+  alias OliWeb.Delivery.Student.GatingPreview
+  alias OliWeb.PreviewContext
   alias OliWeb.Router.Helpers, as: Routes
   require URI
   @default_height 860
@@ -121,7 +123,13 @@ defmodule OliWeb.Components.Delivery.AdaptiveIFrame do
     |> String.replace(~r/[^A-Za-z0-9_-]/, "-")
   end
 
-  def delivery(section_slug, revision_slug, content) do
+  @doc """
+  Renders the iframe of an adaptive page inside the attempt review page.
+
+  It always asks for the revealed page, which the gating plug ignores for learners.
+  `preview_token` is `nil` outside a preview tab.
+  """
+  def delivery(section_slug, revision_slug, content, preview_token) do
     size = get_size(content)
 
     url =
@@ -131,6 +139,8 @@ defmodule OliWeb.Components.Delivery.AdaptiveIFrame do
         section_slug,
         revision_slug
       )
+      |> GatingPreview.revealed_path()
+      |> PreviewContext.with_token(preview_token)
 
     iframe(url, size)
   end

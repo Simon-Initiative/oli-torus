@@ -16,14 +16,16 @@ defmodule Oli.Plugs.MaybeGatedResource do
   alias OliWeb.Delivery.Instructor.PreviewViewSwitch
   alias OliWeb.Delivery.Student.GatingPreview
 
+  # `visit_only: true` is for routes that never show an attempt review: any blocking gate restricts
+  # them, because `:allows_review` only opens a graded page for its attempts.
   def init(opts), do: opts
 
-  def call(conn, _opts) do
+  def call(conn, opts) do
     with %{"section_slug" => section_slug, "revision_slug" => revision_slug} <- conn.path_params,
          revision <- DeliveryResolver.from_revision_slug(section_slug, revision_slug) do
       case revision do
         %Revision{resource_id: resource_id} ->
-          enforce_gating(conn, resource_id, revision)
+          enforce_gating(conn, resource_id, revision, opts[:visit_only] == true)
 
         _ ->
           conn
@@ -63,7 +65,7 @@ defmodule Oli.Plugs.MaybeGatedResource do
       Accounts.at_least_content_admin?(conn.assigns[:current_author]) or
         Sections.has_instructor_role?(user, section.slug)
 
-  defp enforce_gating(conn, resource_id, revision) do
+  defp enforce_gating(conn, resource_id, revision, visit_only?) do
     %{section: section, current_user: user} = conn.assigns
 
     case Gating.blocked_by(section, user, resource_id) do
@@ -80,6 +82,9 @@ defmodule Oli.Plugs.MaybeGatedResource do
 
           :mismatched_attempt ->
             restrict(conn, section, revision, blocking_gates, :mismatched_attempt)
+
+          :page when visit_only? ->
+            restrict(conn, section, revision, blocking_gates, :page)
 
           target ->
             apply_gates(conn, section, user, resource_id, revision, blocking_gates, target)
@@ -111,10 +116,10 @@ defmodule Oli.Plugs.MaybeGatedResource do
   end
 
   # Student Preview previewers can reveal the page, or the review of their own attempt on it, with
-  # `preview_gating=revealed`; the request continues with `gating_preview: :revealed` so the page
-  # renders the note. Everyone else, previewers without the parameter, reviews of an attempt from
-  # another section or page, and secure assessment sessions (whose page has no place for the note)
-  # get the restriction page.
+  # `preview_gating=revealed`; the request continues with `gating_preview: :revealed`, which
+  # `/adaptive_lesson` pages use to render the note. Everyone else, previewers without the
+  # parameter, reviews of an attempt from another section or page, and secure assessment sessions
+  # (whose page has no place for the note) get the restriction page.
   defp restrict(conn, section, revision, blocking_gates, target) do
     case {target, PreviewViewSwitch.preview_view(conn.assigns),
           SecureAssessment.restrict_navigation?(conn.assigns[:user_session]),
