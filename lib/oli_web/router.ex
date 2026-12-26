@@ -117,6 +117,10 @@ defmodule OliWeb.Router do
     plug(Oli.Plugs.MaybeGatedResource)
   end
 
+  pipeline :maybe_gated_visit do
+    plug(Oli.Plugs.MaybeGatedResource, visit_only: true)
+  end
+
   pipeline :require_section do
     plug(Oli.Plugs.RequireSection)
     plug(OliWeb.Plugs.SecureAssessment, :section)
@@ -1610,7 +1614,7 @@ defmodule OliWeb.Router do
     end
 
     scope "/page_fullscreen/:revision_slug" do
-      pipe_through([:put_license, :maybe_gated_resource])
+      pipe_through([:put_license, :maybe_gated_visit])
 
       get("/", PageDeliveryController, :page_fullscreen)
     end

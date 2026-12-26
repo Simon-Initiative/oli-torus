@@ -796,31 +796,32 @@ defmodule Oli.Plugs.MaybeGatedResourceTest do
       assert html_response(conn, 200) =~ "Components.Delivery"
     end
 
-    for {policy, attempt?, status, content} <- [
-          {:allows_nothing, true, 403, "You are trying to access a resource that is gated"},
-          {:allows_review, false, 403, "You are trying to access a resource that is gated"},
-          {:allows_review, true, 200, "Components.Delivery"}
-        ] do
-      test "responds #{status} on a graded page with #{policy} and active attempt: #{attempt?}",
+    # The route never shows an attempt review, so `:allows_review` does not open it either.
+    for policy <- [:allows_nothing, :allows_review],
+        attempt_state <- [nil, :active, :evaluated] do
+      test "blocks learners on a graded page with #{policy} and attempt: #{inspect(attempt_state)}",
            %{conn: conn, user: user, section: section, graded_adaptive_page: graded_page} do
         enroll_student_and_mark_section_visited(%{user: user, section: section})
-
-        if unquote(attempt?),
-          do: create_attempt(user, section, graded_page, %{lifecycle_state: :active})
-
-        gating_condition_fixture(%{
-          graded_resource_policy: unquote(policy),
-          section_id: section.id,
-          resource_id: graded_page.resource_id,
-          data: %{end_datetime: yesterday()}
-        })
-
-        {:ok, section} = update_resource_gating_index_fixture(section)
+        maybe_create_attempt(user, section, graded_page, unquote(attempt_state))
+        section = gate_graded_page(section, graded_page, unquote(policy))
 
         conn = get(conn, ~p"/sections/#{section.slug}/page_fullscreen/#{graded_page.slug}")
 
-        assert html_response(conn, unquote(status)) =~ unquote(content)
+        assert html_response(conn, 403) =~ "You are trying to access a resource that is gated"
       end
+    end
+
+    test "instructors with an attempt can reveal a graded page with :allows_review", %{
+      conn: conn,
+      user: user,
+      section: section,
+      graded_adaptive_page: graded_page
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      maybe_create_attempt(user, section, graded_page, :active)
+      section = gate_graded_page(section, graded_page, :allows_review)
+
+      assert_restricted_until_revealed(conn, section, graded_page)
     end
 
     test "instructors get the restriction unless they reveal the page", %{
@@ -844,6 +845,23 @@ defmodule Oli.Plugs.MaybeGatedResourceTest do
 
       assert_restricted_until_revealed(conn, section, adaptive_page)
     end
+  end
+
+  defp maybe_create_attempt(_user, _section, _page, nil), do: nil
+
+  defp maybe_create_attempt(user, section, page, state),
+    do: create_attempt(user, section, page, %{lifecycle_state: state})
+
+  defp gate_graded_page(section, page, policy) do
+    gating_condition_fixture(%{
+      graded_resource_policy: policy,
+      section_id: section.id,
+      resource_id: page.resource_id,
+      data: %{end_datetime: yesterday()}
+    })
+
+    {:ok, section} = update_resource_gating_index_fixture(section)
+    section
   end
 
   # The revealed page has no note of its own: `LessonLive` shows it around the iframe.
