@@ -171,6 +171,14 @@ defmodule OliWeb.Delivery.Student.GatingPreview do
   def requested_state(_params), do: :restricted
 
   @doc """
+  Adds the reveal parameter to the `path` of a gated controller page that is embedded in an iframe.
+
+  It grants no access by itself: the controller's plug ignores it unless the request comes from an
+  eligible previewer. `path` must not have a query string.
+  """
+  def revealed_path(path), do: path <> "?preview_gating=" <> preview_gating_param(true)
+
+  @doc """
   Returns the announcement for a controller page in the given state, pre-filled in the status
   region after a toggle reload.
   """

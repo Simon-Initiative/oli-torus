@@ -1599,7 +1599,6 @@ defmodule OliWeb.Router do
     scope "/" do
       pipe_through([:put_license])
       get("/page/:revision_slug", PageDeliveryController, :page)
-      get("/page_fullscreen/:revision_slug", PageDeliveryController, :page_fullscreen)
       get("/page/:revision_slug/page/:page", PageDeliveryController, :page)
       get("/page/:revision_slug/attempt", PageDeliveryController, :start_attempt)
 
@@ -1608,6 +1607,12 @@ defmodule OliWeb.Router do
         PageDeliveryController,
         :review_attempt
       )
+    end
+
+    scope "/page_fullscreen/:revision_slug" do
+      pipe_through([:put_license, :maybe_gated_resource])
+
+      get("/", PageDeliveryController, :page_fullscreen)
     end
 
     post(

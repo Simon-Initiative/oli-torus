@@ -111,10 +111,10 @@ defmodule Oli.Plugs.MaybeGatedResource do
   end
 
   # Student Preview previewers can reveal the page, or the review of their own attempt on it, with
-  # `preview_gating=revealed`; the request continues with `gating_preview: :revealed` so the page
-  # renders the note. Everyone else, previewers without the parameter, reviews of an attempt from
-  # another section or page, and secure assessment sessions (whose page has no place for the note)
-  # get the restriction page.
+  # `preview_gating=revealed`; the request continues with `gating_preview: :revealed`, which
+  # `/adaptive_lesson` pages use to render the note. Everyone else, previewers without the
+  # parameter, reviews of an attempt from another section or page, and secure assessment sessions
+  # (whose page has no place for the note) get the restriction page.
   defp restrict(conn, section, revision, blocking_gates, target) do
     case {target, PreviewViewSwitch.preview_view(conn.assigns),
           SecureAssessment.restrict_navigation?(conn.assigns[:user_session]),

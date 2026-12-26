@@ -1355,16 +1355,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
 
   # Display only sidebar panel when it is a practice page
   def render(%{view: :adaptive_with_chrome, is_graded: false} = assigns) do
-    iframe_url =
-      Routes.page_delivery_path(
-        OliWeb.Endpoint,
-        :page_fullscreen,
-        assigns.section.slug,
-        assigns.page_context.page.slug
-      )
-      |> PreviewContext.with_token(assigns[:preview_token])
-
-    assigns = assign(assigns, iframe_url: iframe_url)
+    assigns = assign(assigns, iframe_url: adaptive_iframe_url(assigns))
 
     ~H"""
     <style>
@@ -1472,6 +1463,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
           >
             <iframe
               id="adaptive_content_iframe"
+              title={@page_context.page.title}
               src={@iframe_url}
               allow="autoplay; fullscreen"
               frameborder="0"
@@ -1488,16 +1480,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
   end
 
   def render(%{view: :adaptive_with_chrome} = assigns) do
-    iframe_url =
-      Routes.page_delivery_path(
-        OliWeb.Endpoint,
-        :page_fullscreen,
-        assigns.section.slug,
-        assigns.page_context.page.slug
-      )
-      |> PreviewContext.with_token(assigns[:preview_token])
-
-    assigns = assign(assigns, iframe_url: iframe_url)
+    assigns = assign(assigns, iframe_url: adaptive_iframe_url(assigns))
 
     ~H"""
     <style>
@@ -1552,6 +1535,7 @@ defmodule OliWeb.Delivery.Student.LessonLive do
     >
       <iframe
         id="adaptive_content_iframe"
+        title={@page_context.page.title}
         src={@iframe_url}
         allow="autoplay; fullscreen"
         frameborder="0"
@@ -1753,6 +1737,17 @@ defmodule OliWeb.Delivery.Student.LessonLive do
       </div>
     </div>
     """
+  end
+
+  # `page_fullscreen` is gated on its own request, so a revealed page asks for the reveal there too.
+  defp adaptive_iframe_url(%{section: section, page_context: page_context} = assigns) do
+    path = ~p"/sections/#{section.slug}/page_fullscreen/#{page_context.page.slug}"
+
+    case assigns[:gating_preview_revealed?] do
+      true -> GatingPreview.revealed_path(path)
+      _ -> path
+    end
+    |> PreviewContext.with_token(assigns[:preview_token])
   end
 
   defp assign_html_and_scripts(socket) do

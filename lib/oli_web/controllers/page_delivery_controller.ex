@@ -372,16 +372,23 @@ defmodule OliWeb.PageDeliveryController do
     |> redirect(to: ~p"/sections/#{section_slug}/lesson/#{revision_slug}")
   end
 
+  @doc """
+  Renders the HTML of an attempt's content: an iframe for adaptive pages shown inside the Torus
+  navigation, or the page content itself for any other page.
+
+  `preview_token` is passed on to the iframe URL and is `nil` outside a preview tab.
+  """
   def render_content_html(
         %{section_slug: section_slug},
         %{"displayApplicationChrome" => true, "advancedDelivery" => true} = content,
-        page_slug
+        page_slug,
+        preview_token
       ) do
     # Render the internal page iframe for adaptive delivery within the torus navigation
-    AdaptiveIFrame.delivery(section_slug, page_slug, content)
+    AdaptiveIFrame.delivery(section_slug, page_slug, content, preview_token)
   end
 
-  def render_content_html(render_context, content, _page_slug) do
+  def render_content_html(render_context, content, _page_slug, _preview_token) do
     # Render a basic page content.  This is the default for all pages that do not have
     # displayApplicationChrome set to true
     Page.render(render_context, content, Page.Html)
@@ -657,7 +664,13 @@ defmodule OliWeb.PageDeliveryController do
           )
     }
 
-    html = render_content_html(render_context, attempt_content, context.page.slug)
+    html =
+      render_content_html(
+        render_context,
+        attempt_content,
+        context.page.slug,
+        conn.assigns[:preview_token]
+      )
 
     # Cache the page as text to allow the AI agent LV to access it.
     page_as_text = render_content_text(render_context, attempt_content, context.page.slug)
