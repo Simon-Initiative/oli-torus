@@ -2,18 +2,30 @@ defmodule OliWeb.GrantedCertificatesController do
   use OliWeb, :controller
 
   alias Oli.Analytics.DataTables.DataTable
+  alias Oli.Delivery.Certificates
+  alias Oli.Delivery.Sections.Blueprint
   alias OliWeb.Common.Utils
 
   @doc """
-  Download granted certificates in CSV format.
-  It only considers certificates that are in the earned state.
+  Downloads earned certificates in CSV format.
 
-  Since we are querying a product, this will include all certificates granted
-  by all courses created based on that product.
+  Admins can download them for a template or a course section. Authors of a
+  template's base project can download them for that template. A template's CSV
+  includes the certificates of all the courses created from it.
   """
-  def download_granted_certificates(conn, params) do
+  def download_granted_certificates(conn, %{"product_id" => product_id}) do
+    case Blueprint.get_authorized_certificate_section_id(
+           product_id,
+           conn.assigns.current_author
+         ) do
+      nil -> send_resp(conn, :not_found, "")
+      id -> send_certificates_csv(conn, id)
+    end
+  end
+
+  defp send_certificates_csv(conn, section_id) do
     data =
-      Oli.Delivery.Certificates.get_granted_certificates_by_section_id(params["product_id"],
+      Certificates.get_granted_certificates_by_section_id(section_id,
         filter_by_state: [:earned]
       )
       |> Enum.reduce([], fn %{recipient: recipient, issuer: issuer} = gc, acc ->
@@ -37,7 +49,7 @@ defmodule OliWeb.GrantedCertificatesController do
 
     conn
     |> send_download({:binary, contents},
-      filename: "#{params["product_id"]}_granted_certificates_content.csv"
+      filename: "#{section_id}_granted_certificates_content.csv"
     )
   end
 end
