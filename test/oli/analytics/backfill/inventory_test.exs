@@ -4,7 +4,14 @@ defmodule Oli.Analytics.Backfill.InventoryTest do
 
   import Ecto.Query
 
-  alias Oli.Analytics.Backfill.{Inventory, InventoryBatch, InventoryChunkLog, InventoryRun}
+  alias Oli.Analytics.Backfill.{
+    Audited,
+    Inventory,
+    InventoryBatch,
+    InventoryChunkLog,
+    InventoryRun
+  }
+
   alias Oli.Repo
 
   describe "maybe_enqueue_pending_batches/1" do
@@ -608,9 +615,9 @@ defmodule Oli.Analytics.Backfill.InventoryTest do
       }
       |> Repo.insert!()
 
-      assert {:ok, cancelled_run} = Inventory.cancel_run(run)
+      assert {:ok, cancelled_run} = Audited.cancel_inventory_run(audit_context(), run)
       assert cancelled_run.status == :cancelled
-      assert {:ok, _deleted_run} = Inventory.delete_run(cancelled_run)
+      assert {:ok, _deleted_run} = Audited.delete_inventory_run(audit_context(), cancelled_run)
       refute Repo.get(InventoryRun, run.id)
     end
   end

@@ -14,7 +14,6 @@ defmodule Oli.Delivery.ProjectPreviewExclusionTest do
   alias Oli.Delivery.Transfer
   alias Oli.Experiments
   alias Oli.Experiments.Scope
-  alias Oli.Publishing
   alias Oli.Repo.{Paging, Sorting}
   alias Oli.Seeder
   alias OliWeb.Admin.CourseSectionVersions.Queries, as: CourseSectionVersions
@@ -23,7 +22,7 @@ defmodule Oli.Delivery.ProjectPreviewExclusionTest do
     %{project: project, author: author, institution: institution} =
       map = Seeder.base_project_with_resource2()
 
-    {:ok, publication} = Publishing.publish_project(project, "initial", author.id)
+    {:ok, publication} = Oli.TestHelpers.publish_project_fixture(project, "initial", author.id)
     {:ok, {:created, preview}} = ProjectPreview.bring_up_to_date(project.id, :ensure)
 
     {:ok, ordinary} =

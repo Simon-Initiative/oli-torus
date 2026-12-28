@@ -2,7 +2,7 @@
 defmodule Oli.GenAI.ProviderConfigurationTest do
   use Oli.DataCase, async: false
   alias Oli.GenAI
-  alias Oli.GenAI.Configuration
+  alias Oli.GenAI.{Configuration, TestProviders}
   alias Oli.GenAI.Completions.{RegisteredModel, ServiceConfig}
 
   test "Provider secrets are encrypted and excluded from inspection" do
@@ -16,7 +16,7 @@ defmodule Oli.GenAI.ProviderConfigurationTest do
     refute ciphertext == "provider-secret"
 
     assert {:error, changeset} =
-             GenAI.create_provider(%{
+             TestProviders.create(%{
                name: "bad",
                adapter: :open_ai,
                api_key: "secret",
@@ -32,16 +32,47 @@ defmodule Oli.GenAI.ProviderConfigurationTest do
     second = model(provider)
     assert first.health_check
     refute second.health_check
-    assert {:ok, second} = GenAI.update_registered_model(second, %{health_check: true})
+
+    assert {:ok, second} =
+             Oli.GenAI.Audited.update(
+               Oli.TestHelpers.audit_context(),
+               :registered_model,
+               second.id,
+               %{health_check: true}
+             )
+
     assert {:ok, selected} = GenAI.reconcile_probe_model(provider.id)
     assert selected.id == first.id
-    assert {:ok, _} = GenAI.update_registered_model(first, %{health_check: false})
+
+    assert {:ok, _} =
+             Oli.GenAI.Audited.update(
+               Oli.TestHelpers.audit_context(),
+               :registered_model,
+               first.id,
+               %{health_check: false}
+             )
+
     assert {:ok, selected} = GenAI.reconcile_probe_model(provider.id)
     assert selected.id == second.id
-    assert {:ok, _} = GenAI.update_registered_model(second, %{health_check: false})
+
+    assert {:ok, _} =
+             Oli.GenAI.Audited.update(
+               Oli.TestHelpers.audit_context(),
+               :registered_model,
+               second.id,
+               %{health_check: false}
+             )
+
     assert {:ok, selected} = GenAI.reconcile_probe_model(provider.id)
     assert selected.id == first.id
-    assert {:ok, _} = GenAI.delete_registered_model(selected)
+
+    assert {:ok, _} =
+             Oli.GenAI.Audited.delete(
+               Oli.TestHelpers.audit_context(),
+               :registered_model,
+               selected.id
+             )
+
     assert {:ok, selected} = GenAI.reconcile_probe_model(provider.id)
     assert selected.id == second.id
     assert Repo.get!(RegisteredModel, second.id).health_check
@@ -52,10 +83,26 @@ defmodule Oli.GenAI.ProviderConfigurationTest do
     destination = provider()
     moving = model(source)
     replacement = model(source)
-    assert {:ok, moved} = GenAI.update_registered_model(moving, %{provider_id: destination.id})
+
+    assert {:ok, moved} =
+             Oli.GenAI.Audited.update(
+               Oli.TestHelpers.audit_context(),
+               :registered_model,
+               moving.id,
+               %{provider_id: destination.id}
+             )
+
     assert {:ok, selected} = GenAI.reconcile_probe_model(source.id)
     assert selected.id == replacement.id
-    assert {:ok, renamed} = GenAI.update_registered_model(moving, %{name: "renamed stale form"})
+
+    assert {:ok, renamed} =
+             Oli.GenAI.Audited.update(
+               Oli.TestHelpers.audit_context(),
+               :registered_model,
+               moving.id,
+               %{name: "renamed stale form"}
+             )
+
     assert renamed.provider_id == moved.provider_id
     assert {:ok, selected} = GenAI.reconcile_probe_model(destination.id)
     assert selected.id == moving.id
@@ -65,7 +112,7 @@ defmodule Oli.GenAI.ProviderConfigurationTest do
     provider = provider()
     assert {:ok, nil} = GenAI.reconcile_probe_model(provider.id)
     model(provider)
-    assert {:error, _changeset} = GenAI.delete_provider(provider)
+    assert {:error, _changeset} = TestProviders.delete(provider)
   end
 
   test "ServiceConfig validates Provider boundaries" do
@@ -83,11 +130,13 @@ defmodule Oli.GenAI.ProviderConfigurationTest do
       primary_pool_capacity: 7
     }
 
-    assert {:ok, config} = GenAI.create_service_config(attrs)
+    assert {:ok, config} =
+             Oli.GenAI.Audited.create(Oli.TestHelpers.audit_context(), :service_config, attrs)
+
     assert config.primary_pool_capacity == 7
 
     assert {:error, invalid} =
-             GenAI.create_service_config(%{
+             Oli.GenAI.Audited.create(Oli.TestHelpers.audit_context(), :service_config, %{
                attrs
                | secondary_model_id: backup.id,
                  backup_model_id: nil
@@ -96,7 +145,7 @@ defmodule Oli.GenAI.ProviderConfigurationTest do
     assert errors_on(invalid).secondary_model_id != []
 
     assert {:error, invalid} =
-             GenAI.create_service_config(%{
+             Oli.GenAI.Audited.create(Oli.TestHelpers.audit_context(), :service_config, %{
                attrs
                | backup_model_id: secondary.id,
                  secondary_model_id: nil
@@ -104,7 +153,12 @@ defmodule Oli.GenAI.ProviderConfigurationTest do
 
     assert errors_on(invalid).backup_model_id != []
 
-    assert {:error, invalid} = GenAI.create_service_config(%{attrs | primary_pool_capacity: 0})
+    assert {:error, invalid} =
+             Oli.GenAI.Audited.create(Oli.TestHelpers.audit_context(), :service_config, %{
+               attrs
+               | primary_pool_capacity: 0
+             })
+
     assert errors_on(invalid).primary_pool_capacity != []
   end
 
@@ -115,13 +169,20 @@ defmodule Oli.GenAI.ProviderConfigurationTest do
     secondary = model(main)
 
     assert {:ok, _} =
-             GenAI.create_service_config(%{
+             Oli.GenAI.Audited.create(Oli.TestHelpers.audit_context(), :service_config, %{
                name: "linked",
                primary_model_id: primary.id,
                secondary_model_id: secondary.id
              })
 
-    assert {:error, _} = GenAI.update_registered_model(secondary, %{provider_id: other.id})
+    assert {:error, _} =
+             Oli.GenAI.Audited.update(
+               Oli.TestHelpers.audit_context(),
+               :registered_model,
+               secondary.id,
+               %{provider_id: other.id}
+             )
+
     assert Repo.get!(RegisteredModel, secondary.id).provider_id == main.id
   end
 
@@ -129,9 +190,9 @@ defmodule Oli.GenAI.ProviderConfigurationTest do
     Phoenix.PubSub.subscribe(Oli.PubSub, Configuration.topic())
     provider = provider()
     assert_receive :genai_configuration_changed
-    assert {:error, _} = GenAI.update_provider(provider, %{base_url: "invalid"})
+    assert {:error, _} = TestProviders.update(provider, %{base_url: "invalid"})
     refute_receive :genai_configuration_changed
-    assert {:ok, updated} = GenAI.update_provider(provider, %{api_key: "rotated-secret"})
+    assert {:ok, updated} = TestProviders.update(provider, %{api_key: "rotated-secret"})
     assert updated.config_version == provider.config_version + 1
     assert_receive :genai_configuration_changed
     refute inspect(updated) =~ "rotated-secret"
@@ -183,7 +244,11 @@ defmodule Oli.GenAI.ProviderConfigurationTest do
 
     for value <- [nil, ""] do
       assert {:error, invalid} =
-               GenAI.create_service_config(Map.put(attrs, :primary_pool_capacity, value))
+               Oli.GenAI.Audited.create(
+                 Oli.TestHelpers.audit_context(),
+                 :service_config,
+                 Map.put(attrs, :primary_pool_capacity, value)
+               )
 
       assert errors_on(invalid).primary_pool_capacity != []
     end
@@ -198,14 +263,14 @@ defmodule Oli.GenAI.ProviderConfigurationTest do
         api_key: nil
       })
 
-    assert {:ok, disabled} = GenAI.update_provider(incomplete, %{enabled: false})
+    assert {:ok, disabled} = TestProviders.update(incomplete, %{enabled: false})
     refute disabled.enabled
-    assert {:error, invalid} = GenAI.update_provider(disabled, %{enabled: true})
+    assert {:error, invalid} = TestProviders.update(disabled, %{enabled: true})
     assert errors_on(invalid).api_key != []
     assert errors_on(invalid).base_url != []
 
     assert {:ok, repaired} =
-             GenAI.update_provider(disabled, %{
+             TestProviders.update(disabled, %{
                enabled: true,
                base_url: "http://127.0.0.1:9999",
                api_key: "repaired-key"
@@ -259,7 +324,7 @@ defmodule Oli.GenAI.ProviderConfigurationTest do
     provider = provider()
 
     assert {:ok, registered} =
-             GenAI.create_registered_model(%{
+             Oli.GenAI.Audited.create(Oli.TestHelpers.audit_context(), :registered_model, %{
                name: "Provider-owned model",
                model: "test-model",
                provider_id: provider.id
@@ -277,7 +342,10 @@ defmodule Oli.GenAI.ProviderConfigurationTest do
     provider()
 
     assert {:error, changeset} =
-             GenAI.create_registered_model(%{name: "Missing Provider", model: "test"})
+             Oli.GenAI.Audited.create(Oli.TestHelpers.audit_context(), :registered_model, %{
+               name: "Missing Provider",
+               model: "test"
+             })
 
     assert "can't be blank" in errors_on(changeset).provider_id
   end
@@ -296,7 +364,7 @@ defmodule Oli.GenAI.ProviderConfigurationTest do
 
   defp provider do
     {:ok, provider} =
-      GenAI.create_provider(%{
+      TestProviders.create(%{
         name: "Test connection",
         adapter: :open_ai,
         base_url: "http://127.0.0.1:9999",
@@ -308,7 +376,9 @@ defmodule Oli.GenAI.ProviderConfigurationTest do
 
   defp model(provider, overrides \\ %{}) do
     {:ok, model} =
-      GenAI.create_registered_model(
+      Oli.GenAI.Audited.create(
+        Oli.TestHelpers.audit_context(),
+        :registered_model,
         Map.merge(
           %{
             name: "model",

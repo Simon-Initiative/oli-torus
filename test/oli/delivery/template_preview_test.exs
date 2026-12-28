@@ -3,109 +3,61 @@ defmodule Oli.Delivery.TemplatePreviewTest do
 
   import Oli.Factory
 
-  alias Oli.Delivery.TemplatePreview
+  alias Oli.Accounts.SystemRole
+  alias Oli.Delivery.{PreviewContext, Sections, TemplatePreview}
 
-  describe "prepare_launch/3" do
-    test "creates a learner enrollment and returns the section slug" do
-      %{author: author, user: user, section: section} = blueprint_fixture()
-
-      assert {:ok,
-              %{
-                section_slug: section_slug,
-                launch_identity: :current_user,
-                enrollment_outcome: :created,
-                hidden_instructor_outcome: nil
-              }} =
-               TemplatePreview.prepare_launch(section, user, author)
-
-      assert section_slug == section.slug
-    end
-
-    test "reuses an existing learner enrollment" do
-      %{author: author, user: user, section: section} = blueprint_fixture()
-
-      assert {:ok, %{launch_identity: :current_user, enrollment_outcome: :created}} =
-               TemplatePreview.prepare_launch(section, user, author)
-
-      assert {:ok, %{launch_identity: :current_user, enrollment_outcome: :reused}} =
-               TemplatePreview.prepare_launch(section, user, author)
-    end
-
-    test "creates a hidden instructor when no current user is present" do
-      author = insert(:author)
-      project = insert(:project, authors: [author])
-      section = insert(:section, base_project: project, type: :blueprint, status: :active)
-
-      assert {:ok,
-              %{
-                section_slug: section_slug,
-                launch_identity: :hidden_instructor,
-                enrollment_outcome: nil,
-                hidden_instructor_outcome: :created
-              }} =
-               TemplatePreview.prepare_launch(section, nil, author)
-
-      assert section_slug == section.slug
-    end
-
-    test "reuses the section hidden instructor when no current user is present" do
-      author = insert(:author)
-      project = insert(:project, authors: [author])
-      section = insert(:section, base_project: project, type: :blueprint, status: :active)
-
-      assert {:ok, %{launch_identity: :hidden_instructor, hidden_instructor_outcome: :created}} =
-               TemplatePreview.prepare_launch(section, nil, author)
-
-      assert {:ok, %{launch_identity: :hidden_instructor, hidden_instructor_outcome: :reused}} =
-               TemplatePreview.prepare_launch(section, nil, author)
-    end
-
-    test "treats an existing hidden instructor current_user as hidden-instructor fallback" do
-      author = insert(:author)
-      project = insert(:project, authors: [author])
-      section = insert(:section, base_project: project, type: :blueprint, status: :active)
-
-      {:ok, %{user: hidden_user}} = Oli.Delivery.Sections.ensure_hidden_instructor(section.id)
-
-      assert {:ok, %{launch_identity: :hidden_instructor, hidden_instructor_outcome: :reused}} =
-               TemplatePreview.prepare_launch(section, hidden_user, author)
-    end
-
-    test "uses any current user for learner enrollment" do
+  describe "prepare_launch/2" do
+    test "enrolls a template author's preview user as a learner" do
       %{author: author, section: section} = blueprint_fixture()
-      other_user = insert(:user)
 
-      assert {:ok,
-              %{
-                launch_identity: :current_user,
-                enrollment_outcome: :created,
-                hidden_instructor_outcome: nil
-              }} = TemplatePreview.prepare_launch(section, other_user, author)
+      assert {:ok, %PreviewContext{author: ^author, preview_user: user, section: ^section}} =
+               TemplatePreview.prepare_launch(section, author)
+
+      assert user.is_preview
+      assert user.preview_owner_author_id == author.id
+      assert Sections.is_enrolled?(user.id, section.slug)
+      refute Sections.is_instructor?(user, section.slug)
+    end
+
+    test "enrolls an admin's preview user as an instructor" do
+      %{section: section} = blueprint_fixture()
+      admin = insert(:author, system_role_id: SystemRole.role_id().content_admin)
+
+      assert {:ok, %PreviewContext{preview_user: user}} =
+               TemplatePreview.prepare_launch(section, admin)
+
+      assert Sections.is_instructor?(user, section.slug)
+    end
+
+    test "reuses the author's preview user across launches" do
+      %{author: author, section: section} = blueprint_fixture()
+
+      assert {:ok, %PreviewContext{preview_user: %{id: user_id}}} =
+               TemplatePreview.prepare_launch(section, author)
+
+      assert {:ok, %PreviewContext{preview_user: %{id: ^user_id}}} =
+               TemplatePreview.prepare_launch(section, author)
     end
 
     test "returns an error for unauthorized authors" do
-      %{user: user, section: section} = blueprint_fixture()
-      other_author = insert(:author)
+      %{section: section} = blueprint_fixture()
 
-      assert {:error, :unauthorized} =
-               TemplatePreview.prepare_launch(section, user, other_author)
+      assert {:error, :unauthorized} = TemplatePreview.prepare_launch(section, insert(:author))
     end
 
     test "returns an error for archived template sections" do
-      %{author: author, user: user, section: section} = blueprint_fixture()
-      archived_section = %{section | status: :archived}
+      %{author: author, section: section} = blueprint_fixture()
 
       assert {:error, :section_unavailable} =
-               TemplatePreview.prepare_launch(archived_section, user, author)
+               TemplatePreview.prepare_launch(%{section | status: :archived}, author)
     end
   end
 
   defp blueprint_fixture do
     author = insert(:author)
-    user = insert(:user, author: author, email: author.email)
     project = insert(:project, authors: [author])
     section = insert(:section, base_project: project, type: :blueprint, status: :active)
 
-    %{author: author, user: user, section: section}
+    %{author: author, section: section}
   end
 end

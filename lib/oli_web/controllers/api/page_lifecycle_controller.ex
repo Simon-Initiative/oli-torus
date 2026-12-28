@@ -1,11 +1,14 @@
 defmodule OliWeb.Api.PageLifecycleController do
   use OliWeb, :controller
+
   alias Oli.Delivery.Attempts.PageLifecycle.FinalizationSummary
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Attempts.PageLifecycle
   alias Oli.Delivery.ProjectPreview
+  alias OliWeb.PreviewContext
   require Logger
 
+  plug OliWeb.Plugs.PreviewAttemptOwner, resource: ["attempt_guid"]
   plug :reject_retired_progress when action == :transition
 
   def transition(conn, %{
@@ -61,9 +64,9 @@ defmodule OliWeb.Api.PageLifecycleController do
         json(conn, %{
           result: "success",
           commandResult: "success",
-          redirectTo: redirectTo,
+          redirectTo: with_preview_token(conn, redirectTo),
           # Adaptive lessons will use restartUrl when the user is explicitly choosing the "restart" option
-          restartUrl: restart_url
+          restartUrl: with_preview_token(conn, restart_url)
         })
 
       {:ok, %FinalizationSummary{graded: false}} ->
@@ -92,7 +95,7 @@ defmodule OliWeb.Api.PageLifecycleController do
         json(conn, %{
           result: "success",
           commandResult: "success",
-          redirectTo: redirect_to
+          redirectTo: with_preview_token(conn, redirect_to)
         })
 
       {:error, {reason}}
@@ -132,7 +135,11 @@ defmodule OliWeb.Api.PageLifecycleController do
       result: "success",
       commandResult: "failure",
       reason: reason,
-      redirectTo: Routes.page_delivery_path(conn, :page, section_slug, revision_slug)
+      redirectTo:
+        with_preview_token(
+          conn,
+          Routes.page_delivery_path(conn, :page, section_slug, revision_slug)
+        )
     })
   end
 
@@ -151,6 +158,10 @@ defmodule OliWeb.Api.PageLifecycleController do
   end
 
   defp reject_retired_progress(conn, _opts), do: conn
+
+  # A preview tab keeps its preview context on the page it is sent to.
+  defp with_preview_token(conn, path),
+    do: PreviewContext.with_token(path, conn.assigns[:preview_token])
 
   defp error(reason) do
     error_msg = Kernel.inspect(reason)

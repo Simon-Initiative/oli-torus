@@ -7,6 +7,7 @@ defmodule OliWeb.Sections.LtiExternalToolsView do
   alias OliWeb.Sections.Mount
   alias OliWeb.Common.{Breadcrumb, Utils}
   alias OliWeb.Components.Delivery.Utils, as: DeliveryUtils
+  alias OliWeb.PreviewContext
 
   defp set_breadcrumbs(type, section) do
     OliWeb.Sections.OverviewView.set_breadcrumbs(type, section)
@@ -263,7 +264,9 @@ defmodule OliWeb.Sections.LtiExternalToolsView do
         <li :for={child <- @tool.children} class="h-14 w-full border-b flex flex-row items-center">
           <.link
             href={
-              ~p"/sections/#{@section_slug}/lesson/#{child.revision_slug}?#{[request_path: ~p"/sections/#{@section_slug}/lti_external_tools?#{%{expanded_tools: @expanded_tools, search_term: @search_term, toggle_expand_button: @toggle_expand_button}}"]}"
+              PreviewContext.entry_path(
+                ~p"/sections/#{@section_slug}/lesson/#{child.revision_slug}?#{[request_path: ~p"/sections/#{@section_slug}/lti_external_tools?#{%{expanded_tools: @expanded_tools, search_term: @search_term, toggle_expand_button: @toggle_expand_button}}"]}"
+              )
             }
             class="flex flex-row items-center space-x-4 text-black dark:text-white hover:no-underline hover:text-black/75 dark:hover:text-white/75"
           >

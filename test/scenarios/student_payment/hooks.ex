@@ -3,7 +3,9 @@ defmodule Oli.Scenarios.StudentPayment.Hooks do
 
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Accounts
+  alias Oli.Auditing.Context
   alias Oli.Delivery.Paywall
+  alias Oli.Delivery.Paywall.Audited, as: PaywallAudited
   alias Oli.Delivery.Paywall.Payment
   alias Oli.Delivery.Sections
   alias Oli.Scenarios.DirectiveTypes.ExecutionState
@@ -68,7 +70,8 @@ defmodule Oli.Scenarios.StudentPayment.Hooks do
       Engine.get_product(state, product_name) ||
         raise "Product '#{product_name}' not found for payment code hook"
 
-    {:ok, [payment | _]} = Paywall.create_payment_codes(product.slug, 1)
+    context = Context.for_system(:playwright_setup, source: :scenario)
+    {:ok, [payment | _]} = PaywallAudited.generate_payment_codes(context, product.slug, 1)
     human_code = Payment.to_human_readable(payment.code)
 
     put_param(state, param_key, human_code)

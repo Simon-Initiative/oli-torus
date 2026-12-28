@@ -31,6 +31,13 @@ defmodule OliWeb.Common.PagingTest do
            |> Enum.filter(&(&1 != "")) == ["1", "2", "3", "4", "5"]
   end
 
+  test "shows its own total unless the page turns it off" do
+    attrs = [id: "paging", total_count: 45, offset: 0, limit: 10, click: "page_change"]
+
+    assert render_component(&Paging.render/1, attrs) =~ "Showing result 1 - 10 of 45 total"
+    refute render_component(&Paging.render/1, attrs ++ [show_label: false]) =~ "Showing result"
+  end
+
   for is_page_size_right <- [false, true] do
     test "the page-size select is named by its visible label (is_page_size_right: #{is_page_size_right})" do
       doc =

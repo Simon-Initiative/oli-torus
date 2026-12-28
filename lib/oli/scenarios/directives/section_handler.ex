@@ -8,9 +8,8 @@ defmodule Oli.Scenarios.Directives.SectionHandler do
   """
 
   alias Oli.Delivery.Paywall
-  alias Oli.Delivery.Sections
-  alias Oli.Delivery.Sections.{Blueprint, PostProcessing}
-  alias Oli.GenAI
+  alias Oli.Auditing.Context
+  alias Oli.Delivery.Sections.Audited, as: SectionsAudited
   alias Oli.GenAI.Completions.ServiceConfig
   alias Oli.Publishing
   alias Oli.Repo
@@ -100,7 +99,8 @@ defmodule Oli.Scenarios.Directives.SectionHandler do
       case Publishing.get_latest_published_publication_by_slug(built_project.project.slug) do
         nil ->
           {:ok, pub} =
-            Publishing.publish_project(
+            Oli.Publishing.Audited.publish_project(
+              Context.for_actor(state.current_author, source: :scenario),
               built_project.project,
               "initial",
               state.current_author.id
@@ -117,8 +117,13 @@ defmodule Oli.Scenarios.Directives.SectionHandler do
       |> base_section_attrs(state)
       |> Map.put(:base_project_id, built_project.project.id)
 
-    {:ok, section} = Sections.create_section_from_source(attrs, built_project.project)
-    {:ok, section} = Sections.create_section_resources(section, publication)
+    {:ok, section} =
+      SectionsAudited.create_section_from_publication(
+        Context.for_actor(state.current_author, source: :scenario),
+        publication,
+        attrs
+      )
+
     section
   end
 
@@ -140,20 +145,12 @@ defmodule Oli.Scenarios.Directives.SectionHandler do
       |> Map.put(:blueprint_id, product.id)
 
     {:ok, section} =
-      Repo.transaction(fn ->
-        {:ok, section} = Blueprint.duplicate(product, section_params)
-        {:ok, _} = Sections.rebuild_contained_pages(section)
-        {:ok, _} = Sections.rebuild_contained_objectives(section)
-
-        Oli.Auditing.capture(state.current_author, :section_created, section, %{
-          "section_title" => section.title,
-          "type" => Atom.to_string(section.type),
-          "base_project_id" => section.base_project_id,
-          "blueprint_id" => product.id
-        })
-
-        PostProcessing.apply(section, :discussions)
-      end)
+      SectionsAudited.create_section_from_product(
+        Context.for_actor(state.current_author, source: :scenario),
+        product,
+        section_params,
+        post_processing: :discussions
+      )
 
     Repo.preload(section, [:blueprint])
   end
@@ -162,15 +159,17 @@ defmodule Oli.Scenarios.Directives.SectionHandler do
     title = directive_attrs.title
 
     # Standalone sections still need a backing project/publication for section resources.
-    {:ok, project} =
-      Oli.Authoring.Course.create_project(%{
-        title: "#{title} Project",
-        description: "Auto-generated project for section #{title}",
-        authors: [state.current_author]
-      })
+    {:ok, %{project: project}} =
+      Oli.Authoring.Audited.create_project(
+        Context.for_actor(state.current_author, source: :scenario),
+        "#{title} Project",
+        state.current_author,
+        %{description: "Auto-generated project for section #{title}"}
+      )
 
     {:ok, publication} =
-      Publishing.publish_project(
+      Oli.Publishing.Audited.publish_project(
+        Context.for_actor(state.current_author, source: :scenario),
         project,
         "initial",
         state.current_author.id
@@ -181,8 +180,13 @@ defmodule Oli.Scenarios.Directives.SectionHandler do
       |> base_section_attrs(state)
       |> Map.put(:base_project_id, project.id)
 
-    {:ok, section} = Sections.create_section_from_source(section_attrs, project)
-    {:ok, section} = Sections.create_section_resources(section, publication)
+    {:ok, section} =
+      SectionsAudited.create_section_from_publication(
+        Context.for_actor(state.current_author, source: :scenario),
+        publication,
+        section_attrs
+      )
+
     section
   end
 
@@ -207,9 +211,19 @@ defmodule Oli.Scenarios.Directives.SectionHandler do
       service_config_id: service_config_id
     }
 
-    case GenAI.create_feature_config(attrs) do
-      {:ok, _feature_config} -> section
-      {:error, changeset} -> Repo.rollback({:assistant_configuration_failed, changeset})
+    Ecto.Multi.new()
+    |> Oli.GenAI.Audited.create_multi(
+      :feature_config,
+      Context.for_system(:playwright_setup, source: :scenario),
+      {:feature_config, attrs}
+    )
+    |> Repo.transaction()
+    |> case do
+      {:ok, _changes} ->
+        section
+
+      {:error, _step, reason, _changes} ->
+        Repo.rollback({:assistant_configuration_failed, reason})
     end
   end
 

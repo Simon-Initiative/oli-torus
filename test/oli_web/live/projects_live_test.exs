@@ -59,6 +59,47 @@ defmodule OliWeb.Projects.ProjectsLiveTest do
       # shows only admin projects
       assert has_element?(view, "##{admin_project.id}")
       refute has_element?(view, "##{project.id}")
+
+      event = assert_audited(:preferences_changed, actor: admin, source: :ui)
+
+      assert event.changes == %{
+               "admin_show_all_projects" => %{
+                 "operation" => "set",
+                 "before" => true,
+                 "after" => false
+               }
+             }
+    end
+
+    test "a filter whose preference cannot be saved still applies and says so", %{
+      conn: conn,
+      admin: admin
+    } do
+      admin_project = create_project_with_owner(admin)
+      project = insert(:author) |> create_project_with_owner()
+
+      {:ok, view, _html} = live(conn, Routes.live_path(Endpoint, ProjectsLive))
+      reject_audit_inserts()
+
+      view
+      |> element("#allCheck")
+      |> render_click()
+
+      assert render(view) =~ "Could not save this filter as your preference."
+      assert has_element?(view, "##{admin_project.id}")
+      refute has_element?(view, "##{project.id}")
+    end
+
+    test "records each change of the show-deleted preference", %{conn: conn, admin: admin} do
+      {:ok, view, _html} = live(conn, Routes.live_path(Endpoint, ProjectsLive))
+
+      view |> element("#deletedCheck") |> render_click()
+      view |> element("#deletedCheck") |> render_click()
+
+      events = audit_events(:preferences_changed, actor: admin)
+
+      assert Enum.map(events, & &1.changes["admin_show_deleted_projects"]["after"]) ==
+               [true, false]
     end
 
     test "applies show-deleted filter", %{conn: conn, admin: admin} do

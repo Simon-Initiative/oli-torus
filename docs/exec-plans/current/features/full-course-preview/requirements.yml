@@ -186,8 +186,8 @@ requirements:
         fixes'
     - path: repo:test/oli/delivery/project_preview_test.exs
       supports: '''sync applies the latest publication, including new pages'' through
-        the worker path, which calls Updates.finish_update/3 for cache clearing and
-        broadcast. Cache clearing is covered
+        the worker path, including cache clearing and
+        broadcast after the commit. Cache clearing is covered
         by the PR review evidence below.'
       command: mix test test/oli/delivery test/oli/sections_test.exs test/oli/publishing_test.exs
         test/oli_web/live/sections test/oli_web/controllers/delivery_controller_test.exs

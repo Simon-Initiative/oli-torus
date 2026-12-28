@@ -102,7 +102,7 @@ defmodule OliWeb.Admin.AdminRoleBoundariesTest do
       {:ok, view, _html} = live(conn, ~p"/admin/users")
 
       {:ok, _author} =
-        Accounts.update_author(account_admin, %{
+        Accounts.Audited.admin_update_author(audit_context(), account_admin.id, %{
           system_role_id: SystemRole.role_id().content_admin
         })
 
@@ -123,7 +123,8 @@ defmodule OliWeb.Admin.AdminRoleBoundariesTest do
     } do
       {:ok, view, _html} = live(conn, ~p"/admin/users")
 
-      {:ok, _author} = Accounts.lock_author(account_admin)
+      {:ok, _author} =
+        Accounts.Audited.lock_account(Oli.TestHelpers.audit_context(), :author, account_admin.id)
 
       result = live_redirect(view, to: ~p"/admin/authors")
 
@@ -146,6 +147,9 @@ defmodule OliWeb.Admin.AdminRoleBoundariesTest do
 
     test "can live navigate between system admin pages", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/admin/audit_log")
+
+      # Let the audit log's async row load finish before leaving the page.
+      render_async(view)
 
       assert {:ok, _view, _html} = live_redirect(view, to: ~p"/admin/api_keys")
     end

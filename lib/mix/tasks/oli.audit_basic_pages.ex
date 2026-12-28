@@ -1,4 +1,5 @@
 defmodule Mix.Tasks.Oli.AuditBasicPages do
+  use Boundary, classify_to: Oli
   @shortdoc "Read-only compatibility audit of Basic Page JSON"
   @moduledoc """
   Audits Basic Page content without changing files or database records.

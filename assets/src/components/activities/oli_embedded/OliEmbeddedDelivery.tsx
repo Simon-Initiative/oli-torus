@@ -19,6 +19,7 @@ import {
 } from 'data/activities/DeliveryState';
 import { isCorrect } from 'data/activities/utils';
 import { configureStore } from 'state/store';
+import { withPreviewContextHeader } from '../../../phoenix/preview_context';
 import { DeliveryElementProvider, useDeliveryElementContext } from '../DeliveryElementProvider';
 
 interface Context {
@@ -111,6 +112,7 @@ const EmbeddedDelivery = (props: DeliveryElementProps<OliEmbeddedModelSchema>) =
 
     fetch(`/jcourse/superactivity/context/${activityState.attemptGuid}?mode=${activityMode}`, {
       method: 'GET',
+      headers: withPreviewContextHeader(),
     })
       .then((response) => response.json())
       .then((json) => {
@@ -251,7 +253,17 @@ const EmbeddedDelivery = (props: DeliveryElementProps<OliEmbeddedModelSchema>) =
 
   return (
     <>
-      {previewError ? (
+      {previewError && mode === 'author_preview' ? (
+        <div
+          className="mb-3 rounded-md border border-dashed border-Border-border-default px-4 py-3 text-Text-text-high"
+          role="alert"
+        >
+          <div className="font-bold">{model.title || 'OLI embedded activity'}</div>
+          <div>
+            Unable to load this embedded activity in page preview. Reload the page to try again.
+          </div>
+        </div>
+      ) : previewError ? (
         <div className="alert alert-warning" role="alert">
           {previewError}
         </div>

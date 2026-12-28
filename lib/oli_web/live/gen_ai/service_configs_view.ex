@@ -2,6 +2,8 @@ defmodule OliWeb.GenAI.ServiceConfigsView do
   use OliWeb, :live_view
   on_mount OliWeb.GenAI.AdminMount
 
+  on_mount {OliWeb.AuthorAuth, :ensure_authenticated}
+
   require Logger
 
   alias Oli.GenAI
@@ -319,7 +321,11 @@ defmodule OliWeb.GenAI.ServiceConfigsView do
       item ->
         socket = clear_flash(socket)
 
-        case GenAI.delete_service_config(item) do
+        case Oli.GenAI.Audited.delete(
+               Oli.Auditing.Context.for_actor(socket.assigns.current_author, source: :ui),
+               :service_config,
+               item.id
+             ) do
           {:ok, _} ->
             all = all()
             selected = Enum.at(all, 0) || %ServiceConfig{}
@@ -330,9 +336,9 @@ defmodule OliWeb.GenAI.ServiceConfigsView do
              |> assign_form(Ecto.Changeset.change(selected))
              |> assign_health(selected)}
 
-          {:error, _reason} ->
+          {:error, reason} ->
             socket =
-              put_flash(socket, :error, "Couldn't delete referenced service config")
+              put_flash(socket, :error, delete_error_message(reason))
 
             {:noreply,
              socket
@@ -362,7 +368,12 @@ defmodule OliWeb.GenAI.ServiceConfigsView do
          |> assign_health(socket.assigns.selected)}
 
       selected ->
-        case GenAI.update_service_config(selected, params) do
+        case Oli.GenAI.Audited.update(
+               Oli.Auditing.Context.for_actor(socket.assigns.current_author, source: :ui),
+               :service_config,
+               selected.id,
+               params
+             ) do
           {:ok, service_config} ->
             all = all()
             selected = Enum.find(all, &(&1.id == service_config.id)) || service_config
@@ -376,20 +387,27 @@ defmodule OliWeb.GenAI.ServiceConfigsView do
           {:error, %Ecto.Changeset{} = changeset} ->
             socket = put_flash(socket, :error, "Couldn't update service config")
             {:noreply, assign_form(socket, changeset)}
+
+          {:error, _reason} ->
+            {:noreply, put_flash(socket, :error, "Couldn't update service config")}
         end
     end
   end
 
   def handle_event("new", _, socket) do
-    case GenAI.create_service_config(%{
-           name: "New Service Config",
-           primary_model_id:
-             case Enum.find(GenAI.registered_models(), &(not is_nil(&1.provider_id))) do
-               nil -> nil
-               model -> model.id
-             end,
-           backup_model_id: nil
-         }) do
+    case Oli.GenAI.Audited.create(
+           Oli.Auditing.Context.for_actor(socket.assigns.current_author, source: :ui),
+           :service_config,
+           %{
+             name: "New Service Config",
+             primary_model_id:
+               case Enum.find(GenAI.registered_models(), &(not is_nil(&1.provider_id))) do
+                 nil -> nil
+                 model -> model.id
+               end,
+             backup_model_id: nil
+           }
+         ) do
       {:ok, service_config} ->
         all = all()
         selected = Enum.find(all, &(&1.id == service_config.id))
@@ -473,4 +491,9 @@ defmodule OliWeb.GenAI.ServiceConfigsView do
 
     {:noreply, socket}
   end
+
+  defp delete_error_message(:delete_failed),
+    do: "This service config is still in use and can't be deleted."
+
+  defp delete_error_message(_reason), do: "Couldn't delete service config."
 end

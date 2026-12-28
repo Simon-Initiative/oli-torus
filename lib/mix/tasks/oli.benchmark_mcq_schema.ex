@@ -1,4 +1,5 @@
 defmodule Mix.Tasks.Oli.BenchmarkMcqSchema do
+  use Boundary, classify_to: Oli
   @shortdoc "Measure cold build and cached MCQ JSON Schema validation"
   @moduledoc """
   Measures the shared MCQ schema graph without starting the Torus application.

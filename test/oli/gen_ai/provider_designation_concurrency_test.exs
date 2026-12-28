@@ -3,14 +3,14 @@ defmodule Oli.GenAI.ProviderDesignationConcurrencyTest do
   use ExUnit.Case, async: false
   import Ecto.Query
   alias Oli.{GenAI, Repo}
-  alias Oli.GenAI.Provider
+  alias Oli.GenAI.{Configuration, Provider, TestProviders}
   alias Oli.GenAI.Completions.RegisteredModel
 
   test "fallback designation across connections cannot overwrite a later atomic administrator selection" do
     provider =
       unboxed(fn ->
         {:ok, provider} =
-          GenAI.create_provider(%{
+          TestProviders.create(%{
             name: "Concurrent designation",
             adapter: :open_ai,
             api_key: "dummy-key",
@@ -29,12 +29,14 @@ defmodule Oli.GenAI.ProviderDesignationConcurrencyTest do
       end)
     end)
 
+    # Runs outside the sandbox, so it writes through Configuration directly: audit events are
+    # append-only and could not be cleaned up afterwards.
     [first, second] =
       unboxed(fn ->
         models =
           for name <- ["first", "second"] do
             {:ok, model} =
-              GenAI.create_registered_model(%{
+              Configuration.save_model(%RegisteredModel{}, %{
                 name: name,
                 model: name,
                 provider_id: provider.id
@@ -74,8 +76,12 @@ defmodule Oli.GenAI.ProviderDesignationConcurrencyTest do
       Task.async(fn ->
         unboxed(fn ->
           Repo.transaction(fn ->
-            {:ok, _} = GenAI.update_registered_model(second, %{health_check: true})
-            {:ok, _} = GenAI.update_registered_model(first, %{health_check: false})
+            {:ok, _} =
+              Configuration.save_model(second, %{health_check: true})
+
+            {:ok, _} =
+              Configuration.save_model(first, %{health_check: false})
+
             send(parent, :administrator_saved)
           end)
         end)

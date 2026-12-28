@@ -29,14 +29,14 @@ defmodule Oli.Delivery.Sections do
     ObjectiveChildrenProjection,
     EnrollmentContextRole,
     Scheduling,
-    MinimalHierarchy
+    MinimalHierarchy,
+    SectionFields
   }
 
   alias Lti_1p3.Roles.ContextRole
   alias Lti_1p3.DataProviders.EctoProvider
   alias Oli.Lti.Tool.{Deployment, Registration}
   alias Oli.Lti.LaunchIdentity
-  alias Oli.Lti.PlatformExternalTools
   alias Oli.Publishing
   alias Oli.Publishing.Publications.Publication
   alias Oli.Delivery.Paywall.Payment
@@ -48,11 +48,9 @@ defmodule Oli.Delivery.Sections do
   alias Oli.Publishing.DeliveryResolver
   alias Oli.Resources.Revision
   alias Oli.Publishing.PublishedResource
-  alias Oli.Publishing.Publications.{PublicationDiff}
   alias Oli.Accounts.User
   alias Lti_1p3.Roles.ContextRoles
   alias Lti_1p3.Roles.PlatformRoles
-  alias Oli.Delivery.Updates.Broadcaster
   alias Oli.Delivery.Sections.EnrollmentBrowseOptions
   alias Oli.Delivery.Sections.PostProcessing
   alias Oli.Utils.Slug
@@ -70,7 +68,6 @@ defmodule Oli.Delivery.Sections do
 
   require Logger
 
-  @instructor_context_role_id ContextRoles.get_role(:context_instructor).id
   @student_role_id ContextRoles.get_role(:context_learner).id
 
   @instructor_roles [
@@ -94,87 +91,6 @@ defmodule Oli.Delivery.Sections do
   end
 
   def has_experiment?(_section_id), do: false
-
-  @doc """
-  Fetches the hidden instructor for a given section. If no hidden instructor exists,
-  it creates one.  The "hidden" instructor is a special user account that is used to
-  allow admins to access delivery routes.
-  """
-  def fetch_hidden_instructor(section_id) do
-    case ensure_hidden_instructor(section_id) do
-      {:ok, %{user: user, token: token}} -> {:ok, {user, token}}
-      error -> error
-    end
-  end
-
-  @doc """
-  Ensures a section-scoped hidden instructor exists and returns whether it was created
-  or reused. The hidden instructor is a singleton per section.
-  """
-  def ensure_hidden_instructor(section_id) do
-    case from(e in Enrollment,
-           join: ecr in EnrollmentContextRole,
-           on: ecr.enrollment_id == e.id,
-           join: u in assoc(e, :user),
-           where:
-             e.section_id == ^section_id and
-               u.hidden == true and ecr.context_role_id == ^@instructor_context_role_id,
-           select: u
-         )
-         |> Repo.all() do
-      [] ->
-        create_hidden_instructor(section_id)
-
-      [user | _rest] ->
-        user = ensure_hidden_user_research_opt_out(user)
-        token = Oli.Accounts.generate_user_session_token(user)
-        {:ok, %{user: user, token: token, outcome: :reused}}
-    end
-  end
-
-  # Creates a hidden instructor account for a given section.
-  defp create_hidden_instructor(section_id) do
-    Repo.transaction(fn ->
-      # Create a new user with the hidden flag set to true
-      {:ok, user} =
-        Repo.insert(%User{
-          hidden: true,
-          sub: UUID.uuid4(),
-          name: "Admin",
-          given_name: "Admin",
-          family_name: "User",
-          research_opt_out: true,
-          email_confirmed_at: DateTime.utc_now() |> DateTime.truncate(:second),
-          email_verified: true,
-          age_verified: true
-        })
-
-      # Create a new enrollment for the user in the section
-      {:ok, _enrollment} =
-        Oli.Delivery.Sections.enroll(
-          user.id,
-          section_id,
-          [ContextRoles.get_role(:context_instructor)],
-          :enrolled
-        )
-
-      token = Oli.Accounts.generate_user_session_token(user)
-
-      # Return the created user and session token
-      %{user: user, token: token, outcome: :created}
-    end)
-  end
-
-  defp ensure_hidden_user_research_opt_out(%User{research_opt_out: true} = user), do: user
-
-  defp ensure_hidden_user_research_opt_out(%User{} = user) do
-    {:ok, user} =
-      user
-      |> Ecto.Changeset.change(research_opt_out: true)
-      |> Repo.update()
-
-    user
-  end
 
   @valid_contexts ~w(context_administrator context_content_developer context_instructor context_learner context_mentor context_manager context_member context_officer)a
   def enrolled_students(section_slug, context_roles \\ @valid_contexts)
@@ -382,12 +298,19 @@ defmodule Oli.Delivery.Sections do
         )
       end
 
+    filter_hidden =
+      case options.exclude_hidden do
+        true -> dynamic([u, _], not u.hidden and not u.is_preview)
+        _ -> true
+      end
+
     query =
       User
       |> join(:left, [u], e in Enrollment, on: u.id == e.user_id)
       |> join(:left, [_, e], p in Payment, on: p.enrollment_id == e.id)
       |> where(^filter_by_text)
       |> where(^filter_by_role)
+      |> where(^filter_hidden)
       |> where([u, e], e.section_id == ^section_id)
       |> limit(^limit)
       |> offset(^offset)
@@ -695,7 +618,8 @@ defmodule Oli.Delivery.Sections do
       iex> enroll(user_id, section_id, :open_and_free)
       {:error, changeset} # Something went wrong
   """
-  @spec enroll(list(number()), number(), [%ContextRole{}]) :: {:ok, list(%Enrollment{})}
+  @spec enroll(list(number()), number(), [%ContextRole{}]) ::
+          {:ok, {:ok, [%Enrollment{}]}} | {:error, term()}
   def enroll(user_ids, section_id, context_roles, status \\ :enrolled)
 
   def enroll(user_ids, section_id, context_roles, status) when is_list(user_ids) do
@@ -759,142 +683,6 @@ defmodule Oli.Delivery.Sections do
     |> Enrollment.changeset(%{section_id: section_id, status: status})
     |> Ecto.Changeset.put_assoc(:context_roles, context_roles)
     |> Repo.insert_or_update()
-  end
-
-  @doc """
-  Ensures a user has an active learner enrollment in a section.
-
-  The enrollment row and learner role mapping are created idempotently and the
-  existing enrollment is reactivated when it is not currently `:enrolled`.
-  """
-  @spec ensure_student_enrollment(number(), number()) ::
-          {:ok, %{enrollment: Enrollment.t(), outcome: :created | :reused}}
-          | {:error, term()}
-  def ensure_student_enrollment(user_id, section_id) do
-    now = DateTime.utc_now() |> DateTime.truncate(:second)
-
-    Repo.transaction(fn ->
-      {count, rows} =
-        Repo.insert_all(
-          Enrollment,
-          [
-            %{
-              user_id: user_id,
-              section_id: section_id,
-              inserted_at: now,
-              updated_at: now,
-              status: :enrolled,
-              state: %{}
-            }
-          ],
-          returning: [:id],
-          on_conflict: :nothing,
-          conflict_target: [:user_id, :section_id]
-        )
-
-      {enrollment_id, outcome} =
-        case {count, rows} do
-          {1, [%{id: id}]} ->
-            {id, :created}
-
-          _ ->
-            enrollment =
-              Repo.one!(
-                from e in Enrollment,
-                  where: e.user_id == ^user_id and e.section_id == ^section_id,
-                  lock: "FOR UPDATE"
-              )
-
-            if enrollment.status != :enrolled do
-              enrollment
-              |> Enrollment.changeset(%{status: :enrolled})
-              |> Repo.update!()
-            end
-
-            {enrollment.id, :reused}
-        end
-
-      Repo.insert_all(
-        EnrollmentContextRole,
-        [%{enrollment_id: enrollment_id, context_role_id: @student_role_id}],
-        on_conflict: :nothing,
-        conflict_target: [:enrollment_id, :context_role_id]
-      )
-
-      enrollment =
-        Enrollment
-        |> Repo.get!(enrollment_id)
-        |> Repo.preload(:context_roles)
-
-      {:ok, %{enrollment: enrollment, outcome: outcome}}
-    end)
-    |> case do
-      {:ok, {:ok, result}} -> {:ok, result}
-      {:error, reason} -> {:error, reason}
-    end
-  end
-
-  @doc """
-  Unenrolls a user from a section by removing the provided context roles.
-  If no context roles are provided, no change is made. If all context roles
-  are removed from the user, the enrollment is marked as suspended.
-
-  To unenroll a student, use unenroll_learner/2
-  """
-  def unenroll(user_id, section_id, context_roles) do
-    from(e in Enrollment,
-      preload: [:context_roles],
-      where: e.user_id == ^user_id,
-      where: e.section_id == ^section_id,
-      select: e
-    )
-    |> Repo.one()
-    |> case do
-      nil ->
-        # Enrollment not found
-        {:error, nil}
-
-      enrollment ->
-        context_roles = EctoProvider.Marshaler.to(context_roles)
-
-        MapSet.difference(MapSet.new(enrollment.context_roles), MapSet.new(context_roles))
-        |> MapSet.to_list()
-        |> case do
-          [] ->
-            enrollment
-            |> Enrollment.changeset(%{status: :suspended})
-            |> Repo.update()
-
-          other_context_roles ->
-            enrollment
-            |> Enrollment.changeset(%{section_id: section_id})
-            |> Ecto.Changeset.put_assoc(:context_roles, other_context_roles)
-            |> Repo.update()
-        end
-    end
-  end
-
-  @doc """
-  Unenrolls a student from a section by removing the :context_learner role. If this is their only context_role, the enrollment is marked as suspended.
-  """
-  def unenroll_learner(user_id, section_id) do
-    unenroll(user_id, section_id, [ContextRoles.get_role(:context_learner)])
-  end
-
-  @doc """
-  Re-enrolls a student in a section by marking the enrollment as enrolled again.
-  """
-  def re_enroll_learner(user_id, section_id) do
-    case Repo.get_by(Enrollment, user_id: user_id, section_id: section_id, status: :suspended) do
-      nil ->
-        # Enrollment not found
-        {:error, :not_found}
-
-      enrollment ->
-        enrollment
-        |> Enrollment.changeset(%{status: :enrolled})
-        |> Repo.update()
-    end
   end
 
   @doc """
@@ -1056,25 +844,21 @@ defmodule Oli.Delivery.Sections do
     |> Repo.one()
   end
 
-  def update_enrollment(%Enrollment{} = e, attrs) do
-    e
-    |> Enrollment.changeset(attrs)
-    |> Repo.update()
-  end
-
   @doc """
-  Updates the status of the enrollments for a given section and a list of user emails.
+  Updates the system-maintained fields of an enrollment: its learner `state` and the most
+  recently visited resource. Access fields (`status`) are written only by the enrollment
+  commands of `Oli.Delivery.Sections.Audited`; passing one returns `{:error, :protected}`.
   """
-  def bulk_update_enrollment_status(section_slug, emails, new_status) do
-    from(
-      e in Enrollment,
-      join: s in Section,
-      on: e.section_id == s.id,
-      join: u in User,
-      on: e.user_id == u.id,
-      where: s.slug == ^section_slug and u.email in ^emails
-    )
-    |> Repo.update_all(set: [status: new_status])
+  def update_enrollment(%Enrollment{} = e, attrs) do
+    case Enum.any?(Map.keys(attrs), &(to_string(&1) in ["status", "user_id", "section_id"])) do
+      true ->
+        {:error, :protected}
+
+      false ->
+        e
+        |> Enrollment.changeset(attrs)
+        |> Repo.update()
+    end
   end
 
   @doc """
@@ -1590,18 +1374,49 @@ defmodule Oli.Delivery.Sections do
     )
   end
 
+  # Section resource fields written only by audited commands: the discussion configuration, the
+  # curriculum fields a remix saves, and the schedule (`Oli.Delivery.Sections.Audited`), and the
+  # assessment settings (`Oli.Delivery.Settings.Audited`).
+  @protected_section_resource_fields [
+    :collab_space_config
+    | Map.keys(Oli.Auditing.EventCatalog.Fields.assessment_settings()) ++
+        Map.keys(Oli.Auditing.EventCatalog.Fields.remix()) ++
+        Map.keys(Oli.Auditing.EventCatalog.Fields.gating())
+  ]
+  @protected_keys MapSet.new(@protected_section_resource_fields, &Atom.to_string/1)
+
   @doc """
-  Updates a section resource.
+  Updates a section resource's display or creation fields.
+
+  Fields recorded in the Audit Log are written only by their audited commands: the discussion
+  configuration, the curriculum fields a remix saves (visibility, numbering), and the schedule
+  by `Oli.Delivery.Sections.Audited`, the assessment settings (dates, attempts, late policy,
+  scoring, feedback, password, secure delivery) by `Oli.Delivery.Settings.Audited`. Passing one
+  returns `{:error, :protected}` and writes nothing.
+
   ## Examples
-      iex> update_section_resource(section, %{field: new_value})
+      iex> update_section_resource(section_resource, %{field: new_value})
       {:ok, %SectionResource{}}
-      iex> update_section_resource(section, %{field: bad_value})
+      iex> update_section_resource(section_resource, %{field: bad_value})
       {:error, %Ecto.Changeset{}}
+      iex> update_section_resource(section_resource, %{collab_space_config: %{}})
+      {:error, :protected}
   """
-  def update_section_resource(%SectionResource{} = section, attrs) do
-    section
-    |> SectionResource.changeset(attrs)
-    |> Repo.update()
+  @spec update_section_resource(SectionResource.t(), map()) ::
+          {:ok, SectionResource.t()} | {:error, Ecto.Changeset.t() | :protected}
+  def update_section_resource(%SectionResource{} = section_resource, attrs) do
+    case Enum.any?(
+           Map.keys(attrs),
+           &MapSet.member?(@protected_keys, to_string(&1))
+         ) do
+      true ->
+        {:error, :protected}
+
+      false ->
+        section_resource
+        |> SectionResource.changeset(attrs)
+        |> Repo.update()
+    end
   end
 
   @doc """
@@ -1681,19 +1496,91 @@ defmodule Oli.Delivery.Sections do
   end
 
   @doc """
-  Updates a section.
+  Updates a section's system-derived fields (indexes, version markers, content flags), as listed
+  by `Oli.Delivery.Sections.SectionFields.generic/0`.
+
+  Settings recorded in the Audit Log are written only by `Oli.Delivery.Sections.Audited`, and
+  the LTI service fields only by `sync_lti_services/2`; passing one returns
+  `{:error, :protected}` and writes nothing.
+
   ## Examples
-      iex> update_section(section, %{field: new_value})
+      iex> update_section(section, %{previous_next_index: index})
       {:ok, %Section{}}
-      iex> update_section(section, %{field: bad_value})
-      {:error, %Ecto.Changeset{}}
+      iex> update_section(section, %{title: "New title"})
+      {:error, :protected}
   """
+  @spec update_section(Section.t(), map()) ::
+          {:ok, Section.t()} | {:error, Ecto.Changeset.t() | :protected}
   def update_section(%Section{} = section, attrs) do
+    with :ok <- SectionFields.check(attrs, SectionFields.generic()) do
+      write_section(section, attrs)
+    end
+  end
+
+  @doc """
+  Same as `update_section/2`, but returns the section and raises on a protected field or an
+  invalid change.
+  """
+  @spec update_section!(Section.t(), map()) :: Section.t()
+  def update_section!(%Section{} = section, attrs) do
+    case SectionFields.check(attrs, SectionFields.generic()) do
+      :ok ->
+        updated_section = section |> settings_changeset(attrs) |> Repo.update!()
+        SectionCache.clear(updated_section.slug, [:ordered_container_labels])
+        updated_section
+
+      {:error, :protected} ->
+        raise ArgumentError, "update_section!/2 cannot write audited or LMS-supplied fields"
+    end
+  end
+
+  @doc """
+  Writes the LTI service fields an LMS launch reports for `section` (grade passback, line
+  items, and roster services). Only those four fields are written; the launch records no
+  audit event because the values mirror the LMS.
+  """
+  @spec sync_lti_services(Section.t(), map()) :: {:ok, Section.t()} | {:error, Ecto.Changeset.t()}
+  def sync_lti_services(%Section{} = section, attrs) do
+    write_section(section, SectionFields.take(attrs, SectionFields.lms_supplied()))
+  end
+
+  @doc """
+  Writes the content flags that post-processing recomputes from the section's curriculum
+  (`contains_discussions`, `contains_explorations`, `contains_deliberate_practice`) and raises
+  on an invalid change. Other keys are ignored. Recomputing a derived flag records no audit
+  event; instructors change `contains_discussions` through `Oli.Delivery.Sections.Audited`.
+  """
+  @spec update_contained_content_flags!(Section.t(), map()) :: Section.t()
+  def update_contained_content_flags!(%Section{} = section, flags) do
+    flags =
+      Map.take(flags, [
+        :contains_discussions,
+        :contains_explorations,
+        :contains_deliberate_practice
+      ])
+
+    updated_section = section |> Section.changeset(flags) |> Repo.update!()
+    SectionCache.clear(updated_section.slug, [:ordered_container_labels])
+    updated_section
+  end
+
+  @doc """
+  Returns the changeset that writes `attrs` to `section` with the section's validations,
+  including that unnumbered units are top-level units of the section. It does not check which
+  fields may be written; the callers that persist it do.
+  """
+  @spec settings_changeset(Section.t(), map()) :: Ecto.Changeset.t()
+  def settings_changeset(%Section{} = section, attrs) do
     attrs = normalize_unnumbered_unit_ids_param(attrs)
 
     section
     |> Section.changeset(attrs)
     |> validate_unnumbered_unit_ids()
+  end
+
+  defp write_section(section, attrs) do
+    section
+    |> settings_changeset(attrs)
     |> Repo.update()
     |> case do
       {:ok, updated_section} = result ->
@@ -1703,19 +1590,6 @@ defmodule Oli.Delivery.Sections do
       error ->
         error
     end
-  end
-
-  def update_section!(%Section{} = section, attrs) do
-    attrs = normalize_unnumbered_unit_ids_param(attrs)
-
-    updated_section =
-      section
-      |> Section.changeset(attrs)
-      |> validate_unnumbered_unit_ids()
-      |> Repo.update!()
-
-    SectionCache.clear(updated_section.slug, [:ordered_container_labels])
-    updated_section
   end
 
   def get_top_level_unit_resources(section_id) do
@@ -1739,30 +1613,6 @@ defmodule Oli.Delivery.Sections do
           |> Repo.all()
       end
     end
-  end
-
-  @doc """
-  Deletes a section by marking the record as deleted.
-  ## Examples
-      iex> soft_delete_section(section)
-      {:ok, %Section{}}
-      iex> soft_delete_section(section)
-      {:error, %Ecto.Changeset{}}
-  """
-  def soft_delete_section(%Section{} = section) do
-    update_section(section, %{status: :deleted})
-  end
-
-  @doc """
-  Deletes a section.
-  ## Examples
-      iex> delete_section(section)
-      {:ok, %Section{}}
-      iex> delete_section(section)
-      {:error, %Ecto.Changeset{}}
-  """
-  def delete_section(%Section{} = section) do
-    Repo.delete(section)
   end
 
   defp validate_unnumbered_unit_ids(%Ecto.Changeset{} = changeset) do
@@ -4634,358 +4484,6 @@ defmodule Oli.Delivery.Sections do
     |> Repo.all()
   end
 
-  @doc """
-  Serializes projection writes with JIT migration by locking the Section first.
-
-  Gracefully applies the specified publication update to a given section by leaving the existing
-  curriculum and section modifications in-tact while applying the structural changes that
-  occurred between the old and new publication.
-
-  This implementation makes the assumption that a resource_id is unique within a curriculum.
-  That is, a resource can only allowed to be added once in a single location within a curriculum.
-  This makes it simpler to apply changes to the existing curriculum but if necessary, this implementation
-  could be extended to not just apply the changes to the first node found that contains the changed resource,
-  but any/all nodes in the hierarchy which reference the changed resource.
-
-  Missing LTI selections (resource configurations chosen in external tools) are
-  initialized within the update transaction, preserving existing section choices.
-  Failed initialization never reports a completed update.
-  """
-  @spec apply_publication_update(%Section{}, integer()) :: {:ok, {:ok}} | {:error, term()}
-  def apply_publication_update(
-        %Section{id: section_id} = section,
-        publication_id
-      ) do
-    Broadcaster.broadcast_update_progress(section.id, publication_id, 0)
-
-    new_publication = Publishing.get_publication!(publication_id)
-    project_id = new_publication.project_id
-    current_publication = get_current_publication(section_id, project_id)
-
-    # fetch diff from cache if one is available. If not, compute one on the fly
-    diff = Publishing.get_publication_diff(current_publication, new_publication)
-
-    result =
-      case diff do
-        %PublicationDiff{classification: classification}
-        when classification in [:minor, :no_changes] ->
-          current_hierarchy = MinimalHierarchy.full_hierarchy(section.slug)
-          perform_update(:minor, section, project_id, new_publication, current_hierarchy)
-
-        %PublicationDiff{classification: :major} ->
-          cond do
-            # Case 1: The course section is based on this project, but is not a product and is not seeded from a product
-            section.base_project_id == project_id and section.type == :enrollable and
-                is_nil(section.blueprint_id) ->
-              perform_update(
-                :major,
-                section,
-                project_id,
-                current_publication,
-                new_publication
-              )
-
-            # Case 2: The course section is based on this project and was seeded from a product
-            section.base_project_id == project_id and !is_nil(section.blueprint_id) ->
-              if section.blueprint.apply_major_updates do
-                perform_update(:major, section, project_id, current_publication, new_publication)
-              else
-                current_hierarchy = MinimalHierarchy.full_hierarchy(section.slug)
-                perform_update(:minor, section, project_id, new_publication, current_hierarchy)
-              end
-
-            # Case 3: The course section is a product based on this project
-            section.base_project_id == project_id and section.type == :blueprint ->
-              current_hierarchy = MinimalHierarchy.full_hierarchy(section.slug)
-              perform_update(:minor, section, project_id, new_publication, current_hierarchy)
-
-            # Case 4: The course section is not based on this project (but it remixes some materials from project)
-            true ->
-              current_hierarchy = MinimalHierarchy.full_hierarchy(section.slug)
-              perform_update(:minor, section, project_id, new_publication, current_hierarchy)
-          end
-      end
-
-    case result do
-      {:ok, _} -> Broadcaster.broadcast_update_progress(section.id, new_publication.id, :complete)
-      _ -> Broadcaster.broadcast_update_progress(section.id, new_publication.id, 0)
-    end
-
-    result
-  end
-
-  # Applies a minor publication change using the current section hierarchy and new
-  # publication pin. Missing tool configurations are initialized in the same
-  # transaction, while existing instructor choices are preserved.
-  defp perform_update(:minor, section, project_id, new_publication, current_hierarchy) do
-    mark = Oli.Timing.mark()
-
-    result =
-      Repo.transaction(fn ->
-        SectionResourceMigration.lock_section!(section.id)
-
-        # Update the section project publication to the new publication
-        update_section_project_publication(section, project_id, new_publication.id)
-
-        project_publications = get_pinned_project_publications(section.id)
-        rebuild_section_curriculum(section, current_hierarchy, project_publications)
-
-        case PlatformExternalTools.initialize_section_deep_links(section.id, new_publication.id) do
-          {:ok, _} -> {:ok}
-          {:error, reason} -> Repo.rollback(reason)
-        end
-      end)
-
-    Logger.info(
-      "perform_update.MINOR: section[#{section.slug}] #{Oli.Timing.elapsed(mark) / 1000 / 1000}ms"
-    )
-
-    result
-  end
-
-  # Reconciles the major publication diff with the section's existing curriculum
-  # using the AIRRO steps below. Missing tool configurations are initialized only
-  # after the destination resources are finalized, within the same transaction.
-  defp perform_update(:major, section, project_id, prev_publication, new_publication) do
-    mark = Oli.Timing.mark()
-
-    result =
-      Repo.transaction(fn ->
-        SectionResourceMigration.lock_section!(section.id)
-
-        container = ResourceType.id_for_container()
-
-        prev_published_resources_map =
-          MinimalHierarchy.published_resources_map(prev_publication.id)
-
-        new_published_resources_map = MinimalHierarchy.published_resources_map(new_publication.id)
-
-        # Update the section project publication to the new publication
-        update_section_project_publication(section, project_id, new_publication.id)
-
-        # Bulk create new placeholder section resource records for new published resources.
-        # The children of these records may need the id of other section resource records
-        # created here, so children will be set to nil initially and set in the next step.
-        #
-        # This is more efficient than DFS traversing the hierarchy and creating these records
-        # one at a time in order to ensure that child record ids are available for the parent
-        # children.
-        now = DateTime.utc_now() |> DateTime.truncate(:second)
-        placeholders = %{timestamp: now}
-
-        section_resource_rows =
-          new_published_resources_map
-          |> Enum.filter(fn {resource_id, _pr} ->
-            !Map.has_key?(prev_published_resources_map, resource_id)
-          end)
-          |> Enum.map(fn {resource_id, pr} ->
-            %{
-              resource_id: resource_id,
-              project_id: project_id,
-              section_id: section.id,
-              # we set children to nil here so that we know it needs to be set in the next step
-              children: nil,
-              scoring_strategy_id: pr.scoring_strategy_id,
-              ai_enabled: pr.ai_enabled,
-              slug: Oli.Utils.Slug.generate("section_resources", pr.title),
-              inserted_at: {:placeholder, :timestamp},
-              updated_at: {:placeholder, :timestamp}
-            }
-          end)
-
-        Database.batch_insert_all(SectionResource, section_resource_rows,
-          placeholders: placeholders,
-          on_conflict:
-            {:replace_all_except,
-             [
-               :inserted_at,
-               :scoring_strategy_id,
-               :scheduling_type,
-               :manually_scheduled,
-               :removed_from_schedule,
-               :secure_delivery,
-               :start_date,
-               :end_date,
-               :collab_space_config,
-               :explanation_strategy,
-               :max_attempts,
-               :retake_mode,
-               :assessment_mode,
-               :password,
-               :late_submit,
-               :late_start,
-               :time_limit,
-               :grace_period,
-               :review_submission,
-               :feedback_mode,
-               :feedback_scheduled_date
-             ]},
-          conflict_target: [:section_id, :resource_id]
-        )
-
-        # get all section resources including freshly minted ones
-        section_resources = get_section_resources(section.id)
-
-        # build mappings from section_resource_id to resource_id and the inverse
-        {sr_id_to_resource_id, resource_id_to_sr_id} =
-          section_resources
-          |> Enum.reduce({%{}, %{}}, fn %SectionResource{id: id, resource_id: resource_id},
-                                        {sr_id_to_resource_id, resource_id_to_sr_id} ->
-            {Map.put(sr_id_to_resource_id, id, resource_id),
-             Map.put(resource_id_to_sr_id, resource_id, id)}
-          end)
-
-        # For all container section resources in the course project whose children attribute differs
-        # from the new publication’s container children, execute the three way merge algorithm
-        merged_section_resources =
-          section_resources
-          |> Enum.map(fn section_resource ->
-            %SectionResource{
-              resource_id: resource_id,
-              children: current_children
-            } = section_resource
-
-            prev_published_resource = prev_published_resources_map[resource_id]
-
-            is_container? =
-              case prev_published_resource do
-                %{resource_type_id: ^container} ->
-                  true
-
-                _ ->
-                  false
-              end
-
-            # Guard: skip resources not in this publication (e.g., remixed from another project)
-            new_published_resource = new_published_resources_map[resource_id]
-
-            if (is_container? or is_nil(current_children)) and not is_nil(new_published_resource) do
-              new_children = new_published_resource.children
-
-              updated_section_resource =
-                case current_children do
-                  nil ->
-                    # this section resource was just created so it can assume the newly published value
-                    %SectionResource{} = sr = section_resource
-
-                    %SectionResource{
-                      sr
-                      | children: Enum.map(new_children, &resource_id_to_sr_id[&1])
-                    }
-
-                  current_children ->
-                    # ensure we are comparing resource_ids to resource_ids (and not section_resource_ids)
-                    # by translating the current section_resource children ids to resource_ids
-                    current_children_resource_ids =
-                      Enum.map(current_children, &sr_id_to_resource_id[&1])
-
-                    # check if the children resource_ids have diverged from the new value
-                    if current_children_resource_ids != new_children do
-                      # There is a merge conflict between the current section resource and the new published resource.
-                      # Use the AIRRO three way merge algorithm to resolve
-                      base = prev_published_resource.children
-                      source = new_published_resource.children
-                      target = current_children_resource_ids
-
-                      case Oli.Publishing.Updating.Merge.merge(base, source, target) do
-                        {:ok, merged} ->
-                          %SectionResource{} = sr = section_resource
-
-                          %SectionResource{
-                            sr
-                            | children: Enum.map(merged, &resource_id_to_sr_id[&1])
-                          }
-
-                        {:no_change} ->
-                          section_resource
-                      end
-                    else
-                      section_resource
-                    end
-                end
-
-              clean_children(
-                updated_section_resource,
-                sr_id_to_resource_id,
-                new_published_resources_map
-              )
-            else
-              section_resource
-            end
-          end)
-
-        # Upsert all merged section resource records. Some of these records may have just been created
-        # and some may not have been changed, but that's okay we will just update them again
-        now = DateTime.utc_now() |> DateTime.truncate(:second)
-        placeholders = %{timestamp: now}
-
-        section_resource_rows =
-          merged_section_resources
-          |> Enum.map(fn section_resource ->
-            %{
-              SectionResource.to_map(section_resource)
-              | updated_at: {:placeholder, :timestamp}
-            }
-          end)
-
-        Database.batch_insert_all(SectionResource, section_resource_rows,
-          placeholders: placeholders,
-          on_conflict:
-            {:replace_all_except,
-             [
-               :inserted_at,
-               :scoring_strategy_id,
-               :scheduling_type,
-               :manually_scheduled,
-               :removed_from_schedule,
-               :secure_delivery,
-               :start_date,
-               :end_date,
-               :collab_space_config,
-               :explanation_strategy,
-               :max_attempts,
-               :retake_mode,
-               :assessment_mode,
-               :password,
-               :late_submit,
-               :late_start,
-               :time_limit,
-               :grace_period,
-               :review_submission,
-               :feedback_mode,
-               :feedback_scheduled_date
-             ]},
-          conflict_target: [:section_id, :resource_id]
-        )
-
-        # Finally, we must fetch and renumber the final hierarchy in order to generate the proper numberings
-        {new_hierarchy, _numberings} =
-          MinimalHierarchy.full_hierarchy(section.slug)
-          |> Numbering.renumber_hierarchy()
-
-        # Rebuild the section curriculum using the new hierarchy, adding any new non-hierarchical
-        # resources and cleaning up any deleted ones
-        pinned_project_publications = get_pinned_project_publications(section.id)
-        rebuild_section_curriculum(section, new_hierarchy, pinned_project_publications)
-
-        PostProcessing.apply(section, :all)
-
-        Oli.Delivery.maybe_update_section_contains_explorations(section)
-        Oli.Delivery.maybe_update_section_contains_deliberate_practice(section)
-
-        case PlatformExternalTools.initialize_section_deep_links(section.id, new_publication.id) do
-          {:ok, _} -> {:ok}
-          {:error, reason} -> Repo.rollback(reason)
-        end
-      end)
-
-    Logger.info(
-      "perform_update.MAJOR: section[#{section.slug}] #{Oli.Timing.elapsed(mark) / 1000 / 1000}ms"
-    )
-
-    result
-  end
-
   # For a given section resource, clean the children attribute to ensure that:
   # 1. All non-nil sr id references map to a non-deleted revision in the new pub get removed
   def clean_children(section_resource, sr_id_to_resource_id, new_published_resources_map) do
@@ -6977,41 +6475,6 @@ defmodule Oli.Delivery.Sections do
     |> where([s, spp, _, pr, proj], pr.resource_id == s.required_survey_resource_id)
     |> limit(1)
     |> Repo.one()
-  end
-
-  defp update_project_required_survey_resource_id(section_id, resource_id) do
-    Section
-    |> where([s], s.id == ^section_id)
-    |> Repo.one()
-    |> Section.changeset(%{required_survey_resource_id: resource_id})
-    |> Repo.update()
-  end
-
-  def create_required_survey(section) do
-    case section.required_survey_resource_id do
-      nil -> do_create_required_survey(section)
-      _ -> {:error, "The section already has a survey"}
-    end
-  end
-
-  defp do_create_required_survey(section) do
-    case get_base_project_survey(section.slug) do
-      nil ->
-        {:error, "The parent project doesn't have a survey"}
-
-      survey ->
-        update_project_required_survey_resource_id(section.id, survey.resource_id)
-    end
-  end
-
-  def delete_required_survey(section) do
-    case section.required_survey_resource_id do
-      nil ->
-        {:error, "The section doesn't have a survey"}
-
-      _ ->
-        update_project_required_survey_resource_id(section.id, nil)
-    end
   end
 
   @type opts :: {:enrollment_state, Boolean.t()}

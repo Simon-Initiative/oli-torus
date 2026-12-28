@@ -26,6 +26,34 @@ defmodule OliWeb.CookieConsentControllerTest do
       assert Repo.aggregate(CookiesConsent, :count) == 0
     end
 
+    test "records the consent choices of the signed-in user", %{conn: conn} do
+      user = user_fixture()
+      conn = conn |> init_test_session(%{}) |> log_in_user(user)
+
+      response = post(conn, ~p"/consent/cookie", %{cookies: [choices_cookie(true)]})
+      assert json_response(response, 200)["info"] == "cookies persisted"
+
+      event = assert_audited(:preferences_changed, actor: user, source: :ui)
+      assert "analytics" in event.changes["cookie_consent"]["after"]
+    end
+
+    test "a superseded save records no event", %{conn: conn} do
+      user = user_fixture()
+      conn = conn |> init_test_session(%{}) |> log_in_user(user)
+      group = String.duplicate("a", 32)
+
+      latest = %{cookies: [choices_cookie(false)], decision: %{group: group, sequence: 2}}
+      stale = %{cookies: [choices_cookie(true)], decision: %{group: group, sequence: 1}}
+
+      assert json_response(post(conn, ~p"/consent/cookie", latest), 200)
+      assert [_event] = audit_events(:preferences_changed)
+
+      assert %{"persistence" => "superseded"} =
+               json_response(post(conn, ~p"/consent/cookie", stale), 200)
+
+      assert [_event] = audit_events(:preferences_changed)
+    end
+
     test "persists and retrieves a current decision for the signed-in user", %{conn: conn} do
       user = user_fixture()
       conn = conn |> init_test_session(%{}) |> log_in_user(user)
@@ -249,6 +277,9 @@ defmodule OliWeb.CookieConsentControllerTest do
       user = user_fixture()
       login_with_cookie(conn, user, ~s({"version":2,"analytics":true}))
       assert Consent.preferences_for_user(user.id)["analytics"]
+
+      # The sign-in sync is not a choice made by the user
+      assert audit_events(:preferences_changed) == []
     end
 
     test "upgrades legacy decisions and keeps current DB decisions", %{conn: conn} do

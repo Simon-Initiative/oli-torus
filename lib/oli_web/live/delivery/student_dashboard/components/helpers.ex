@@ -10,6 +10,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.Helpers do
   alias OliWeb.Components.Delivery.UserAccount
   alias OliWeb.Components.Header
   alias OliWeb.Common.SessionContext
+  alias OliWeb.PreviewContext
 
   attr(:ctx, SessionContext)
   attr(:student, User)
@@ -136,7 +137,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.Helpers do
     if preview_mode do
       Routes.student_dashboard_path(OliWeb.Endpoint, :preview, section.slug, student_id, :content)
     else
-      ~p"/sections/#{section.slug}"
+      PreviewContext.entry_path(~p"/sections/#{section.slug}")
     end
   end
 

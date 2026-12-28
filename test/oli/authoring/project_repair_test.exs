@@ -11,6 +11,8 @@ defmodule Oli.Authoring.ProjectRepairTest do
   alias Oli.Authoring.Course.ProjectResource
   alias Oli.Authoring.Editing.Utils
   alias Oli.Authoring.Locks
+  alias Oli.Auditing.Context
+  alias Oli.Authoring.Audited
   alias Oli.Authoring.ProjectRepair
 
   alias Oli.Authoring.ProjectRepair.{
@@ -128,7 +130,7 @@ defmodule Oli.Authoring.ProjectRepairTest do
       system_admin: system_admin
     } do
       assert {:ok, %RepairResult{status: :completed} = result} =
-               ProjectRepair.repair_project(project.slug, system_admin)
+               Audited.repair_project(audit_context(), project.slug, system_admin)
 
       assert result.cloned_activity_count == 0
       assert result.updated_page_count == 0
@@ -162,7 +164,7 @@ defmodule Oli.Authoring.ProjectRepairTest do
                ProjectRepair.analyze_project(project, system_admin)
 
       assert {:error, :working_publication_not_found} =
-               ProjectRepair.repair_project(project.slug, system_admin)
+               Audited.repair_project(audit_context(), project.slug, system_admin)
     end
 
     test "non-system-admin and malformed actors are rejected before project probing", %{
@@ -177,13 +179,13 @@ defmodule Oli.Authoring.ProjectRepairTest do
                )
 
       assert {:error, :not_authorized} =
-               ProjectRepair.repair_project("private-project", author,
+               Audited.repair_project(audit_context(), "private-project", author,
                  stream_max_rows: 0,
                  unknown: :option
                )
 
       assert {:error, :not_authorized} =
-               ProjectRepair.repair_project("private-project", nil)
+               Audited.repair_project(audit_context(), "private-project", nil)
     end
 
     test "authorization uses current persisted role state rather than the caller struct", %{
@@ -191,7 +193,7 @@ defmodule Oli.Authoring.ProjectRepairTest do
       system_admin: stale_system_admin
     } do
       {:ok, persisted_author} =
-        Accounts.update_author(stale_system_admin, %{
+        Oli.TestHelpers.update_account_fixture(stale_system_admin, %{
           system_role_id: SystemRole.role_id().author
         })
 
@@ -204,7 +206,7 @@ defmodule Oli.Authoring.ProjectRepairTest do
                ProjectRepair.analyze_project(project, stale_system_admin)
 
       assert {:error, :not_authorized} =
-               ProjectRepair.repair_project(project, stale_system_admin)
+               Audited.repair_project(audit_context(), project, stale_system_admin)
     end
 
     test "a hand-built author with no persisted account is rejected", %{project: project} do
@@ -217,7 +219,7 @@ defmodule Oli.Authoring.ProjectRepairTest do
                ProjectRepair.analyze_project(project, nonexistent_actor)
 
       assert {:error, :not_authorized} =
-               ProjectRepair.repair_project(project, nonexistent_actor)
+               Audited.repair_project(audit_context(), project, nonexistent_actor)
     end
 
     test "processing options are restricted to positive bounded batch sizes", %{
@@ -268,7 +270,7 @@ defmodule Oli.Authoring.ProjectRepairTest do
       before_repair = storage_snapshot(seed)
 
       assert {:ok, %RepairResult{status: :completed} = result} =
-               ProjectRepair.repair_project(seed.project, seed.system_admin)
+               Audited.repair_project(audit_context(), seed.project, seed.system_admin)
 
       assert result.cloned_activity_count == 0
       assert result.updated_page_count == 0
@@ -283,6 +285,8 @@ defmodule Oli.Authoring.ProjectRepairTest do
                second_page.revision.content
 
       assert storage_snapshot(seed) == before_repair
+      assert audit_events(:authoring_content_replaced, project_id: seed.project.id) == []
+      assert audit_events(:authoring_activity_restored, project_id: seed.project.id) == []
     end
 
     test "repairs a shared activity deterministically and preserves missing references", seed do
@@ -325,7 +329,10 @@ defmodule Oli.Authoring.ProjectRepairTest do
         )
 
       assert {:ok, %RepairResult{status: :completed} = result} =
-               ProjectRepair.repair_project(seed.project.slug, seed.system_admin,
+               Audited.repair_project(
+                 Context.for_actor(seed.system_admin, source: :ui),
+                 seed.project.slug,
+                 seed.system_admin,
                  stream_max_rows: 1,
                  resolution_batch_size: 1
                )
@@ -383,6 +390,25 @@ defmodule Oli.Authoring.ProjectRepairTest do
       assert result.report_after_repair.summary.repairable_shared_activity_resource_count == 0
       assert result.report_after_repair.summary.missing_activity_reference_count == 2
 
+      # One event per repaired page, with the revisions it replaced and the copies it made
+      events =
+        audit_events(:authoring_content_replaced,
+          project_id: seed.project.id,
+          actor: seed.system_admin,
+          source: :ui
+        )
+
+      assert events |> Enum.map(& &1.resource_id) |> Enum.sort() ==
+               Enum.sort([second_page.resource.id, third_page.resource.id])
+
+      second_event = Enum.find(events, &(&1.resource_id == second_page.resource.id))
+      assert second_event.details == %{"reason" => "repair", "remapped_activity_count" => 1}
+
+      assert Enum.map(second_event.refs, &{&1["role"], &1["id"]}) == [
+               {"previous", second_page.revision.id},
+               {"resulting", current_second.id}
+             ]
+
       assert_locks_released(seed, [
         source_activity.resource.id,
         keeper_page.resource.id,
@@ -392,11 +418,15 @@ defmodule Oli.Authoring.ProjectRepairTest do
 
       # AC-022: rerunning is idempotent because repaired relationships no longer
       # produce work, while unresolved references remain report-only.
-      assert {:ok, rerun} = ProjectRepair.repair_project(seed.project, seed.system_admin)
+      assert {:ok, rerun} =
+               Audited.repair_project(audit_context(), seed.project, seed.system_admin)
+
       assert rerun.status == :completed
       assert rerun.cloned_activity_count == 0
       assert rerun.updated_page_count == 0
       assert rerun.report_after_repair.summary.missing_activity_reference_count == 2
+
+      assert length(audit_events(:authoring_content_replaced, project_id: seed.project.id)) == 2
     end
 
     test "several shared groups affecting one page create one page revision", seed do
@@ -430,7 +460,7 @@ defmodule Oli.Authoring.ProjectRepairTest do
       revision_count_before = Repo.aggregate(Revision, :count, :id)
 
       assert {:ok, %RepairResult{status: :completed} = result} =
-               ProjectRepair.repair_project(seed.project, seed.system_admin)
+               Audited.repair_project(audit_context(), seed.project, seed.system_admin)
 
       assert result.cloned_activity_count == 2
       assert result.updated_page_count == 1
@@ -477,7 +507,7 @@ defmodule Oli.Authoring.ProjectRepairTest do
         )
 
       assert {:ok, %RepairResult{status: :completed} = result} =
-               ProjectRepair.repair_project(seed.project, seed.system_admin)
+               Audited.repair_project(audit_context(), seed.project, seed.system_admin)
 
       assert result.cloned_activity_count == 2
       assert result.updated_page_count == 2
@@ -522,7 +552,7 @@ defmodule Oli.Authoring.ProjectRepairTest do
       end
 
       assert {:ok, %RepairResult{status: :failed} = result} =
-               ProjectRepair.repair_project(seed.project, seed.system_admin,
+               Audited.repair_project(audit_context(), seed.project, seed.system_admin,
                  after_lock_acquisition: hook
                )
 
@@ -569,7 +599,7 @@ defmodule Oli.Authoring.ProjectRepairTest do
       revision_count_before = Repo.aggregate(Revision, :count, :id)
 
       assert {:ok, %RepairResult{status: :failed} = result} =
-               ProjectRepair.repair_project(seed.project, seed.system_admin)
+               Audited.repair_project(audit_context(), seed.project, seed.system_admin)
 
       assert result.cloned_activity_count == 0
       assert result.updated_page_count == 0
@@ -619,7 +649,7 @@ defmodule Oli.Authoring.ProjectRepairTest do
         )
 
       assert {:ok, %RepairResult{status: :failed} = result} =
-               ProjectRepair.repair_project(seed.project, seed.system_admin)
+               Audited.repair_project(audit_context(), seed.project, seed.system_admin)
 
       assert result.cloned_activity_count == 0
       assert result.updated_page_count == 0
@@ -673,7 +703,7 @@ defmodule Oli.Authoring.ProjectRepairTest do
       revision_count_before = Repo.aggregate(Revision, :count, :id)
 
       assert {:ok, %RepairResult{status: :partial} = result} =
-               ProjectRepair.repair_project(seed.project, seed.system_admin)
+               Audited.repair_project(audit_context(), seed.project, seed.system_admin)
 
       assert result.cloned_activity_count == 1
       assert result.updated_page_count == 1
@@ -694,6 +724,10 @@ defmodule Oli.Authoring.ProjectRepairTest do
       assert Repo.aggregate(Resource, :count, :id) == resource_count_before + 1
       assert Repo.aggregate(Revision, :count, :id) == revision_count_before + 2
 
+      # Only the committed page records its replacement
+      assert [event] = audit_events(:authoring_content_replaced, project_id: seed.project.id)
+      assert event.resource_id == successful_page.resource.id
+
       assert result.report_after_repair.summary.repairable_shared_activity_resource_count == 2
 
       assert_locks_released(seed, [
@@ -711,13 +745,41 @@ defmodule Oli.Authoring.ProjectRepairTest do
         Resources.update_revision(current_invalid, %{activity_type_id: original_activity_type_id})
 
       assert {:ok, %RepairResult{status: :completed} = retry_result} =
-               ProjectRepair.repair_project(seed.project, seed.system_admin)
+               Audited.repair_project(audit_context(), seed.project, seed.system_admin)
 
       assert retry_result.cloned_activity_count == 2
       assert retry_result.updated_page_count == 1
 
       assert retry_result.report_after_repair.summary.repairable_shared_activity_resource_count ==
                0
+    end
+
+    test "a page whose event cannot be recorded is not repaired", seed do
+      source_activity = activity_fixture(seed, "Audit failure source")
+
+      _keeper_page =
+        page_fixture(
+          seed,
+          "Audit keeper",
+          activity_reference_content([source_activity.resource.id])
+        )
+
+      failed_page =
+        page_fixture(
+          seed,
+          "Audit failed page",
+          activity_reference_content([source_activity.resource.id])
+        )
+
+      resource_count_before = Repo.aggregate(Resource, :count, :id)
+      reject_audit_inserts()
+
+      assert {:ok, %RepairResult{status: :failed} = result} =
+               Audited.repair_project(audit_context(), seed.project, seed.system_admin)
+
+      assert [%RepairFailure{stage: :page_update, reason: :page_update_failed}] = result.failures
+      assert Repo.aggregate(Resource, :count, :id) == resource_count_before
+      assert current_revision(seed, failed_page).id == failed_page.revision.id
     end
 
     test "a page revision failure rolls back cloned activities and is retryable", seed do
@@ -750,7 +812,7 @@ defmodule Oli.Authoring.ProjectRepairTest do
       revision_count_before = Repo.aggregate(Revision, :count, :id)
 
       assert {:ok, %RepairResult{status: :failed} = result} =
-               ProjectRepair.repair_project(seed.project, seed.system_admin)
+               Audited.repair_project(audit_context(), seed.project, seed.system_admin)
 
       assert result.cloned_activity_count == 0
       assert result.updated_page_count == 0
@@ -758,6 +820,7 @@ defmodule Oli.Authoring.ProjectRepairTest do
       assert Repo.aggregate(Resource, :count, :id) == resource_count_before
       assert Repo.aggregate(Revision, :count, :id) == revision_count_before
       assert current_revision(seed, failed_page).id == failed_page.revision.id
+      assert audit_events(:authoring_content_replaced, project_id: seed.project.id) == []
 
       assert_locks_released(seed, [
         source_activity.resource.id,
@@ -771,7 +834,7 @@ defmodule Oli.Authoring.ProjectRepairTest do
       |> Repo.update_all(set: [title: failed_page.revision.title])
 
       assert {:ok, %RepairResult{status: :completed} = retry_result} =
-               ProjectRepair.repair_project(seed.project, seed.system_admin)
+               Audited.repair_project(audit_context(), seed.project, seed.system_admin)
 
       assert retry_result.cloned_activity_count == 1
       assert retry_result.updated_page_count == 1
@@ -825,7 +888,7 @@ defmodule Oli.Authoring.ProjectRepairTest do
         attach_project_repair_telemetry([[:oli, :authoring, :project_repair, :repair, :stop]])
 
       assert {:ok, %RepairResult{status: :completed}} =
-               ProjectRepair.repair_project(seed.project, seed.system_admin)
+               Audited.repair_project(audit_context(), seed.project, seed.system_admin)
 
       assert_repair_telemetry(:completed, nil, nil)
 
@@ -855,7 +918,7 @@ defmodule Oli.Authoring.ProjectRepairTest do
 
       capture_log(fn ->
         assert {:ok, %RepairResult{status: :failed}} =
-                 ProjectRepair.repair_project(seed.project, seed.system_admin,
+                 Audited.repair_project(audit_context(), seed.project, seed.system_admin,
                    after_lock_acquisition: stale_hook
                  )
       end)
@@ -893,7 +956,7 @@ defmodule Oli.Authoring.ProjectRepairTest do
 
       capture_log(fn ->
         assert {:ok, %RepairResult{status: :failed}} =
-                 ProjectRepair.repair_project(seed.project, seed.system_admin)
+                 Audited.repair_project(audit_context(), seed.project, seed.system_admin)
       end)
 
       assert_repair_telemetry(:failed, :lock, :lock_not_acquired)
@@ -932,7 +995,7 @@ defmodule Oli.Authoring.ProjectRepairTest do
 
       capture_log(fn ->
         assert {:ok, %RepairResult{status: :partial}} =
-                 ProjectRepair.repair_project(seed.project, seed.system_admin)
+                 Audited.repair_project(audit_context(), seed.project, seed.system_admin)
       end)
 
       assert_repair_telemetry(:partial, :activity_copy, :activity_copy_failed)
@@ -944,7 +1007,7 @@ defmodule Oli.Authoring.ProjectRepairTest do
 
       capture_log(fn ->
         assert {:error, {:invalid_page_content, resource_id}} =
-                 ProjectRepair.repair_project(seed.project, seed.system_admin)
+                 Audited.repair_project(audit_context(), seed.project, seed.system_admin)
 
         assert resource_id == malformed_page.resource.id
       end)
@@ -1411,7 +1474,9 @@ defmodule Oli.Authoring.ProjectRepairTest do
 
       page = page_fixture(seed, "Single page", nested_reference_content(activity.resource.id))
 
-      assert {:ok, result} = ProjectRepair.repair_project(seed.project, seed.system_admin)
+      assert {:ok, result} =
+               Audited.repair_project(audit_context(), seed.project, seed.system_admin)
+
       assert result.status == :completed
       assert result.restored_activity_count == 1
       assert result.updated_page_count == 0
@@ -1434,7 +1499,10 @@ defmodule Oli.Authoring.ProjectRepairTest do
       assert result.report_after_repair.deleted_activity_references == []
       assert_locks_released(seed, [activity.resource.id, page.resource.id])
       before_rerun = storage_snapshot(seed)
-      assert {:ok, rerun} = ProjectRepair.repair_project(seed.project, seed.system_admin)
+
+      assert {:ok, rerun} =
+               Audited.repair_project(audit_context(), seed.project, seed.system_admin)
+
       assert rerun.restored_activity_count == 0
       assert storage_snapshot(seed) == before_rerun
     end
@@ -1471,7 +1539,7 @@ defmodule Oli.Authoring.ProjectRepairTest do
       third = page_fixture(seed, "Third", nested_reference_content(activity.resource.id))
 
       assert {:ok, result} =
-               ProjectRepair.repair_project(seed.project, seed.system_admin,
+               Audited.repair_project(audit_context(), seed.project, seed.system_admin,
                  preview_issue_limit: 1,
                  preview_group_page_limit: 1
                )
@@ -1500,7 +1568,10 @@ defmodule Oli.Authoring.ProjectRepairTest do
       assert result.report_after_repair.shared_activity_references == []
       assert result.report_after_repair.deleted_activity_references == []
       before_rerun = storage_snapshot(seed)
-      assert {:ok, rerun} = ProjectRepair.repair_project(seed.project, seed.system_admin)
+
+      assert {:ok, rerun} =
+               Audited.repair_project(audit_context(), seed.project, seed.system_admin)
+
       assert rerun.cloned_activity_count == 0
       assert rerun.restored_activity_count == 0
       assert storage_snapshot(seed) == before_rerun
@@ -1516,7 +1587,12 @@ defmodule Oli.Authoring.ProjectRepairTest do
         })
 
       {:ok, _initial} =
-        Publishing.publish_project(seed.project, "Initial active content", seed.author.id)
+        Oli.Publishing.Audited.publish_project(
+          audit_context(),
+          seed.project,
+          "Initial active content",
+          seed.author.id
+        )
 
       seed =
         Seeder.create_section(seed)
@@ -1537,14 +1613,19 @@ defmodule Oli.Authoring.ProjectRepairTest do
         ChangeTracker.track_revision(seed.project.slug, activity.revision, %{deleted: true})
 
       {:ok, deleted_publication} =
-        Publishing.publish_project(
+        Oli.Publishing.Audited.publish_project(
+          audit_context(),
           seed.project,
           "Deleted target still referenced",
           seed.author.id
         )
 
       assert {:ok, _} =
-               Sections.Updates.apply_publication_update(seed.section, deleted_publication.id)
+               Oli.Delivery.Sections.Audited.apply_publication_update(
+                 audit_context(),
+                 seed.section,
+                 deleted_publication.id
+               )
 
       assert Oli.Publishing.DeliveryResolver.from_resource_id(
                seed.section.slug,
@@ -1556,7 +1637,9 @@ defmodule Oli.Authoring.ProjectRepairTest do
       old_section = Sections.get_section!(seed.section.id)
       old_mappings = Publishing.get_published_resources_by_publication(deleted_publication.id)
 
-      assert {:ok, result} = ProjectRepair.repair_project(seed.project, seed.system_admin)
+      assert {:ok, result} =
+               Audited.repair_project(audit_context(), seed.project, seed.system_admin)
+
       assert result.restored_activity_count == 1
       assert Repo.all(ActivityAttempt) == old_activity_attempts
       assert Repo.all(ResourceAttempt) == old_page_attempts
@@ -1571,10 +1654,19 @@ defmodule Oli.Authoring.ProjectRepairTest do
              ) == nil
 
       {:ok, repaired_publication} =
-        Publishing.publish_project(seed.project, "Restore referenced target", seed.author.id)
+        Oli.Publishing.Audited.publish_project(
+          audit_context(),
+          seed.project,
+          "Restore referenced target",
+          seed.author.id
+        )
 
       assert {:ok, _} =
-               Sections.Updates.apply_publication_update(seed.section, repaired_publication.id)
+               Oli.Delivery.Sections.Audited.apply_publication_update(
+                 audit_context(),
+                 seed.section,
+                 repaired_publication.id
+               )
 
       resolved =
         Oli.Publishing.DeliveryResolver.from_resource_id(seed.section.slug, activity.resource.id)
@@ -1611,11 +1703,15 @@ defmodule Oli.Authoring.ProjectRepairTest do
         Locks.acquire(seed.project.slug, seed.publication.id, page.resource.id, seed.author2.id)
 
       before = storage_snapshot(seed)
-      assert {:ok, result} = ProjectRepair.repair_project(seed.project, seed.system_admin)
+
+      assert {:ok, result} =
+               Audited.repair_project(audit_context(), seed.project, seed.system_admin)
+
       assert result.status == :failed
       assert result.restored_activity_count == 0
       assert current_revision(seed, activity).id == deleted.id
       assert storage_snapshot(seed) == before
+      assert audit_events(:authoring_activity_restored, project_id: seed.project.id) == []
     end
 
     test "a deleted activity from another project remains unresolved and is never restored",
@@ -1627,7 +1723,10 @@ defmodule Oli.Authoring.ProjectRepairTest do
         ChangeTracker.track_revision(other.project.slug, activity.revision, %{deleted: true})
 
       page_fixture(seed, "Foreign reference", nested_reference_content(activity.resource.id))
-      assert {:ok, result} = ProjectRepair.repair_project(seed.project, seed.system_admin)
+
+      assert {:ok, result} =
+               Audited.repair_project(audit_context(), seed.project, seed.system_admin)
+
       assert result.status == :completed
       assert result.restored_activity_count == 0
       assert result.report_after_repair.summary.deleted_activity_resource_count == 0
@@ -1655,7 +1754,7 @@ defmodule Oli.Authoring.ProjectRepairTest do
       end
 
       assert {:ok, result} =
-               ProjectRepair.repair_project(seed.project, seed.system_admin,
+               Audited.repair_project(audit_context(), seed.project, seed.system_admin,
                  after_lock_acquisition: hook
                )
 
@@ -1663,6 +1762,7 @@ defmodule Oli.Authoring.ProjectRepairTest do
       assert result.restored_activity_count == 0
       assert [%{reason: :stale_project_state}] = result.failures
       assert current_revision(seed, activity).deleted
+      assert audit_events(:authoring_activity_restored, project_id: seed.project.id) == []
     end
 
     test "restoration followed by copy failure reports partial completion and retries safely",
@@ -1676,7 +1776,10 @@ defmodule Oli.Authoring.ProjectRepairTest do
         })
 
       {first, second} = shared_page_fixtures(seed, activity.resource.id)
-      assert {:ok, result} = ProjectRepair.repair_project(seed.project, seed.system_admin)
+
+      assert {:ok, result} =
+               Audited.repair_project(audit_context(), seed.project, seed.system_admin)
+
       assert result.status == :partial
       assert result.restored_activity_count == 1
       assert result.cloned_activity_count == 0
@@ -1685,6 +1788,12 @@ defmodule Oli.Authoring.ProjectRepairTest do
       assert [%{state: :active}] = result.report_after_repair.shared_activity_references
       assert_locks_released(seed, [activity.resource.id, first.resource.id, second.resource.id])
 
+      # The committed restoration keeps its event although the page copy failed
+      assert [restored_event] =
+               audit_events(:authoring_activity_restored, project_id: seed.project.id)
+
+      assert restored_event.resource_id == activity.resource.id
+
       {:ok, _} =
         Oli.Publishing.ChangeTracker.track_revision(
           seed.project.slug,
@@ -1692,11 +1801,133 @@ defmodule Oli.Authoring.ProjectRepairTest do
           %{activity_type_id: activity.revision.activity_type_id}
         )
 
-      assert {:ok, retry} = ProjectRepair.repair_project(seed.project, seed.system_admin)
+      assert {:ok, retry} =
+               Audited.repair_project(audit_context(), seed.project, seed.system_admin)
+
       assert retry.status == :completed
       assert retry.restored_activity_count == 0
       assert retry.cloned_activity_count == 1
       assert retry.report_after_repair.shared_activity_references == []
+
+      # The retry does not restore the activity again
+      assert [%{id: id}] = audit_events(:authoring_activity_restored, project_id: seed.project.id)
+      assert id == restored_event.id
+    end
+  end
+
+  describe "activity restoration audit" do
+    test "a restore-only repair records one restoration and leaves the page unchanged", seed do
+      activity = activity_fixture(seed, "Restored check")
+
+      {:ok, deleted} =
+        ChangeTracker.track_revision(seed.project.slug, activity.revision, %{deleted: true})
+
+      page = page_fixture(seed, "Restore page", nested_reference_content(activity.resource.id))
+      context = Context.for_actor(seed.system_admin, source: :ui)
+
+      assert {:ok, %RepairResult{status: :completed, restored_activity_count: 1}} =
+               Audited.repair_project(context, seed.project, seed.system_admin)
+
+      restored = current_revision(seed, activity)
+      assert current_revision(seed, page).id == page.revision.id
+      assert audit_events(:authoring_content_replaced, project_id: seed.project.id) == []
+
+      event =
+        assert_audited(:authoring_activity_restored,
+          project_id: seed.project.id,
+          actor: seed.system_admin,
+          source: :ui
+        )
+
+      assert event.outcome == :succeeded
+      assert event.actor_type == :author
+      assert event.author_id == seed.system_admin.id
+      assert event.affected_user_id == nil
+      assert event.affected_author_id == nil
+      assert event.entity_type == :resource
+      assert event.entity_id == to_string(activity.resource.id)
+      assert event.entity_snapshot["title"] == "Restored check"
+      assert event.entity_snapshot["slug"] == deleted.slug
+      assert event.resource_id == activity.resource.id
+      assert event.operation_id == context.operation_id
+      assert event.event_key == "resource:#{activity.resource.id}:restored"
+
+      assert Enum.map(event.refs, &{&1["role"], &1["type"], &1["id"], &1["label"]}) == [
+               {"previous", "revision", deleted.id, "Restored check"},
+               {"resulting", "revision", restored.id, "Restored check"}
+             ]
+
+      assert event.changes == %{
+               "deleted" => %{"operation" => "set", "before" => true, "after" => false}
+             }
+
+      assert event.details == %{"reason" => "repair"}
+
+      # A rerun finds nothing to restore and records nothing
+      assert {:ok, %RepairResult{restored_activity_count: 0}} =
+               Audited.repair_project(context, seed.project, seed.system_admin)
+
+      assert [_event] = audit_events(:authoring_activity_restored, project_id: seed.project.id)
+    end
+
+    test "restorations and page rewrites of one repair share its operation", seed do
+      single = activity_fixture(seed, "Single restored")
+      shared = activity_fixture(seed, "Shared restored")
+
+      for activity <- [single, shared] do
+        {:ok, _} =
+          ChangeTracker.track_revision(seed.project.slug, activity.revision, %{deleted: true})
+      end
+
+      page_fixture(seed, "Single page", nested_reference_content(single.resource.id))
+      {_keeper, rewritten} = shared_page_fixtures(seed, shared.resource.id)
+      context = Context.for_actor(seed.system_admin, source: :ui)
+
+      assert {:ok, %RepairResult{status: :completed} = result} =
+               Audited.repair_project(context, seed.project, seed.system_admin)
+
+      assert result.restored_activity_count == 2
+      assert result.updated_page_count == 1
+
+      restored = audit_events(:authoring_activity_restored, project_id: seed.project.id)
+      replaced = audit_events(:authoring_content_replaced, project_id: seed.project.id)
+
+      assert restored |> Enum.map(& &1.resource_id) |> Enum.sort() ==
+               Enum.sort([single.resource.id, shared.resource.id])
+
+      assert Enum.map(replaced, & &1.resource_id) == [rewritten.resource.id]
+
+      assert (restored ++ replaced) |> Enum.map(& &1.operation_id) |> Enum.uniq() == [
+               context.operation_id
+             ]
+    end
+
+    test "a restoration whose event cannot be recorded is rolled back", seed do
+      activity = activity_fixture(seed, "Unrecorded restoration")
+
+      {:ok, deleted} =
+        ChangeTracker.track_revision(seed.project.slug, activity.revision, %{deleted: true})
+
+      page_fixture(seed, "Unrecorded page", nested_reference_content(activity.resource.id))
+      revision_count_before = Repo.aggregate(Revision, :count, :id)
+      reject_audit_inserts()
+
+      assert {:ok, %RepairResult{status: :failed} = result} =
+               Audited.repair_project(audit_context(), seed.project, seed.system_admin)
+
+      assert result.restored_activity_count == 0
+
+      assert [
+               %RepairFailure{
+                 stage: :activity_restore,
+                 reason: :activity_restore_failed,
+                 activity_resource_id: activity_resource_id
+               }
+             ] = result.failures
+
+      assert activity_resource_id == activity.resource.id
+      assert current_revision(seed, activity).id == deleted.id
+      assert Repo.aggregate(Revision, :count, :id) == revision_count_before
     end
   end
 

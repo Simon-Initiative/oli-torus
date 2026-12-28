@@ -6,7 +6,9 @@ defmodule Oli.Analytics.BackfillTest do
 
   alias Oli.Accounts.SystemRole
   alias Oli.Analytics.Backfill
+  alias Oli.Analytics.Backfill.Audited
   alias Oli.Analytics.Backfill.BackfillRun
+  alias Oli.Auditing.Context
 
   defmodule FakeAnalyticsRunning do
     def raw_events_table, do: "analytics.raw_events"
@@ -77,7 +79,7 @@ defmodule Oli.Analytics.BackfillTest do
     :ok
   end
 
-  describe "schedule_backfill/2" do
+  describe "Audited.schedule_backfill/3" do
     test "creates a run and enqueues a worker job" do
       admin =
         author_fixture(%{
@@ -91,7 +93,9 @@ defmodule Oli.Analytics.BackfillTest do
         dry_run: true
       }
 
-      assert {:ok, %BackfillRun{} = run} = Backfill.schedule_backfill(attrs, admin)
+      assert {:ok, %BackfillRun{} = run} =
+               Audited.schedule_backfill(Context.for_actor(admin, source: :ui), admin, attrs)
+
       assert run.initiated_by_id == admin.id
       assert run.status == :pending
       assert run.target_table == "analytics.raw_events"
@@ -108,7 +112,9 @@ defmodule Oli.Analytics.BackfillTest do
           system_role_id: SystemRole.role_id().system_admin
         })
 
-      assert {:error, %Ecto.Changeset{} = changeset} = Backfill.schedule_backfill(%{}, admin)
+      assert {:error, %Ecto.Changeset{} = changeset} =
+               Audited.schedule_backfill(Context.for_actor(admin, source: :ui), admin, %{})
+
       assert %{s3_pattern: ["can't be blank"]} = errors_on(changeset)
     end
   end

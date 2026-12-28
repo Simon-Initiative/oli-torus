@@ -17,6 +17,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLive do
   alias OliWeb.Delivery.Student.Utils
   alias OliWeb.Delivery.Instructor.{PreviewPageContext, PreviewRoutes}
   alias OliWeb.Components.Delivery.Layouts
+  alias OliWeb.Components.Delivery.PageAccessConditionsBanner
   alias OliWeb.Delivery.Student.Lesson.Annotations
   alias OliWeb.Delivery.Student.Lesson.Components.OutlineComponent
 
@@ -119,6 +120,10 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLive do
 
       <.page_content_with_sidebar_layout active_sidebar_panel={nil}>
         <main id="main" class="flex flex-col gap-6">
+          <PageAccessConditionsBanner.banner
+            :if={PageAccessConditionsBanner.gated?(@section, @current_page_resource_id)}
+            section_slug={@section.slug}
+          />
           <.preview_page_header
             page_context={@page_context}
             ctx={@ctx}
@@ -209,6 +214,10 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLive do
       <.preview_back_nav request_path={@request_path} />
       <.page_content_with_sidebar_layout active_sidebar_panel={@active_sidebar_panel}>
         <main id="main" class="flex flex-col gap-6">
+          <PageAccessConditionsBanner.banner
+            :if={PageAccessConditionsBanner.gated?(@section, @current_page_resource_id)}
+            section_slug={@section.slug}
+          />
           <.preview_page_header
             page_context={@page_context}
             ctx={@ctx}
@@ -790,12 +799,13 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLive do
     active_sidebar_panel =
       if socket.assigns.active_sidebar_panel != :outline, do: :outline, else: nil
 
-    if socket.assigns[:current_user] do
-      Accounts.set_user_preference(
-        socket.assigns.current_user,
-        :page_outline_panel_active?,
-        active_sidebar_panel == :outline
-      )
+    if user = socket.assigns[:current_user] do
+      _ =
+        Accounts.Audited.update_preferences(
+          Oli.Auditing.Context.for_actor(user, source: :ui),
+          user,
+          %{page_outline_panel_active?: active_sidebar_panel == :outline}
+        )
     end
 
     {:noreply, assign(socket, active_sidebar_panel: active_sidebar_panel)}

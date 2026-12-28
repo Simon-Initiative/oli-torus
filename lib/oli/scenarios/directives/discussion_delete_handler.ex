@@ -3,6 +3,7 @@ defmodule Oli.Scenarios.Directives.DiscussionDeleteHandler do
   Deletes named discussion posts through the collaboration authorization path.
   """
 
+  alias Oli.Auditing.Context
   alias Oli.Delivery.Sections
   alias Oli.Repo
   alias Oli.Resources.Collaboration
@@ -16,7 +17,14 @@ defmodule Oli.Scenarios.Directives.DiscussionDeleteHandler do
     with {:ok, actor} <- fetch_user(state, actor_name),
          {:ok, post} <- fetch_post(state, post_name),
          :ok <- authorize_delete(actor, post),
-         {count, nil} when count > 0 <- Collaboration.soft_delete_post(post.id, actor),
+         {:ok, count} when count > 0 <-
+           Collaboration.Audited.delete_post(
+             Context.for_actor(actor, source: :scenario),
+             Repo.preload(post, :section).section,
+             post.id,
+             cascade: false,
+             authorize: actor
+           ),
          updated_post <- Collaboration.get_post_by(%{id: post.id}) |> Repo.preload(:user) do
       {:ok, Engine.put_discussion_post(state, post_name, updated_post)}
     else

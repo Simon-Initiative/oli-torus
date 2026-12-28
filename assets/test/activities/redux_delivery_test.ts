@@ -2,7 +2,12 @@ import '@testing-library/jest-dom';
 import { Dispatch, Store } from 'redux';
 import { ActivityContext } from 'components/activities';
 import { defaultCATAModel } from 'components/activities/check_all_that_apply/utils';
-import { makeHint } from 'components/activities/types';
+import {
+  FeedbackAction,
+  ScoringStrategy,
+  makeFeedback,
+  makeHint,
+} from 'components/activities/types';
 import { activityDeliverySlice, setSelection } from 'data/activities/DeliveryState';
 import { ActivityDeliveryState, initializeState } from 'data/activities/DeliveryState';
 import {
@@ -72,6 +77,85 @@ describe('activity delivery state management', () => {
       model.choices[1].id,
     ]);
   });
+
+  it.each([
+    { strategy: 1, bankPoints: 2, maxima: [2, 2], score: 1, outOf: 2 },
+    { strategy: 1, bankPoints: 2, maxima: [1, 2], score: 1, outOf: 2 },
+    {
+      strategy: 4,
+      bankPoints: null,
+      maxima: [2, 2],
+      score: 2,
+      outOf: 4,
+      customScoring: true,
+      modelStrategy: ScoringStrategy.average,
+    },
+    {
+      strategy: undefined,
+      bankPoints: null,
+      maxima: [2, 2],
+      score: 1,
+      outOf: 2,
+      customScoring: true,
+      modelStrategy: ScoringStrategy.average,
+    },
+    {
+      strategy: undefined,
+      bankPoints: null,
+      maxima: [1, 2],
+      score: 1,
+      outOf: 1,
+      customScoring: true,
+      modelStrategy: ScoringStrategy.best,
+    },
+    {
+      strategy: undefined,
+      bankPoints: null,
+      maxima: [2, 2],
+      score: 2,
+      outOf: 4,
+      customScoring: false,
+      modelStrategy: ScoringStrategy.average,
+    },
+  ])(
+    'rolls up multipart feedback using strategy $strategy',
+    ({ strategy, bankPoints, maxima, score, outOf, customScoring, modelStrategy }) => {
+      const parts = [props.state.parts[0], { ...props.state.parts[0], partId: '2' }];
+      const state = {
+        ...props.state,
+        parts,
+        partScoringStrategyId: strategy,
+        bankAveragePoints: bankPoints,
+      };
+
+      dispatch(
+        initializeState(
+          state,
+          initialPartInputs(model, state),
+          { ...model, customScoring, scoringStrategy: modelStrategy },
+          context,
+        ),
+      );
+
+      const actions: FeedbackAction[] = parts.map((part, index) => ({
+        type: 'FeedbackAction',
+        attempt_guid: part.attemptGuid,
+        part_id: String(part.partId),
+        score: index === 0 ? maxima[index] : 0,
+        out_of: maxima[index],
+        show_page: null,
+        feedback: makeFeedback('Feedback'),
+        explanation: null,
+      }));
+
+      dispatch(
+        activityDeliverySlice.actions.activitySubmissionReceived({ type: 'success', actions }),
+      );
+
+      expect(store.getState().attemptState).toMatchObject({ score, outOf });
+      expect(store.getState().attemptState.parts.map((part) => part.outOf)).toEqual(maxima);
+    },
+  );
 
   it('can convert input to selections used by components and back', () => {
     let selection = [model.choices[0].id];

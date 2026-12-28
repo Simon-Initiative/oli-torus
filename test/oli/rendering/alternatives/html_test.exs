@@ -255,9 +255,10 @@ defmodule Oli.Rendering.Alternatives.HtmlTest do
                ~s|<div class=\"content\" ><p data-point-marker="378189886">Python</p>\n</div>|
     end
 
-    test "treats legacy upgrade decision points as experiment-controlled in preview", %{
-      author: author
-    } do
+    test "treats legacy upgrade decision points as experiment-controlled in instructor preview",
+         %{
+           author: author
+         } do
       element = %{
         "type" => "alternatives",
         "id" => "legacy-placement",
@@ -289,7 +290,7 @@ defmodule Oli.Rendering.Alternatives.HtmlTest do
             activity_map: %{},
             alternatives_groups_fn: groups_fn,
             alternatives_selector_fn: &Oli.Resources.Alternatives.select/2,
-            mode: :author_preview
+            mode: :instructor_preview
           },
           element,
           Alternatives.Html
@@ -308,6 +309,113 @@ defmodule Oli.Rendering.Alternatives.HtmlTest do
       assert rendered =~ "assignment stays with the learner for this intervention"
       refute rendered =~ "AlternativesPreferenceSelector"
       refute rendered =~ "alternatives-selector-1"
+      refute rendered =~ "data-preview-limitation"
+      assert rendered =~ ~s|<div role="tablist" aria-label="Alternative content options">|
+    end
+
+    test "keeps the preference notice without the page preview limitation in instructor preview",
+         %{author: author} do
+      element = %{
+        "type" => "alternatives",
+        "id" => "preference-placement",
+        "alternatives_id" => 1,
+        "children" => [
+          %{"type" => "alternative", "value" => "a", "children" => []},
+          %{"type" => "alternative", "value" => "b", "children" => []}
+        ]
+      }
+
+      groups_fn = fn ->
+        {:ok,
+         [
+           %{
+             id: 1,
+             revision_id: 1,
+             title: "Learner choice",
+             strategy: "user_section_preference",
+             options: [%{"id" => "a", "name" => "A"}, %{"id" => "b", "name" => "B"}]
+           }
+         ]}
+      end
+
+      rendered =
+        Alternatives.render(
+          %Context{
+            user: author,
+            activity_map: %{},
+            alternatives_groups_fn: groups_fn,
+            alternatives_selector_fn: &Oli.Resources.Alternatives.select/2,
+            extrinsic_read_section_fn: fn _, _, _ -> {:ok, %{}} end,
+            mode: :instructor_preview
+          },
+          element,
+          Alternatives.Html
+        )
+        |> Phoenix.HTML.raw()
+        |> Phoenix.HTML.safe_to_string()
+
+      assert rendered =~ "AlternativesPreferenceSelector"
+      assert rendered =~ "data-preview-alternatives-notice"
+      assert rendered =~ "Preview each alternative by selecting it from the list below"
+      refute rendered =~ "data-preview-limitation"
+    end
+
+    test "renders the page preview limitation notice for tabbed alternatives in author preview",
+         %{author: author} do
+      element = %{
+        "type" => "alternatives",
+        "id" => "tabs-placement",
+        "alternatives_id" => 1,
+        "children" => [
+          %{"type" => "alternative", "value" => "a", "children" => []},
+          %{"type" => "alternative", "value" => "b", "children" => []}
+        ]
+      }
+
+      groups_fn = fn ->
+        {:ok,
+         [
+           %{
+             id: 1,
+             revision_id: 1,
+             title: "Experiment",
+             strategy: "experiment_controlled",
+             options: [%{"id" => "a", "name" => "A"}, %{"id" => "b", "name" => "B"}]
+           }
+         ]}
+      end
+
+      rendered =
+        Alternatives.render(
+          %Context{
+            user: author,
+            activity_map: %{},
+            alternatives_groups_fn: groups_fn,
+            alternatives_selector_fn: &Oli.Resources.Alternatives.select/2,
+            mode: :author_preview
+          },
+          element,
+          Alternatives.Html
+        )
+        |> Phoenix.HTML.raw()
+        |> Phoenix.HTML.safe_to_string()
+
+      assert rendered =~ ~s|phx-hook="PreviewAlternativesTabs"|
+      assert rendered =~ ~s|data-preview-limitation="server"|
+
+      # The tabs hook only manages a tablist that is a direct child of its root.
+      assert rendered
+             |> Floki.parse_fragment!()
+             |> Floki.find(~s|[phx-hook="PreviewAlternativesTabs"] > [role="tablist"]|)
+             |> length() == 1
+
+      assert rendered =~ ~s|aria-label="Preview limitation: Alternatives"|
+
+      assert rendered =~
+               "All alternatives are available in page preview. Students receive content according to the configured selection rules."
+
+      refute rendered =~ "data-preview-alternatives-notice"
+      refute rendered =~ "experiment policy assigns one alternative to each learner"
     end
 
     test "renders user preference alternatives with the dropdown instead of tabs in preview", %{
@@ -354,8 +462,17 @@ defmodule Oli.Rendering.Alternatives.HtmlTest do
 
       assert rendered =~ "AlternativesPreferenceSelector"
       assert rendered =~ "alternatives-selector-1"
-      assert rendered =~ "Preview each alternative by selecting it from the list below"
-      assert rendered =~ "stored as their preference for the section"
+      assert rendered =~ ~s|aria-label="Preview limitation: Alternatives"|
+
+      # The trigger id comes from the placement, so a group placed twice keeps unique ids.
+      assert rendered =~
+               ~s|id="preview-limitation-alternatives-#{Base.url_encode64("preference-placement", padding: false)}"|
+
+      assert rendered =~
+               "All alternatives are available in page preview. Students receive content according to the configured selection rules."
+
+      refute rendered =~ "data-preview-alternatives-notice"
+      refute rendered =~ "Preview each alternative by selecting it from the list below"
       refute rendered =~ ~s|phx-hook="PreviewAlternativesTabs"|
       refute rendered =~ ~s|role="tablist"|
     end

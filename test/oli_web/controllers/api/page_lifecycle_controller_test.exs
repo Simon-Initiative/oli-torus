@@ -5,7 +5,6 @@ defmodule OliWeb.PageLifecycleTest do
 
   alias Oli.Activities.Model.Part
   alias Oli.Delivery.Attempts.Core
-  alias Oli.Delivery.Sections
   alias Oli.Seeder
   alias OliWeb.Router.Helpers, as: Routes
 
@@ -51,7 +50,10 @@ defmodule OliWeb.PageLifecycleTest do
     user = insert(:user)
     access = insert(:resource_access, section: section, user: user, progress: 0.0)
     attempt = insert(:resource_attempt, resource_access: access, lifecycle_state: :active)
-    {:ok, _retired} = Sections.soft_delete_section(section)
+
+    {:ok, _retired} =
+      Oli.Delivery.Sections.Audited.delete_section(Oli.TestHelpers.audit_context(), section)
+
     conn = log_in_user(conn, user)
 
     for {action, target} <- [

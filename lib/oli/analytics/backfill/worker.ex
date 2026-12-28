@@ -21,16 +21,19 @@ defmodule Oli.Analytics.Backfill.Worker do
   @impl true
   def timeout(_job), do: :timer.hours(12)
 
+  @inserted_key "insert_completed_at"
   @status_poll_attempts 24
   @status_poll_interval_ms 5_000
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"run_id" => run_id}}) do
+  def perform(%Oban.Job{args: %{"run_id" => run_id}} = job) do
     run = Backfill.get_run!(run_id)
+    # A failed attempt that Oban will retry writes `:failed` to the run without an outcome event
+    opts = [final_attempt: job.attempt >= job.max_attempts]
 
     case ensure_runnable(run) do
       :ok ->
-        execute_run(run)
+        execute_run(run, opts)
 
       {:discard, reason} ->
         Logger.info("Discarding backfill run #{run.id}: #{reason}")
@@ -38,24 +41,46 @@ defmodule Oli.Analytics.Backfill.Worker do
     end
   end
 
-  defp execute_run(run) do
-    case run.status do
-      :optimizing ->
-        resume_optimization(run)
+  defp execute_run(run, opts) do
+    case {run.status, inserted?(run)} do
+      {:optimizing, _} ->
+        resume_optimization(run, opts)
+
+      # The insert already reached ClickHouse and only its finalization failed: a retry
+      # finalizes again without repeating the insert
+      {_, true} ->
+        with {:ok, run} <- Backfill.transition_to(run, :running, %{error: nil}),
+             :ok <- finalize_success(run, %{mode: :insert, response: %{}}, opts) do
+          :ok
+        else
+          {:error, reason} -> handle_failure(run, reason, opts)
+        end
 
       _ ->
         with {:ok, run} <- Backfill.ensure_query_id(run),
              {:ok, run} <- Backfill.transition_to(run, :running, %{error: nil}),
              {:ok, creds} <- Backfill.aws_credentials(),
              {:ok, outcome} <- dispatch(run, creds),
-             :ok <- finalize_success(run, outcome) do
+             {:ok, run} <- mark_inserted(run, outcome),
+             :ok <- finalize_success(run, outcome, opts) do
           :ok
         else
-          {:error, reason} -> handle_failure(run, reason)
-          other -> handle_failure(run, other)
+          {:error, reason} -> handle_failure(run, reason, opts)
+          other -> handle_failure(run, other, opts)
         end
     end
   end
+
+  defp inserted?(%BackfillRun{metadata: %{@inserted_key => _}}), do: true
+  defp inserted?(%BackfillRun{}), do: false
+
+  # Written before the run's finalization, which records its outcome and may fail on its own
+  defp mark_inserted(run, %{mode: :insert}) do
+    metadata = merge_metadata(run.metadata, %{@inserted_key => DateTime.utc_now()})
+    Backfill.transition_to(run, :running, %{metadata: metadata})
+  end
+
+  defp mark_inserted(run, _outcome), do: {:ok, run}
 
   defp ensure_runnable(%BackfillRun{status: status}) when status in [:pending, :failed], do: :ok
 
@@ -95,7 +120,7 @@ defmodule Oli.Analytics.Backfill.Worker do
     end
   end
 
-  defp finalize_success(%BackfillRun{} = run, %{mode: :dry_run, response: response}) do
+  defp finalize_success(%BackfillRun{} = run, %{mode: :dry_run, response: response}, _opts) do
     metrics = extract_dry_run_metrics(response)
 
     metadata =
@@ -113,7 +138,7 @@ defmodule Oli.Analytics.Backfill.Worker do
     end
   end
 
-  defp finalize_success(%BackfillRun{} = run, %{mode: :insert, response: response}) do
+  defp finalize_success(%BackfillRun{} = run, %{mode: :insert, response: response}, opts) do
     case fetch_query_status(run.query_id) do
       {:ok, info} ->
         metrics = extract_metrics_from_status(info, response)
@@ -127,7 +152,7 @@ defmodule Oli.Analytics.Backfill.Worker do
 
         attrs = Map.merge(metrics, %{metadata: metadata})
 
-        maybe_finalize_insert_with_optimization(run, attrs)
+        maybe_finalize_insert_with_optimization(run, attrs, opts)
 
       {:error, reason} ->
         Logger.warning(
@@ -146,17 +171,17 @@ defmodule Oli.Analytics.Backfill.Worker do
           duration_ms: Map.get(response, :execution_time_ms)
         }
 
-        maybe_finalize_insert_with_optimization(run, attrs)
+        maybe_finalize_insert_with_optimization(run, attrs, opts)
     end
   end
 
-  defp maybe_finalize_insert_with_optimization(%BackfillRun{} = run, attrs) do
+  defp maybe_finalize_insert_with_optimization(%BackfillRun{} = run, attrs, opts) do
     if Backfill.optimization_required?(run) do
       run
       |> start_and_run_optimization(attrs)
       |> case do
         {:ok, optimized_run} ->
-          finalize_optimization(optimized_run, attrs)
+          finalize_optimization(optimized_run, attrs, opts)
 
         {:error, reason} ->
           {:error, reason}
@@ -179,7 +204,7 @@ defmodule Oli.Analytics.Backfill.Worker do
     end
   end
 
-  defp finalize_optimization(%BackfillRun{} = run, attrs) do
+  defp finalize_optimization(%BackfillRun{} = run, attrs, opts) do
     query_id = optimization_query_id(run)
 
     case fetch_query_status(query_id) do
@@ -210,7 +235,7 @@ defmodule Oli.Analytics.Backfill.Worker do
             "duration_ms" => info[:query_duration_ms]
           }
 
-        case Backfill.fail_optimization(run, error_message, optimization) do
+        case Backfill.fail_optimization(run, error_message, optimization, opts) do
           {:ok, _} -> {:error, error_message}
           {:error, changeset} -> {:error, {error_message, changeset}}
         end
@@ -219,20 +244,20 @@ defmodule Oli.Analytics.Backfill.Worker do
         error_message = format_error(reason)
         optimization = %{"query_id" => query_id, "query_status_error" => error_message}
 
-        case Backfill.fail_optimization(run, error_message, optimization) do
+        case Backfill.fail_optimization(run, error_message, optimization, opts) do
           {:ok, _} -> {:error, error_message}
           {:error, changeset} -> {:error, {error_message, changeset}}
         end
     end
   end
 
-  defp resume_optimization(%BackfillRun{} = run) do
+  defp resume_optimization(%BackfillRun{} = run, opts) do
     case optimization_query_id(run) do
       nil ->
         {:error, "Backfill optimization is missing a query identifier"}
 
       _query_id ->
-        finalize_optimization(run, %{})
+        finalize_optimization(run, %{}, opts)
     end
   end
 
@@ -253,10 +278,10 @@ defmodule Oli.Analytics.Backfill.Worker do
     error in ArgumentError -> {:error, Exception.message(error)}
   end
 
-  defp handle_failure(%BackfillRun{} = run, reason) do
+  defp handle_failure(%BackfillRun{} = run, reason, opts) do
     error_message = format_error(reason)
 
-    Backfill.transition_to(run, :failed, %{error: error_message})
+    Backfill.transition_to(run, :failed, %{error: error_message}, opts)
     |> case do
       {:ok, _} -> {:error, error_message}
       {:error, changeset} -> {:error, {error_message, changeset}}

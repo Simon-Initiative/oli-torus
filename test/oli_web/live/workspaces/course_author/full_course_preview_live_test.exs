@@ -13,7 +13,6 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLiveTest do
   alias Oli.Delivery.ProjectPreview
   alias Oli.Delivery.ProjectPreview.Worker
   alias Oli.Delivery.Sections
-  alias Oli.Publishing
   alias Oli.Repo
   alias Oli.Seeder
   alias OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLive
@@ -269,7 +268,10 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLiveTest do
     } do
       publish(project, author)
       {:ok, {:created, section}} = ProjectPreview.bring_up_to_date(project.id, :ensure)
-      {:ok, _} = Sections.soft_delete_section(section)
+
+      {:ok, _} =
+        Oli.Delivery.Sections.Audited.delete_section(Oli.TestHelpers.audit_context(), section)
+
       delete_preview_jobs()
 
       {:ok, view, _html} = live(conn, launch_path(project))
@@ -457,7 +459,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLiveTest do
   end
 
   defp publish(project, author) do
-    {:ok, publication} = Publishing.publish_project(project, "publish", author.id)
+    {:ok, publication} = Oli.TestHelpers.publish_project_fixture(project, "publish", author.id)
     publication
   end
 

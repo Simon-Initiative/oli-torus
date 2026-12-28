@@ -6,19 +6,27 @@ defmodule Oli.CertificationEligibility do
   alias Oli.Resources.Collaboration.Post
 
   def update_resource_access_and_verify_qualification(access, attrs) do
-    %{user_id: user_id, section_id: section_id} = access
     result = Oli.Delivery.Attempts.Core.update_resource_access(access, attrs)
 
-    pre_check_needed? = GrantedCertificates.pre_check_eligibility_needed?(user_id, section_id)
-
-    if pre_check_needed? do
-      case result do
-        {:ok, resource_access} -> enqueue_certification_check_if_applicable(resource_access)
-        _ -> :do_nothing
-      end
+    case result do
+      {:ok, resource_access} -> verify_qualification(resource_access)
+      _ -> :do_nothing
     end
 
     result
+  end
+
+  @doc """
+  Enqueues a certificate qualification check for the learner of `resource_access` when the
+  section's certificate needs one. Callers run it after the transaction that changed the
+  score commits.
+  """
+  @spec verify_qualification(%ResourceAccess{}) :: term()
+  def verify_qualification(%ResourceAccess{user_id: user_id, section_id: section_id} = access) do
+    case GrantedCertificates.pre_check_eligibility_needed?(user_id, section_id) do
+      true -> enqueue_certification_check_if_applicable(access)
+      false -> :do_nothing
+    end
   end
 
   @doc """

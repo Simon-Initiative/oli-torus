@@ -9,9 +9,15 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
   import Oli.TestHelpers
 
   alias Lti_1p3.Roles.ContextRoles
+  alias Oli.Accounts.Audited, as: AccountsAudited
+  alias Oli.Accounts.SystemRole
+  alias Oli.Auditing.Context, as: AuditContext
   alias Oli.Delivery.Attempts.Core
   alias Oli.Delivery.Attempts.Core.ResourceAccess
+  alias Oli.Delivery.Gating
+  alias Oli.Delivery.Gating.GatingCondition
   alias Oli.Delivery.Page.PageContext
+  alias Oli.Delivery.PreviewContext
   alias Oli.Delivery.Sections
   alias Oli.Resources.Collaboration
   alias Oli.Resources.ResourceType
@@ -167,6 +173,8 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
 
     %{section: section, adaptive_page: adaptive_page_revision}
   end
+
+  defp create_bank_selection_project(_), do: bank_selection_section_fixture()
 
   defp create_elixir_project(_) do
     author = insert(:author)
@@ -582,21 +590,21 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
 
     # schedule start and end date for unit 1 section resource
     Sections.get_section_resource(section.id, unit_1_revision.resource_id)
-    |> Sections.update_section_resource(%{
+    |> put_section_resource_fields(%{
       start_date: ~U[2023-10-31 20:00:00Z],
       end_date: ~U[2023-12-31 20:00:00Z]
     })
 
     # schedule start and end date for page 2 section resource
     Sections.get_section_resource(section.id, page_2_revision.resource_id)
-    |> Sections.update_section_resource(%{
+    |> put_section_resource_fields(%{
       start_date: ~U[2023-11-10 20:00:00Z],
       end_date: ~U[2023-11-14 20:00:00Z]
     })
 
     # configure page as one at a time
     Sections.get_section_resource(section.id, one_at_a_time_question_page_revision.resource_id)
-    |> Sections.update_section_resource(%{
+    |> put_section_resource_fields(%{
       assessment_mode: :one_at_a_time
     })
 
@@ -604,14 +612,15 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       section.id,
       empty_one_at_a_time_question_page_revision.resource_id
     )
-    |> Sections.update_section_resource(%{
+    |> put_section_resource_fields(%{
       assessment_mode: :one_at_a_time
     })
 
     # enable collaboration spaces for all pages in the section
-    {_total_page_count, _section_resources} =
-      Oli.Resources.Collaboration.enable_all_page_collab_spaces_for_section(
-        section.slug,
+    {:ok, _total_page_count} =
+      Oli.Delivery.Sections.Audited.set_section_notes(
+        audit_context(),
+        section,
         %Oli.Resources.Collaboration.CollabSpaceConfig{
           status: :enabled,
           threaded: true,
@@ -787,7 +796,8 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
     # Create a new authoring account and make it an admin
     author = insert(:author)
 
-    {:ok, updated_author} = Oli.Accounts.update_author(author, %{system_role_id: system_role_id})
+    {:ok, updated_author} =
+      Oli.TestHelpers.update_account_fixture(author, %{system_role_id: system_role_id})
 
     conn = log_in_author(conn, updated_author)
 
@@ -1187,7 +1197,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       page_1: page_1
     } do
       {:ok, section} =
-        Sections.update_section(section, %{
+        put_section_fields(section, %{
           requires_enrollment: true
         })
 
@@ -1230,7 +1240,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
           data: %{start_datetime: yesterday(), end_datetime: tomorrow()}
         })
 
-      {:ok, section} = Oli.Delivery.Gating.update_resource_gating_index(section)
+      {:ok, section} = update_resource_gating_index_fixture(section)
 
       {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, page_1.slug))
       ensure_content_is_visible(view)
@@ -1256,7 +1266,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
           data: %{end_datetime: yesterday()}
         })
 
-      {:ok, section} = Oli.Delivery.Gating.update_resource_gating_index(section)
+      {:ok, section} = update_resource_gating_index_fixture(section)
 
       {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, page_1.slug))
       ensure_content_is_visible(view)
@@ -1304,7 +1314,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
           data: %{start_datetime: yesterday(), end_datetime: tomorrow()}
         })
 
-      {:ok, section} = Oli.Delivery.Gating.update_resource_gating_index(section)
+      {:ok, section} = update_resource_gating_index_fixture(section)
 
       {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, page_3.slug))
       ensure_content_is_visible(view)
@@ -1333,7 +1343,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
           data: %{end_datetime: yesterday()}
         })
 
-      {:ok, section} = Oli.Delivery.Gating.update_resource_gating_index(section)
+      {:ok, section} = update_resource_gating_index_fixture(section)
 
       {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, page_3.slug))
       ensure_content_is_visible(view)
@@ -1371,7 +1381,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       section: section,
       page_1: page_1
     } do
-      Sections.update_section(section, %{brand_id: nil})
+      put_section_fields(section, %{brand_id: nil})
       Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
       Sections.mark_section_visited_for_student(section, user)
 
@@ -1403,7 +1413,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       page_1: page_1
     } do
       {:ok, section} =
-        Sections.update_section(section, %{open_and_free: false, lti_1p3_deployment_id: nil})
+        put_section_fields(section, %{open_and_free: false, lti_1p3_deployment_id: nil})
 
       Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
       Sections.mark_section_visited_for_student(section, user)
@@ -1461,7 +1471,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       stub_current_time(~U[2024-10-15 20:00:00Z])
 
       {:ok, product} =
-        Sections.update_section(section, %{
+        put_section_fields(section, %{
           type: :blueprint,
           registration_open: true,
           requires_payment: true,
@@ -1577,7 +1587,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       Sections.mark_section_visited_for_student(section, user)
 
       Sections.get_section_resource(section.id, graded_page.resource_id)
-      |> Sections.update_section_resource(%{time_limit: 20})
+      |> put_section_resource_fields(%{time_limit: 20})
 
       create_attempt(user, section, graded_page, %{lifecycle_state: :active})
 
@@ -1601,7 +1611,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       Sections.mark_section_visited_for_student(section, user)
 
       Sections.get_section_resource(section.id, graded_page.resource_id)
-      |> Sections.update_section_resource(%{batch_scoring: false})
+      |> put_section_resource_fields(%{batch_scoring: false})
 
       create_attempt(user, section, graded_page, %{lifecycle_state: :active})
 
@@ -1736,7 +1746,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
 
     test "triggers CheckCertification job if certificate_enabled is true on submit", ctx do
       %{conn: conn, user: user, section: section, page_3: page_3} = ctx
-      {:ok, section} = Sections.update_section(section, %{certificate_enabled: true})
+      {:ok, section} = put_section_fields(section, %{certificate_enabled: true})
       Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
       Sections.mark_section_visited_for_student(section, user)
 
@@ -1956,7 +1966,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       page_2: page_2
     } do
       {:ok, section} =
-        Sections.update_section(section, %{display_curriculum_item_numbering: false})
+        put_section_fields(section, %{display_curriculum_item_numbering: false})
 
       Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
       Sections.mark_section_visited_for_student(section, user)
@@ -2374,7 +2384,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
         |> Oli.Repo.update_all(set: [ai_enabled: true])
 
       assert {:ok, _updated_section} =
-               Sections.update_section(section, %{assistant_enabled: false})
+               put_section_fields(section, %{assistant_enabled: false})
 
       {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, page_1.slug))
       ensure_content_is_visible(view)
@@ -2471,7 +2481,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
 
       ## update the section resource needed for the test
       Sections.get_section_resource(section.id, attempt_in_progress.resource_access.resource_id)
-      |> Sections.update_section_resource(%{
+      |> put_section_resource_fields(%{
         end_date: yesterday(),
         late_submit: :disallow,
         late_start: :disallow,
@@ -2497,7 +2507,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       Sections.mark_section_visited_for_student(section, user)
 
       Sections.get_section_resource(section.id, page_3.resource_id)
-      |> Sections.update_section_resource(%{
+      |> put_section_resource_fields(%{
         end_date: yesterday(),
         late_submit: :disallow,
         late_start: :disallow,
@@ -2539,7 +2549,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       Sections.mark_section_visited_for_student(section, user)
 
       Sections.get_section_resource(section.id, page_3.resource_id)
-      |> Sections.update_section_resource(%{
+      |> put_section_resource_fields(%{
         end_date: yesterday(),
         late_submit: :disallow,
         late_start: :disallow,
@@ -2583,7 +2593,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       Sections.mark_section_visited_for_student(section, user)
 
       Sections.get_section_resource(section.id, graded_page.resource_id)
-      |> Sections.update_section_resource(%{batch_scoring: false})
+      |> put_section_resource_fields(%{batch_scoring: false})
 
       resource_access =
         Oli.Delivery.Attempts.Core.track_access(
@@ -2658,7 +2668,8 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
       Sections.mark_section_visited_for_student(section, user)
 
-      Oli.Resources.Collaboration.disable_all_page_collab_spaces_for_section(section.slug)
+      {:ok, _} =
+        Oli.Delivery.Sections.Audited.set_section_notes(audit_context(), section, :disabled)
 
       {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, page_1.slug))
 
@@ -2805,6 +2816,362 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
 
       refute has_element?(view, "#instructor-preview-header")
       refute has_element?(view, "#preview-view-selector")
+    end
+  end
+
+  describe "gating in Student Preview" do
+    setup [:create_elixir_project]
+
+    test "instructors see the restriction and the note, and can reveal and restore the page", %{
+      conn: conn,
+      section: section,
+      page_1: page_1
+    } do
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      section = gate_resource_fixture(section, page_1)
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, page_1.slug))
+      ensure_content_is_visible(view)
+
+      assert_restricted_view(view)
+
+      assert view
+             |> element("#gating-preview-status[role='status'][aria-live='polite']")
+             |> render() =~ "></p>"
+
+      view |> element("#gating-preview-toggle") |> render_click()
+
+      assert_revealed_view(view)
+      assert_push_event(view, "js-exec", %{to: "#gating-preview-toggle", attr: "data-focus"})
+      assert has_element?(view, "#gating-preview-status", "Page content shown for preview.")
+
+      view |> element("#gating-preview-toggle") |> render_click()
+
+      assert_restricted_view(view)
+      assert_push_event(view, "js-exec", %{to: "#gating-preview-toggle", attr: "data-focus"})
+      assert has_element?(view, "#gating-preview-status", "Restricted view restored.")
+    end
+
+    test "admins see the restriction and can reveal and restore the page", %{
+      conn: conn,
+      section: section,
+      page_1: page_1
+    } do
+      {:ok, conn: conn, admin: _admin} = admin_conn(%{conn: conn})
+      section = gate_resource_fixture(section, page_1)
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, page_1.slug))
+      ensure_content_is_visible(view)
+
+      assert_restricted_view(view)
+
+      view |> element("#gating-preview-toggle") |> render_click()
+
+      assert_revealed_view(view)
+      assert_push_event(view, "js-exec", %{to: "#gating-preview-toggle", attr: "data-focus"})
+      assert has_element?(view, "#gating-preview-status", "Page content shown for preview.")
+
+      view |> element("#gating-preview-toggle") |> render_click()
+
+      assert_restricted_view(view)
+      assert_push_event(view, "js-exec", %{to: "#gating-preview-toggle", attr: "data-focus"})
+      assert has_element?(view, "#gating-preview-status", "Restricted view restored.")
+    end
+
+    test "a gate on the page's unit restricts the page and can be bypassed", %{
+      conn: conn,
+      section: section,
+      unit_1: unit_1,
+      page_1: page_1
+    } do
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      section = gate_resource_fixture(section, unit_1)
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, page_1.slug))
+      ensure_content_is_visible(view)
+
+      assert_restricted_view(view)
+
+      view |> element("#gating-preview-toggle") |> render_click()
+
+      assert_revealed_view(view)
+    end
+
+    test "a gate on the page's module restricts the page and can be bypassed", %{
+      conn: conn,
+      section: section,
+      module_1: module_1,
+      page_1: page_1
+    } do
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      section = gate_resource_fixture(section, module_1)
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, page_1.slug))
+      ensure_content_is_visible(view)
+
+      assert_restricted_view(view)
+
+      view |> element("#gating-preview-toggle") |> render_click()
+
+      assert_revealed_view(view)
+    end
+
+    test "does not show the note on a page without gating conditions", %{
+      conn: conn,
+      section: section,
+      page_1: page_1
+    } do
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, page_1.slug))
+      ensure_content_is_visible(view)
+
+      assert has_element?(view, "div[role='region'][aria-label='Page content']")
+      refute has_element?(view, "#gating-preview-note")
+    end
+
+    test "learners see only the restriction and cannot reveal the page", %{
+      conn: conn,
+      section: section,
+      page_1: page_1
+    } do
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+      Sections.mark_section_visited_for_student(section, user)
+      section = gate_resource_fixture(section, page_1)
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, page_1.slug))
+      ensure_content_is_visible(view)
+
+      assert has_element?(view, "div[id='blocking_gates_warning']")
+      refute has_element?(view, "#gating-preview-note")
+      refute has_element?(view, "#gating-preview-status")
+
+      render_click(view, "toggle_gating_preview", %{})
+
+      refute_push_event(view, "js-exec", %{to: "#gating-preview-toggle"})
+      assert has_element?(view, "div[id='blocking_gates_warning']")
+      refute has_element?(view, "div[role='region'][aria-label='Page content']")
+    end
+
+    test "revealing changes no gating, exception or attempt data and students stay blocked", %{
+      conn: conn,
+      section: section,
+      page_1: page_1
+    } do
+      {:ok, conn: conn, user: instructor} = user_conn(%{conn: conn})
+      Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      student = insert(:user)
+      Sections.enroll(student.id, section.id, [ContextRoles.get_role(:context_learner)])
+      section = gate_resource_fixture(section, page_1)
+
+      exception_student = insert(:user)
+      Sections.enroll(exception_student.id, section.id, [ContextRoles.get_role(:context_learner)])
+
+      gating_condition_fixture(%{
+        section_id: section.id,
+        resource_id: page_1.resource_id,
+        user_id: exception_student.id,
+        data: %{end_datetime: yesterday()}
+      })
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, page_1.slug))
+      ensure_content_is_visible(view)
+
+      gates_before = blocked_gate_ids(section, [instructor, student], page_1)
+      counts_before = gating_and_attempt_counts()
+
+      view |> element("#gating-preview-toggle") |> render_click()
+      assert_revealed_view(view)
+      view |> element("#gating-preview-toggle") |> render_click()
+      view |> element("#gating-preview-toggle") |> render_click()
+
+      assert blocked_gate_ids(section, [instructor, student], page_1) == gates_before
+      assert Enum.all?(gates_before, &(&1 != []))
+      assert gating_and_attempt_counts() == counts_before
+    end
+
+    test "instructors can reveal a restricted adaptive page with chrome", %{conn: conn} do
+      %{section: section, adaptive_page: adaptive_page} = create_adaptive_with_chrome_section()
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      section = gate_resource_fixture(section, adaptive_page)
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, adaptive_page.slug))
+      ensure_content_is_visible(view)
+
+      assert has_element?(view, "div[id='blocking_gates_warning']")
+      assert has_element?(view, "button#gating-preview-toggle", "Preview Page")
+      refute has_element?(view, "#adaptive_with_chrome_container")
+
+      view |> element("#gating-preview-toggle") |> render_click()
+
+      refute has_element?(view, "div[id='blocking_gates_warning']")
+      assert has_element?(view, "button#gating-preview-toggle", "Show Restricted View")
+
+      # The iframe loads the page through `page_fullscreen`, which is not gated, so the
+      # revealed page does not land on the restriction page inside the iframe.
+      assert has_element?(
+               view,
+               "#adaptive_content_iframe[src='/sections/#{section.slug}/page_fullscreen/#{adaptive_page.slug}']"
+             )
+
+      view |> element("#gating-preview-toggle") |> render_click()
+
+      assert has_element?(view, "div[id='blocking_gates_warning']")
+      assert has_element?(view, "button#gating-preview-toggle", "Preview Page")
+      refute has_element?(view, "#adaptive_with_chrome_container")
+    end
+
+    test "learners see the restriction on an adaptive page with chrome", %{conn: conn} do
+      %{section: section, adaptive_page: adaptive_page} = create_adaptive_with_chrome_section()
+      {:ok, conn: conn, user: user} = user_conn(%{conn: conn})
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+      Sections.mark_section_visited_for_student(section, user)
+      section = gate_resource_fixture(section, adaptive_page)
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, adaptive_page.slug))
+      ensure_content_is_visible(view)
+
+      assert has_element?(view, "div[id='blocking_gates_warning']")
+      refute has_element?(view, "#gating-preview-note")
+      refute has_element?(view, "#adaptive_with_chrome_container")
+    end
+  end
+
+  defp assert_restricted_view(view) do
+    assert has_element?(view, "div[id='blocking_gates_warning']")
+    refute has_element?(view, "div[role='region'][aria-label='Page content']")
+    assert has_element?(view, "#gating-preview-note[role='note']", "Page Access Conditions")
+
+    assert has_element?(
+             view,
+             "#gating-preview-note-message",
+             "There are gating conditions applied to this page. You can bypass them to preview the content."
+           )
+
+    assert has_element?(view, "button#gating-preview-toggle", "Preview Page")
+
+    assert has_element?(
+             view,
+             "button#gating-preview-toggle[aria-describedby='gating-preview-note-label gating-preview-note-message']"
+           )
+  end
+
+  defp assert_revealed_view(view) do
+    refute has_element?(view, "div[id='blocking_gates_warning']")
+    assert has_element?(view, "div[role='region'][aria-label='Page content']")
+
+    assert has_element?(
+             view,
+             "#gating-preview-note[role='note']",
+             "Access conditions bypassed for preview"
+           )
+
+    assert has_element?(view, "#gating-preview-note-message", "Student access is unchanged.")
+    assert has_element?(view, "button#gating-preview-toggle", "Show Restricted View")
+
+    assert has_element?(
+             view,
+             "button#gating-preview-toggle[aria-describedby='gating-preview-note-label gating-preview-note-message']"
+           )
+  end
+
+  defp blocked_gate_ids(section, users, revision) do
+    section = Sections.get_section!(section.id)
+
+    Enum.map(users, fn user ->
+      section
+      |> Gating.blocked_by(user, revision.resource_id)
+      |> Enum.map(& &1.id)
+      |> Enum.sort()
+    end)
+  end
+
+  defp gating_and_attempt_counts do
+    Enum.map(
+      [
+        GatingCondition,
+        ResourceAccess,
+        Core.ResourceAttempt,
+        Core.ActivityAttempt,
+        Core.PartAttempt
+      ],
+      &Oli.Repo.aggregate(&1, :count)
+    )
+  end
+
+  describe "instructor preview notes" do
+    setup [:user_conn, :create_bank_selection_project]
+
+    test "shows a note before each bank-selected question in Student Preview", %{
+      conn: conn,
+      section: section,
+      user: user,
+      bank_page: bank_page
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, bank_page.slug))
+
+      ensure_content_is_visible(view)
+
+      assert has_element?(view, "#instructor-preview-header[data-preview-view='student']")
+
+      notes =
+        view
+        |> render()
+        |> Floki.parse_document!()
+        |> Floki.find("[data-instructor-preview-note][role=note]")
+
+      assert length(notes) == 2
+
+      assert notes |> Floki.find("[id$='-message']") |> Floki.text(sep: "|") ==
+               "This is one example of a question students may receive from the activity bank.|" <>
+                 "This is one example of a question students may receive from the activity bank."
+
+      refute has_element?(view, "[data-instructor-preview-note] button")
+    end
+
+    test "does not show notes in Instructor View", %{
+      conn: conn,
+      section: section,
+      user: user,
+      bank_page: bank_page
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+
+      {:ok, view, _html} =
+        live(
+          conn,
+          OliWeb.Delivery.Instructor.PreviewRoutes.lesson_path(section.slug, bank_page.slug)
+        )
+
+      assert has_element?(view, "#instructor-preview-header[data-preview-view='instructor']")
+      assert has_element?(view, ".instructor-preview-activity-bank-selection-wrapper")
+      refute has_element?(view, "[data-instructor-preview-note]")
+    end
+
+    test "does not show notes to learners", %{
+      conn: conn,
+      section: section,
+      user: user,
+      bank_page: bank_page
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+      Sections.mark_section_visited_for_student(section, user)
+
+      {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, bank_page.slug))
+
+      ensure_content_is_visible(view)
+
+      assert has_element?(view, ".activity-container")
+      refute render(view) =~ "Instructor preview note"
+      refute has_element?(view, "[data-instructor-preview-note]")
     end
   end
 
@@ -3053,7 +3420,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       %{conn: conn, section: section, user: user, page_1: page_1} = ctx
       Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
       Sections.mark_section_visited_for_student(section, user)
-      section = Sections.update_section!(section, %{certificate_enabled: true})
+      section = put_section_fields!(section, %{certificate_enabled: true})
       # We need this initial post to show the annotation points
       {:ok, _post_1} = create_post(user, section, page_1, "This is a class note")
       {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, page_1.slug))
@@ -3258,7 +3625,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       Sections.mark_section_visited_for_student(section, user)
 
       Sections.get_section_resource(section.id, graded_page.resource_id)
-      |> Sections.update_section_resource(%{
+      |> put_section_resource_fields(%{
         batch_scoring: false,
         scheduling_type: :due_by,
         end_date: ~U[2026-06-13 20:00:00Z]
@@ -3291,7 +3658,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       Sections.mark_section_visited_for_student(section, user)
 
       Sections.get_section_resource(section.id, graded_page.resource_id)
-      |> Sections.update_section_resource(%{
+      |> put_section_resource_fields(%{
         batch_scoring: false,
         end_date: nil
       })
@@ -3316,7 +3683,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       Sections.mark_section_visited_for_student(section, user)
 
       Sections.get_section_resource(section.id, graded_page.resource_id)
-      |> Sections.update_section_resource(%{
+      |> put_section_resource_fields(%{
         batch_scoring: false,
         scheduling_type: :read_by,
         end_date: ~U[2026-06-13 20:00:00Z]
@@ -3343,7 +3710,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       Sections.mark_section_visited_for_student(section, user)
 
       Sections.get_section_resource(section.id, graded_page.resource_id)
-      |> Sections.update_section_resource(%{batch_scoring: true})
+      |> put_section_resource_fields(%{batch_scoring: true})
 
       create_attempt(user, section, graded_page, %{lifecycle_state: :active})
 
@@ -3404,6 +3771,9 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
 
       # It stores the user preference
       assert Oli.Accounts.get_user_preference(user.id, :page_outline_panel_active?)
+
+      event = assert_audited(:preferences_changed, actor: user, source: :ui)
+      assert event.changes["page_outline_panel_active?"]["after"] == true
     end
 
     test "hides numbering in adaptive with chrome outline when curriculum numbering is disabled",
@@ -3414,7 +3784,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       %{section: section, adaptive_page: adaptive_page} = create_adaptive_with_chrome_section()
 
       {:ok, section} =
-        Sections.update_section(section, %{display_curriculum_item_numbering: false})
+        put_section_fields(section, %{display_curriculum_item_numbering: false})
 
       Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
       Sections.mark_section_visited_for_student(section, user)
@@ -3492,7 +3862,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       unit_1: unit_1
     } do
       {:ok, section} =
-        Sections.update_section(section, %{unnumbered_unit_ids: [unit_1.resource_id]})
+        put_section_fields(section, %{unnumbered_unit_ids: [unit_1.resource_id]})
 
       Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
       Sections.mark_section_visited_for_student(section, user)
@@ -3510,6 +3880,146 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
 
       assert outline =~ "Introduction"
       refute outline =~ "Unit 1: Introduction"
+    end
+  end
+
+  describe "adaptive with chrome in a preview tab" do
+    setup [:user_conn]
+
+    test "keeps the preview context in the iframe URL", %{conn: conn} do
+      %{section: section, adaptive_page: adaptive_page} = create_adaptive_with_chrome_section()
+      admin = insert(:author, system_role_id: SystemRole.role_id().system_admin)
+      {:ok, context} = PreviewContext.establish(admin, section)
+      Sections.mark_section_visited_for_student(section, context.preview_user)
+      token = OliWeb.PreviewContext.sign(context)
+
+      path =
+        section.slug
+        |> Utils.lesson_live_path(adaptive_page.slug)
+        |> OliWeb.PreviewContext.with_token(token)
+
+      {:ok, view, _html} = conn |> log_in_author(admin) |> live(path)
+      ensure_content_is_visible(view)
+
+      assert has_element?(view, ~s{#adaptive_content_iframe[src*="preview_ctx=#{token}"]})
+    end
+  end
+
+  describe "full-screen adaptive page in a preview tab" do
+    setup [:user_conn, :create_elixir_project]
+
+    setup %{conn: conn, user: user, section: section, exploration_1: exploration_1} do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+      admin = insert(:author, system_role_id: SystemRole.role_id().system_admin)
+      {:ok, context} = PreviewContext.establish(admin, section)
+      create_attempt(context.preview_user, section, exploration_1, %{lifecycle_state: :active})
+
+      %{
+        conn: log_in_author(conn, admin),
+        admin: admin,
+        context: context,
+        token: OliWeb.PreviewContext.sign(context),
+        path: "/sections/#{section.slug}/adaptive_lesson/#{exploration_1.slug}"
+      }
+    end
+
+    test "runs the AI assistant as the preview user, not the session's learner", %{
+      conn: conn,
+      user: user,
+      section: section,
+      exploration_1: exploration_1,
+      context: context,
+      token: token,
+      path: path
+    } do
+      html = conn |> get(OliWeb.PreviewContext.with_token(path, token)) |> html_response(200)
+
+      assert html =~ "ai_bot_collapsed"
+
+      # The dialogue window mounts statically in this process and subscribes to its user's
+      # triggers, so a broadcast reveals which user it runs as.
+      for {user_id, probe} <- [
+            {context.preview_user.id, :preview_probe},
+            {user.id, :learner_probe}
+          ] do
+        Phoenix.PubSub.broadcast(
+          Oli.PubSub,
+          "trigger:#{user_id}:#{section.id}:#{exploration_1.resource_id}",
+          probe
+        )
+      end
+
+      assert_receive :preview_probe
+      refute_receive :learner_probe
+    end
+
+    test "renders the tab's preview context for the client", %{
+      conn: conn,
+      token: token,
+      path: path
+    } do
+      html = conn |> get(OliWeb.PreviewContext.with_token(path, token)) |> html_response(200)
+
+      assert html =~ ~s(<meta name="preview-context" content="#{token}")
+    end
+
+    test "after a reset, a reload renders the new preview user's context", %{
+      conn: conn,
+      admin: admin,
+      token: token,
+      path: path
+    } do
+      {:ok, new_user} =
+        AccountsAudited.reset_preview_user(AuditContext.for_actor(admin, source: :ui), admin)
+
+      conn = get(conn, OliWeb.PreviewContext.with_token(path, token))
+      html = html_response(conn, 200)
+
+      assert conn.assigns.current_user.id == new_user.id
+      new_token = conn.assigns.preview_token
+      refute new_token == token
+      assert html =~ ~s(<meta name="preview-context" content="#{new_token}")
+
+      # The client sends the rendered token, so the page's saves go to the new preview user.
+      conn
+      |> recycle()
+      |> put_req_header(OliWeb.PreviewContext.header(), new_token)
+      |> put(~p"/api/v1/state", %{"key" => "value"})
+      |> json_response(200)
+
+      assert {:ok, %{"key" => "value"}} = Oli.Delivery.ExtrinsicState.read_global(new_user.id)
+    end
+  end
+
+  describe "AI assistant in an admin preview" do
+    setup [:user_conn, :create_elixir_project]
+
+    test "runs the dialogue as the preview user, not the session's learner", %{
+      conn: conn,
+      user: user,
+      section: section,
+      page_1: page_1
+    } do
+      admin = insert(:author, system_role_id: SystemRole.role_id().system_admin)
+      {:ok, context} = PreviewContext.establish(admin, section)
+      Sections.mark_section_visited_for_student(section, context.preview_user)
+      token = OliWeb.PreviewContext.sign(context)
+
+      path =
+        section.slug
+        |> Utils.lesson_live_path(page_1.slug)
+        |> OliWeb.PreviewContext.with_token(token)
+
+      {:ok, view, _html} = conn |> log_in_author(admin) |> live(path)
+      ensure_content_is_visible(view)
+
+      assert has_element?(view, "div[id=ai_bot_collapsed]")
+
+      dialogue = find_live_child(view, "dialogue-window")
+      dialogue_user = :sys.get_state(dialogue.pid).socket.assigns.current_user
+
+      assert dialogue_user.id == context.preview_user.id
+      refute dialogue_user.id == user.id
     end
   end
 
@@ -4118,20 +4628,33 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       Sections.mark_section_visited_for_student(section, user)
 
       # Create a post to delete
-      {:ok, _post} = create_post(user, section, page_1, "Post to delete")
+      {:ok, post} = create_post(user, section, page_1, "Post to delete")
 
       {:ok, view, _html} = live(conn, Utils.lesson_live_path(section.slug, page_1.slug))
       ensure_content_is_visible(view)
-
-      # Open annotations panel
-      view
-      |> element("button[data-role='toggle-notes-button'][data-view='desktop']")
-      |> render_click()
-
-      wait_while(fn -> has_element?(view, "svg.loading") end)
+      open_class_notes(view)
 
       # Verify the annotations panel is visible
       assert has_element?(view, "#annotations_panel")
+
+      view
+      |> element("button[aria-label='Delete note'][phx-value-post-id='#{post.id}']")
+      |> render_click()
+
+      view |> form("#delete_post_form") |> render_submit()
+
+      assert Collaboration.get_post_by(%{id: post.id}).status == :deleted
+
+      event =
+        assert_audited(:post_deleted,
+          section_id: section.id,
+          entity_id: "#{post.id}",
+          affected_user_id: user.id,
+          actor: user,
+          source: :ui
+        )
+
+      assert event.details["post_kind"] == "note"
     end
 
     test "handles post deletion failure", %{
@@ -4488,6 +5011,36 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
 
       refute html =~ "full-course-preview-banner"
       refute html =~ "adaptive-full-course-preview-shell"
+    end
+
+    test "keeps a preview tab's context in the overview URL", %{
+      section: section,
+      exploration_1: exploration_1
+    } do
+      admin = insert(:author, system_role_id: SystemRole.role_id().system_admin)
+      {:ok, context} = PreviewContext.establish(admin, section)
+      token = OliWeb.PreviewContext.sign(context)
+      preview_user = context.preview_user
+      create_attempt(preview_user, section, exploration_1, %{lifecycle_state: :active})
+
+      page_context =
+        PageContext.create_for_visit(section, exploration_1.slug, preview_user, UUID.uuid4())
+
+      socket = %Socket{
+        endpoint: @endpoint,
+        transport_pid: self(),
+        assigns: %{
+          __changed__: %{},
+          page_context: page_context,
+          section: section,
+          preview_token: token
+        }
+      }
+
+      assert {:cont, socket} = InitPage.on_mount(:init_context_state, %{}, %{}, socket)
+
+      assert socket.assigns.app_params.overviewURL ==
+               OliWeb.PreviewContext.with_token(~p"/sections/#{section.slug}", token)
     end
   end
 

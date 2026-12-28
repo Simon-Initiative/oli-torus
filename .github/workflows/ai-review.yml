@@ -29,6 +29,7 @@ jobs:
       requirements: ${{ steps.filter.outputs.requirements }}
       security: ${{ steps.filter.outputs.security }}
       performance: ${{ steps.filter.outputs.performance }}
+      audit: ${{ steps.filter.outputs.audit }}
       roles: ${{ steps.build_matrix.outputs.roles }}
     steps:
       - uses: actions/checkout@v4
@@ -85,6 +86,9 @@ jobs:
             performance:
               - 'lib/**'
               - 'gleam/src/**/*.gleam'
+            audit:
+              - 'lib/**/*.ex'
+              - 'priv/repo/migrations/**'
 
       - name: Persist role file lists
         shell: bash
@@ -102,7 +106,8 @@ jobs:
             "ui": ${{ steps.filter.outputs.ui_files || '[]' }},
             "requirements": ${{ steps.filter.outputs.requirements_files || '[]' }},
             "security": ${{ steps.filter.outputs.security_files || '[]' }},
-            "performance": ${{ steps.filter.outputs.performance_files || '[]' }}
+            "performance": ${{ steps.filter.outputs.performance_files || '[]' }},
+            "audit": ${{ steps.filter.outputs.audit_files || '[]' }}
           }
           ROLE_FILES_EOF
           jq -e . ai-role-files.json > /dev/null
@@ -128,6 +133,7 @@ jobs:
           [[ "${{ steps.filter.outputs.security }}" == 'true' ]] && roles+=("security")
           [[ "${{ steps.filter.outputs.performance }}" == 'true' ]] && roles+=("performance")
           [[ "${{ steps.filter.outputs.requirements }}" == 'true' ]] && roles+=("requirements")
+          [[ "${{ steps.filter.outputs.audit }}" == 'true' ]] && roles+=("audit")
           if (( ${#roles[@]} > 0 )); then
             json=$(printf '%s\n' "${roles[@]}" | jq -R . | jq -c -s .)
           else
@@ -163,7 +169,7 @@ jobs:
       - name: Echo role being run
         run: |
           echo "Running reviewer role: ${{ matrix.role }}"
-          echo "Filter outputs: elixir=${{ needs.changes.outputs.elixir }}, gleam=${{ needs.changes.outputs.gleam }}, ts=${{ needs.changes.outputs.typescript }}, ui=${{ needs.changes.outputs.ui }}, perf=${{ needs.changes.outputs.performance }}, sec=${{ needs.changes.outputs.security }}, req=${{ needs.changes.outputs.requirements }}"
+          echo "Filter outputs: elixir=${{ needs.changes.outputs.elixir }}, gleam=${{ needs.changes.outputs.gleam }}, ts=${{ needs.changes.outputs.typescript }}, ui=${{ needs.changes.outputs.ui }}, perf=${{ needs.changes.outputs.performance }}, sec=${{ needs.changes.outputs.security }}, req=${{ needs.changes.outputs.requirements }}, audit=${{ needs.changes.outputs.audit }}"
 
       - name: Generate full PR diff
         if: ${{ github.event_name == 'pull_request' }}
@@ -252,8 +258,8 @@ jobs:
       - name: Install Codex CLI
         run: |
           npm install -g --include=optional \
-            @openai/codex@0.148.0 \
-            '@openai/codex-linux-x64@npm:@openai/codex@0.148.0-linux-x64'
+            @openai/codex@0.177.4 \
+            '@openai/codex-linux-x64@npm:@openai/codex@0.177.4-linux-x64'
           test -f "$(npm root -g)/@openai/codex-linux-x64/package.json"
 
       - name: Run Codex reviewer (strictly diff-only)
@@ -262,7 +268,7 @@ jobs:
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           IS_FORK: ${{ github.event.pull_request.head.repo.fork }}
-          PROMPT_DIFF_BYTES: '150000'
+          PROMPT_DIFF_BYTES: '300000'
         run: |
           set -euo pipefail
           mkdir -p ai
@@ -337,8 +343,8 @@ jobs:
 
           printenv OPENAI_API_KEY | codex login --with-api-key
 
-          # Strict Structured Outputs schema (verified at the 0.148.0 tag:
-          # exec/src/cli.rs:43 defines the flag; the tagged integration test
+          # Strict Structured Outputs schema (verified at the 0.177.4 tag:
+          # exec/src/cli.rs:85 defines the flag; the tagged integration test
           # asserts the request carries type json_schema with strict true).
           # Server-side enforcement reduces false reds; the posting step's own
           # validation of this file remains the trust boundary.
@@ -372,8 +378,12 @@ jobs:
           SCHEMA_EOF
           jq -e . ai/output-schema.json > /dev/null
 
+          # Pin the model and effort: the CLI's default model changes between
+          # releases, including patch releases.
           set +e
           codex exec \
+            --model gpt-6.2-sol \
+            -c model_reasoning_effort=low \
             --sandbox read-only \
             --skip-git-repo-check \
             --output-schema "ai/output-schema.json" \

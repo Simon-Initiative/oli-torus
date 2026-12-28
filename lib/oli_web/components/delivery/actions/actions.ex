@@ -2,8 +2,9 @@ defmodule OliWeb.Components.Delivery.Actions do
   use OliWeb, :live_component
   use OliWeb.Common.Modal
 
-  alias Lti_1p3.Roles.ContextRoles
-  alias Oli.Accounts
+  alias Oli.Auditing.Context
+  alias Oli.Delivery.Paywall.Audited, as: PaywallAudited
+  alias Oli.Delivery.Sections.Audited, as: SectionsAudited
   alias Oli.Delivery.Paywall
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.Enrollment
@@ -22,8 +23,9 @@ defmodule OliWeb.Components.Delivery.Actions do
           user: user,
           section: section,
           enrollment_info: enrollment_info,
-          is_admin: is_admin
-        } = _assigns,
+          is_admin: is_admin,
+          actor: actor
+        },
         socket
       ) do
     %{
@@ -45,6 +47,7 @@ defmodule OliWeb.Components.Delivery.Actions do
        user_role_data: @user_role_data,
        bypassed_by_user_id: bypassed_by_user_id,
        is_admin: is_admin,
+       actor: actor,
        is_suspended?: is_suspended?,
        payment_status_uuid: UUID.uuid4()
      )
@@ -195,6 +198,7 @@ defmodule OliWeb.Components.Delivery.Actions do
                 module={OliWeb.Delivery.Actions.TransferEnrollment}
                 section={@section}
                 user={@user}
+                actor={@actor}
               />
             <% end %>
 
@@ -297,16 +301,18 @@ defmodule OliWeb.Components.Delivery.Actions do
   end
 
   def handle_event("invalidate_payment", _params, socket) do
-    with {:ok, active_payment} <-
-           Paywall.get_active_payment_for(socket.assigns.enrollment.id, socket.assigns.section),
-         {:ok, _updated_payment} <-
-           Paywall.update_payment(active_payment, %{
-             type: :invalidated,
-             invalidated_by_user_id: socket.assigns.bypassed_by_user_id
-           }) do
-      {:noreply, load_payment_details(socket)}
-    else
-      _ ->
+    %{section: section, enrollment: enrollment, bypassed_by_user_id: by_user_id} = socket.assigns
+
+    case PaywallAudited.invalidate_payment(
+           audit_context(socket),
+           section,
+           enrollment && enrollment.id,
+           by_user_id
+         ) do
+      {:ok, _updated_payment} ->
+        {:noreply, load_payment_details(socket)}
+
+      {:error, _reason} ->
         send(
           self(),
           {:put_flash, :error, "Could not update payment status."}
@@ -319,14 +325,15 @@ defmodule OliWeb.Components.Delivery.Actions do
   def handle_event("unenroll", _params, socket) do
     %{section: section, user: user} = socket.assigns
 
-    case Oli.Delivery.Sections.unenroll_learner(user.id, section.id) do
+    case SectionsAudited.suspend_enrollment(audit_context(socket), section, user.id) do
       {:ok, _} ->
         {:noreply,
          redirect(socket,
            to: ~p"/sections/#{socket.assigns.section.slug}/manage"
          )}
 
-      _ ->
+      {:error, _reason} ->
+        send(self(), {:put_flash, :error, "Could not unenroll the student."})
         {:noreply, socket}
     end
   end
@@ -334,7 +341,7 @@ defmodule OliWeb.Components.Delivery.Actions do
   def handle_event("re_enroll", _params, socket) do
     %{section: section, user: user} = socket.assigns
 
-    case Oli.Delivery.Sections.re_enroll_learner(user.id, section.id) do
+    case SectionsAudited.reinstate_enrollment(audit_context(socket), section, user.id) do
       {:ok, _} ->
         {:noreply,
          redirect(socket,
@@ -349,6 +356,10 @@ defmodule OliWeb.Components.Delivery.Actions do
         )
 
         {:noreply, socket}
+
+      {:error, _reason} ->
+        send(self(), {:put_flash, :error, "Could not re-enroll the student."})
+        {:noreply, socket}
     end
   end
 
@@ -359,21 +370,25 @@ defmodule OliWeb.Components.Delivery.Actions do
         %{"filter_by_role_id" => filter_by_role_id},
         socket
       ) do
-    context_role =
+    role =
       case String.to_integer(filter_by_role_id) do
-        3 -> ContextRoles.get_role(:context_instructor)
-        4 -> ContextRoles.get_role(:context_learner)
+        3 -> :instructor
+        4 -> :student
       end
 
-    Accounts.update_user_context_role(
-      socket.assigns.enrollment,
-      context_role
-    )
+    %{section: section, user: user} = socket.assigns
 
-    {:noreply,
-     socket
-     |> assign(user_role_id: String.to_integer(filter_by_role_id))
-     |> hide_modal(modal_assigns: nil)}
+    case SectionsAudited.change_enrollment_role(audit_context(socket), section, user.id, role) do
+      {:ok, _enrollment} ->
+        {:noreply,
+         socket
+         |> assign(user_role_id: String.to_integer(filter_by_role_id))
+         |> hide_modal(modal_assigns: nil)}
+
+      {:error, _reason} ->
+        send(self(), {:put_flash, :error, "Could not change the role."})
+        {:noreply, hide_modal(socket, modal_assigns: nil)}
+    end
   end
 
   def handle_event("display_confirm_modal", %{"filter_by_role_id" => filter_by_role_id}, socket) do
@@ -425,24 +440,20 @@ defmodule OliWeb.Components.Delivery.Actions do
 
   # Bypass payment
 
-  def handle_event(
-        "bypass_payment",
-        %{"bypassed_by_user_id" => bypassed_by_user_id, "enrollment_id" => enrollment_id},
-        socket
-      ) do
-    case Paywall.create_payment(%{
-           type: :bypass,
-           generation_date: DateTime.utc_now(),
-           application_date: DateTime.utc_now(),
-           amount: Money.new(0, "USD"),
-           section_id: socket.assigns.section.id,
-           enrollment_id: enrollment_id,
-           bypassed_by_user_id: bypassed_by_user_id
-         }) do
+  def handle_event("bypass_payment", _params, socket) do
+    %{section: section, enrollment: enrollment, bypassed_by_user_id: by_user_id} = socket.assigns
+
+    case PaywallAudited.bypass_payment(
+           audit_context(socket),
+           section,
+           enrollment && enrollment.id,
+           by_user_id
+         ) do
       {:ok, _payment} ->
         {:noreply, load_payment_details(socket)}
 
-      {:error, _} ->
+      {:error, _reason} ->
+        send(self(), {:put_flash, :error, "Could not bypass the payment."})
         {:noreply, socket}
     end
   end
@@ -451,14 +462,7 @@ defmodule OliWeb.Components.Delivery.Actions do
     modal_assigns = %{
       title: "Bypass payment",
       id: "bypass_payment_modal",
-      ok:
-        JS.push("bypass_payment",
-          target: socket.assigns.myself,
-          value: %{
-            "bypassed_by_user_id" => socket.assigns.bypassed_by_user_id,
-            "enrollment_id" => socket.assigns.enrollment.id
-          }
-        ),
+      ok: JS.push("bypass_payment", target: socket.assigns.myself),
       cancel:
         JS.push("cancel_confirm_modal",
           target: socket.assigns.myself
@@ -494,4 +498,6 @@ defmodule OliWeb.Components.Delivery.Actions do
 
     {:noreply, socket}
   end
+
+  defp audit_context(socket), do: Context.for_actor(socket.assigns.actor, source: :ui)
 end

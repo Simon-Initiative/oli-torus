@@ -1,8 +1,9 @@
 defmodule OliWeb.GenAI.ProvidersView do
   use OliWeb, :live_view
   on_mount OliWeb.GenAI.AdminMount
+  alias Oli.Auditing.Context
   alias Oli.GenAI
-  alias Oli.GenAI.{Diagnostics, Provider}
+  alias Oli.GenAI.{Audited, Diagnostics, Provider}
   alias OliWeb.GenAI.AdminComponents
   alias OliWeb.Common.Breadcrumb
 
@@ -276,10 +277,12 @@ defmodule OliWeb.GenAI.ProvidersView do
         _ -> params
       end
 
+    context = audit_context(socket)
+
     result =
       case socket.assigns.selected.id do
-        nil -> GenAI.create_provider(params)
-        _ -> GenAI.update_provider(socket.assigns.selected, params)
+        nil -> Audited.create(context, :provider, params)
+        id -> Audited.update(context, :provider, id, params)
       end
 
     case result do
@@ -302,8 +305,11 @@ defmodule OliWeb.GenAI.ProvidersView do
     end
   end
 
+  def handle_event("delete", _, %{assigns: %{selected: %Provider{id: nil}}} = socket),
+    do: {:noreply, put_flash(socket, :error, "Select a saved Provider first")}
+
   def handle_event("delete", _, socket) do
-    case GenAI.delete_provider(socket.assigns.selected) do
+    case Audited.delete(audit_context(socket), :provider, socket.assigns.selected.id) do
       {:ok, _} ->
         {:noreply,
          socket
@@ -327,6 +333,8 @@ defmodule OliWeb.GenAI.ProvidersView do
      )}
   end
 
+  defp audit_context(socket), do: Context.for_actor(socket.assigns.current_author, source: :ui)
+
   defp time(nil), do: "None"
   defp time(value), do: to_string(value)
 
@@ -337,11 +345,13 @@ defmodule OliWeb.GenAI.ProvidersView do
       Ecto.Changeset.get_field(cs, :organization_key)
     ]
 
+    stored_keys = [cs.data.api_key, cs.data.organization_key]
+
     data = %{
       cs.data
       | api_key: nil,
         organization_key: nil,
-        base_url: safe_url(cs.data.base_url, keys)
+        base_url: Provider.safe_url(cs.data.base_url, keys, stored_keys)
     }
 
     changes = Map.drop(cs.changes, [:api_key, :organization_key])
@@ -349,7 +359,7 @@ defmodule OliWeb.GenAI.ProvidersView do
     changes =
       case changes[:base_url] do
         nil -> changes
-        url -> Map.put(changes, :base_url, safe_url(url, keys))
+        url -> Map.put(changes, :base_url, Provider.safe_url(url, keys, stored_keys))
       end
 
     params = Map.drop(cs.params || %{}, ["api_key", "organization_key"])
@@ -357,23 +367,10 @@ defmodule OliWeb.GenAI.ProvidersView do
     params =
       case params["base_url"] do
         nil -> params
-        url -> Map.put(params, "base_url", safe_url(url, keys))
+        url -> Map.put(params, "base_url", Provider.safe_url(url, keys, stored_keys))
       end
 
     cs = %{cs | data: data, changes: changes, params: params}
     assign(socket, form: to_form(cs, as: :provider))
-  end
-
-  defp safe_url(nil, _), do: nil
-
-  defp safe_url(url, keys) do
-    Enum.zip(keys, [":api_key", ":secondary_api_key"])
-    |> Enum.reduce(url, fn
-      {key, replacement}, acc when is_binary(key) and byte_size(key) > 0 ->
-        String.replace(acc, key, replacement)
-
-      _, acc ->
-        acc
-    end)
   end
 end

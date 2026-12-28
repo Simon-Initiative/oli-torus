@@ -7,7 +7,6 @@ defmodule Oli.Scenarios.LtiExternalTool.DeepLinkingTest do
   import Mox
 
   alias Lti_1p3.Roles.ContextRoles
-  alias Oli.Delivery
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.SectionsProjectsPublications
   alias Oli.Lti.PlatformExternalTools
@@ -69,7 +68,7 @@ defmodule Oli.Scenarios.LtiExternalTool.DeepLinkingTest do
     override = Map.put(draft, "url", "https://tool.example/instructor-task")
 
     assert {:ok, _} =
-             PlatformExternalTools.upsert_section_resource_deep_link(
+             Oli.TestHelpers.upsert_deep_link_fixture(
                Map.merge(override, %{
                  "section_id" => draft_section.id,
                  "resource_id" => resource_id
@@ -165,8 +164,16 @@ defmodule Oli.Scenarios.LtiExternalTool.DeepLinkingTest do
     assert saved.resource_id == revision.resource_id
     assert Map.delete(saved.content, "deepLink") == Map.delete(revision.content, "deepLink")
 
+    # The saved selection is activity content, which the audit log does not record
+    assert audit_events(:learning_objectives_changed, project_id: Hooks.project(state).id) == []
+    assert audit_events(:activation_settings_changed, project_id: Hooks.project(state).id) == []
+
     {:ok, publication} =
-      Publishing.publish_project(Hooks.project(state), "Saved selection", state.current_author.id)
+      Oli.TestHelpers.publish_project_fixture(
+        Hooks.project(state),
+        "Saved selection",
+        state.current_author.id
+      )
 
     state = Hooks.create_section(state, "selected_section", publication)
     section = state.sections["selected_section"]
@@ -257,7 +264,7 @@ defmodule Oli.Scenarios.LtiExternalTool.DeepLinkingTest do
              })
 
     {:ok, publication} =
-      Publishing.publish_project(
+      Oli.TestHelpers.publish_project_fixture(
         Hooks.project(state),
         "Invalid selection",
         state.current_author.id
@@ -266,7 +273,7 @@ defmodule Oli.Scenarios.LtiExternalTool.DeepLinkingTest do
     {:ok, request} = Hooks.request(state, "Must not survive", publication)
     before = creation_counts()
 
-    assert {:error, :invalid_lti_deep_link_selection} = Delivery.create_section(request)
+    assert {:error, :invalid_lti_deep_link_selection} = create_section_from_request(request)
     assert creation_counts() == before
   end
 

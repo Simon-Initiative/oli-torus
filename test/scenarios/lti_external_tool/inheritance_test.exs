@@ -5,9 +5,8 @@ defmodule Oli.Scenarios.LtiExternalTool.InheritanceTest do
 
   import Oli.Scenarios.LtiExternalTool.DeepLinkingHelpers
 
-  alias Oli.Authoring.Clone
-  alias Oli.Delivery
   alias Oli.Delivery.Attempts.Core.{ActivityAttempt, PartAttempt, ResourceAccess, ResourceAttempt}
+  alias Oli.Delivery.Sections.Audited, as: SectionsAudited
   alias Oli.Delivery.SectionCreationRequest
   alias Oli.Delivery.Sections
 
@@ -16,8 +15,7 @@ defmodule Oli.Scenarios.LtiExternalTool.InheritanceTest do
     CopyOptions,
     Section,
     SectionResource,
-    SectionSpecification,
-    Updates
+    SectionSpecification
   }
 
   alias Oli.Delivery.Sections.SectionsProjectsPublications
@@ -112,7 +110,11 @@ defmodule Oli.Scenarios.LtiExternalTool.InheritanceTest do
       publication = publish(ctx.state)
 
       assert {:ok, _} =
-               Updates.apply_publication_update(Repo.preload(copy, :blueprint), publication.id)
+               SectionsAudited.apply_publication_update(
+                 audit_context(),
+                 Repo.preload(copy, :blueprint),
+                 publication.id
+               )
 
       assert link(copy, added_id).custom == %{"mode" => "newly-published"}
       assert link(copy, id).custom == %{"mode" => "copied-course"}
@@ -120,7 +122,8 @@ defmodule Oli.Scenarios.LtiExternalTool.InheritanceTest do
       assert pins(ctx.source) != pins(copy)
 
       assert {:ok, _} =
-               Updates.apply_publication_update(
+               SectionsAudited.apply_publication_update(
+                 audit_context(),
                  Repo.preload(ctx.source, :blueprint),
                  publication.id
                )
@@ -140,7 +143,7 @@ defmodule Oli.Scenarios.LtiExternalTool.InheritanceTest do
         end
 
       id = Hooks.activity(ctx.state).resource_id
-      assert {:ok, _} = PlatformExternalTools.delete_section_resource_deep_link(link(source, id))
+      assert {:ok, _} = Oli.TestHelpers.delete_deep_link_fixture(link(source, id))
       assert {:ok, _} = save_selection(ctx.state, "unconfigured", selection("project-only"))
       publish(ctx.state)
 
@@ -163,7 +166,7 @@ defmodule Oli.Scenarios.LtiExternalTool.InheritanceTest do
     end
 
     assert {:ok, _} =
-             PlatformExternalTools.delete_section_resource_deep_link(hd(links(ctx.source)))
+             Oli.TestHelpers.delete_deep_link_fixture(hd(links(ctx.source)))
 
     delete_resource(ctx.source, Hooks.activity(ctx.state, "unconfigured").resource_id)
     delete_resource(ctx.template, Hooks.activity(ctx.state, "cleared").resource_id)
@@ -181,7 +184,10 @@ defmodule Oli.Scenarios.LtiExternalTool.InheritanceTest do
     assert {:ok, _} = put_selection(ctx.template, id, selection("template-local"))
 
     assert {:ok, project} =
-             Clone.clone_project(Hooks.project(ctx.state).slug, ctx.state.current_author)
+             Oli.TestHelpers.duplicate_project_fixture(
+               Hooks.project(ctx.state).slug,
+               ctx.state.current_author
+             )
 
     [copy] = Blueprint.get_blueprint_by_base_project(project)
     assert copy.type == :blueprint
@@ -274,7 +280,7 @@ defmodule Oli.Scenarios.LtiExternalTool.InheritanceTest do
 
     assert {:ok, options} = CopyOptions.for_previous_section(groups)
 
-    case Delivery.create_section(%{request | copy_options: options}) do
+    case create_section_from_request(%{request | copy_options: options}) do
       {:ok, id, _} -> {:ok, Sections.get_section!(id)}
       error -> error
     end

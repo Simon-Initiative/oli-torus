@@ -3,10 +3,18 @@ defmodule OliWeb.AuthorSettingsLive do
 
   import Oli.Utils
 
+  require Logger
+
   alias Oli.Accounts
   alias Oli.Accounts.Author
   alias Oli.AssentAuth.AuthorAssentAuth
+  alias Oli.Auditing.Context
   alias OliWeb.Common.Properties.{Groups, Group}
+  alias OliWeb.Components.Modal
+  alias Phoenix.LiveView.JS
+
+  @reset_success_message "Preview user reset. Your next preview will use a new preview user."
+  @reset_error_message "Couldn't reset your preview user. Please try again."
 
   def render(assigns) do
     ~H"""
@@ -134,7 +142,8 @@ defmodule OliWeb.AuthorSettingsLive do
         </div>
       </Group.render>
       <Group.render label="Preferences" description="Adjust your authoring preferences">
-        <div>
+        <%!-- A new id after a failed save replaces the controls, so they show the saved values --%>
+        <div id={"author_preferences_#{@preferences_version}"}>
           <div class="mt-2">
             <input
               type="checkbox"
@@ -168,13 +177,73 @@ defmodule OliWeb.AuthorSettingsLive do
           </div>
         </div>
       </Group.render>
+      <Group.render
+        label="Preview User"
+        description="Manage the user you preview courses as"
+      >
+        <div class="flex flex-col items-start gap-4 my-4">
+          <p id="reset_preview_user_description">
+            Resetting creates a new preview user, so your next course preview starts with no progress.
+            Progress from earlier previews is kept but won't appear in new previews.
+          </p>
+          <.button
+            id="reset_preview_user_button"
+            type="button"
+            variant={:primary}
+            aria-describedby="reset_preview_user_description"
+            phx-click={
+              JS.push("clear_reset_result")
+              |> JS.push_focus()
+              |> Modal.show_modal("reset_preview_user_modal")
+            }
+          >
+            Reset Preview User
+          </.button>
+          <div id="reset_preview_user_result" role="status" aria-live="polite">
+            <p
+              :if={@reset_result == :success}
+              class="font-medium text-green-700 dark:text-green-400"
+            >
+              {reset_message(:success)}
+            </p>
+            <p :if={@reset_result == :error} class="font-medium text-red-700 dark:text-red-400">
+              {reset_message(:error)}
+            </p>
+          </div>
+        </div>
+      </Group.render>
     </Groups.render>
+
+    <Modal.modal
+      id="reset_preview_user_modal"
+      class="max-w-xl"
+      header_level={2}
+      body_class=""
+      subtitle_class="mt-2 text-sm leading-6 text-zinc-600 dark:text-gray-300"
+      cancel_class="rounded bg-transparent text-primary-600 hover:underline hover:bg-transparent focus:outline-none focus:ring-2 focus:ring-primary-400 dark:text-primary-300 dark:focus:ring-primary-300"
+      confirm_class="px-4 py-2 rounded text-white hover:text-white bg-primary-500 hover:bg-primary-600 active:bg-primary-700 focus:ring-2 focus:ring-primary-400 dark:bg-primary-600 dark:hover:bg-primary dark:active:bg-primary-400 focus:outline-none dark:focus:ring-primary-300 hover:no-underline"
+      on_confirm={
+        JS.push("reset_preview_user")
+        |> Modal.hide_modal("reset_preview_user_modal")
+      }
+    >
+      <:title>Reset Preview User</:title>
+      <:subtitle>
+        Your next preview will start with a new preview user and no progress.
+      </:subtitle>
+      <:cancel>Cancel</:cancel>
+      <:confirm>Reset Preview User</:confirm>
+    </Modal.modal>
     """
   end
 
   def mount(%{"token" => token}, _session, socket) do
     socket =
-      case Accounts.update_author_email(socket.assigns.current_author, token) do
+      case Accounts.Audited.confirm_email_change(
+             Context.for_actor(socket.assigns.current_author, source: :ui),
+             socket.assigns.current_author,
+             token
+           ) do
         :ok ->
           put_flash(socket, :info, "Email changed successfully.")
 
@@ -203,9 +272,11 @@ defmodule OliWeb.AuthorSettingsLive do
       |> assign(:password_form, to_form(password_changeset))
       |> assign(:editor, editor)
       |> assign(:show_relative_dates, show_relative_dates)
+      |> assign(:preferences_version, 0)
       |> assign(:trigger_submit, false)
       |> assign(:login_providers, login_providers_and_statuses(author))
       |> assign(:has_password, AuthorAssentAuth.has_password?(author))
+      |> assign(:reset_result, nil)
 
     {:ok, socket}
   end
@@ -232,11 +303,13 @@ defmodule OliWeb.AuthorSettingsLive do
     %{"author" => author_params} = params
     author = socket.assigns.current_author
 
-    case Accounts.update_author(author, author_params) do
+    context = Context.for_actor(author, source: :ui)
+
+    case Accounts.Audited.update_own_profile(context, author, author_params) do
       {:ok, author} ->
         author_form =
           author
-          |> Accounts.change_author_details(author_params)
+          |> Accounts.change_author_details()
           |> to_form()
 
         {:noreply,
@@ -244,8 +317,11 @@ defmodule OliWeb.AuthorSettingsLive do
          |> put_flash(:info, "Account details successfully updated.")
          |> assign(author_form: author_form)}
 
-      {:error, changeset} ->
+      {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign(socket, author_form: to_form(changeset))}
+
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "Account details couldn't be updated.")}
     end
   end
 
@@ -301,7 +377,12 @@ defmodule OliWeb.AuthorSettingsLive do
     # this handles the case where the author has a password already
     author = socket.assigns.current_author
 
-    case Accounts.update_author_password(author, current_password, author_params) do
+    case Accounts.Audited.change_password(
+           Context.for_actor(author, source: :ui),
+           author,
+           current_password,
+           author_params
+         ) do
       {:ok, author} ->
         password_form =
           author
@@ -310,8 +391,12 @@ defmodule OliWeb.AuthorSettingsLive do
 
         {:noreply, assign(socket, trigger_submit: true, password_form: password_form)}
 
-      {:error, changeset} ->
+      {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign(socket, password_form: to_form(changeset))}
+
+      {:error, _reason} ->
+        {:noreply,
+         put_flash(socket, :error, "We couldn't update your password. Please try again.")}
     end
   end
 
@@ -319,7 +404,11 @@ defmodule OliWeb.AuthorSettingsLive do
     # this handles the case where the author has no password yet
     author = socket.assigns.current_author
 
-    case Accounts.create_author_password(author, author_params) do
+    case Accounts.Audited.create_password(
+           Context.for_actor(author, source: :ui),
+           author,
+           author_params
+         ) do
       {:ok, author} ->
         password_form =
           author
@@ -329,8 +418,12 @@ defmodule OliWeb.AuthorSettingsLive do
         {:noreply,
          assign(socket, trigger_submit: true, password_form: password_form, has_password: true)}
 
-      {:error, changeset} ->
+      {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign(socket, password_form: to_form(changeset))}
+
+      {:error, _reason} ->
+        {:noreply,
+         put_flash(socket, :error, "We couldn't update your password. Please try again.")}
     end
   end
 
@@ -341,19 +434,57 @@ defmodule OliWeb.AuthorSettingsLive do
       ) do
     %{current_author: current_author} = socket.assigns
 
-    {:ok, updated_author} =
-      Accounts.set_author_preference(current_author.id, :show_relative_dates, checked)
+    case update_preference(current_author, %{show_relative_dates: checked}) do
+      {:ok, updated_author} ->
+        {:noreply, assign(socket, current_author: updated_author, show_relative_dates: checked)}
 
-    {:noreply, assign(socket, current_author: updated_author, show_relative_dates: checked)}
+      {:error, _reason} ->
+        {:noreply, preference_not_saved(socket)}
+    end
   end
 
   def handle_event("update_preference", %{"id" => "editor", "value" => value}, socket) do
     %{current_author: current_author} = socket.assigns
 
-    {:ok, updated_author} = Accounts.set_author_preference(current_author.id, :editor, value)
+    case update_preference(current_author, %{editor: value}) do
+      {:ok, updated_author} ->
+        {:noreply, assign(socket, current_author: updated_author, editor: value)}
 
-    {:noreply, assign(socket, current_author: updated_author, editor: value)}
+      {:error, _reason} ->
+        {:noreply, preference_not_saved(socket)}
+    end
   end
+
+  def handle_event("clear_reset_result", _params, socket) do
+    {:noreply, assign(socket, :reset_result, nil)}
+  end
+
+  def handle_event("reset_preview_user", _params, socket) do
+    author = socket.assigns.current_author
+    context = Context.for_actor(author, source: :ui)
+
+    case Accounts.Audited.reset_preview_user(context, author) do
+      {:ok, _preview_user} ->
+        {:noreply, assign(socket, :reset_result, :success)}
+
+      {:error, reason} ->
+        Logger.warning("Preview user reset failed for author #{author.id}: #{inspect(reason)}")
+
+        {:noreply, assign(socket, :reset_result, :error)}
+    end
+  end
+
+  defp preference_not_saved(socket) do
+    socket
+    |> update(:preferences_version, &(&1 + 1))
+    |> put_flash(:error, "We couldn't update your preference.")
+  end
+
+  defp update_preference(author, attrs),
+    do: Accounts.Audited.update_preferences(Context.for_actor(author, source: :ui), author, attrs)
+
+  defp reset_message(:success), do: @reset_success_message
+  defp reset_message(:error), do: @reset_error_message
 
   defp login_providers_and_statuses(%Author{} = author) do
     author_identity_providers_map =

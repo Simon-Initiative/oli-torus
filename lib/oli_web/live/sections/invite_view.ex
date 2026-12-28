@@ -3,6 +3,8 @@ defmodule OliWeb.Sections.InviteView do
 
   import Oli.Utils.Time
 
+  alias Oli.Auditing.Context
+  alias Oli.Delivery.Sections.Audited, as: SectionsAudited
   alias Oli.Delivery.Sections.SectionInvites
   alias OliWeb.Sections.Invites.Invitation
   alias OliWeb.Router.Helpers, as: Routes
@@ -29,10 +31,11 @@ defmodule OliWeb.Sections.InviteView do
       {:error, e} ->
         Mount.handle_error(socket, {:error, e})
 
-      {type, _, section} ->
+      {type, actor, section} ->
         {:ok,
          assign(socket,
            breadcrumbs: set_breadcrumbs(type, section),
+           actor: actor,
            section: section,
            invitations: SectionInvites.list_section_invites(section.id)
          )}
@@ -114,15 +117,15 @@ defmodule OliWeb.Sections.InviteView do
     socket =
       with true <- socket.assigns.section.registration_open,
            {:ok, invite} <-
-             SectionInvites.create_section_invite(%{
-               section_id: socket.assigns.section.id,
-               date_expires:
-                 SectionInvites.expire_after(
-                   socket.assigns.section,
-                   now(),
-                   String.to_existing_atom(option)
-                 )
-             }) do
+             SectionsAudited.create_section_invite(
+               audit_context(socket),
+               socket.assigns.section,
+               SectionInvites.expire_after(
+                 socket.assigns.section,
+                 now(),
+                 String.to_existing_atom(option)
+               )
+             ) do
         put_flash(
           socket,
           :info,
@@ -153,7 +156,11 @@ defmodule OliWeb.Sections.InviteView do
           socket
 
         invite ->
-          case Oli.Repo.delete(invite) do
+          case SectionsAudited.delete_section_invite(
+                 audit_context(socket),
+                 socket.assigns.section,
+                 invite.id
+               ) do
             {:ok, _} -> put_flash(socket, :info, "Invitation deleted")
             _ -> put_flash(socket, :error, "Could not delete invitation")
           end
@@ -164,4 +171,6 @@ defmodule OliWeb.Sections.InviteView do
        invitations: SectionInvites.list_section_invites(socket.assigns.section.id)
      )}
   end
+
+  defp audit_context(socket), do: Context.for_actor(socket.assigns.actor, source: :ui)
 end

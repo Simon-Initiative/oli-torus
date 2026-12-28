@@ -3,7 +3,7 @@ defmodule Oli.MCP.HTTPTest do
 
   import Oli.Factory
 
-  alias Oli.MCP.Auth
+  alias Oli.MCP.Audited
   alias Oli.MCP.Server
 
   setup do
@@ -14,7 +14,7 @@ defmodule Oli.MCP.HTTPTest do
   test "reads project content through the HTTP initialization and request flow" do
     author = insert(:author)
     project = insert(:project, authors: [author])
-    {:ok, {_, token}} = Auth.create_token(author.id, project.id)
+    {:ok, {_, token}} = Audited.create_token(audit_context(), author.id, project.id)
     session = initialize(token)
     uri = "torus://p/#{project.slug}"
 
@@ -28,7 +28,7 @@ defmodule Oli.MCP.HTTPTest do
   test "discovers all project templates over HTTP" do
     author = insert(:author)
     project = insert(:project, authors: [author])
-    {:ok, {_, token}} = Auth.create_token(author.id, project.id)
+    {:ok, {_, token}} = Audited.create_token(audit_context(), author.id, project.id)
     session = initialize(token)
 
     conn = rpc(token, session, "resources/templates/list", %{})
@@ -41,8 +41,8 @@ defmodule Oli.MCP.HTTPTest do
     author = insert(:author)
     first = insert(:project, authors: [author])
     second = insert(:project, authors: [author])
-    {:ok, {_, first_token}} = Auth.create_token(author.id, first.id)
-    {:ok, {_, second_token}} = Auth.create_token(author.id, second.id)
+    {:ok, {_, first_token}} = Audited.create_token(audit_context(), author.id, first.id)
+    {:ok, {_, second_token}} = Audited.create_token(audit_context(), author.id, second.id)
     first_session = initialize(first_token)
     second_session = initialize(second_token)
 
@@ -65,7 +65,7 @@ defmodule Oli.MCP.HTTPTest do
   test "rejects missing, invalid, and revoked tokens on an initialized session" do
     author = insert(:author)
     project = insert(:project, authors: [author])
-    {:ok, {record, token}} = Auth.create_token(author.id, project.id)
+    {:ok, {record, token}} = Audited.create_token(audit_context(), author.id, project.id)
     session = initialize(token)
     params = %{"uri" => "torus://p/#{project.slug}"}
 
@@ -74,7 +74,7 @@ defmodule Oli.MCP.HTTPTest do
                invalid |> rpc(session, "resources/read", params) |> json_response(200)
     end
 
-    {:ok, _} = Auth.update_token_status(record.id, :disabled)
+    {:ok, _} = Audited.set_token_status(audit_context(), record.id, :disabled)
 
     assert %{"error" => %{"code" => -32002}} =
              token |> rpc(session, "resources/read", params) |> json_response(200)
@@ -89,8 +89,8 @@ defmodule Oli.MCP.HTTPTest do
       insert(:publication, project: project, root_resource_id: nil, published: nil)
     end
 
-    {:ok, {_, first_token}} = Auth.create_token(author.id, first.id)
-    {:ok, {_, second_token}} = Auth.create_token(author.id, second.id)
+    {:ok, {_, first_token}} = Audited.create_token(audit_context(), author.id, first.id)
+    {:ok, {_, second_token}} = Audited.create_token(audit_context(), author.id, second.id)
     first_session = initialize(first_token)
     second_session = initialize(second_token)
     revision_count = Oli.Repo.aggregate(Oli.Resources.Revision, :count)
@@ -131,7 +131,7 @@ defmodule Oli.MCP.HTTPTest do
     author = insert(:author)
     project = insert(:project, authors: [author])
     insert(:publication, project: project, root_resource_id: nil, published: nil)
-    {:ok, {record, token}} = Auth.create_token(author.id, project.id)
+    {:ok, {record, token}} = Audited.create_token(audit_context(), author.id, project.id)
     session = initialize(token)
     params = create_activity_params(project)
     revision_count = Oli.Repo.aggregate(Oli.Resources.Revision, :count)
@@ -141,7 +141,7 @@ defmodule Oli.MCP.HTTPTest do
                invalid |> rpc(session, "tools/call", params) |> json_response(200)
     end
 
-    {:ok, _} = Auth.update_token_status(record.id, :disabled)
+    {:ok, _} = Audited.set_token_status(audit_context(), record.id, :disabled)
 
     assert %{"error" => %{"code" => -32000}} =
              token |> rpc(session, "tools/call", params) |> json_response(200)
@@ -152,7 +152,7 @@ defmodule Oli.MCP.HTTPTest do
   test "unauthenticated initialization preserves the server and existing sessions" do
     author = insert(:author)
     project = insert(:project, authors: [author])
-    {:ok, {_, token}} = Auth.create_token(author.id, project.id)
+    {:ok, {_, token}} = Audited.create_token(audit_context(), author.id, project.id)
     session = initialize(token)
     server = Anubis.Server.Registry.server(Server)
     params = %{"uri" => "torus://p/#{project.slug}"}
@@ -178,7 +178,7 @@ defmodule Oli.MCP.HTTPTest do
   test "preserves static resources and tool dispatch" do
     author = insert(:author)
     project = insert(:project, authors: [author])
-    {:ok, {_, token}} = Auth.create_token(author.id, project.id)
+    {:ok, {_, token}} = Audited.create_token(audit_context(), author.id, project.id)
     session = initialize(token)
 
     for uri <- ["torus://schemas", "torus://examples"] do

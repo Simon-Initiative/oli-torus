@@ -1,4 +1,5 @@
 import { connect } from 'react-redux';
+import { List } from 'immutable';
 import { Dispatch, State } from 'state';
 import { Maybe } from 'tsmonad';
 import { fetchCourseMediaNextPage, fetchMediaItemByPath, resetMedia } from 'actions/media';
@@ -19,7 +20,7 @@ interface DispatchProps {
     searchText: string,
     orderBy: string,
     order: string,
-  ) => void;
+  ) => Promise<Maybe<List<MediaItem>>>;
   onResetMedia: () => void;
   onLoadMediaItemByPath: (projectSlug: string, path: string) => Promise<Maybe<MediaItem>>;
 }
@@ -32,6 +33,8 @@ interface OwnProps {
   selectionType: SELECTION_TYPES;
   initialSelectionPaths?: string[];
   onSelectionChange: (selection: MediaItem[]) => void;
+  showCurriculum?: boolean;
+  onNotFound?: () => void;
 }
 
 const mapStateToProps = (state: State, _ownProps: OwnProps): StateProps => {

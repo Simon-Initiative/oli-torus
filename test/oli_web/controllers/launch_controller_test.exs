@@ -56,6 +56,29 @@ defmodule OliWeb.LaunchControllerTest do
                "You are being <a href=\"/sections/#{section.slug}/page/#{page_revision.slug}\">redirected"
     end
 
+    test "auto enroll endpoint enrolls the guest, who is the actor", %{
+      conn: conn,
+      guest: guest,
+      section: section,
+      page_revision: page_revision
+    } do
+      expect_recaptcha_success()
+
+      conn =
+        post(conn, ~p"/sections/#{section.slug}/auto_enroll?auto_enroll_as_guest=true", %{
+          "g-recaptcha-response": "any"
+        })
+
+      assert redirected_to(conn) == "/sections/#{section.slug}/page/#{page_revision.slug}"
+
+      assert_audited(:enrollment_changed,
+        section_id: section.id,
+        affected_user_id: guest.id,
+        actor: guest,
+        source: :ui
+      )
+    end
+
     test "auto enroll endpoint renders enrollment page when recaptcha fails", %{
       conn: conn,
       section: section

@@ -14,6 +14,7 @@ defmodule OliWeb.Delivery.Student.PrologueLive do
   alias OliWeb.Components.DesignTokens.Primitives.Button
   alias OliWeb.Components.Modal
   alias OliWeb.Delivery.Instructor.PreviewReturn
+  alias OliWeb.Delivery.Student.GatingPreview
   alias OliWeb.Delivery.Student.Utils, as: StudentUtils
   alias OliWeb.Icons
 
@@ -101,12 +102,20 @@ defmodule OliWeb.Delivery.Student.PrologueLive do
     end
   end
 
+  def handle_event("toggle_gating_preview", _params, socket),
+    do: {:noreply, GatingPreview.toggle(socket)}
+
   def render(assigns) do
     ~H"""
     <.password_attempt_modal />
 
     <div class="flex flex-col w-full items-center gap-15 flex-1 overflow-auto">
       <div class="flex-1 w-full max-w-[1040px] p-4 sm:px-[80px] sm:pt-20 pb-10 flex-col justify-start items-center inline-flex">
+        <GatingPreview.note
+          :if={@gating_preview_eligible?}
+          revealed={@gating_preview_revealed?}
+          class="mb-6 w-full"
+        />
         <.page_header
           page_context={@page_context}
           ctx={@ctx}
@@ -125,16 +134,17 @@ defmodule OliWeb.Delivery.Student.PrologueLive do
         />
 
         <StudentUtils.blocking_gates_warning
-          :if={@show_blocking_gates?}
+          :if={@show_blocking_gates? and not @gating_preview_revealed?}
           attempt_message={@attempt_message}
           restrict_navigation?={SecureAssessment.restrict_navigation?(@user_session)}
         />
+        <%!-- page_context is a temporary assign, so the terms (first rendered on a gating preview reveal) use the kept page revision and settings --%>
         <.assignment_terms
-          :if={!@show_blocking_gates?}
+          :if={not @show_blocking_gates? or @gating_preview_revealed?}
           assignment_terms={@assignment_terms}
-          page_context={@page_context}
+          page_context={%{page: @page_revision, effective_settings: @effective_settings}}
           ctx={@ctx}
-          is_adaptive={is_adaptive_page(@page_context.page)}
+          is_adaptive={is_adaptive_page(@page_revision)}
           allow_attempt?={@allow_attempt?}
           section_slug={@section.slug}
           request_path={@request_path}
@@ -170,7 +180,7 @@ defmodule OliWeb.Delivery.Student.PrologueLive do
   end
 
   attr :assignment_terms, :map, required: true
-  attr :page_context, Oli.Delivery.Page.PageContext
+  attr :page_context, :map, doc: "Needs only the `page` revision and `effective_settings`."
   attr :ctx, OliWeb.Common.SessionContext
   attr :is_adaptive, :boolean, required: true
   attr :allow_attempt?, :boolean
@@ -319,7 +329,7 @@ defmodule OliWeb.Delivery.Student.PrologueLive do
   end
 
   attr :attempts, :map, required: true
-  attr :page_context, Oli.Delivery.Page.PageContext
+  attr :page_context, :map, doc: "Needs only the `page` revision and `effective_settings`."
   attr :ctx, OliWeb.Common.SessionContext
   attr :is_adaptive, :boolean, required: true
   attr :allow_attempt?, :boolean

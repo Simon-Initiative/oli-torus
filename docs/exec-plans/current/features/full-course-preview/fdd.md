@@ -15,7 +15,7 @@ Publish enqueues that worker inside the `publish_project/3` transaction, so a ro
 Everything in this section was verified in code on 2026-12-10.
 
 - **`Section.type`** is `Ecto.Enum, values: [:enrollable, :blueprint]` (`lib/oli/delivery/sections/section.ex:30`). It is stored in a `:string` column with a plain index (`priv/repo/migrations/20210920141807_add_paywall_infra.exs`), so adding a value needs no column migration.
-- **Retirement:** `status` is `[:active, :deleted, :archived]`, and `Sections.soft_delete_section/1` sets `:deleted`.
+- **Retirement:** `status` is `[:active, :deleted, :archived]`, and retiring a section sets `:deleted`. `ProjectPreview` writes it directly, because `Sections.Audited.delete_section/2` owns its transaction and cannot run inside the reset's.
 - **Blueprint creation:** `Blueprint.do_create_blueprint/6` (`lib/oli/delivery/sections/blueprint.ex`) runs one transaction with these steps:
   1. `Sections.create_section_from_source/2`
   2. `Sections.create_section_resources/3` with the latest publication, which also inserts the section–project–publication (SPP) row via `add_source_project/3`
@@ -96,6 +96,8 @@ Refactor `Updates.apply_publication_update/2` without changing its behavior. Spl
 - `finish_update(section, new_publication, result)`: the post-commit cache clear and broadcast.
 
 `apply_publication_update/2` composes the two exactly as today. The preview worker calls them with `current_publication` read under the lock.
+
+**After the audit log work (MER-6066) merged from `master`:** `Sections.Audited.apply_publication_update/3` replaces `apply_publication_update/2`, and its shared transaction body is `Updates.apply_in_transaction/4`. The preview worker calls that function under its own lock and transaction, and `ProjectPreview` clears the caches and broadcasts after the commit. Publishing moved to `Publishing.Audited.publish_project/4`, which schedules the preview sync in the publication's transaction.
 
 In `do_update/4`, case 1 also accepts `type == :preview` (base project, no blueprint), so major diffs run `do_major_update/5`. That function already handles added, removed and moved containers, culls unreachable pages, rebuilds the previous/next index and contained pages and objectives, and renumbers (AC-010). Attempts are never touched by updates, and graded attempts keep their own revision references (AC-012).
 

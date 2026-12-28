@@ -1,15 +1,23 @@
 import React, { useEffect } from 'react';
 import { Dropdown } from 'react-bootstrap';
+import { createPortal } from 'react-dom';
+import { createSelector } from '@reduxjs/toolkit';
 import * as Immutable from 'immutable';
 import { Maybe } from 'tsmonad';
 import { formatDate } from 'components/activities/common/utils';
 import { LoadingSpinner, LoadingSpinnerSize } from 'components/common/LoadingSpinner';
 import ConfirmDelete from 'apps/authoring/components/Modal/DeleteConfirmationModal';
+import {
+  MediaCurriculumContainer,
+  fetchMediaCurriculum,
+  fetchMediaCurriculumItems,
+} from 'data/persistence/media';
 import { MediaItem } from 'types/media';
 import { classNames } from 'utils/classNames';
 import { relativeToNow } from 'utils/date';
 import { convert, stringFormat } from 'utils/format';
 import guid from 'utils/guid';
+import { MediaCurriculumFilter, MediaPickerFooterContext } from '../MediaPickerFooter';
 import { OrderedMediaLibrary } from '../OrderedMediaLibrary';
 import { MediaIcon } from './MediaIcon';
 import './MediaManager.scss';
@@ -18,6 +26,7 @@ import { deleteFiles } from './delete';
 import { uploadFiles } from './upload';
 
 const PAGELOAD_TRIGGER_MARGIN_PX = 100;
+const SCOPED_PAGE_SIZE = 60;
 const MAX_NAME_LENGTH = 30;
 const PAGE_LOADING_MESSAGE = 'Hang on while we load your items...';
 
@@ -115,11 +124,12 @@ export interface MediaManagerProps {
   onSelectionChange: (selection: MediaItem[]) => void;
   onLoadMediaItemByPath: (projectSlug: string, path: string) => Promise<Maybe<MediaItem>>;
   onNotFound?: () => void; // Emitted when the initial media item set is not found. Can be useful for selecting default tab on UrlOrUpload
+  showCurriculum?: boolean;
 }
 
 export interface MediaManagerState {
   selection: Immutable.List<string>;
-  searchText: string | undefined;
+  searchText: string;
   orderBy: string;
   order: string;
   layout: LAYOUTS;
@@ -129,6 +139,12 @@ export interface MediaManagerState {
   uploading: boolean;
   duplicateWarning: string[];
   showConfirmDelete: boolean;
+  containers: MediaCurriculumContainer[];
+  containerOptionsStatus: 'loading' | 'ready' | 'error';
+  selectedContainer: number | null;
+  scopedItems: MediaItem[] | null;
+  scopedError: boolean;
+  scopedLimit: number;
 }
 
 const setMediaManagerLayoutSetting = (layout: LAYOUTS) => {
@@ -150,15 +166,22 @@ const getMediaManagerLayoutSetting = (): LAYOUTS => {
  * MediaManager React Component
  */
 export class MediaManager extends React.PureComponent<MediaManagerProps, MediaManagerState> {
+  static contextType = MediaPickerFooterContext;
+  declare context: React.ContextType<typeof MediaPickerFooterContext>;
+
   scrollView: HTMLElement;
   scrollContent: HTMLElement;
+  private curriculumInFlight = false;
+  private curriculumChanged = false;
+  private mounted = false;
+  private archivedIds = new Set<string>();
 
   constructor(props: MediaManagerProps) {
     super(props);
 
     this.state = {
       selection: Immutable.List<string>(),
-      searchText: undefined,
+      searchText: '',
       orderBy: SORT_MAPPINGS.Newest.orderBy,
       order: SORT_MAPPINGS.Newest.order,
       layout: getMediaManagerLayoutSetting(),
@@ -168,6 +191,12 @@ export class MediaManager extends React.PureComponent<MediaManagerProps, MediaMa
       uploading: false,
       duplicateWarning: [],
       showConfirmDelete: false,
+      containers: [],
+      containerOptionsStatus: 'loading',
+      selectedContainer: null,
+      scopedItems: null,
+      scopedError: false,
+      scopedLimit: SCOPED_PAGE_SIZE,
     };
 
     this.onScroll = this.onScroll.bind(this);
@@ -178,17 +207,11 @@ export class MediaManager extends React.PureComponent<MediaManagerProps, MediaMa
   }
 
   componentDidMount() {
-    const { mimeFilter, initialSelectionPaths, onLoadCourseMediaNextPage, onLoadMediaItemByPath } =
-      this.props;
-    const { searchText, orderBy, order } = this.state;
+    this.mounted = true;
+    if (this.context) this.loadContainerOptions();
 
-    onLoadCourseMediaNextPage(
-      this.props.projectSlug,
-      mimeFilter as string[],
-      searchText as string,
-      orderBy,
-      order,
-    );
+    const { initialSelectionPaths, onLoadMediaItemByPath } = this.props;
+    this.reloadUnscopedMedia();
 
     // load initial selection data
     if (initialSelectionPaths) {
@@ -198,6 +221,8 @@ export class MediaManager extends React.PureComponent<MediaManagerProps, MediaMa
           .map((path) => onLoadMediaItemByPath(this.props.projectSlug, path.replace(/^[./]+/, ''))),
       )
         .then((mediaItems) => {
+          if (!this.mounted || this.curriculumChanged) return;
+
           if (mediaItems.length === 1 && Maybe.isNothing(mediaItems[0])) {
             // Had a single initial entry and it was not found so an upstream component can decide what to do, such as display a text input instead.
             this.props.onNotFound && this.props.onNotFound();
@@ -218,36 +243,162 @@ export class MediaManager extends React.PureComponent<MediaManagerProps, MediaMa
             error: Maybe.nothing<string>(),
           });
         })
-        .catch((e) => this.setState({ error: Maybe.just(e.message) }));
+        .catch((e) => {
+          if (this.mounted && !this.curriculumChanged) {
+            this.setState({ error: Maybe.just(e.message) });
+          }
+        });
     }
   }
 
   componentWillUnmount() {
+    this.mounted = false;
     const { onResetMedia } = this.props;
 
-    this.scrollView.removeEventListener('scroll', this.onScroll);
+    this.scrollView?.removeEventListener('scroll', this.onScroll);
     onResetMedia();
   }
+
+  private loadContainerOptions = async () => {
+    this.setState({ containerOptionsStatus: 'loading' });
+    try {
+      const containers = await fetchMediaCurriculum(this.props.projectSlug);
+      if (this.mounted) this.setState({ containers, containerOptionsStatus: 'ready' });
+    } catch {
+      if (this.mounted) this.setState({ containerOptionsStatus: 'error' });
+    }
+  };
+
+  private selectContainer = (selectedContainer: number | null) => {
+    if (this.state.selectedContainer === selectedContainer) return;
+
+    this.curriculumChanged = true;
+    this.context?.clearSelection?.();
+    this.setState(
+      {
+        selectedContainer,
+        scopedItems: null,
+        scopedError: false,
+        scopedLimit: SCOPED_PAGE_SIZE,
+        selection: Immutable.List<string>(),
+      },
+      () => {
+        if (this.state.selectedContainer === null) {
+          this.refreshUnscopedMedia();
+        } else {
+          this.loadScopedItems();
+        }
+      },
+    );
+  };
+
+  private loadScopedItems = async () => {
+    const container = this.state.selectedContainer;
+    if (this.curriculumInFlight || container === null) return;
+
+    this.curriculumInFlight = true;
+    this.setState({ scopedError: false });
+    try {
+      const scopedItems = await fetchMediaCurriculumItems(this.props.projectSlug, container);
+      if (this.mounted && this.state.selectedContainer === container) {
+        this.setState({
+          scopedItems: scopedItems.filter((item) => !this.archivedIds.has(item.guid)),
+        });
+      }
+    } catch {
+      if (this.mounted && this.state.selectedContainer === container) {
+        this.setState({ scopedError: true });
+      }
+    } finally {
+      this.curriculumInFlight = false;
+      if (this.mounted && this.state.selectedContainer !== container) this.loadScopedItems();
+    }
+  };
+
+  private reloadUnscopedMedia() {
+    const { searchText, orderBy, order, filteredMimeTypes } = this.state;
+    return this.props.onLoadCourseMediaNextPage(
+      this.props.projectSlug,
+      filteredMimeTypes,
+      searchText,
+      orderBy,
+      order,
+    );
+  }
+
+  private refreshUnscopedMedia() {
+    this.props.onResetMedia();
+    return this.reloadUnscopedMedia();
+  }
+
+  private filteredScopedItems = createSelector(
+    (state: MediaManagerState) => state.scopedItems,
+    (state: MediaManagerState) => state.filteredMimeTypes,
+    (state: MediaManagerState) => state.searchText,
+    (state: MediaManagerState) => state.orderBy,
+    (state: MediaManagerState) => state.order,
+    (scopedItems, filteredMimeTypes, searchText, orderBy, order) => {
+      const search = searchText.toLowerCase();
+      const items = (scopedItems ?? []).filter(
+        (item) =>
+          (!filteredMimeTypes || filteredMimeTypes.includes(item.mimeType)) &&
+          item.fileName.toLowerCase().includes(search),
+      );
+      const sortField = orderBy as 'dateCreated' | 'fileName' | 'mimeType' | 'fileSize';
+      const direction = order === 'asc' ? 1 : -1;
+
+      return items.sort((left, right) => {
+        const comparison =
+          sortField === 'fileSize'
+            ? left.fileSize - right.fileSize
+            : left[sortField].localeCompare(right[sortField]);
+        return direction * comparison || left.guid.localeCompare(right.guid);
+      });
+    },
+  );
+
+  private scopedItemsById = createSelector(
+    (state: MediaManagerState) => state.scopedItems,
+    (items) => new Map(items?.map((item) => [item.guid, item])),
+  );
+
+  private displayedMedia() {
+    if (this.state.selectedContainer === null) return this.props.media;
+
+    const items = this.filteredScopedItems(this.state);
+    return new OrderedMediaLibrary({ references: this.props.media.references }).load(
+      Immutable.List(items.slice(0, this.state.scopedLimit)),
+      items.length,
+    );
+  }
+
+  private findMediaItem = (id: string) =>
+    this.state.selectedContainer === null
+      ? this.props.media.getItem(id)
+      : this.scopedItemsById(this.state).get(id);
 
   onUploadClick(id: string) {
     (window as any).$('#' + id).trigger('click');
   }
 
   onDelete() {
-    const { mimeFilter, onLoadCourseMediaNextPage, onResetMedia } = this.props;
-    const { searchText, orderBy, order, selection } = this.state;
+    const { selection } = this.state;
 
     deleteFiles(this.props.projectSlug, selection.toArray())
-      .then((result: any) => {
-        onResetMedia();
-        onLoadCourseMediaNextPage(
-          this.props.projectSlug,
-          mimeFilter as string[],
-          searchText as string,
-          orderBy,
-          order,
+      .then(() => {
+        if (!this.mounted) return;
+
+        selection.forEach((id) => this.archivedIds.add(id));
+        this.setState(
+          ({ selection: currentSelection, scopedItems }) => ({
+            selection: currentSelection.filter((id) => !selection.includes(id)),
+            scopedItems: scopedItems?.filter((item) => !this.archivedIds.has(item.guid)) ?? null,
+          }),
+          () => {
+            if (this.state.selectedContainer === null) this.refreshUnscopedMedia();
+            if (this.state.selection.isEmpty()) this.context?.clearSelection?.();
+          },
         );
-        this.setState({ selection: Immutable.List<string>() });
       })
       .catch((e: Error | string) => {
         if (typeof e === 'string') {
@@ -263,50 +414,27 @@ export class MediaManager extends React.PureComponent<MediaManagerProps, MediaMa
   }
 
   setupScrollListener(scrollView: HTMLElement) {
-    if (!scrollView) {
-      return;
-    }
-
-    if (this.scrollView) {
-      this.scrollView.removeEventListener('scroll', this.onScroll);
-    }
-
+    this.scrollView?.removeEventListener('scroll', this.onScroll);
     this.scrollView = scrollView;
-    this.scrollView.addEventListener('scroll', this.onScroll);
+    this.scrollView?.addEventListener('scroll', this.onScroll);
   }
 
   onScroll() {
-    const { media, onLoadCourseMediaNextPage } = this.props;
-    const { searchText, orderBy, order, filteredMimeTypes } = this.state;
-
-    const isLoadingMedia = media.isLoading;
-
-    const allItemsLoaded = media.items.size >= media.totalItems;
-
-    if (allItemsLoaded) {
-      this.scrollView.removeEventListener('scroll', this.onScroll);
-      return;
-    }
-
     if (
-      !isLoadingMedia &&
+      this.scrollContent &&
       this.scrollView.scrollTop + PAGELOAD_TRIGGER_MARGIN_PX >
         this.scrollContent.offsetHeight - this.scrollView.offsetHeight
     ) {
-      onLoadCourseMediaNextPage(
-        this.props.projectSlug,
-        filteredMimeTypes,
-        searchText as string,
-        orderBy,
-        order,
-      );
+      if (this.state.selectedContainer === null) {
+        const { media } = this.props;
+        if (!media.isLoading && !media.allItemsLoaded()) this.reloadUnscopedMedia();
+      } else if (this.state.scopedLimit < this.filteredScopedItems(this.state).length) {
+        this.setState(({ scopedLimit }) => ({ scopedLimit: scopedLimit + SCOPED_PAGE_SIZE }));
+      }
     }
   }
 
   onFileUpload(files: FileList) {
-    const { mimeFilter, onLoadCourseMediaNextPage, onResetMedia } = this.props;
-    const { searchText, orderBy, order } = this.state;
-
     // get a list of the files to upload
     const fileList: File[] = [];
     for (let i = 0; i < files.length; i = i + 1) {
@@ -317,31 +445,52 @@ export class MediaManager extends React.PureComponent<MediaManagerProps, MediaMa
     // sequentially upload files one at a time, then reload the media page
     uploadFiles(this.props.projectSlug, fileList)
       .then((result: any) => {
+        if (!this.mounted) return;
+
         const duplicates = result.filter((r: any) => r.duplicate).map((r: any) => r.filename);
         if (duplicates.length > 0) {
           this.setState({ duplicateWarning: duplicates });
         }
 
-        onResetMedia();
-        onLoadCourseMediaNextPage(
-          this.props.projectSlug,
-          mimeFilter as string[],
-          searchText as string,
-          orderBy,
-          order,
-        )
-          // select the most recently uploaded item
-          .then((mediaItems) => {
-            mediaItems.lift((files) => {
-              if (files.size > 0) {
-                Maybe.maybe(files.find((f) => f.url === (result[0] && result[0].url))).lift(
-                  (file) => this.onSelect(file.guid),
-                );
-              }
-            });
-          })
+        const reloadAndSelect = async () => {
+          const items = await this.refreshUnscopedMedia();
+          const url = result[0]?.url;
+          if (!this.mounted || this.state.selectedContainer !== null || !url) return;
 
-          .then(() => this.setState({ error: Maybe.nothing<string>() }));
+          const uploaded = items.caseOf({
+            just: (items) => items.find((item) => item.url === url),
+            nothing: () => undefined,
+          });
+          const selectUploaded = (item: MediaItem) => {
+            if (this.isItemSelectable(this.props.selectionType, item)) {
+              this.onSelect(item.guid, item);
+            }
+          };
+          if (uploaded) {
+            selectUploaded(uploaded);
+          } else {
+            const media = await this.props.onLoadMediaItemByPath(this.props.projectSlug, url);
+            if (!this.mounted || this.state.selectedContainer !== null) return;
+            media.lift(selectUploaded);
+          }
+          this.setState({ error: Maybe.nothing<string>() });
+        };
+
+        if (this.state.selectedContainer === null) {
+          return reloadAndSelect();
+        }
+        this.context?.clearSelection?.();
+        return new Promise<void>((resolve, reject) => {
+          this.setState(
+            {
+              selectedContainer: null,
+              scopedItems: null,
+              scopedError: false,
+              selection: Immutable.List<string>(),
+            },
+            () => reloadAndSelect().then(resolve, reject),
+          );
+        });
       })
       .catch((e: Error | string) => {
         if (typeof e === 'string') {
@@ -350,7 +499,9 @@ export class MediaManager extends React.PureComponent<MediaManagerProps, MediaMa
           this.setState({ error: Maybe.just(e.message) });
         }
       })
-      .finally(() => this.setState({ uploading: false }));
+      .finally(() => {
+        if (this.mounted) this.setState({ uploading: false });
+      });
   }
 
   onChangeLayout(newLayout: LAYOUTS) {
@@ -366,8 +517,8 @@ export class MediaManager extends React.PureComponent<MediaManagerProps, MediaMa
     return selection.includes(guid);
   }
 
-  onSelect(guid: string) {
-    const { media, selectionType, onSelectionChange } = this.props;
+  onSelect(guid: string, selectedItem?: MediaItem) {
+    const { selectionType, onSelectionChange } = this.props;
     const { selection } = this.state;
 
     let updatedSelection = selection;
@@ -391,46 +542,33 @@ export class MediaManager extends React.PureComponent<MediaManagerProps, MediaMa
       selection: updatedSelection,
     });
 
-    const mediaLibrary = media;
-    if (mediaLibrary) {
-      onSelectionChange(
-        updatedSelection.map((s) => mediaLibrary.getItem(s)).toArray() as MediaItem[],
-      );
-    }
+    onSelectionChange(
+      updatedSelection
+        .map((id) => (selectedItem?.guid === id ? selectedItem : this.findMediaItem(id)))
+        .filter((item): item is MediaItem => item !== undefined)
+        .toArray(),
+    );
   }
 
   onSearch(searchText: string) {
-    const { onLoadCourseMediaNextPage, onResetMedia } = this.props;
-    const { orderBy, order, filteredMimeTypes } = this.state;
-
-    onResetMedia();
-    onLoadCourseMediaNextPage(
-      this.props.projectSlug,
-      filteredMimeTypes,
-      searchText,
-      orderBy,
-      order,
-    );
+    this.setState({ searchText, scopedLimit: SCOPED_PAGE_SIZE }, this.updateDisplayedMedia);
   }
 
   onSortChange(sortKey: string) {
-    const { onLoadCourseMediaNextPage, onResetMedia } = this.props;
-    const { searchText, filteredMimeTypes } = this.state;
-
-    this.setState({
-      orderBy: SORT_MAPPINGS[sortKey].orderBy,
-      order: SORT_MAPPINGS[sortKey].order,
-    });
-
-    onResetMedia();
-    onLoadCourseMediaNextPage(
-      this.props.projectSlug,
-      filteredMimeTypes,
-      searchText as string,
-      SORT_MAPPINGS[sortKey].orderBy,
-      SORT_MAPPINGS[sortKey].order,
+    this.setState(
+      {
+        orderBy: SORT_MAPPINGS[sortKey].orderBy,
+        order: SORT_MAPPINGS[sortKey].order,
+        scopedLimit: SCOPED_PAGE_SIZE,
+      },
+      this.updateDisplayedMedia,
     );
   }
+
+  private updateDisplayedMedia = () => {
+    if (this.scrollView) this.scrollView.scrollTop = 0;
+    if (this.state.selectedContainer === null) this.refreshUnscopedMedia();
+  };
 
   isItemSelectable = (selectionType: SELECTION_TYPES, item: MediaItem) => {
     // pre-MER-5091 .vtt files got MIME-type octet-stream
@@ -445,8 +583,29 @@ export class MediaManager extends React.PureComponent<MediaManagerProps, MediaMa
     );
   };
 
-  renderMediaList(disabled: boolean) {
-    const { media, selectionType } = this.props;
+  private mediaItemInteraction(
+    item: MediaItem,
+    disabled: boolean,
+  ): React.HTMLAttributes<HTMLDivElement> {
+    if (disabled || !this.isItemSelectable(this.props.selectionType, item)) return {};
+
+    return {
+      role: 'button',
+      tabIndex: 0,
+      'aria-label': item.fileName,
+      'aria-pressed': this.isSelected(item.guid),
+      onClick: () => this.onSelect(item.guid),
+      onKeyDown: (event) => {
+        if ((event.key === 'Enter' || event.key === ' ') && !event.repeat) {
+          event.preventDefault();
+          this.onSelect(item.guid);
+        }
+      },
+    };
+  }
+
+  renderMediaList(disabled: boolean, media: OrderedMediaLibrary) {
+    const { selectionType } = this.props;
 
     const isLoadingMedia = media.isLoading;
 
@@ -478,11 +637,7 @@ export class MediaManager extends React.PureComponent<MediaManagerProps, MediaMa
                       : 'not-selectable'
                   }`
                 }
-                onClick={() =>
-                  this.isItemSelectable(selectionType, item) && !disabled
-                    ? this.onSelect(item.guid)
-                    : null
-                }
+                {...this.mediaItemInteraction(item, disabled)}
               >
                 <div className="sel-col">
                   <input
@@ -490,7 +645,8 @@ export class MediaManager extends React.PureComponent<MediaManagerProps, MediaMa
                     readOnly
                     className="selection-check"
                     checked={this.isSelected(item.guid)}
-                    onClick={() => this.onSelect(item.guid)}
+                    tabIndex={-1}
+                    aria-hidden="true"
                   />
                 </div>
                 <div className="name-col">
@@ -515,8 +671,8 @@ export class MediaManager extends React.PureComponent<MediaManagerProps, MediaMa
     );
   }
 
-  renderMediaGrid(disabled: boolean) {
-    const { media, selectionType } = this.props;
+  renderMediaGrid(disabled: boolean, media: OrderedMediaLibrary) {
+    const { selectionType } = this.props;
 
     const isLoadingMedia = media.isLoading;
 
@@ -538,18 +694,15 @@ export class MediaManager extends React.PureComponent<MediaManagerProps, MediaMa
                     : 'not-selectable'
                 }`
               }
-              onClick={() =>
-                this.isItemSelectable(selectionType, item) && !disabled
-                  ? this.onSelect(item.guid)
-                  : null
-              }
+              {...this.mediaItemInteraction(item, disabled)}
             >
               <input
                 type="checkbox"
                 readOnly
                 className="selection-check"
                 checked={this.isSelected(item.guid)}
-                onClick={() => this.onSelect(item.guid)}
+                tabIndex={-1}
+                aria-hidden="true"
               />
               <MediaIcon filename={item.fileName} mimeType={item.mimeType} url={item.url} />
               <div className="name">
@@ -568,11 +721,10 @@ export class MediaManager extends React.PureComponent<MediaManagerProps, MediaMa
   }
 
   renderMediaSelectionDetails(disabled: boolean) {
-    const { media } = this.props;
     const { selection, showDetails, showConfirmDelete } = this.state;
 
     const selectedMediaItems = selection
-      .map((guid) => media.data.get(guid))
+      .map(this.findMediaItem)
       .filter((item) => !!item) as Immutable.List<MediaItem>;
 
     if (selectedMediaItems.size > 1) {
@@ -687,17 +839,10 @@ export class MediaManager extends React.PureComponent<MediaManagerProps, MediaMa
   }
 
   displayMediaOfType = (mimeFilter: string[] | undefined) => {
-    const { searchText, orderBy, order } = this.state;
-    this.props.onResetMedia();
-    this.props
-      .onLoadCourseMediaNextPage(
-        this.props.projectSlug,
-        mimeFilter,
-        searchText as string,
-        orderBy,
-        order,
-      )
-      .then((_) => this.setState({ filteredMimeTypes: mimeFilter }));
+    this.setState(
+      { filteredMimeTypes: mimeFilter, scopedLimit: SCOPED_PAGE_SIZE },
+      this.updateDisplayedMedia,
+    );
   };
 
   mimeTypeFilter = (type: string[] | undefined) => {
@@ -706,11 +851,28 @@ export class MediaManager extends React.PureComponent<MediaManagerProps, MediaMa
       return type === filteredMimeTypes ? 'active' : '';
     }
 
-    const filtersAreSame = (arr1: string[], arr2: string[]) =>
-      arr1.reduce((acc, curr, i) => (curr === arr2[i] ? acc : false), true);
-
-    return filtersAreSame(filteredMimeTypes, type) ? 'active' : '';
+    return filteredMimeTypes.length === type.length &&
+      filteredMimeTypes.every((mime, index) => mime === type[index])
+      ? 'active'
+      : '';
   };
+
+  private renderMediaTypeFilter(label: string, types: string[] | undefined, disabled: boolean) {
+    const active = this.mimeTypeFilter(types);
+    return (
+      <li className={active}>
+        <button
+          type="button"
+          className="w-full"
+          aria-pressed={active === 'active'}
+          disabled={disabled}
+          onClick={() => this.displayMediaOfType(types)}
+        >
+          {label}
+        </button>
+      </li>
+    );
+  }
 
   renderUploadingState = () => {
     const { uploading } = this.state;
@@ -725,10 +887,68 @@ export class MediaManager extends React.PureComponent<MediaManagerProps, MediaMa
     );
   };
 
+  private renderCurriculumFilter() {
+    const target = this.context?.target;
+    if (!target || this.props.showCurriculum === false) return null;
+
+    return createPortal(
+      <MediaCurriculumFilter
+        containers={this.state.containers}
+        loadState={this.state.containerOptionsStatus}
+        selected={this.state.selectedContainer}
+        onChange={this.selectContainer}
+        retry={this.loadContainerOptions}
+      />,
+      target,
+    );
+  }
+
+  private renderResults(disabled: boolean, media: OrderedMediaLibrary) {
+    const { layout, selectedContainer, scopedItems, scopedError } = this.state;
+    if (selectedContainer !== null) {
+      if (scopedError) {
+        return (
+          <div role="alert" className="p-3">
+            Could not load media for this container.{' '}
+            <button type="button" className="underline" onClick={this.loadScopedItems}>
+              Retry
+            </button>
+          </div>
+        );
+      }
+      if (scopedItems === null) {
+        return (
+          <div role="status">
+            <LoadingSpinner size={LoadingSpinnerSize.Small} className="p-3">
+              Finding media in this container…
+            </LoadingSpinner>
+          </div>
+        );
+      }
+    }
+
+    const emptyScope = selectedContainer !== null && media.totalItems === 0;
+    return (
+      <>
+        {emptyScope ? (
+          <div className="p-3" role="status">
+            No matching media in this container.
+          </div>
+        ) : layout === LAYOUTS.GRID ? (
+          this.renderMediaGrid(disabled, media)
+        ) : (
+          this.renderMediaList(disabled, media)
+        )}
+        {this.renderMediaSelectionDetails(disabled)}
+      </>
+    );
+  }
+
   render() {
-    const { className, mimeFilter, media } = this.props;
+    const { className, mimeFilter } = this.props;
     const { searchText, layout, orderBy, order } = this.state;
     const disabled = this.props.disabled === undefined ? false : this.props.disabled;
+    const media = this.displayedMedia();
 
     const id = guid();
 
@@ -736,6 +956,7 @@ export class MediaManager extends React.PureComponent<MediaManagerProps, MediaMa
 
     return (
       <div className={`media-manager ${className || ''}`}>
+        {this.renderCurriculumFilter()}
         {this.renderError()}
         {this.renderUploadingState()}
         {this.props.mimeFilter === MIMETYPE_FILTERS.VIDEO && <VideoUploadWarning />}
@@ -832,45 +1053,21 @@ export class MediaManager extends React.PureComponent<MediaManagerProps, MediaMa
         </div>
         <div className="media-library">
           <ol className="media-sidebar text-center">
-            <li
-              className={this.mimeTypeFilter(MIMETYPE_FILTERS.ALL)}
-              onClick={() => this.displayMediaOfType(MIMETYPE_FILTERS.ALL)}
-            >
-              All Media
-            </li>
-            <li
-              className={this.mimeTypeFilter(MIMETYPE_FILTERS.IMAGE)}
-              onClick={() => this.displayMediaOfType(MIMETYPE_FILTERS.IMAGE)}
-            >
-              Images
-            </li>
-            <li
-              className={this.mimeTypeFilter(MIMETYPE_FILTERS.AUDIO)}
-              onClick={() => this.displayMediaOfType(MIMETYPE_FILTERS.AUDIO)}
-            >
-              Audio
-            </li>
-            <li
-              className={this.mimeTypeFilter(MIMETYPE_FILTERS.VIDEO)}
-              onClick={() => this.displayMediaOfType(MIMETYPE_FILTERS.VIDEO)}
-            >
-              <span>Video</span>
-            </li>
+            {this.renderMediaTypeFilter('All Media', MIMETYPE_FILTERS.ALL, disabled)}
+            {this.renderMediaTypeFilter('Images', MIMETYPE_FILTERS.IMAGE, disabled)}
+            {this.renderMediaTypeFilter('Audio', MIMETYPE_FILTERS.AUDIO, disabled)}
+            {this.renderMediaTypeFilter('Video', MIMETYPE_FILTERS.VIDEO, disabled)}
           </ol>
-          <div className="media-content">
-            {layout === LAYOUTS.GRID
-              ? this.renderMediaGrid(disabled)
-              : this.renderMediaList(disabled)}
-            {this.renderMediaSelectionDetails(disabled)}
-          </div>
+          <div className="media-content">{this.renderResults(disabled, media)}</div>
         </div>
         <div className="media-infobar">
           <div className="flex-spacer" />
-          {mediaCount && mediaCount.totalResults > -Infinity && (
-            <div>
-              Showing {mediaCount.numResults} of {mediaCount.totalResults}
-            </div>
-          )}
+          {(this.state.selectedContainer === null || this.state.scopedItems !== null) &&
+            mediaCount.totalResults > -Infinity && (
+              <div>
+                Showing {mediaCount.numResults} of {mediaCount.totalResults}
+              </div>
+            )}
         </div>
         {
           // Show a toast for each duplicate file

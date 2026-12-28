@@ -1,4 +1,5 @@
 defmodule Mix.Tasks.Oli.GenerateContentDispatcher do
+  use Boundary, classify_to: Oli
   @shortdoc "Generate or check the shared rich-content type dispatcher"
   @moduledoc """
   Regenerates only the typed-element dispatcher from the schema's annotated

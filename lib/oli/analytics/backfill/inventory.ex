@@ -37,20 +37,6 @@ defmodule Oli.Analytics.Backfill.Inventory do
           optional(:http_recv_timeout_ms) => pos_integer()
         }
 
-  @doc """
-  Schedules a new inventory driven backfill run.
-  """
-  @spec schedule_run(map(), Author.t() | nil) :: {:ok, InventoryRun.t()} | {:error, term()}
-  def schedule_run(attrs, initiated_by \\ nil) do
-    attrs
-    |> normalize_attrs()
-    |> build_run_attrs(initiated_by)
-    |> case do
-      {:ok, run_attrs} -> persist_run_and_enqueue(run_attrs)
-      {:error, reason} -> {:error, reason}
-    end
-  end
-
   defp inventory_config do
     Application.get_env(:oli, :clickhouse_inventory, %{}) |> Enum.into(%{})
   end
@@ -134,9 +120,14 @@ defmodule Oli.Analytics.Backfill.Inventory do
 
   @doc """
   Recalculate and persist aggregate counters for the provided run.
+
+  A derived `completed` or `failed` status records `clickhouse_backfill_finished`, as in
+  `transition_run/4`, which documents the options. A run whose failed batches still have an
+  automatic retry pending, or `final_attempt: false`, stays `running` instead of `failed`.
   """
-  @spec recompute_run_aggregates(InventoryRun.t()) :: {:ok, InventoryRun.t()} | {:error, term()}
-  def recompute_run_aggregates(%InventoryRun{} = run) do
+  @spec recompute_run_aggregates(InventoryRun.t(), keyword()) ::
+          {:ok, InventoryRun.t()} | {:error, term()}
+  def recompute_run_aggregates(%InventoryRun{} = run, opts \\ []) do
     run =
       run
       |> reload_run_record()
@@ -169,7 +160,7 @@ defmodule Oli.Analytics.Backfill.Inventory do
 
     attrs = Map.put(attrs, :metadata, metadata)
 
-    status = derive_run_status(run.status, counts, total)
+    status = derive_run_status(run.status, counts, total) |> retry_pending(run.batches, opts)
     attrs = maybe_put_status(attrs, status)
 
     attrs =
@@ -181,46 +172,93 @@ defmodule Oli.Analytics.Backfill.Inventory do
         _ -> attrs
       end
 
-    run
-    |> InventoryRun.changeset(attrs)
-    |> Repo.update()
-    |> notify(:inventory_run)
+    save_run(run, attrs, opts)
+  end
+
+  # A run whose failed batches wait for an automatic retry is still running, so it records no
+  # outcome until the retry ends. The batch worker passes `final_attempt: false` itself, since
+  # its own job is still executing.
+  defp retry_pending(:failed, batches, opts) do
+    failed_ids = for %{status: :failed, id: id} <- batches, do: to_string(id)
+
+    case Keyword.get(opts, :final_attempt) == false or retry_enqueued?(failed_ids) do
+      true -> :running
+      false -> :failed
+    end
+  end
+
+  defp retry_pending(status, _batches, _opts), do: status
+
+  defp retry_enqueued?(batch_ids) do
+    worker = inspect(batch_worker_module())
+
+    # A job still executing with attempts left belongs to a batch whose failure was just written
+    # and that Oban will mark retryable once the attempt returns
+    from(job in ObanJob,
+      where:
+        job.worker == ^worker and fragment("?->>'batch_id'", job.args) in ^batch_ids and
+          (job.state in ["available", "scheduled", "retryable"] or
+             (job.state == "executing" and job.attempt < job.max_attempts))
+    )
+    |> Repo.exists?()
   end
 
   @doc """
   Transition a run to the provided status, applying optional attribute overrides.
+
+  Entering `completed` or `failed` records `clickhouse_backfill_finished` in the same
+  transaction. Options: `final_attempt: false` for a worker attempt that Oban will retry,
+  whose failure records nothing, and `notify: false` to leave the broadcast to the caller.
   """
-  @spec transition_run(InventoryRun.t(), InventoryRun.status(), map()) ::
+  @spec transition_run(InventoryRun.t(), InventoryRun.status(), map(), keyword()) ::
           {:ok, InventoryRun.t()} | {:error, term()}
-  def transition_run(%InventoryRun{} = run, status, attrs \\ %{}) do
+  def transition_run(%InventoryRun{} = run, status, attrs \\ %{}, opts \\ []) do
     attrs =
       attrs
       |> Map.put(:status, status)
       |> maybe_put_run_timestamps(run, status)
 
-    run
-    |> InventoryRun.changeset(attrs)
-    |> Repo.update()
-    |> notify(:inventory_run)
+    save_run(run, attrs, opts)
   end
 
   @doc """
   Update a run without changing status semantics.
   """
   @spec update_run(InventoryRun.t(), map()) :: {:ok, InventoryRun.t()} | {:error, term()}
-  def update_run(%InventoryRun{} = run, attrs) do
-    run
-    |> InventoryRun.changeset(attrs)
-    |> Repo.update()
-    |> notify(:inventory_run)
+  def update_run(%InventoryRun{} = run, attrs), do: save_run(run, attrs, [])
+
+  # Every run write goes through here, so each entry into `completed` or `failed` records
+  # `clickhouse_backfill_finished` in the same transaction, compared with the locked previous
+  # status. Options:
+  #   * `:final_attempt` - `false` for a worker attempt that Oban will retry, which records no
+  #     failure; defaults to `true`
+  #   * `:notify` - `false` to leave the broadcast to the caller; defaults to `true`
+  defp save_run(%InventoryRun{} = run, attrs, opts) do
+    Repo.transaction(fn ->
+      previous_status = locked_run_status(run.id)
+
+      with {:ok, updated} <- run |> InventoryRun.changeset(attrs) |> Repo.update(),
+           :ok <- Backfill.Audited.record_transition(updated, previous_status, opts) do
+        updated
+      else
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
+    |> maybe_notify(Keyword.get(opts, :notify, true), :inventory_run, %{})
+  end
+
+  defp locked_run_status(id) do
+    from(run in InventoryRun, where: run.id == ^id, select: run.status, lock: "FOR UPDATE")
+    |> Repo.one()
   end
 
   @doc """
   Transition a batch to the provided status, updating timestamps and attempts bookkeeping.
+  Pass `notify: false` to leave the broadcast to the caller.
   """
-  @spec transition_batch(InventoryBatch.t(), InventoryBatch.status(), map()) ::
+  @spec transition_batch(InventoryBatch.t(), InventoryBatch.status(), map(), keyword()) ::
           {:ok, InventoryBatch.t()} | {:error, term()}
-  def transition_batch(%InventoryBatch{} = batch, status, attrs \\ %{}) do
+  def transition_batch(%InventoryBatch{} = batch, status, attrs \\ %{}, opts \\ []) do
     attrs =
       attrs
       |> Map.put(:status, status)
@@ -230,7 +268,7 @@ defmodule Oli.Analytics.Backfill.Inventory do
     batch
     |> InventoryBatch.changeset(attrs)
     |> Repo.update()
-    |> notify(:inventory_batch)
+    |> maybe_notify(Keyword.get(opts, :notify, true), :inventory_batch, %{})
   end
 
   @doc """
@@ -815,11 +853,15 @@ defmodule Oli.Analytics.Backfill.Inventory do
 
   @doc """
   Cancel an inventory batch directly and prevent further processing.
+
+  Options: `recompute: false` skips the run's aggregates, and `notify: false` leaves the
+  broadcasts to the caller, as when a run is cancelled inside its transaction.
   """
   @spec cancel_batch(InventoryBatch.t(), keyword()) ::
           {:ok, InventoryBatch.t()} | {:error, term()}
   def cancel_batch(%InventoryBatch{} = batch, opts \\ []) do
     recompute? = Keyword.get(opts, :recompute, true)
+    notify? = Keyword.get(opts, :notify, true)
 
     batch = Repo.preload(batch, :run)
 
@@ -831,74 +873,13 @@ defmodule Oli.Analytics.Backfill.Inventory do
         metadata: put_cancel_metadata(batch.metadata)
       }
 
-      with {:ok, updated_batch} <- transition_batch(batch, :cancelled, attrs),
+      with {:ok, updated_batch} <- transition_batch(batch, :cancelled, attrs, notify: notify?),
            {:ok, _run} <- maybe_recompute_run(batch.run, recompute?) do
         {:ok, %{updated_batch | run: batch.run}}
-        |> notify(:inventory_batch, %{action: :cancelled})
+        |> maybe_notify(notify?, :inventory_batch, %{action: :cancelled})
       end
     else
       {:error, :not_cancellable}
-    end
-  end
-
-  @doc """
-  Cancel an inventory run along with any outstanding batches and queued jobs.
-  """
-  @spec cancel_run(InventoryRun.t()) :: {:ok, InventoryRun.t()} | {:error, term()}
-  def cancel_run(%InventoryRun{} = run) do
-    run = Repo.preload(run, :batches)
-
-    if terminal_run_status?(run.status) do
-      {:error, :not_cancellable}
-    else
-      Logger.info("Cancel requested for inventory run #{run.id} in status #{run.status}")
-
-      Repo.transaction(fn ->
-        _ = cancel_orchestrator_job(run)
-
-        Enum.each(run.batches, fn batch ->
-          if cancellable_batch_status?(batch.status) do
-            case cancel_batch(batch, recompute: false) do
-              {:ok, _} -> :ok
-              {:error, :not_cancellable} -> :ok
-              {:error, reason} -> Repo.rollback(reason)
-            end
-          end
-        end)
-
-        attrs = %{
-          error: nil,
-          metadata: put_cancel_metadata(run.metadata)
-        }
-
-        with {:ok, run} <- transition_run(run, :cancelled, attrs),
-             {:ok, run} <- recompute_run_aggregates(run) do
-          run
-        else
-          {:error, reason} -> Repo.rollback(reason)
-        end
-      end)
-      |> case do
-        {:ok, run} ->
-          {:ok, run}
-          |> notify(:inventory_run, %{action: :cancelled})
-
-        {:error, reason} ->
-          {:error, reason}
-      end
-    end
-  end
-
-  @doc """
-  Delete an inventory run that has already completed or been stopped.
-  """
-  @spec delete_run(InventoryRun.t()) :: {:ok, InventoryRun.t()} | {:error, term()}
-  def delete_run(%InventoryRun{} = run) do
-    if terminal_run_status?(run.status) do
-      Repo.delete(run)
-      |> notify(:inventory_run, %{action: :deleted})
-    else
-      {:error, :not_deletable}
     end
   end
 
@@ -1025,7 +1006,6 @@ defmodule Oli.Analytics.Backfill.Inventory do
   end
 
   defp cancellable_batch_status?(status), do: status in [:pending, :queued, :running, :paused]
-  defp terminal_run_status?(status), do: status in [:completed, :failed, :cancelled]
 
   defp pause_run_batches(batches) do
     batches
@@ -1172,7 +1152,9 @@ defmodule Oli.Analytics.Backfill.Inventory do
     end
   end
 
-  defp cancel_orchestrator_job(%InventoryRun{} = run) do
+  @doc false
+  # Cancels the run's orchestrator job, used by `Oli.Analytics.Backfill.Audited` to cancel a run.
+  def cancel_orchestrator_job(%InventoryRun{} = run) do
     run.metadata
     |> ensure_map()
     |> fetch_first(["orchestrator_job_id", :orchestrator_job_id])
@@ -1264,47 +1246,8 @@ defmodule Oli.Analytics.Backfill.Inventory do
     end
   end
 
-  defp persist_run_and_enqueue(run_attrs) do
-    multi =
-      Multi.new()
-      |> Multi.insert(:run, InventoryRun.creation_changeset(%InventoryRun{}, run_attrs))
-      |> Multi.run(:job, fn _repo, %{run: run} ->
-        args = %{"run_id" => run.id}
-
-        case orchestrator_worker().new(args) |> Oban.insert() do
-          {:ok, job} -> {:ok, job}
-          {:error, reason} -> {:error, reason}
-        end
-      end)
-      |> Multi.update(:annotated_run, fn %{run: run, job: job} ->
-        metadata =
-          run.metadata
-          |> ensure_map()
-          |> Map.put("orchestrator_job_id", job.id)
-
-        InventoryRun.changeset(run, %{metadata: metadata})
-      end)
-
-    case Repo.transaction(multi) do
-      {:ok, %{annotated_run: run}} ->
-        {:ok, Repo.preload(run, :initiated_by)}
-        |> notify(:inventory_run)
-
-      {:error, :run, changeset, _} ->
-        {:error, changeset}
-
-      {:error, :job, reason, %{run: run}} ->
-        Repo.delete(run)
-        {:error, reason}
-
-      {:error, :annotated_run, changeset, %{run: run}} ->
-        Repo.delete(run)
-        {:error, changeset}
-
-      {:error, _step, reason, _} ->
-        {:error, reason}
-    end
-  end
+  defp maybe_notify(result, true, source, metadata), do: notify(result, source, metadata)
+  defp maybe_notify(result, false, _source, _metadata), do: result
 
   defp notify(result, source, metadata \\ %{})
 
@@ -1339,7 +1282,9 @@ defmodule Oli.Analytics.Backfill.Inventory do
 
   defp notify(result, _source, _metadata), do: result
 
-  defp build_run_attrs(attrs, initiated_by) do
+  @doc false
+  # Validated attributes of a new run, used by `Oli.Analytics.Backfill.Audited` to schedule it.
+  def build_run_attrs(attrs, initiated_by) do
     with {:ok, date} <- fetch_date(attrs),
          {:ok, config} <- resolved_config(attrs),
          {:ok, prefix} <- inventory_prefix(date, attrs, config),
@@ -1556,14 +1501,6 @@ defmodule Oli.Analytics.Backfill.Inventory do
     ArgumentError -> nil
   end
 
-  defp orchestrator_worker do
-    Application.get_env(
-      :oli,
-      :inventory_orchestrator_worker,
-      Oli.Analytics.Backfill.Inventory.OrchestratorWorker
-    )
-  end
-
   @doc false
   def batch_worker_module do
     Application.get_env(
@@ -1657,10 +1594,6 @@ defmodule Oli.Analytics.Backfill.Inventory do
     |> maybe_put_metadata("start", datetime_to_iso8601(start_datetime))
     |> maybe_put_metadata("end", datetime_to_iso8601(end_datetime))
   end
-
-  defp normalize_attrs(attrs) when is_list(attrs), do: Enum.into(attrs, %{})
-  defp normalize_attrs(%{} = attrs), do: attrs
-  defp normalize_attrs(_), do: %{}
 
   defp maybe_put_initiator(attrs, %Author{id: author_id}),
     do: Map.put(attrs, :initiated_by_id, author_id)

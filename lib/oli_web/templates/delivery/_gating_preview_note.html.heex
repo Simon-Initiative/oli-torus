@@ -1,0 +1,11 @@
+<%!-- Gating preview note for controller pages; the toggle reloads the page, so focus and the announcement are restored on load --%>
+<OliWeb.Delivery.Student.GatingPreview.status status={
+  OliWeb.Delivery.Student.GatingPreview.status_text(@gating_preview)
+} />
+<OliWeb.Delivery.Student.GatingPreview.note
+  revealed={@gating_preview == :revealed}
+  action={@action}
+  return_to={@return_to}
+  autofocus={@gating_preview != :restricted}
+  class={@class}
+/>

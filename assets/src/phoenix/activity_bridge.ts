@@ -3,6 +3,7 @@ import { ClientEvaluation, PartResponse } from 'components/activities/types';
 import { defaultActivityState } from 'data/activities/utils';
 import * as Persistence from 'data/persistence/activity';
 import { removeEmpty, valueOr } from 'utils/common';
+import { withPreviewContextHeader } from './preview_context';
 
 type Continuation = (success: any, error: any) => void;
 
@@ -17,7 +18,7 @@ function makeRequest(
 ) {
   const params = {
     method,
-    headers: { 'Content-Type': 'application/json' },
+    headers: withPreviewContextHeader({ 'Content-Type': 'application/json' }),
     body: body === undefined ? undefined : JSON.stringify(body),
   };
   window

@@ -24,9 +24,12 @@ defmodule Oli.Delivery.ProjectPreview do
 
   alias Oli.Authoring.Course.Project
   alias Oli.Delivery.Attempts.Core.{ResourceAccess, ResourceAttempt}
+  alias Oli.Delivery.DepotCoordinator
   alias Oli.Delivery.ProjectPreview.Worker
   alias Oli.Delivery.Sections
-  alias Oli.Delivery.Sections.{PostProcessing, Section, SectionResourceMigration, Updates}
+  alias Oli.Delivery.Sections.{PostProcessing, Section, SectionCache, SectionResourceDepot}
+  alias Oli.Delivery.Sections.{SectionResourceMigration, Updates}
+  alias Oli.Delivery.Updates.Broadcaster
   alias Oli.Lti.PlatformExternalTools
   alias Oli.Publishing.Publications.Publication
   alias Oli.Repo
@@ -279,7 +282,7 @@ defmodule Oli.Delivery.ProjectPreview do
 
     case result do
       {:ok, {:updated, section, publication}} ->
-        Updates.finish_update(section, publication, {:ok, section})
+        finish_update(section, publication)
         {:ok, {:updated, section}}
 
       other ->
@@ -293,7 +296,7 @@ defmodule Oli.Delivery.ProjectPreview do
     case readiness(project_id, false) do
       {{:failed, %{id: ^section_id}}, publication_id} ->
         with %Project{} = project <- Repo.get_by(Project, id: project_id, status: :active),
-             {:ok, _retired} <- Sections.soft_delete_section(Repo.get!(Section, section_id)) do
+             {:ok, _retired} <- retire_section(Repo.get!(Section, section_id)) do
           create_section(project, Repo.get!(Publication, publication_id))
         else
           nil -> :obsolete
@@ -384,10 +387,26 @@ defmodule Oli.Delivery.ProjectPreview do
     if current.id == latest.id do
       :up_to_date
     else
-      case Updates.apply_update_in_transaction(section, current, latest) do
+      case Updates.apply_in_transaction(section, project_id, current, latest) do
         {:ok, updated} -> {:updated, updated, latest}
         {:error, reason} -> {:error, reason}
       end
+    end
+  end
+
+  # Clears the section caches and broadcasts completion once the update has committed.
+  defp finish_update(section, publication) do
+    SectionCache.clear(section.slug)
+    DepotCoordinator.clear_synchronously(SectionResourceDepot.depot_desc(), section.id)
+    Broadcaster.broadcast_update_progress(section.id, publication.id, :complete)
+  end
+
+  # `Oli.Delivery.Sections.Audited.delete_section/2` owns its transaction, so it cannot run
+  # inside the one that retires the failed section and builds its replacement.
+  defp retire_section(section) do
+    with {:ok, retired} <- section |> Section.changeset(%{status: :deleted}) |> Repo.update() do
+      SectionCache.clear(retired.slug, [:ordered_container_labels])
+      {:ok, retired}
     end
   end
 end

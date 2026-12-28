@@ -1,12 +1,11 @@
 # Acceptance coverage: AC-019, AC-020, AC-021.
 defmodule Oli.GenAI.OperationsTest do
   use Oli.DataCase, async: false
-  alias Oli.GenAI
-  alias Oli.GenAI.{Diagnostics, Operations}
+  alias Oli.GenAI.{Diagnostics, Operations, TestProviders}
 
   test "audit is secret-free after Provider credential rotation (AC-020, AC-021)" do
     {:ok, p} =
-      GenAI.create_provider(%{
+      TestProviders.create(%{
         name: "Audit",
         adapter: :open_ai,
         base_url: "https://example.test",
@@ -14,16 +13,20 @@ defmodule Oli.GenAI.OperationsTest do
       })
 
     {:ok, m} =
-      GenAI.create_registered_model(%{name: "Audit model", model: "a", provider_id: p.id})
+      Oli.GenAI.Audited.create(Oli.TestHelpers.audit_context(), :registered_model, %{
+        name: "Audit model",
+        model: "a",
+        provider_id: p.id
+      })
 
     {:ok, config} =
-      GenAI.create_service_config(%{
+      Oli.GenAI.Audited.create(Oli.TestHelpers.audit_context(), :service_config, %{
         name: "Audit config",
         primary_model_id: m.id,
         primary_pool_capacity: 7
       })
 
-    {:ok, _} = GenAI.update_provider(p, %{api_key: "rotated-secret"})
+    {:ok, _} = TestProviders.update(p, %{api_key: "rotated-secret"})
     audit = Operations.audit()
 
     refute Enum.any?(audit.model_issues, &(&1.model_id == m.id))

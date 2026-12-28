@@ -22,6 +22,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
 
   alias Oli.Repo
   alias Oli.Seeder
+  alias OliWeb.PreviewContext
   alias OliWeb.Delivery.Instructor.{PreviewPageContext, PreviewReturn, PreviewRoutes}
 
   describe "instructor basic page preview lesson" do
@@ -85,6 +86,20 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
       assert html =~ PreviewRoutes.lesson_path(section.slug, next_page_revision.slug)
       assert html =~ "return_to=%2Fsections%2F#{section.slug}%2Fremix%3Ffrom%3Dcurriculum"
       assert html =~ "id=\"bottom-bar-wrapper\""
+    end
+
+    test "records the instructor's outline panel preference", %{
+      conn: conn,
+      section: section,
+      page_revision: page_revision,
+      user: user
+    } do
+      {:ok, view, _html} = live(conn, PreviewRoutes.lesson_path(section.slug, page_revision.slug))
+
+      render_hook(view, "toggle_outline_sidebar", %{})
+
+      event = assert_audited(:preferences_changed, actor: user, source: :ui)
+      assert event.changes["page_outline_panel_active?"]["after"] == true
     end
 
     test "does not render the outline and notes toggles for graded preview pages", %{
@@ -1143,6 +1158,123 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
     end
   end
 
+  describe "page access conditions banner" do
+    setup [:setup_preview_section]
+
+    test "shows the banner with both links on a gated page", %{
+      conn: conn,
+      section: section,
+      page_revision: page_revision
+    } do
+      section = gate_resource_fixture(section, page_revision.resource_id)
+
+      {:ok, view, _html} =
+        live(conn, PreviewRoutes.lesson_path(section.slug, page_revision.slug))
+
+      assert has_element?(
+               view,
+               "#page-access-conditions-banner-label",
+               "Page Access Conditions"
+             )
+
+      assert has_element?(
+               view,
+               "#page-access-conditions-banner[role='note']",
+               "There are gating conditions applied to this page."
+             )
+
+      refute has_element?(view, "#page-access-conditions-banner", "Instructor preview note")
+
+      assert has_element?(
+               view,
+               "#page-access-conditions-banner a[href='/sections/#{section.slug}/assessment_settings/settings/all']",
+               "assessment settings"
+             )
+
+      assert has_element?(
+               view,
+               "#page-access-conditions-banner a[href='/sections/#{section.slug}/gating_and_scheduling']",
+               "advanced gating tool"
+             )
+    end
+
+    test "shows the banner on a gated practice page", %{
+      conn: conn,
+      section: section,
+      next_page_revision: next_page_revision
+    } do
+      section = gate_resource_fixture(section, next_page_revision.resource_id)
+
+      {:ok, view, _html} =
+        live(conn, PreviewRoutes.lesson_path(section.slug, next_page_revision.slug))
+
+      assert has_element?(
+               view,
+               "#page-access-conditions-banner-label",
+               "Page Access Conditions"
+             )
+    end
+
+    test "shows the banner on a page under a gated container", %{
+      conn: conn,
+      section: section,
+      page_revision: page_revision,
+      container: container
+    } do
+      section = gate_resource_fixture(section, container.resource.id)
+
+      {:ok, view, _html} =
+        live(conn, PreviewRoutes.lesson_path(section.slug, page_revision.slug))
+
+      assert has_element?(view, "#page-access-conditions-banner")
+    end
+
+    test "does not show the banner on a page without gating conditions", %{
+      conn: conn,
+      section: section,
+      page_revision: page_revision
+    } do
+      {:ok, view, _html} =
+        live(conn, PreviewRoutes.lesson_path(section.slug, page_revision.slug))
+
+      refute has_element?(view, "#page-access-conditions-banner")
+    end
+
+    test "shows the banner above a gated adaptive page", %{
+      conn: conn,
+      section: section,
+      adaptive_page_revision: adaptive_page_revision
+    } do
+      section = gate_resource_fixture(section, adaptive_page_revision.resource_id)
+
+      html =
+        conn
+        |> get(PreviewRoutes.adaptive_page_path(section.slug, adaptive_page_revision.slug))
+        |> html_response(200)
+
+      document = Floki.parse_document!(html)
+
+      assert Floki.find(document, "#delivery_container.page-access-conditions") != []
+      assert Floki.find(document, "#page-access-conditions-banner[role='note']") != []
+    end
+
+    test "does not show the banner above an adaptive page without gating conditions", %{
+      conn: conn,
+      section: section,
+      adaptive_page_revision: adaptive_page_revision
+    } do
+      html =
+        conn
+        |> get(PreviewRoutes.adaptive_page_path(section.slug, adaptive_page_revision.slug))
+        |> html_response(200)
+
+      document = Floki.parse_document!(html)
+
+      assert Floki.find(document, "#delivery_container.page-access-conditions") == []
+      assert Floki.find(document, "#page-access-conditions-banner") == []
+    end
+  end
+
   describe "instructor route scopes and legacy preview links" do
     setup [:setup_preview_section]
 
@@ -1258,7 +1390,9 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
       end
 
       visited_conn =
-        Plug.Test.init_test_session(other_conn, %{"visited_sections" => %{section.slug => true}})
+        Plug.Test.init_test_session(other_conn, %{
+          "visited_sections" => %{section.slug => other_instructor.id}
+        })
 
       for path <- [
             "/sections/#{section.slug}/instructor",
@@ -1462,14 +1596,21 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
         |> log_in_user(unenrolled_user)
         |> log_in_author(admin)
 
-      {:ok, view, _html} = live(admin_conn, "/sections/#{section.slug}/learn")
+      # Entering from the section's management pages starts the admin's preview.
+      {:ok, view, _html} =
+        live(admin_conn, PreviewContext.entry_path("/sections/#{section.slug}/learn"))
 
       assert has_element?(view, "#instructor-preview-header[data-preview-view='student']")
 
       assert has_element?(
                view,
-               ~s|#preview-view-option-instructor[data-href="/sections/#{section.slug}/instructor/learn"]|
+               ~s|#preview-view-option-instructor[data-href^="/sections/#{section.slug}/instructor/learn?"]|
              )
+
+      # Without a preview context the tab runs as the logged-in user, so it shows no preview header.
+      {:ok, view, _html} = live(admin_conn, "/sections/#{section.slug}/learn")
+
+      refute has_element?(view, "#instructor-preview-header")
     end
 
     test "disables the other view when the page has no equivalent", %{
@@ -1767,7 +1908,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
     map = Seeder.add_page(map, second_page_attrs, :container, :next_page)
 
     {:ok, publication} =
-      Oli.Publishing.publish_project(map.project, "preview lesson", map.author.id)
+      Oli.TestHelpers.publish_project_fixture(map.project, "preview lesson", map.author.id)
 
     map =
       map
@@ -1778,7 +1919,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
     page_section_resource = Sections.get_section_resource(map.section.id, map.page.resource.id)
 
     {:ok, _updated_section_resource} =
-      Sections.update_section_resource(page_section_resource, %{
+      put_section_resource_fields(page_section_resource, %{
         collab_space_config: %CollabSpaceConfig{status: :enabled}
       })
 
@@ -1801,7 +1942,8 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
      section: map.section,
      page_revision: map.page.revision,
      next_page_revision: map.next_page.revision,
-     adaptive_page_revision: map.adaptive_page_revision}
+     adaptive_page_revision: map.adaptive_page_revision,
+     container: map.container}
   end
 
   defp setup_activity_bank_selection_preview(conn, opts \\ []) do
@@ -1994,7 +2136,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
     map = Seeder.add_page(map, page_attrs, :container, :page)
 
     {:ok, publication} =
-      Oli.Publishing.publish_project(map.project, "mixed preview page", map.author.id)
+      Oli.TestHelpers.publish_project_fixture(map.project, "mixed preview page", map.author.id)
 
     map =
       map
@@ -2081,7 +2223,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
     map = Seeder.add_page(map, page_attrs, :container, :page)
 
     {:ok, publication} =
-      Oli.Publishing.publish_project(map.project, "jump preview page", map.author.id)
+      Oli.TestHelpers.publish_project_fixture(map.project, "jump preview page", map.author.id)
 
     map =
       map
@@ -2188,7 +2330,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
     map = Seeder.add_page(map, page_attrs, :container, :page)
 
     {:ok, publication} =
-      Oli.Publishing.publish_project(map.project, "bank coverage preview", map.author.id)
+      Oli.TestHelpers.publish_project_fixture(map.project, "bank coverage preview", map.author.id)
 
     map =
       map
@@ -2371,7 +2513,7 @@ defmodule OliWeb.Delivery.Instructor.PreviewLessonLiveTest do
     map = Seeder.add_page(map, page_attrs, :container, :page)
 
     {:ok, publication} =
-      Oli.Publishing.publish_project(map.project, "lo preview test", map.author.id)
+      Oli.TestHelpers.publish_project_fixture(map.project, "lo preview test", map.author.id)
 
     map =
       map

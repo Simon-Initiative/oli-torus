@@ -63,25 +63,39 @@ defmodule Oli.Delivery.Attempts.PageLifecycle.GradeUpdateWorker do
 
   """
   def create(section_id, resource_access_id, update_type) do
-    case Oli.Delivery.Attempts.PageLifecycle.GradeUpdateWorker.new(
-           %{resource_access_id: resource_access_id, type: update_type, section_id: section_id},
-           replace: [:args]
-         )
-         |> Oban.insert() do
+    case enqueue(section_id, resource_access_id, update_type) do
       {:ok, job} ->
-        Oli.Delivery.Attempts.PageLifecycle.Broadcaster.broadcast_lms_grade_update(
-          section_id,
-          resource_access_id,
-          job,
-          :queued,
-          nil
-        )
-
+        broadcast_queued(section_id, resource_access_id, job)
         {:ok, job}
 
       e ->
         e
     end
+  end
+
+  @doc """
+  Inserts a grade update job like `create/3`, without broadcasting `:queued`. A caller inside a
+  transaction broadcasts with `broadcast_queued/3` after it commits.
+  """
+  @spec enqueue(integer(), integer(), atom()) :: {:ok, Oban.Job.t()} | {:error, term()}
+  def enqueue(section_id, resource_access_id, update_type) do
+    Oli.Delivery.Attempts.PageLifecycle.GradeUpdateWorker.new(
+      %{resource_access_id: resource_access_id, type: update_type, section_id: section_id},
+      replace: [:args]
+    )
+    |> Oban.insert()
+  end
+
+  @doc "Broadcasts that the grade update `job` is queued."
+  @spec broadcast_queued(integer(), integer(), Oban.Job.t()) :: :ok | {:error, term()}
+  def broadcast_queued(section_id, resource_access_id, job) do
+    Oli.Delivery.Attempts.PageLifecycle.Broadcaster.broadcast_lms_grade_update(
+      section_id,
+      resource_access_id,
+      job,
+      :queued,
+      nil
+    )
   end
 
   @impl Oban.Worker

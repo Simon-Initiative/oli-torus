@@ -142,7 +142,7 @@ defmodule OliWeb.UserAuthTest do
         conn |> fetch_cookies() |> UserAuth.log_in_user(user, %{"remember_me" => "true"})
 
       %{value: cookie} = remembered.resp_cookies[@remember_me_cookie]
-      Accounts.delete_user_session_token(get_session(remembered, :user_token))
+      Oli.TestHelpers.delete_user_session_token_fixture(get_session(remembered, :user_token))
 
       conn =
         conn
@@ -319,7 +319,7 @@ defmodule OliWeb.UserAuthTest do
     end
 
     test "requires user to confirm email", %{conn: conn, user: user} do
-      {:ok, user} = Accounts.update_user(user, %{email_confirmed_at: nil})
+      {:ok, user} = Oli.TestHelpers.update_account_fixture(user, %{email_confirmed_at: nil})
 
       conn =
         conn
@@ -350,7 +350,7 @@ defmodule OliWeb.UserAuthTest do
 
     test "does not required user to confirm email when skip_email_verification set",
          %{conn: conn, user: user} do
-      {:ok, user} = Accounts.update_user(user, %{email_confirmed_at: nil})
+      {:ok, user} = Oli.TestHelpers.update_account_fixture(user, %{email_confirmed_at: nil})
 
       conn =
         conn

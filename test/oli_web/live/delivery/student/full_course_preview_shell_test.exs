@@ -7,13 +7,12 @@ defmodule OliWeb.Delivery.Student.FullCoursePreviewShellTest do
 
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Delivery.{ProjectPreview, Sections}
-  alias Oli.Publishing
   alias Oli.Repo
   alias Oli.Seeder
 
   setup %{conn: conn} do
     %{project: project, author: author, revision1: page} = Seeder.base_project_with_resource2()
-    {:ok, _publication} = Publishing.publish_project(project, "publish", author.id)
+    {:ok, _publication} = Oli.TestHelpers.publish_project_fixture(project, "publish", author.id)
     ProjectPreview.request(project)
     Oban.drain_queue(queue: :updates, with_safety: true, with_scheduled: true)
     %{slug: slug} = ProjectPreview.current_section(project.id)
@@ -88,7 +87,9 @@ defmodule OliWeb.Delivery.Student.FullCoursePreviewShellTest do
             {~p"/sections/#{section.slug}/preview/learn", ~p"/sections/#{section.slug}/learn"}
           ] do
         conn = build_conn() |> log_in_user(student) |> log_in_author(admin) |> get(path)
-        assert redirected_to(conn) == delivery_path, path
+
+        # The redirect may also carry the admin's preview context in its query.
+        assert URI.parse(redirected_to(conn)).path == delivery_path, path
       end
 
       # LiveView navigation into the section skips the HTTP plug, so the mount hook also redirects.

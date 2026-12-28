@@ -3,8 +3,10 @@ defmodule Oli.Scenarios.Directives.CertificateHandler do
   Configures certificate settings on a scenario section or product target.
   """
 
-  alias Oli.Delivery.Certificates
-  alias Oli.Delivery.Sections
+  alias Oli.Accounts.Author
+  alias Oli.Auditing.Context
+  alias Oli.Delivery.Certificates.Audited, as: CertificatesAudited
+  alias Oli.Delivery.Sections.Audited, as: SectionsAudited
   alias Oli.Scenarios.DirectiveTypes.{CertificateDirective, ExecutionState}
   alias Oli.Scenarios.Directives.CertificateSupport
   alias Oli.Scenarios.Engine
@@ -14,8 +16,9 @@ defmodule Oli.Scenarios.Directives.CertificateHandler do
         %ExecutionState{} = state
       ) do
     with {:ok, target_type, target} <- CertificateSupport.resolve_target(state, target_name),
-         {:ok, updated_target} <- Sections.update_section(target, %{certificate_enabled: enabled}),
-         {:ok, _certificate} <- maybe_upsert_certificate(updated_target, directive) do
+         {:ok, updated_target} <-
+           SectionsAudited.set_certificate_enabled(audit_context(state), target, enabled),
+         {:ok, _certificate} <- maybe_upsert_certificate(state, updated_target, directive) do
       updated_state =
         case target_type do
           :section -> Engine.put_section(state, target_name, updated_target)
@@ -29,23 +32,24 @@ defmodule Oli.Scenarios.Directives.CertificateHandler do
     end
   end
 
-  defp maybe_upsert_certificate(_section, %CertificateDirective{enabled: false}),
+  defp maybe_upsert_certificate(_state, _section, %CertificateDirective{enabled: false}),
     do: {:ok, :disabled}
 
-  defp maybe_upsert_certificate(section, %CertificateDirective{} = directive) do
-    attrs =
-      section
-      |> build_certificate_attrs(directive)
-      |> Map.put(:section_id, section.id)
+  defp maybe_upsert_certificate(state, section, %CertificateDirective{} = directive) do
+    attrs = build_certificate_attrs(section, directive)
 
-    case Certificates.get_certificate_by(%{section_id: section.id}) do
-      nil ->
-        Certificates.create(attrs)
-
-      certificate ->
-        Certificates.update_certificate(certificate, attrs)
-    end
+    CertificatesAudited.save_certificate_settings(
+      audit_context(state),
+      section,
+      attrs,
+      Map.keys(attrs)
+    )
   end
+
+  defp audit_context(%{current_author: %Author{} = author}),
+    do: Context.for_actor(author, source: :scenario)
+
+  defp audit_context(_state), do: Context.for_system(:playwright_setup, source: :scenario)
 
   defp build_certificate_attrs(section, %CertificateDirective{
          thresholds: thresholds,

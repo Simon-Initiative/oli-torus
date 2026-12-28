@@ -9,7 +9,6 @@ defmodule Oli.CloneTest do
   alias Oli.Publishing.AuthoringResolver
   alias Oli.Authoring.Locks
   alias Oli.Authoring.MediaLibrary
-  alias Oli.Authoring.Course
   alias Oli.Authoring.Course.Project
   alias Oli.Authoring.Course.Family
   alias Oli.Authoring.Clone
@@ -33,7 +32,7 @@ defmodule Oli.CloneTest do
     } do
       refute Oli.Publishing.needs_new_revision_for_edit?(project.slug, revision1.id)
 
-      {:ok, _} = Clone.clone_project(project.slug, author2)
+      {:ok, _} = Oli.TestHelpers.duplicate_project_fixture(project.slug, author2)
       assert Oli.Publishing.needs_new_revision_for_edit?(project.slug, revision1.id)
     end
   end
@@ -41,7 +40,9 @@ defmodule Oli.CloneTest do
   describe "project duplication" do
     setup do
       project_map = Oli.Seeder.base_project_with_resource2()
-      _survey_revision = Course.create_project_survey(project_map.project, project_map.author.id)
+
+      _survey_revision =
+        Oli.TestHelpers.create_project_survey_fixture(project_map.project, project_map.author)
 
       project =
         Repo.get!(Oli.Authoring.Course.Project, project_map.project.id)
@@ -55,7 +56,7 @@ defmodule Oli.CloneTest do
       )
 
       {:ok, duplicated_project} =
-        Clone.clone_project(project.slug, project_map.author2)
+        Oli.TestHelpers.duplicate_project_fixture(project.slug, project_map.author2)
 
       Map.put(
         Map.put(project_map, :project, project),
@@ -91,7 +92,7 @@ defmodule Oli.CloneTest do
              )
 
       # Clone the project
-      {:ok, duplicated_project} = Clone.clone_project(project.slug, author2)
+      {:ok, duplicated_project} = Oli.TestHelpers.duplicate_project_fixture(project.slug, author2)
 
       duplicated_publication =
         Publishing.project_working_publication(duplicated_project.slug)
@@ -147,14 +148,14 @@ defmodule Oli.CloneTest do
       refute Clone.already_has_clone?(project.slug, author)
 
       # Clone the project again for author2
-      Clone.clone_project(project.slug, author2)
+      Oli.TestHelpers.duplicate_project_fixture(project.slug, author2)
       assert Clone.already_has_clone?(project.slug, author2)
       refute Clone.already_has_clone?(project.slug, author)
 
       assert Clone.existing_clones(project.slug, author2) |> Enum.count() == 2
 
       # Now clone it for the original author
-      {:ok, %{id: id}} = Clone.clone_project(project.slug, author)
+      {:ok, %{id: id}} = Oli.TestHelpers.duplicate_project_fixture(project.slug, author)
       assert Clone.already_has_clone?(project.slug, author)
 
       assert [%{id: ^id}] = Clone.existing_clones(project.slug, author)
@@ -184,7 +185,7 @@ defmodule Oli.CloneTest do
         |> Project.trusted_learning_model_changeset(%{learning_model_version: :lkt_aoa})
         |> Repo.update!()
 
-      assert {:ok, duplicated} = Clone.clone_project(project.slug, author2)
+      assert {:ok, duplicated} = Oli.TestHelpers.duplicate_project_fixture(project.slug, author2)
       assert duplicated.learning_model_version == :lkt_aoa
     end
 
@@ -198,7 +199,9 @@ defmodule Oli.CloneTest do
           |> Project.trusted_lo_well_formed_changeset(%{lo_well_formed: lo_well_formed})
           |> Repo.update!()
 
-        assert {:ok, duplicated} = Clone.clone_project(project.slug, author2)
+        assert {:ok, duplicated} =
+                 Oli.TestHelpers.duplicate_project_fixture(project.slug, author2)
+
         assert duplicated.lo_well_formed == lo_well_formed
       end)
     end
@@ -223,7 +226,8 @@ defmodule Oli.CloneTest do
           author
         )
 
-      assert {:ok, duplicated_project} = Clone.clone_project(project.slug, author2)
+      assert {:ok, duplicated_project} =
+               Oli.TestHelpers.duplicate_project_fixture(project.slug, author2)
 
       duplicated_publication =
         Publishing.project_working_publication(duplicated_project.slug)
@@ -309,7 +313,9 @@ defmodule Oli.CloneTest do
     test "clone_project/2 creates a new project with the author email in the name when optional field is passed in",
          %{project: project, author2: author2} do
       {:ok, duplicated} =
-        Clone.clone_project(project.slug, author2, author_in_project_title: true)
+        Oli.TestHelpers.duplicate_project_fixture(project.slug, author2,
+          author_in_project_title: true
+        )
 
       assert project.title <> " <#{author2.email}>" == duplicated.title
     end
@@ -362,7 +368,7 @@ defmodule Oli.CloneTest do
         status: :enabled
       )
 
-      {:ok, copy} = Clone.clone_project(project.slug, author2)
+      {:ok, copy} = Oli.TestHelpers.duplicate_project_fixture(project.slug, author2)
 
       copied_statuses =
         from(arp in Oli.Activities.ActivityRegistrationProject,
@@ -374,6 +380,11 @@ defmodule Oli.CloneTest do
 
       assert copied_statuses[disabled_activity.id] == :disabled
       assert copied_statuses[enabled_activity.id] == :enabled
+
+      event = assert_audited(:project_duplicated, project_id: copy.id)
+
+      assert event.details["copied_activity_registration_statuses"] ==
+               Map.new(copied_statuses, fn {id, status} -> {to_string(id), to_string(status)} end)
     end
 
     test "clone_project/2 gives the copy the original's tool grants only when the author can access the original",
@@ -404,18 +415,19 @@ defmodule Oli.CloneTest do
       end
 
       for tool <- [added_and_granted, granted_only] do
-        Repo.insert!(%LtiExternalToolProjectGrant{
-          deployment_id: tool.deployment_id,
-          project_id: project.id
-        })
+        {:ok, :granted} =
+          Oli.Lti.Audited.grant_project(audit_context(), tool.deployment_id, project.id)
       end
 
-      Repo.insert!(%LtiExternalToolProjectGrant{
-        deployment_id: granted_elsewhere.deployment_id,
-        project_id: other_project.id
-      })
+      {:ok, :granted} =
+        Oli.Lti.Audited.grant_project(
+          audit_context(),
+          granted_elsewhere.deployment_id,
+          other_project.id
+        )
 
-      {:ok, collaborator_copy} = Clone.clone_project(project.slug, collaborator)
+      {:ok, collaborator_copy} =
+        Oli.TestHelpers.duplicate_project_fixture(project.slug, collaborator)
 
       assert granted_deployments(collaborator_copy) ==
                MapSet.new([added_and_granted.deployment_id, granted_only.deployment_id])
@@ -423,7 +435,8 @@ defmodule Oli.CloneTest do
       refute added_without_grant.deployment_id in granted_deployments(collaborator_copy)
       refute granted_elsewhere.deployment_id in granted_deployments(collaborator_copy)
 
-      {:ok, non_collaborator_copy} = Clone.clone_project(project.slug, non_collaborator)
+      {:ok, non_collaborator_copy} =
+        Oli.TestHelpers.duplicate_project_fixture(project.slug, non_collaborator)
 
       assert Repo.get_by(Oli.Activities.ActivityRegistrationProject,
                project_id: non_collaborator_copy.id,
@@ -432,7 +445,8 @@ defmodule Oli.CloneTest do
 
       assert granted_deployments(non_collaborator_copy) == MapSet.new()
 
-      {:ok, content_admin_copy} = Clone.clone_project(project.slug, content_admin)
+      {:ok, content_admin_copy} =
+        Oli.TestHelpers.duplicate_project_fixture(project.slug, content_admin)
 
       assert granted_deployments(content_admin_copy) ==
                MapSet.new([added_and_granted.deployment_id, granted_only.deployment_id])
@@ -441,6 +455,30 @@ defmodule Oli.CloneTest do
                MapSet.new([added_and_granted.deployment_id, granted_only.deployment_id])
 
       assert granted_deployments(other_project) == MapSet.new([granted_elsewhere.deployment_id])
+
+      copies = [collaborator_copy, non_collaborator_copy, content_admin_copy]
+
+      audited_settings =
+        Enum.map(copies, fn copy ->
+          event = assert_audited(:project_duplicated, project_id: copy.id)
+
+          {event.details["copied_lti_deployment_ids"],
+           event.details["copied_activity_registration_statuses"]}
+        end)
+
+      copied_deployment_ids =
+        Enum.sort([added_and_granted.deployment_id, granted_only.deployment_id])
+
+      copied_statuses = %{
+        to_string(added_and_granted.activity_registration_id) => "enabled",
+        to_string(added_without_grant.activity_registration_id) => "enabled"
+      }
+
+      assert audited_settings == [
+               {copied_deployment_ids, copied_statuses},
+               {[], copied_statuses},
+               {copied_deployment_ids, copied_statuses}
+             ]
     end
 
     test "editing a cloned project revision -> in base project", %{
@@ -460,7 +498,13 @@ defmodule Oli.CloneTest do
         }
       }
 
-      PageEditor.edit(project.slug, base_revision.slug, author1.email, some_new_content)
+      Oli.Authoring.Audited.edit_page(
+        author_audit_context(),
+        project.slug,
+        base_revision.slug,
+        author1.email,
+        some_new_content
+      )
 
       author1_edit_revision = AuthoringResolver.from_resource_id(project.slug, page1.id)
       # Verify that editing created a new revision
@@ -490,7 +534,13 @@ defmodule Oli.CloneTest do
         }
       }
 
-      PageEditor.edit(duplicated.slug, duplicated_revision.slug, author2.email, some_new_content)
+      Oli.Authoring.Audited.edit_page(
+        author_audit_context(),
+        duplicated.slug,
+        duplicated_revision.slug,
+        author2.email,
+        some_new_content
+      )
 
       author2_edit_revision =
         AuthoringResolver.from_resource_id(duplicated.slug, duplicated_revision.resource_id)

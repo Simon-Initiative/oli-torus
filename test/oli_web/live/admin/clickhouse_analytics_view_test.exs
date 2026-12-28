@@ -136,7 +136,8 @@ defmodule OliWeb.Admin.ClickHouseAnalyticsViewTest do
   end
 
   test "shows current-operation progress and success messages for supported operations", %{
-    conn: conn
+    conn: conn,
+    admin: admin
   } do
     stub_clickhouse_http(%{
       database_exists: true,
@@ -161,6 +162,12 @@ defmodule OliWeb.Admin.ClickHouseAnalyticsViewTest do
     assert html =~ "Operation completed successfully."
     assert html =~ "COMPLETED"
     refute html =~ "Recent Operation History"
+
+    requested = assert_audited(:clickhouse_schema_change_requested, actor: admin)
+    assert {requested.source, requested.details["kind"]} == {:ui, "migrate_up"}
+
+    finished = assert_audited(:clickhouse_schema_change_finished, actor: admin)
+    assert {finished.source, finished.outcome} == {:job, :succeeded}
   end
 
   test "canceling migration confirmation modal does not start the operation", %{conn: conn} do

@@ -57,7 +57,7 @@ defmodule Oli.Plugs.ForceRequiredSurvey do
     else
       completed_surveys =
         Map.get(get_session(conn), @completed_surveys_key, %{})
-        |> Map.put(section_slug, true)
+        |> Map.put(section_slug, user.id)
 
       put_session(conn, @completed_surveys_key, completed_surveys)
     end
@@ -72,12 +72,14 @@ defmodule Oli.Plugs.ForceRequiredSurvey do
     end
   end
 
+  # The browser session is shared by every user logged in to it (a learner and an admin's
+  # preview), so the cache records which user completed the section's survey.
   defp has_completed_survey?(conn) do
     section_slug = conn.assigns.section.slug
 
-    case Map.get(get_session(conn), @completed_surveys_key) do
-      nil -> false
-      completed_section_surveys -> Map.get(completed_section_surveys, section_slug)
+    case {get_session(conn, @completed_surveys_key), conn.assigns[:current_user]} do
+      {%{^section_slug => user_id}, %{id: user_id}} -> true
+      _ -> false
     end
   end
 end
