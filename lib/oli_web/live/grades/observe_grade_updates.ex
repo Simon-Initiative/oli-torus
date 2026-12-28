@@ -2,6 +2,7 @@ defmodule OliWeb.Grades.ObserveGradeUpdatesView do
   use OliWeb, :live_view
 
   alias OliWeb.Common.{Breadcrumb, PagedTable}
+  alias Oli.Accounts.SyntheticUsers
   alias Oli.Delivery.Attempts.Core
   alias OliWeb.Router.Helpers, as: Routes
   alias OliWeb.Sections.Mount
@@ -63,16 +64,22 @@ defmodule OliWeb.Grades.ObserveGradeUpdatesView do
   end
 
   def handle_info({:lms_grade_update_result, payload}, socket) do
+    resource_access = Core.get_resource_access(payload.resource_access_id)
+
+    case SyntheticUsers.synthetic?(resource_access.user) do
+      true -> {:noreply, socket}
+      false -> {:noreply, add_update(socket, payload, resource_access)}
+    end
+  end
+
+  defp add_update(socket, payload, resource_access) do
     %Oli.Delivery.Attempts.PageLifecycle.GradeUpdatePayload{
-      resource_access_id: resource_access_id,
       job: %{attempt: attempt},
       status: status,
       details: details
     } = payload
 
     # Maintain a FIFO queue of the most recent status changes of grade update jobs
-
-    resource_access = Core.get_resource_access(resource_access_id)
 
     {_, updates} =
       [
@@ -93,11 +100,10 @@ defmodule OliWeb.Grades.ObserveGradeUpdatesView do
 
     {:ok, table_model} = ObserveTableModel.new(updates)
 
-    {:noreply,
-     assign(socket,
-       updates: updates,
-       table_model: table_model,
-       total_count: Enum.count(updates)
-     )}
+    assign(socket,
+      updates: updates,
+      table_model: table_model,
+      total_count: Enum.count(updates)
+    )
   end
 end
