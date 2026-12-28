@@ -17,7 +17,7 @@ defmodule Oli.Delivery.Sections.BlueprintTest do
 
   alias Oli.Resources.ResourceType
 
-  describe "get_authorized_blueprint_id/2" do
+  describe "get_authorized_certificate_section_id/2" do
     setup do
       author = insert(:author)
       project = insert(:project, authors: [author])
@@ -27,13 +27,13 @@ defmodule Oli.Delivery.Sections.BlueprintTest do
     end
 
     test "returns the blueprint ID for a project author", %{author: author, blueprint: blueprint} do
-      assert Blueprint.get_authorized_blueprint_id(blueprint.id, author) == blueprint.id
+      assert Blueprint.get_authorized_certificate_section_id(blueprint.id, author) == blueprint.id
     end
 
     test "admin access does not imply project authorship", %{blueprint: blueprint} do
       admin = insert(:author, system_role_id: SystemRole.role_id().content_admin)
 
-      assert Blueprint.get_authorized_blueprint_id(blueprint.id, admin) == blueprint.id
+      assert Blueprint.get_authorized_certificate_section_id(blueprint.id, admin) == blueprint.id
       refute Blueprint.is_author_of_blueprint?(blueprint.slug, admin.id)
     end
 
@@ -41,7 +41,7 @@ defmodule Oli.Delivery.Sections.BlueprintTest do
       other = insert(:author)
       insert(:project, authors: [other])
 
-      assert is_nil(Blueprint.get_authorized_blueprint_id(blueprint.id, other))
+      assert is_nil(Blueprint.get_authorized_certificate_section_id(blueprint.id, other))
     end
 
     for status <- [:pending_confirmation, :rejected] do
@@ -57,8 +57,15 @@ defmodule Oli.Delivery.Sections.BlueprintTest do
           status: unquote(status)
         )
 
-        assert is_nil(Blueprint.get_authorized_blueprint_id(blueprint.id, invitee))
+        assert is_nil(Blueprint.get_authorized_certificate_section_id(blueprint.id, invitee))
       end
+    end
+
+    test "returns a course section ID for an admin", %{project: project} do
+      admin = insert(:author, system_role_id: SystemRole.role_id().content_admin)
+      section = insert(:section, type: :enrollable, base_project: project)
+
+      assert Blueprint.get_authorized_certificate_section_id(section.id, admin) == section.id
     end
 
     test "rejects a course section even for its project author", %{
@@ -67,11 +74,11 @@ defmodule Oli.Delivery.Sections.BlueprintTest do
     } do
       section = insert(:section, type: :enrollable, base_project: project)
 
-      assert is_nil(Blueprint.get_authorized_blueprint_id(section.id, author))
+      assert is_nil(Blueprint.get_authorized_certificate_section_id(section.id, author))
     end
 
     test "returns nil for a missing blueprint", %{author: author} do
-      assert is_nil(Blueprint.get_authorized_blueprint_id(-1, author))
+      assert is_nil(Blueprint.get_authorized_certificate_section_id(-1, author))
     end
   end
 

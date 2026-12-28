@@ -2,6 +2,7 @@ defmodule OliWeb.GrantedCertificatesControllerTest do
   use OliWeb.ConnCase
 
   import Oli.Factory
+  import Phoenix.LiveViewTest
 
   alias Oli.Accounts.SystemRole
 
@@ -65,14 +66,54 @@ defmodule OliWeb.GrantedCertificatesControllerTest do
       end
     end
 
-    test "denies a course section ID even for an admin", %{conn: conn} do
-      admin = insert(:author, system_role_id: SystemRole.role_id().system_admin)
-      section = insert(:section, type: :enrollable)
+    test "denies a course section ID for an author with access to its template", %{conn: conn} do
+      {:ok, conn: conn, author: author} = author_conn(%{conn: conn})
+      project = insert(:project, authors: [author])
+      product = insert(:section, type: :blueprint, base_project: project)
+
+      section =
+        insert(:section, type: :enrollable, base_project: project, blueprint_id: product.id)
 
       assert conn
-             |> log_in_author(admin)
              |> get(~p"/authoring/products/#{section.id}/downloads/granted_certificates")
              |> response(404)
+    end
+
+    test "admins can download only a course section's certificates from its settings page", %{
+      conn: conn
+    } do
+      admin = insert(:author, system_role_id: SystemRole.role_id().system_admin)
+      product = insert(:section, type: :blueprint)
+
+      [section, other_section] =
+        insert_pair(:section,
+          type: :enrollable,
+          blueprint_id: product.id,
+          certificate_enabled: true
+        )
+
+      [granted, other_granted] =
+        for s <- [section, other_section] do
+          insert(:granted_certificate,
+            certificate: insert(:certificate, section: s),
+            state: :earned
+          )
+        end
+
+      conn = log_in_author(conn, admin)
+
+      {:ok, view, _html} =
+        live(
+          conn,
+          ~p"/sections/#{section.slug}/certificate_settings?active_tab=credentials_issued"
+        )
+
+      download_path = ~p"/authoring/products/#{section.id}/downloads/granted_certificates"
+      assert has_element?(view, "a[href='#{download_path}']", "Download CSV")
+
+      csv = conn |> get(download_path) |> response(200)
+      assert csv =~ granted.user.email
+      refute csv =~ other_granted.user.email
     end
   end
 end

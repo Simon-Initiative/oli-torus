@@ -67,33 +67,33 @@ defmodule Oli.Delivery.Sections.Blueprint do
   end
 
   @doc """
-  Returns the blueprint ID for certificate downloads by admins or authors with
-  accepted membership in its base project. Returns nil when access is denied.
+  Returns the section ID when the author can download its granted certificates.
+
+  Admins can download from any blueprint or course section. Other authors can only
+  download from blueprints whose base project they are an accepted member of.
+  Returns nil when access is denied.
   """
-  def get_authorized_blueprint_id(product_id, %Author{} = author) do
+  def get_authorized_certificate_section_id(section_id, %Author{} = author) do
     query =
       case Accounts.at_least_content_admin?(author) do
         true ->
-          blueprints()
+          Section
 
         false ->
           authored_blueprints(author.id) |> where([_, membership], membership.status == :accepted)
       end
 
     query
-    |> where([s], s.id == ^product_id)
+    |> where([s], s.id == ^section_id)
     |> select([s], s.id)
     |> Repo.one()
   end
 
-  defp blueprints do
-    from s in Section, where: s.type == :blueprint
-  end
-
   defp authored_blueprints(author_id) do
-    from s in blueprints(),
+    from s in Section,
       join: a in AuthorProject,
-      on: a.project_id == s.base_project_id and a.author_id == ^author_id
+      on: a.project_id == s.base_project_id and a.author_id == ^author_id,
+      where: s.type == :blueprint
   end
 
   @doc """
