@@ -3,6 +3,7 @@
 // Implements the listbox pattern: the trigger exposes aria-expanded and controls a listbox whose
 // options expose aria-selected. Choosing the other view navigates with a full page load, so the
 // announcement and the focus restore happen on the next page via sessionStorage.
+import { withPreviewContextUrl } from '../phoenix/preview_context';
 
 const SWITCHED_VIEW_KEY = 'torus-preview-view-switched';
 const ANNOUNCEMENT_DELAY_MS = 500;
@@ -60,7 +61,7 @@ export const initPreviewViewSelector = (root: HTMLElement): Cleanup => {
     }
 
     rememberSwitchedView(option.dataset.label || '');
-    window.location.assign(href);
+    window.location.assign(withPreviewContextUrl(href));
   };
 
   const onTriggerClick = () => (isOpen() ? close(true) : open());

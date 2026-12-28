@@ -7,25 +7,6 @@ defmodule Oli.Delivery.Sections.SectionInvites do
   alias Oli.Repo
 
   @doc """
-  Creates a section invite with slug and expiration date of 1 week later when given a section_id.
-  """
-  def create_default_section_invite(section_id) do
-    create_section_invite(%{
-      section_id: section_id,
-      date_expires: expire_after(Sections.get_section!(section_id), now(), :one_week)
-    })
-  end
-
-  @doc """
-  Creates a section invite with no default attrs. Requires attrs to be provided.
-  """
-  def create_section_invite(attrs \\ %{}) do
-    %SectionInvite{}
-    |> SectionInvite.changeset(attrs)
-    |> Repo.insert()
-  end
-
-  @doc """
   Gets a section invite by slug.
   """
   def get_section_invite(slug) when is_binary(slug) do

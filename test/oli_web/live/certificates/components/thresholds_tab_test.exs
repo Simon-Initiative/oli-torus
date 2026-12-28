@@ -25,7 +25,8 @@ defmodule OliWeb.Certificates.Components.ThresholdsTabTest do
         certificate: certificate,
         active_tab: active_tab,
         graded_pages: graded_pages,
-        read_only: false
+        read_only: false,
+        actor: insert(:author)
       }
 
       {:ok, lcd, _html} = live_component_isolated(ctx.conn, ThresholdsTab, attrs)
@@ -76,7 +77,8 @@ defmodule OliWeb.Certificates.Components.ThresholdsTabTest do
         certificate: certificate,
         active_tab: active_tab,
         graded_pages: graded_pages,
-        read_only: false
+        read_only: false,
+        actor: insert(:author)
       }
 
       {:ok, lcd, _html} = live_component_isolated(ctx.conn, ThresholdsTab, attrs)
@@ -115,7 +117,8 @@ defmodule OliWeb.Certificates.Components.ThresholdsTabTest do
         certificate: certificate,
         active_tab: active_tab,
         graded_pages: graded_pages,
-        read_only: false
+        read_only: false,
+        actor: insert(:author)
       }
 
       {:ok, lcd, _html} = live_component_isolated(ctx.conn, ThresholdsTab, attrs)
@@ -152,7 +155,8 @@ defmodule OliWeb.Certificates.Components.ThresholdsTabTest do
             certificate: ctx.certificate,
             active_tab: :thresholds,
             graded_pages: [],
-            read_only: false
+            read_only: false,
+            actor: insert(:author)
           })
 
         lcd
@@ -188,7 +192,8 @@ defmodule OliWeb.Certificates.Components.ThresholdsTabTest do
         certificate: certificate,
         active_tab: active_tab,
         graded_pages: graded_pages,
-        read_only: false
+        read_only: false,
+        actor: insert(:author)
       }
 
       {:ok, lcd, _html} = live_component_isolated(ctx.conn, ThresholdsTab, attrs)
@@ -220,6 +225,55 @@ defmodule OliWeb.Certificates.Components.ThresholdsTabTest do
       # all checkboxes are unchecked
       refute has_element?(lcd, "input[name=\"#{gp1.resource_id}\"]:checked")
       refute has_element?(lcd, "input[name=\"#{gp2.resource_id}\"]:checked")
+    end
+  end
+
+  describe "thresholds component audit" do
+    setup [:setup_data]
+
+    test "a save records the change with the actor and ignores a crafted section", ctx do
+      actor = insert(:author)
+      other = insert(:section)
+
+      {:ok, lcd, _html} =
+        live_component_isolated(ctx.conn, ThresholdsTab, %{
+          id: "thresholds_component",
+          section: ctx.product,
+          certificate: ctx.certificate,
+          active_tab: :thresholds,
+          graded_pages: [],
+          read_only: false,
+          actor: actor
+        })
+
+      lcd
+      |> element("#certificate_form")
+      |> render_submit(%{
+        "certificate" => %{
+          "section_id" => "#{other.id}",
+          "min_percentage_for_completion" => "80",
+          "min_percentage_for_distinction" => "90"
+        }
+      })
+
+      certificate = Oli.Repo.get!(Certificate, ctx.certificate.id)
+
+      assert {certificate.section_id, certificate.min_percentage_for_completion} ==
+               {ctx.product.id, 80.0}
+
+      assert Certificates.get_certificate_by(%{section_id: other.id}) == nil
+
+      event =
+        assert_audited(:certificate_settings_changed,
+          entity_id: "#{certificate.id}",
+          actor: actor,
+          source: :ui
+        )
+
+      assert event.section_id == ctx.product.id
+
+      assert event.changes["min_percentage_for_completion"] ==
+               %{"operation" => "set", "before" => 50.0, "after" => 80.0}
     end
   end
 

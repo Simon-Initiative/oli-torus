@@ -2,8 +2,8 @@
 defmodule OliWeb.GenAI.RegisteredModelsViewTest do
   use OliWeb.ConnCase
   import Phoenix.LiveViewTest
-  alias Oli.GenAI
   alias Oli.GenAI.Completions.RegisteredModel
+  alias Oli.GenAI.TestProviders
   @route "/admin/gen_ai/registered_models"
 
   describe "authorized model administration (AC-003, AC-018, AC-021)" do
@@ -12,10 +12,10 @@ defmodule OliWeb.GenAI.RegisteredModelsViewTest do
     test "edits Provider membership, designation and timeouts without legacy controls", %{
       conn: conn
     } do
-      {:ok, provider} = GenAI.create_provider(%{name: "Local test", adapter: :null})
+      {:ok, provider} = TestProviders.create(%{name: "Local test", adapter: :null})
 
       {:ok, model} =
-        GenAI.create_registered_model(%{
+        Oli.GenAI.Audited.create(Oli.TestHelpers.audit_context(), :registered_model, %{
           name: "Local model",
           model: "null",
           provider_id: provider.id
@@ -49,25 +49,25 @@ defmodule OliWeb.GenAI.RegisteredModelsViewTest do
 
     test "dependent configuration errors preserve model form and identify the blocked relationship",
          %{conn: conn} do
-      {:ok, provider} = GenAI.create_provider(%{name: "Main", adapter: :null})
-      {:ok, other} = GenAI.create_provider(%{name: "Other", adapter: :null})
+      {:ok, provider} = TestProviders.create(%{name: "Main", adapter: :null})
+      {:ok, other} = TestProviders.create(%{name: "Other", adapter: :null})
 
       {:ok, primary} =
-        GenAI.create_registered_model(%{
+        Oli.GenAI.Audited.create(Oli.TestHelpers.audit_context(), :registered_model, %{
           name: "Primary",
           model: "p",
           provider_id: provider.id
         })
 
       {:ok, secondary} =
-        GenAI.create_registered_model(%{
+        Oli.GenAI.Audited.create(Oli.TestHelpers.audit_context(), :registered_model, %{
           name: "Secondary",
           model: "s",
           provider_id: provider.id
         })
 
       {:ok, _} =
-        GenAI.create_service_config(%{
+        Oli.GenAI.Audited.create(Oli.TestHelpers.audit_context(), :service_config, %{
           name: "Dependent config",
           primary_model_id: primary.id,
           secondary_model_id: secondary.id
@@ -97,10 +97,10 @@ defmodule OliWeb.GenAI.RegisteredModelsViewTest do
     end
 
     test "model transport settings follow the selected Provider", %{conn: conn} do
-      {:ok, provider} = GenAI.create_provider(%{name: "Local", adapter: :null})
+      {:ok, provider} = TestProviders.create(%{name: "Local", adapter: :null})
 
       {:ok, other} =
-        GenAI.create_provider(%{
+        TestProviders.create(%{
           name: "Remote",
           adapter: :open_ai,
           base_url: "https://example.test",
@@ -108,7 +108,7 @@ defmodule OliWeb.GenAI.RegisteredModelsViewTest do
         })
 
       {:ok, model} =
-        GenAI.create_registered_model(%{
+        Oli.GenAI.Audited.create(Oli.TestHelpers.audit_context(), :registered_model, %{
           name: "Local model",
           model: "null",
           provider_id: provider.id
@@ -128,10 +128,10 @@ defmodule OliWeb.GenAI.RegisteredModelsViewTest do
     end
 
     test "model tests run asynchronously and show only a safe result", %{conn: conn} do
-      {:ok, provider} = GenAI.create_provider(%{name: "Local diagnostics", adapter: :null})
+      {:ok, provider} = TestProviders.create(%{name: "Local diagnostics", adapter: :null})
 
       {:ok, model} =
-        GenAI.create_registered_model(%{
+        Oli.GenAI.Audited.create(Oli.TestHelpers.audit_context(), :registered_model, %{
           name: "Diagnostic model",
           model: "null",
           provider_id: provider.id

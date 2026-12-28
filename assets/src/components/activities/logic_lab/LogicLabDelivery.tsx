@@ -24,6 +24,7 @@ import { safelySelectStringInputs } from 'data/activities/utils';
 import { configureStore } from 'state/store';
 import { DeliveryElement, DeliveryElementProps } from '../DeliveryElement';
 import { DeliveryElementProvider, useDeliveryElementContext } from '../DeliveryElementProvider';
+import { PreviewLimitationNotice } from '../common/delivery/PreviewLimitationNotice';
 import { castPartId } from '../common/utils';
 import { Manifest } from '../types';
 import {
@@ -331,6 +332,14 @@ const LogicLab: React.FC<LogicLabDeliveryProps> = () => {
       )}
       {loading === 'loaded' && baseUrl && (
         <div>
+          {mode === 'author_preview' && (
+            <div className="flex justify-end mb-1">
+              <PreviewLimitationNotice
+                contentType="Logic Lab"
+                message="You can open this lab in page preview, but scores are not recorded."
+              />
+            </div>
+          )}
           <ScoreAsYouGoHeaderBase
             // set batchScoring in all cases to suppress attempt number because it is meaningless
             // to students in LogicLab intended use with ScoreAsYouGo. Will show question ordinal.

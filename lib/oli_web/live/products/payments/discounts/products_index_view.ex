@@ -2,7 +2,9 @@ defmodule OliWeb.Products.Payments.Discounts.ProductsIndexView do
   use OliWeb, :live_view
   use OliWeb.Common.SortableTable.TableHandlers
 
+  alias Oli.Auditing.Context
   alias Oli.Delivery.{Sections, Paywall}
+  alias Oli.Delivery.Paywall.Audited
   alias Oli.Delivery.Sections.Section
   alias OliWeb.Common.{Breadcrumb, Listing}
   alias OliWeb.Products.Payments.Discounts.TableModel
@@ -85,9 +87,11 @@ defmodule OliWeb.Products.Payments.Discounts.ProductsIndexView do
   def handle_event("remove", %{"id" => id}, socket) do
     socket = clear_flash(socket)
 
-    discount = Paywall.get_discount_by!(%{id: String.to_integer(id)})
-
-    case Paywall.delete_discount(discount) do
+    case Audited.delete_discount(
+           Context.for_actor(socket.assigns.current_author, source: :ui),
+           {:product, socket.assigns.product},
+           String.to_integer(id)
+         ) do
       {:ok, _discount} ->
         discounts = Paywall.get_product_discounts(socket.assigns.product.id)
         {:ok, table_model} = TableModel.new(discounts, socket.assigns.ctx)

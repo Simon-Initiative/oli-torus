@@ -32,6 +32,10 @@
             full_course_preview_mode={assigns[:full_course_preview_mode]}
           />
           <div class="sticky top-0 z-[999]">
+            <OliWeb.Delivery.Student.GatingPreview.status
+              :if={assigns[:preview_view] == :student}
+              status={assigns[:gating_preview_status] || ""}
+            />
             <Components.Delivery.Layouts.instructor_preview_header
               :if={assigns[:preview_view] in [:instructor, :student]}
               view={@preview_view}
@@ -282,6 +286,7 @@
             }>
               {live_render(@socket, OliWeb.Dialogue.WindowLive,
                 session: %{
+                  "current_user_id" => assigns[:current_user] && @current_user.id,
                   "section_slug" => @section.slug,
                   "resource_id" => @page_context.page.resource_id,
                   "revision_id" => @page_context.page.id,

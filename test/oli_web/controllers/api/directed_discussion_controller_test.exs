@@ -384,6 +384,17 @@ defmodule OliWeb.Api.DirectedDiscussionControllerTest do
 
       assert %{"result" => "success"} = json_response(conn, 200)
 
+      event =
+        assert_audited(:thread_deleted,
+          section_id: section.id,
+          entity_id: "#{post.id}",
+          affected_user_id: user.id,
+          actor: user,
+          source: :api
+        )
+
+      assert event.details["post_kind"] == "discussion"
+
       # Wait for async task: a new attempt is created (original stays evaluated)
       Oli.TestHelpers.wait_until(
         fn ->
@@ -523,6 +534,9 @@ defmodule OliWeb.Api.DirectedDiscussionControllerTest do
                "error" => "User does not have permission to delete this post."
              } =
                json_response(conn, 200)
+
+      assert Collaboration.get_post_by(%{id: post.id}).status == :approved
+      assert audit_events(:thread_deleted, entity_id: "#{post.id}") == []
     end
   end
 
@@ -621,7 +635,7 @@ defmodule OliWeb.Api.DirectedDiscussionControllerTest do
                )
 
       # Delete the post (requirements no longer met)
-      Collaboration.delete_posts(post)
+      delete_post_fixture(post)
 
       # Get discussion (should trigger create-new-attempt check)
       conn =

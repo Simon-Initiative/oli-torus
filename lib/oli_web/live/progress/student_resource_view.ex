@@ -3,12 +3,13 @@ defmodule OliWeb.Progress.StudentResourceView do
 
   import Ecto.Query, warn: false
 
+  alias Oli.Auditing.Context
+  alias Oli.Delivery.Attempts
   alias Oli.Delivery.Attempts.Core
   alias Oli.Delivery.Attempts.Core.{ActivityAttempt, PartAttempt, ResourceAccess, ResourceAttempt}
   alias Oli.Accounts
   alias Oli.Delivery.Attempts.PageLifecycle.Broadcaster
   alias Oli.Delivery.Settings
-  alias Oli.CertificationEligibility
   alias Oli.Repo
   alias OliWeb.Common.{Breadcrumb, Confirm, Utils}
   alias OliWeb.Common.Properties.{Groups, Group, ReadOnly}
@@ -43,7 +44,7 @@ defmodule OliWeb.Progress.StudentResourceView do
           {:error, e} ->
             Mount.handle_error(socket, {:error, e})
 
-          {type, _, section} ->
+          {type, actor, section} ->
             resource_access = get_resource_access(resource_id, section_slug, user_id)
 
             resource_attempts =
@@ -75,6 +76,7 @@ defmodule OliWeb.Progress.StudentResourceView do
                changeset: changeset,
                breadcrumbs: set_breadcrumbs(type, section, user_id),
                section: section,
+               actor: actor,
                resource_access: resource_access,
                resource_attempts: resource_attempts,
                revision: revision,
@@ -330,10 +332,11 @@ defmodule OliWeb.Progress.StudentResourceView do
           socket.assigns.user.id
         ).scoring_strategy_id
 
-      case Core.delete_resource_attempt(
-             socket.assigns.delete_attempt_guid,
-             scoring_strategy_id,
-             socket.assigns[:current_author]
+      case Attempts.Audited.delete_attempt(
+             audit_context(socket),
+             socket.assigns.section,
+             attempt_target(socket, socket.assigns.delete_attempt_guid),
+             scoring_strategy_id
            ) do
         {:ok, _resource_access} ->
           {:noreply,
@@ -416,9 +419,10 @@ defmodule OliWeb.Progress.StudentResourceView do
         id -> id
       end
 
-    case Oli.Delivery.Attempts.PageLifecycle.finalize(
-           socket.assigns.section.slug,
-           attempt_guid,
+    case Attempts.Audited.submit_attempt_for_learner(
+           audit_context(socket),
+           socket.assigns.section,
+           attempt_target(socket, attempt_guid),
            datashop_session_id
          ) do
       {:ok, _} ->
@@ -513,8 +517,11 @@ defmodule OliWeb.Progress.StudentResourceView do
       ensure_no_nil(params, "score")
       |> ensure_no_nil("out_of")
 
-    case CertificationEligibility.update_resource_access_and_verify_qualification(
-           socket.assigns.resource_access,
+    case Attempts.Audited.override_score(
+           audit_context(socket),
+           socket.assigns.section,
+           socket.assigns.user.id,
+           socket.assigns.revision.resource_id,
            params
          ) do
       # Score is updated as provided, and it's formatted and rounded for display only
@@ -533,6 +540,9 @@ defmodule OliWeb.Progress.StudentResourceView do
 
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign(socket, changeset: changeset)}
+
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "Could not change the grade.")}
     end
   end
 
@@ -610,6 +620,17 @@ defmodule OliWeb.Progress.StudentResourceView do
       last_failed: fetch_last_failed(resource_access)
     )
   end
+
+  # The learner and page the view shows; the commands reject an attempt of anyone else
+  defp attempt_target(socket, attempt_guid) do
+    %{
+      user_id: socket.assigns.user.id,
+      resource_id: socket.assigns.revision.resource_id,
+      attempt_guid: attempt_guid
+    }
+  end
+
+  defp audit_context(socket), do: Context.for_actor(socket.assigns.actor, source: :ui)
 
   defp ensure_no_nil(params, key) do
     case Map.get(params, key) do

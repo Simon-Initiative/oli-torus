@@ -4,11 +4,12 @@ defmodule OliWeb.LaunchController do
 
   alias Oli.{Accounts, Repo}
   alias Oli.Accounts.User
+  alias Oli.Auditing.Context
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.Section
   alias Oli.Publishing.DeliveryResolver
   alias Lti_1p3.DataProviders.EctoProvider.Marshaler
-  alias Lti_1p3.Roles.{PlatformRoles, ContextRoles}
+  alias Lti_1p3.Roles.PlatformRoles
   alias OliWeb.Router.Helpers, as: Routes
   alias OliWeb.UserAuth
 
@@ -46,20 +47,28 @@ defmodule OliWeb.LaunchController do
             to: first_page_url
           )
         else
-          Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
-          Sections.mark_section_visited_for_student(section, user)
+          case Sections.Audited.self_enroll(Context.for_actor(user, source: :ui), section, user) do
+            {:ok, _enrollment} ->
+              Sections.mark_section_visited_for_student(section, user)
 
-          Accounts.update_user_platform_roles(
-            user,
-            Marshaler.from(user.platform_roles)
-            |> MapSet.new()
-            |> MapSet.put(PlatformRoles.get_role(:institution_learner))
-            |> MapSet.to_list()
-          )
+              Accounts.Audited.sync_platform_roles(
+                Context.for_actor(user, source: :ui),
+                user.id,
+                Marshaler.from(user.platform_roles)
+                |> MapSet.new()
+                |> MapSet.put(PlatformRoles.get_role(:institution_learner))
+                |> MapSet.to_list()
+              )
 
-          conn
-          |> UserAuth.create_session(user)
-          |> redirect(to: first_page_url)
+              conn
+              |> UserAuth.create_session(user)
+              |> redirect(to: first_page_url)
+
+            {:error, _reason} ->
+              conn
+              |> put_flash(:error, "We couldn't enroll you in this course. Please try again.")
+              |> redirect(to: ~p"/sections/#{section.slug}/enroll")
+          end
         end
       else
         {:error, :non_independent_user} ->

@@ -10,10 +10,7 @@ defmodule OliWeb.RemixSectionLiveTest do
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.SectionResource
-  alias Oli.Accounts
-  alias Oli.Authoring.Course
   alias OliWeb.Delivery.Instructor.PreviewRoutes
-  alias Oli.Publishing
 
   describe "remix section as admin" do
     setup [:setup_admin_session]
@@ -328,95 +325,9 @@ defmodule OliWeb.RemixSectionLiveTest do
       refute view |> has_element?(".remix_materials_table td", "Existing Product Page")
     end
 
-    test "add materials lists community product template sources for hidden instructor sessions",
-         %{
-           conn: conn,
-           project: project,
-           publication: publication,
-           source_project: source_project,
-           source_publication: source_publication
-         } do
-      community = insert(:community, %{global_access: false})
-
-      Oli.Repo.update_all(
-        from(project in Oli.Authoring.Course.Project, where: project.id == ^source_project.id),
-        set: [visibility: :selected]
-      )
-
-      product_source =
-        insert(:section, %{
-          base_project: source_project,
-          title: "Hidden Instructor Template Source",
-          type: :blueprint
-        })
-
-      {:ok, _product_source} =
-        Sections.create_section_resources(product_source, source_publication)
-
-      insert(:community_product_visibility, %{community: community, section: product_source})
-
-      unassociated_product_source =
-        insert(:section, %{
-          base_project: source_project,
-          title: "Hidden Instructor Unassociated Template Source",
-          type: :blueprint
-        })
-
-      {:ok, _unassociated_product_source} =
-        Sections.create_section_resources(unassociated_product_source, source_publication)
-
-      target_section =
-        insert(:section, %{
-          base_project: project,
-          title: "Hidden Instructor Enrollable Target",
-          type: :enrollable
-        })
-
-      {:ok, _target_section} = Sections.create_section_resources(target_section, publication)
-      {:ok, {hidden_instructor, _token}} = Sections.fetch_hidden_instructor(target_section.id)
-
-      conn = log_in_user(conn, hidden_instructor)
-
-      {:ok, view, _html} = live(conn, ~p"/sections/#{target_section.slug}/remix")
-
-      view
-      |> element("button[phx-click='show_add_materials_modal']")
-      |> render_click()
-
-      view
-      |> element("form[phx-change='HierarchyPicker.publications_text_search']")
-      |> render_change(%{"text_search" => "Hidden Instructor Unassociated Template Source"})
-
-      refute view
-             |> has_element?(
-               ".hierarchy table > tbody tr",
-               "Hidden Instructor Unassociated Template Source"
-             )
-
-      view
-      |> element("form[phx-change='HierarchyPicker.publications_text_search']")
-      |> render_change(%{"text_search" => "Hidden Instructor Template Source"})
-
-      assert view
-             |> has_element?(
-               ".hierarchy table > tbody tr",
-               "Hidden Instructor Template Source"
-             )
-
-      assert view |> has_element?(".hierarchy table > tbody tr", "Product/Template")
-
-      view
-      |> element(
-        ".hierarchy table > tbody tr button[phx-click='HierarchyPicker.select_publication']",
-        "Hidden Instructor Template Source"
-      )
-      |> render_click()
-
-      assert view |> has_element?(".hierarchy > div[id^=\"hierarchy_item_\"]", "Elixir Page")
-    end
-
     test "remix section remove and save (including last course material)", %{
       conn: conn,
+      admin: admin,
       section: section
     } do
       {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}/remix")
@@ -433,6 +344,14 @@ defmodule OliWeb.RemixSectionLiveTest do
       assert render(view) =~ "<p>There&#39;s nothing here.</p>"
 
       assert view |> element("#save") |> render_click() =~ "Your work has been saved."
+
+      # Every removed entry is recorded as the admin
+      assert [_ | _] = events = audit_events(:section_remix_saved, section_id: section.id)
+
+      for event <- events do
+        assert {event.actor_type, event.author_id, event.source} == {:author, admin.id, :ui}
+        refute Map.has_key?(event.changes["position"], "after")
+      end
     end
   end
 
@@ -582,6 +501,7 @@ defmodule OliWeb.RemixSectionLiveTest do
 
     test "saving redirects instructor correctly", %{
       conn: conn,
+      instructor: instructor,
       map: %{
         section_1: section
       }
@@ -594,6 +514,14 @@ defmodule OliWeb.RemixSectionLiveTest do
       render_hook(view, "reorder", %{"sourceIndex" => "0", "dropIndex" => "2"})
 
       assert view |> element("#save") |> render_click() =~ "Your work has been saved."
+
+      # The reordered entries are recorded as the instructor, who is a user
+      assert [_ | _] = events = audit_events(:section_remix_saved, section_id: section.id)
+
+      for event <- events do
+        assert {event.actor_type, event.user_id, event.source} == {:user, instructor.id, :ui}
+        assert Map.has_key?(event.changes, "position")
+      end
     end
 
     test "cancel button works correctly", %{
@@ -646,6 +574,9 @@ defmodule OliWeb.RemixSectionLiveTest do
 
       ## Elixir Page should be gone (hierarchy reset to previous state)
       refute view |> render() =~ "Elixir Page"
+
+      # Nothing was saved
+      assert audit_events(:section_remix_saved, section_id: map.section_1.id) == []
     end
 
     test "breadcrumbs render correctly", %{
@@ -1739,7 +1670,7 @@ defmodule OliWeb.RemixSectionLiveTest do
 
       assert has_element?(
                view,
-               ~s{#entry-#{page_5.resource_id} a[href="#{edit_url}"][aria-label="Open #{page_5.title} in Instructor View"]},
+               ~s{#entry-#{page_5.resource_id} a[href^="#{edit_url}"][aria-label="Open #{page_5.title} in Instructor View"]},
                "Edit"
              )
     end
@@ -2082,7 +2013,7 @@ defmodule OliWeb.RemixSectionLiveTest do
     map = Seeder.base_project_with_resource4()
 
     {:ok, instructor} =
-      Accounts.update_user_platform_roles(
+      Oli.TestHelpers.put_platform_roles_fixture(
         user_fixture(%{can_create_sections: true, independent_learner: true}),
         [
           Lti_1p3.Roles.PlatformRoles.get_role(:institution_instructor)
@@ -2229,6 +2160,7 @@ defmodule OliWeb.RemixSectionLiveTest do
     {:ok,
      conn: conn,
      map: map,
+     instructor: instructor,
      author: map.author,
      institution: map.institution,
      project: map.project,
@@ -2285,10 +2217,10 @@ defmodule OliWeb.RemixSectionLiveTest do
     restricted_project = Seeder.another_project(unrelated_author, institution, title)
 
     {:ok, _project} =
-      Course.update_project(restricted_project.project, %{visibility: :selected})
+      Oli.TestHelpers.update_project_fixture(restricted_project.project, %{visibility: :selected})
 
     {:ok, _publication} =
-      Publishing.publish_project(
+      Oli.TestHelpers.publish_project_fixture(
         restricted_project.project,
         "publish restricted remix source",
         unrelated_author.id

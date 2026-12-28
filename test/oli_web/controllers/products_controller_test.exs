@@ -3,7 +3,9 @@ defmodule OliWeb.ProductsControllerTest do
 
   import Oli.Factory
 
-  alias Oli.Accounts.SystemRole
+  alias Oli.Accounts.{PreviewUsers, SystemRole}
+  alias Oli.Delivery.Sections
+  alias OliWeb.PreviewContext
 
   setup %{conn: conn} do
     admin =
@@ -253,31 +255,7 @@ defmodule OliWeb.ProductsControllerTest do
       }
     end
 
-    test "authorized author without current_user is logged in as the section hidden instructor",
-         %{
-           conn: conn,
-           author: author,
-           author_product: product
-         } do
-      conn =
-        conn
-        |> log_in_author(author)
-        |> get(~p"/authoring/products/#{product.slug}/preview_launch")
-
-      assert redirected_to(conn) == "/sections/#{product.slug}"
-      assert get_session(conn, :template_preview_mode)
-      assert get_session(conn, :template_preview_section_slug) == product.slug
-
-      assert get_session(conn, :template_preview_return_to) ==
-               "/authoring/products/#{product.slug}"
-
-      hidden_user = Oli.Repo.get!(Oli.Accounts.User, get_session(conn, :current_user_id))
-
-      assert hidden_user.hidden
-      assert Oli.Delivery.Sections.is_instructor?(hidden_user, product.slug)
-    end
-
-    test "reuses the same hidden instructor across repeated preview launches", %{
+    test "authorized author without current_user previews as their preview user", %{
       conn: conn,
       author: author,
       author_product: product
@@ -287,42 +265,60 @@ defmodule OliWeb.ProductsControllerTest do
         |> log_in_author(author)
         |> get(~p"/authoring/products/#{product.slug}/preview_launch")
 
-      first_hidden_user_id = get_session(conn, :current_user_id)
+      preview_user = launched_preview_user(conn, author, product)
 
-      conn =
+      refute get_session(conn, :current_user_id)
+      refute get_session(conn, :user_token)
+      assert get_session(conn, :template_preview_mode)
+      assert get_session(conn, :template_preview_section_slug) == product.slug
+
+      assert get_session(conn, :template_preview_return_to) ==
+               "/authoring/products/#{product.slug}"
+
+      assert preview_user.is_preview
+      assert Sections.is_enrolled?(preview_user.id, product.slug)
+      refute Sections.is_instructor?(preview_user, product.slug)
+    end
+
+    test "reuses the same preview user across repeated preview launches", %{
+      conn: conn,
+      author: author,
+      author_product: product
+    } do
+      first =
+        conn
+        |> log_in_author(author)
+        |> get(~p"/authoring/products/#{product.slug}/preview_launch")
+        |> launched_preview_user(author, product)
+
+      second =
         build_conn()
         |> log_in_author(author)
         |> get(~p"/authoring/products/#{product.slug}/preview_launch")
+        |> launched_preview_user(author, product)
 
-      assert redirected_to(conn) == "/sections/#{product.slug}"
-      assert get_session(conn, :current_user_id) == first_hidden_user_id
+      assert first.id == second.id
     end
 
-    test "authorized admin without current_user also reuses the section hidden instructor model",
-         %{
-           conn: conn,
-           admin: admin,
-           admin_product: product
-         } do
-      conn =
+    test "authorized admin previews as their preview user with an instructor enrollment", %{
+      conn: conn,
+      admin: admin,
+      admin_product: product
+    } do
+      preview_user =
         conn
         |> log_in_author(admin)
         |> get(~p"/authoring/products/#{product.slug}/preview_launch")
+        |> launched_preview_user(admin, product)
 
-      assert redirected_to(conn) == "/sections/#{product.slug}"
-
-      hidden_user = Oli.Repo.get!(Oli.Accounts.User, get_session(conn, :current_user_id))
-
-      assert hidden_user.hidden
-      assert Oli.Delivery.Sections.is_instructor?(hidden_user, product.slug)
+      assert Sections.is_instructor?(preview_user, product.slug)
     end
 
-    test "authorized author with current_user sets template preview session and preserves user",
-         %{
-           conn: conn,
-           author: author,
-           author_product: product
-         } do
+    test "authorized author with current_user keeps the real login and never enrolls it", %{
+      conn: conn,
+      author: author,
+      author_product: product
+    } do
       user = insert(:user)
 
       conn =
@@ -331,10 +327,12 @@ defmodule OliWeb.ProductsControllerTest do
         |> log_in_user(user)
         |> get(~p"/authoring/products/#{product.slug}/preview_launch")
 
-      assert redirected_to(conn) == "/sections/#{product.slug}"
+      preview_user = launched_preview_user(conn, author, product)
+
       assert get_session(conn, :current_user_id) == user.id
       assert get_session(conn, :template_preview_mode)
-      assert get_session(conn, :template_preview_section_slug) == product.slug
+      refute preview_user.id == user.id
+      refute Sections.is_enrolled?(user.id, product.slug)
     end
 
     test "unauthorized author is denied direct preview endpoint access", %{
@@ -378,14 +376,14 @@ defmodule OliWeb.ProductsControllerTest do
       refute get_session(conn, :template_preview_return_to)
     end
 
-    test "logs out a hidden user while preserving author session", %{conn: conn} do
+    test "never logs anyone out", %{conn: conn} do
       author = insert(:author)
-      hidden_user = insert(:user, hidden: true)
+      legacy_hidden_user = insert(:user, hidden: true)
 
       conn =
         conn
         |> log_in_author(author)
-        |> log_in_user(hidden_user)
+        |> log_in_user(legacy_hidden_user)
         |> init_test_session(%{
           template_preview_mode: true,
           template_preview_section_slug: "template-preview-author",
@@ -395,8 +393,23 @@ defmodule OliWeb.ProductsControllerTest do
 
       assert redirected_to(conn) == "/authoring/products/template-preview-author"
       assert get_session(conn, :current_author_id) == author.id
-      refute get_session(conn, :current_user_id)
+      assert get_session(conn, :current_user_id) == legacy_hidden_user.id
+      assert get_session(conn, :user_token)
       refute get_session(conn, :template_preview_mode)
     end
+  end
+
+  # The launch redirects to the template with a token for the author's current preview user.
+  defp launched_preview_user(conn, author, product) do
+    %URI{path: path, query: query} = URI.parse(redirected_to(conn))
+    assert path == "/sections/#{product.slug}"
+
+    {:ok, %{author_id: author_id, preview_user_id: preview_user_id}} =
+      query |> URI.decode_query() |> Map.fetch!("preview_ctx") |> PreviewContext.verify()
+
+    {:ok, preview_user} = PreviewUsers.resolve_preview_user(author)
+    assert author_id == author.id
+    assert preview_user_id == preview_user.id
+    preview_user
   end
 end

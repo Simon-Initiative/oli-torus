@@ -25,6 +25,8 @@ import { selectCookieConsent } from 'components/cookies/CookieConsent';
 import { selectCookiePreferences } from 'components/cookies/CookiePreferences';
 import { retrieveCookies } from 'components/cookies/utils';
 import { CreateAccountPopup } from 'components/messages/CreateAccountPopup';
+import { HtmlTooltip } from 'hooks/html_tooltip';
+import { PreviewAlternativesTabs } from 'hooks/preview_alternatives_tabs';
 import { initializeStaticPreviewViewSelectors } from 'hooks/preview_view_selector';
 import { initializeStaticScoreAsYouGoSavedWorkNotice } from 'hooks/score_as_you_go_saved_work_notice';
 import { commandButtonClicked } from '../components/editing/elements/command_button/commandButtonClicked';
@@ -33,6 +35,11 @@ import { BANK_QUESTION_PREVIEW_BANNER_ID, initBankQuestionPreview } from './bank
 import { finalize } from './finalize';
 import { showModal } from './modal';
 import { enableSubmitWhenTitleMatches } from './package_delete';
+import {
+  keepPreviewContextInLiveRedirects,
+  keepPreviewContextInNavigation,
+  previewContextParams,
+} from './preview_context';
 import { onReady } from './ready';
 import './timezone';
 
@@ -49,6 +56,8 @@ import './timezone';
 (window as any).Toast = Toast;
 (window as any).Tooltip = Tooltip;
 
+keepPreviewContextInNavigation();
+
 const csrfToken = (document as any)
   .querySelector('meta[name="csrf-token"]')
   .getAttribute('content');
@@ -56,6 +65,7 @@ const liveSocket = new LiveSocket('/live', Socket, {
   hooks: Hooks,
   params: () => ({
     _csrf_token: csrfToken,
+    ...previewContextParams(),
     analytics_enabled: !!window.TorusAnalytics,
     analytics_page_path: window.TorusAnalytics?.pagePath,
   }),
@@ -249,6 +259,8 @@ onReady(() => {
   }
 });
 
+keepPreviewContextInLiveRedirects(liveSocket);
+
 // connect if there are any LiveViews on the page
 liveSocket.connect();
 
@@ -266,6 +278,19 @@ document.addEventListener('DOMContentLoaded', () => {
     initBankQuestionPreview();
     initPreviewActivityBridge('eventIntercept');
   }
+
+  // initialize server-rendered preview limitation tooltips on controller-rendered pages,
+  // where their Popover hook cannot mount
+  document
+    .querySelectorAll<HTMLElement>('[data-preview-limitation="server"] [data-tooltip-mode]')
+    .forEach((el) => {
+      if (!el.closest('[data-phx-session]')) HtmlTooltip.mounted.call({ el });
+    });
+
+  // initialize author page preview alternatives tabs, which are also controller-rendered
+  document.querySelectorAll<HTMLElement>('[phx-hook="PreviewAlternativesTabs"]').forEach((el) => {
+    if (!el.closest('[data-phx-session]')) PreviewAlternativesTabs.mounted.call({ el });
+  });
 
   // initialize popover elements
   [].slice

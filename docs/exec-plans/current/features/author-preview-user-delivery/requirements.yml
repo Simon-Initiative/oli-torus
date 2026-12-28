@@ -1,0 +1,405 @@
+version: 1
+feature: author-preview-user-delivery
+generated_from: prd.md
+work_item: author-preview-user-delivery
+requirements:
+- id: FR-001
+  title: Admin section preview (Instructor View and Student Preview) runs as the admin's current
+    author-linked preview user with instructor enrollment across controller, LiveView and
+    adaptive entry paths, with or without a real learner login
+  status: verified
+  acceptance_criteria:
+  - id: AC-001
+    title: An admin entering a section that already has a shared hidden instructor can open
+      a page, switch between Instructor View and Student Preview, navigate and submit an activity
+      using only their current preview user; switching preserves the resource and the original
+      safe return destination
+    status: verified
+    verification_method: hybrid
+    proofs:
+    - 'test/oli_web/controllers/page_delivery_controller_test.exs :: "page preview - adaptive
+      renders through the admin''s preview user"'
+    - 'test/oli_web/delivery/instructor/preview_view_switch_test.exs :: "keeps the preview
+      context in both directions, with the resource and the Return"'
+    - 'test/oli_web/live_session_plugs/set_preview_context_test.exs :: "an admin without a
+      real user enters Instructor View as their preview user and keeps the token in the URL"'
+    - 'manual: Gate C smoke test 2026-12-11 (plan.md Phase 3)'
+    - 'manual: Gate E two-tab check 2026-12-11 (plan.md Phase 5)'
+    - 'test/oli_web/plugs/preview_context_test.exs :: "never keeps a legacy session of the
+      section''s shared hidden instructor"'
+  - id: AC-002
+    title: The admin-without-real-learner adaptive entry in PageDeliveryController.page_preview/2
+      and the controller and LiveView lesson routes resolve the admin's preview user and never
+      select the shared hidden instructor
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli_web/controllers/page_delivery_controller_test.exs :: "page preview - adaptive
+      renders through the admin''s preview user"'
+    - 'test/oli_web/plugs/preview_context_test.exs :: "gives an admin with no real user the
+      preview user"'
+  - id: AC-003
+    title: An admin who is also logged in as a real learner previews the section as their
+      preview user; the real learner's enrollments, attempts and progress are unchanged
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli_web/live_session_plugs/set_preview_context_test.exs :: "an admin with a real
+      learner gets the preview user in Instructor View"'
+    - 'test/oli_web/plugs/preview_context_test.exs :: "uses the preview user on Instructor
+      View routes when the real user is a learner"'
+    - 'test/oli_web/controllers/api/preview_attempt_owner_test.exs :: "act for the preview
+      user with the matching context"'
+    - 'manual: Gate C smoke test 2026-12-11 (plan.md Phase 3)'
+- id: FR-002
+  title: Template (product) preview runs as the author's current preview user with the role
+    from the enrollment-role rule, without logging that user in
+  status: verified
+  acceptance_criteria:
+  - id: AC-004
+    title: A regular author previews an authorized template and submits activities as their
+      own preview user with a learner enrollment, whether or not a real learner account is
+      logged in; an admin's preview user receives an instructor enrollment; neither flow changes
+      the real account's progress or enrolls the real learner
+    status: verified
+    verification_method: hybrid
+    proofs:
+    - 'test/oli_web/controllers/products_controller_test.exs :: "authorized author without
+      current_user previews as their preview user"'
+    - 'test/oli_web/controllers/products_controller_test.exs :: "authorized admin previews
+      as their preview user with an instructor enrollment"'
+    - 'test/oli/delivery/template_preview_test.exs :: "enrolls a template author''s preview
+      user as a learner"'
+    - 'test/oli_web/controllers/products_controller_test.exs :: "authorized author with current_user
+      keeps the real login and never enrolls it"'
+    - 'manual: Gate C smoke test 2026-12-11 (plan.md Phase 3)'
+  - id: AC-005
+    title: Template launch never logs in the preview user and exit never logs anyone out;
+      exit ends only the preview context and keeps the template's return destination
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli_web/controllers/products_controller_test.exs :: "authorized author with current_user
+      keeps the real login and never enrolls it"'
+    - 'test/oli_web/controllers/products_controller_test.exs :: "never logs anyone out"'
+    - 'manual: Gate C smoke test 2026-12-11 (plan.md Phase 3)'
+- id: FR-003
+  title: Each author has one preview user reused across all authorized sections and templates,
+    with section-scoped progress and idempotent provisioning
+  status: verified
+  acceptance_criteria:
+  - id: AC-006
+    title: Two authors or admins previewing the same section use different preview users with
+      independent attempts and progress
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli/delivery/preview_context_test.exs :: "gives distinct authors distinct preview
+      users in the same section"'
+  - id: AC-007
+    title: The same author reuses one preview user across authorized sections while attempts
+      and progress remain section-scoped
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli/delivery/preview_context_test.exs :: "reuses the same preview user across
+      sections"'
+    - 'test/oli_web/controllers/products_controller_test.exs :: "reuses the same preview user
+      across repeated preview launches"'
+    - 'manual: Phase 7 QA 2026-12-11 (plan.md Phase 7)'
+  - id: AC-008
+    title: Repeated or concurrent preview entry creates no duplicate preview users or enrollments
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli/delivery/preview_context_test.exs :: "creates one preview user and one enrollment
+      on repeated entry"'
+    - 'test/oli/accounts/preview_users_concurrency_test.exs :: "concurrent first-use resolves
+      yield a single current preview user"'
+    - 'test/oli/delivery/template_preview_test.exs :: "reuses the author''s preview user across
+      launches"'
+- id: FR-004
+  title: The validated preview user and section travel through navigation, refresh, LiveView
+    reconnect and activity requests in a per-request preview context that is separate from
+    the authenticated actor and reusable by other preview flows
+  status: verified
+  acceptance_criteria:
+  - id: AC-009
+    title: A real learner tab and a preview tab of the same section keep independent identity
+      and progress
+    status: verified
+    verification_method: hybrid
+    proofs:
+    - 'test/oli_web/live_session_plugs/set_preview_context_test.exs :: "a learner tab and
+      a preview tab of the same section run as different users"'
+    - 'test/delivery/restart_lesson_dialog_test.tsx :: "keeps a preview tab''s context on the
+      new practice attempt URL"'
+    - 'test/advanced_authoring/right_menu/component/iframe_source_resolver_test.ts :: "keeps
+      a preview tab''s context on delivery routes"'
+    - 'test/hooks/preview_view_selector_test.ts :: "keeps the tab''s preview context in the
+      URL it navigates to"'
+    - 'test/oli_web/controllers/lti_controller_test.exs :: "authorize_redirect launches a Student
+      Preview as the preview user, not the session''s learner"'
+    - 'test/oli_web/plugs/force_required_survey_test.exs :: "sends a learner to the survey
+      when another user of the browser completed it"'
+    - 'test/oli_web/plugs/ensure_user_section_visit_test.exs :: "redirects a user whose visit
+      is not the one recorded in the browser session"'
+    - 'manual: Gate E two-tab check 2026-12-11 (plan.md Phase 5)'
+  - id: AC-010
+    title: Two preview tabs keep their own section context through navigation, refresh and
+      LiveView reconnect
+    status: verified
+    verification_method: hybrid
+    proofs:
+    - 'test/oli_web/live_session_plugs/set_preview_context_test.exs :: "reconnects with the
+      token from the connect params"'
+    - 'test/oli_web/live/delivery/student/lesson_live_test.exs :: "keeps the preview context
+      in the iframe URL"'
+    - 'test/oli_web/controllers/api/preview_attempt_owner_test.exs :: "keeps the preview context
+      in the URL it redirects to"'
+    - assets/test/phoenix/preview_context_test.ts
+    - 'manual: Phase 7 QA 2026-12-11 (plan.md Phase 7)'
+  - id: AC-011
+    title: No preview path creates a session token for the preview user, calls login or logout
+      for it, or replaces the browser's real author or learner login
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli_web/plugs/preview_context_test.exs :: "never writes a session token for the
+      preview user"'
+    - 'test/oli_web/plugs/preview_context_test.exs :: "hands the preview token to the client
+      instead of signing the preview user"'
+    - 'test/oli_web/controllers/products_controller_test.exs :: "never logs anyone out"'
+    - 'manual: Gate E two-tab check 2026-12-11 (plan.md Phase 5)'
+- id: FR-005
+  title: Reset Preview User and admin promotion are honored by later preview entries
+  status: verified
+  acceptance_criteria:
+  - id: AC-012
+    title: After Reset Preview User, later entries use the replacement user with the correct
+      enrollment role and fresh progress; a context still carrying the superseded user is
+      rejected; old progress is neither migrated nor cleared
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli/delivery/preview_context_test.exs :: "uses the replacement preview user after
+      a reset"'
+    - 'test/oli_web/live_session_plugs/set_preview_context_test.exs :: "re-enters with the
+      replacement preview user after a reset"'
+    - 'test/oli_web/plugs/preview_context_test.exs :: "re-enters an HTML page with a fresh
+      context after a reset"'
+    - 'manual: Phase 7 QA 2026-12-11 (plan.md Phase 7)'
+    - 'test/oli_web/live/delivery/student/lesson_live_test.exs :: "after a reset, a reload
+      renders the new preview user''s context"'
+    - 'test/phoenix/preview_context_test.ts :: "prefers the rendered context over an older
+      token left in the URL"'
+  - id: AC-013
+    title: After an author is promoted to admin, admin section preview gives their preview
+      user an instructor enrollment
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli/delivery/preview_context_test.exs :: "gives an instructor enrollment after
+      the author is promoted to admin"'
+- id: FR-006
+  title: The real author or admin and the requested section or template are authorized before
+    enrollment, page loading or attempt access, and failures never fall back to another identity
+  status: verified
+  acceptance_criteria:
+  - id: AC-014
+    title: Forged or mismatched preview contexts (another author's preview user, another section,
+      an unvalidated user id) are rejected before preview data or attempts are accessed
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli_web/preview_context_test.exs :: "reject a tampered token"'
+    - 'test/oli_web/preview_context_test.exs :: "rejects a token of another author and never
+      falls back"'
+    - 'test/oli_web/plugs/preview_context_test.exs :: "rejects a forged token on an HTML page
+      without falling back"'
+    - 'test/oli_web/plugs/preview_context_test.exs :: "rejects another author''s token"'
+    - 'test/oli_web/preview_context_test.exs :: "re-enters an admin carrying another author''s
+      token as their own preview user"'
+    - 'test/oli_web/live_session_plugs/set_preview_context_test.exs :: "rejects a forged or
+      foreign token on connect instead of using the learner"'
+    - 'test/oli_web/plugs/preview_context_test.exs :: "rejects a stale token instead of starting
+      a new preview"'
+    - 'test/oli_web/channels/user_socket_test.exs :: "a preview token is rejected without
+      the author''s session"'
+    - 'test/oli_web/channels/user_socket_test.exs :: "a preview token is rejected after a
+      reset"'
+  - id: AC-015
+    title: Logged-out authors and authors whose section or template access was revoked are
+      rejected; a generated preview enrollment alone grants no access
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli_web/preview_context_test.exs :: "rejects a token without a logged-in author"'
+    - 'test/oli/delivery/preview_context_test.exs :: "rejects an author who lost access even
+      though the enrollment remains"'
+    - 'test/oli/delivery/preview_context_test.exs :: "rejects a template author removed from
+      the blueprint project"'
+    - 'test/oli_web/preview_context_test.exs :: "does not re-enter for an unauthorized author"'
+    - 'test/oli_web/plugs/preview_context_test.exs :: "checks the token against the section
+      in the path"'
+    - 'test/oli_web/preview_context_test.exs :: "checks a request without a section against
+      the token''s section"'
+    - 'test/oli_web/controllers/api/preview_attempt_owner_test.exs :: "page lifecycle rejects
+      the token and leaves the attempt active"'
+    - 'test/oli_web/controllers/api/preview_attempt_owner_test.exs :: "global state rejects
+      the token"'
+    - 'test/oli_web/controllers/api/preview_attempt_owner_test.exs :: "legacy superactivity
+      rejects the token"'
+    - 'test/oli_web/channels/user_socket_test.exs :: "a preview token is rejected after the
+      author loses access to its section"'
+    - 'test/oli_web/plugs/authorize_section_preview_test.exs :: "the preview user''s instructor
+      enrollment does not grant Instructor View"'
+  - id: AC-016
+    title: A preview-user provisioning failure shows an error and never falls back to a shared
+      hidden user, a real learner or another author's preview user
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli/delivery/preview_context_test.exs :: "returns an error and no user when provisioning
+      fails"'
+    - 'test/oli/delivery/preview_context_test.exs :: "rejects an unauthorized author without
+      creating a preview user"'
+    - 'test/oli_web/plugs/preview_context_test.exs :: "shows an error without falling back
+      when the preview user cannot be provisioned"'
+- id: FR-007
+  title: Every session-derived identity read on the affected preview paths is audited and
+    classified so authentication uses the real actor and delivery ownership uses the validated
+    preview user
+  status: verified
+  acceptance_criteria:
+  - id: AC-017
+    title: With and without a real learner logged in, attempts, progress, grading and user-attributed
+      activity effects (including the attempt_controller session current_user_id reads and
+      triggers) belong to the preview user and the correct section; real learner records are
+      unchanged
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli_web/controllers/api/preview_attempt_owner_test.exs :: "act for the preview
+      user with the matching context"'
+    - 'test/oli_web/controllers/api/preview_attempt_owner_test.exs :: "act for the preview
+      user when no real learner is logged in"'
+    - 'test/oli_web/controllers/api/preview_attempt_owner_test.exs :: "grades the preview
+      user''s page attempt and leaves the learner untouched"'
+    - 'test/oli_web/controllers/api/preview_attempt_owner_test.exs :: "fire a hint trigger
+      for the preview user, not the logged-in learner"'
+    - 'code: LLM feedback in attempt_controller.ex takes the same current_user_id/1 as the triggers'
+    - 'test/oli_web/live/delivery/student/lesson_live_test.exs :: "runs the AI assistant as
+      the preview user, not the session''s learner"'
+    - 'test/oli_web/controllers/api/preview_attempt_owner_test.exs :: "global state is written
+      for the preview user"'
+    - 'test/oli_web/controllers/api/preview_attempt_owner_test.exs :: "section state is written
+      for the preview user"'
+    - 'manual: Gate E two-tab check 2026-12-11 (plan.md Phase 5)'
+  - id: AC-018
+    title: Adaptive and legacy activity callbacks and LiveView refresh/reconnect use the preview
+      context; a missing or invalid preview context is rejected instead of falling back to
+      the session's learner identity
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli_web/controllers/api/preview_attempt_owner_test.exs :: "reject a preview-owned
+      attempt without a context instead of using the learner"'
+    - 'test/oli_web/controllers/api/preview_attempt_owner_test.exs :: "reject a preview-owned
+      attempt under another preview user''s context"'
+    - 'test/oli_web/controllers/api/preview_attempt_owner_test.exs :: "is read for the preview
+      user with the context, and rejected without it"'
+    - 'test/oli_web/controllers/api/preview_attempt_owner_test.exs :: "rejects a preview-owned
+      attempt without a context"'
+    - 'test/oli_web/controllers/api/preview_attempt_owner_test.exs :: "rejects a preview-owned
+      superactivity attempt without a context"'
+    - 'test/oli_web/controllers/legacy_superactivity_controller_test.exs :: "a preview attempt
+      gets a server URL that carries the preview context"'
+    - 'test/oli_web/controllers/api/blob_storage_controller_test.exs :: "reads user scoped
+      keys for the preview user of a preview tab"'
+    - 'test/oli_web/live_session_plugs/set_preview_context_test.exs :: "rejects a forged or
+      foreign token on connect instead of using the learner"'
+    - 'test/oli_web/plugs/preview_context_test.exs :: "rejects API requests with 403 instead
+      of using the real learner"'
+    - 'test/oli_web/channels/user_socket_test.exs :: "a valid preview token connects as the
+      preview user for its author"'
+    - 'test/oli_web/live/delivery/student/lesson_live_test.exs :: "renders the tab''s preview
+      context for the client"'
+    - 'test/phoenix/preview_context_test.ts :: "sends the header and keeps the context in delivery
+      URLs and socket params"'
+  - id: AC-019
+    title: The implementation notes and PR description list every audited path and how it
+      is classified and handled
+    status: verified
+    verification_method: manual
+    proofs:
+    - docs/exec-plans/current/features/author-preview-user-delivery/session-identity-audit.md
+      (final line numbers), copied into the PR description
+- id: FR-008
+  title: The shared section hidden-instructor helpers and their callers are removed without
+    touching existing shared records
+  status: verified
+  acceptance_criteria:
+  - id: AC-020
+    title: Sections.fetch_hidden_instructor/1, Sections.ensure_hidden_instructor/1 and their
+      creation/token helpers no longer exist and no production, scenario or test code calls
+      them; Oli.Scenarios.SectionOps acts as an explicit actor (the scenario's author) and
+      affected tests use explicit instructors
+    status: verified
+    verification_method: automated
+    proofs:
+    - rg "fetch_hidden_instructor|ensure_hidden_instructor|auto_enroll_admin" lib test returns
+      nothing (2026-12-11)
+    - 'decision: SectionOps acts as the scenario''s current author, since scenarios have no guaranteed
+      instructor (fdd.md Testing Strategy)'
+  - id: AC-021
+    title: Existing shared hidden users, their enrollments and progress remain in the database
+      and are never selected for new preview requests; code that still needs the general hidden
+      flag keeps working
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli_web/controllers/page_delivery_controller_test.exs :: "page preview - adaptive
+      renders through the admin''s preview user"'
+    - 'decision: a browser still logged in as a legacy hidden user keeps that login until its
+      token expires; new code never selects or creates hidden users (fdd.md Failure Modes)'
+  - id: AC-022
+    title: Behavior that today keys off the shared user's hidden flag for preview (admin remix,
+      template exit, instructor workspace, section overview instructor list) is driven by
+      the preview context or is_preview, so preview users do not appear as real instructors
+      in the section overview
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli_web/live/sections/overview_view_test.exs :: "the instructor list leaves out
+      hidden and preview users"'
+    - 'test/oli_web/live/remix_section_test.exs :: "add materials lists product template sources
+      for admin-authored enrollable sections"'
+    - 'decision: the instructor workspace hidden-session panel is kept only for legacy hidden
+      sessions until they expire (fdd.md Proposed Design, Kept)'
+- id: FR-009
+  title: Unrelated identities and previews keep their current behavior
+  status: verified
+  acceptance_criteria:
+  - id: AC-023
+    title: Ordinary instructors keep their logged-in identity in Instructor View, and author
+      page and question previews are unchanged
+    status: verified
+    verification_method: automated
+    proofs:
+    - 'test/oli_web/live_session_plugs/set_preview_context_test.exs :: "an ordinary instructor
+      keeps their identity in Instructor View"'
+    - 'test/oli_web/plugs/preview_context_test.exs :: "keeps a real instructor on Instructor
+      View routes"'
+    - 'test/oli_web/preview_context_test.exs :: "keeps a real instructor on Instructor View
+      routes"'
+  - id: AC-024
+    title: No global admin permission, second user store or preview marker on real sections
+      is added, and Full Course Preview's student-only presentation is not changed
+    status: verified
+    verification_method: manual
+    proofs:
+    - 'manual: Phase 7 diff review 2026-12-11, no migrations, schema or section changes; delivery
+      layouts only gained the preview-context meta tag and pass current_user_id from the assign
+      to the dialogue window'
+acceptance_criteria: []

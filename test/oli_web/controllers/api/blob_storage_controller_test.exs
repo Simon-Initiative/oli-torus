@@ -1,8 +1,13 @@
 defmodule OliWeb.Api.BlobStorageControllerTest do
   use OliWeb.ConnCase
 
-  alias Oli.Seeder
   import Mox
+  import Oli.Factory
+
+  alias Oli.Accounts.SystemRole
+  alias Oli.Delivery.PreviewContext, as: Context
+  alias Oli.Seeder
+  alias OliWeb.PreviewContext
 
   @moduledoc """
   This module tests the BlobStorageController, which provides endpoints for reading
@@ -73,6 +78,27 @@ defmodule OliWeb.Api.BlobStorageControllerTest do
 
       text = text_response(conn, 200)
       assert text == "{\"result\": \"success\"}"
+    end
+
+    test "reads user scoped keys for the preview user of a preview tab", %{
+      conn: conn,
+      section: section
+    } do
+      admin = insert(:author, system_role_id: SystemRole.role_id().content_admin)
+      {:ok, context} = Context.establish(admin, section)
+
+      expect(Oli.Test.MockAws, :request, 1, fn %ExAws.Operation.S3{} ->
+        {:ok, %{status_code: 200, body: "{}"}}
+      end)
+
+      conn =
+        conn
+        |> log_in_author(admin)
+        |> put_req_header(PreviewContext.header(), PreviewContext.sign(context))
+        |> get(Routes.blob_storage_path(conn, :read_user_key, "some-key"))
+
+      assert text_response(conn, 200) == "{}"
+      assert conn.assigns.current_user.id == context.preview_user.id
     end
   end
 

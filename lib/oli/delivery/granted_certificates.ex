@@ -77,20 +77,6 @@ defmodule Oli.Delivery.GrantedCertificates do
   end
 
   @doc """
-  Updates a granted certificate with the given attributes.
-  This update does not trigger the generation of a .pdf.
-  (we use it, for example, to invalidate a granted certificate by updating its state to :denied)
-
-  If in the future we have some cases where we need to update the granted certificate and generate a .pdf
-  we should create another function or extend this one with a third argument to indicate if we should do so
-  """
-  def update_granted_certificate(granted_certificate_id, attrs) do
-    Repo.get(GrantedCertificate, granted_certificate_id)
-    |> GrantedCertificate.changeset(attrs)
-    |> Repo.update()
-  end
-
-  @doc """
   Updates a granted certificate to "with distinction," sets it to pending, and resets relevant fields.
   If instructor approval is required, it prepares to notify the instructor; otherwise, it notifies the student.
   Also triggers PDF generation via Oban.

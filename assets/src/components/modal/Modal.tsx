@@ -35,6 +35,7 @@ export interface ModalProps {
   onRequestClose?: () => void;
   size?: ModalSize;
   footer?: any;
+  footerStart?: React.ReactNode;
   contentClassName?: string;
   headerClassName?: string;
   bodyClassName?: string;
@@ -232,6 +233,7 @@ export const Modal = (props: PropsWithChildren<ModalProps>) => {
               props.footerClassName,
             )}
           >
+            {props.footerStart}
             {props.footer ? (
               props.footer
             ) : (

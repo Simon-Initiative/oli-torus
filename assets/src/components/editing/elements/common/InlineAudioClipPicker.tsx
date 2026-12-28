@@ -1,5 +1,6 @@
 import React, { useCallback, useState } from 'react';
 import { Tooltip } from 'components/common/Tooltip';
+import { MediaPickerFooter } from 'components/media/MediaPickerFooter';
 import { AudioSource } from '../../../../data/content/model/elements/types';
 import { MediaItem } from '../../../../types/media';
 import { useAudio } from '../../../hooks/useAudio';
@@ -101,21 +102,28 @@ export const InlineAudioClipPicker: React.FC<Props> = ({
       </div>
       {pickerOpen && (
         <div className="audio-clip-browser-modal">
-          <UrlOrUpload
-            onUrlChange={onUrlSelection}
-            onMediaSelectionChange={onMediaSelection}
-            projectSlug={commandContext.projectSlug}
-            mimeFilter={MIMETYPE_FILTERS.AUDIO}
-            selectionType={SELECTION_TYPES.SINGLE}
-          />
-          <div className="audio-clip-footer">
-            <button className="btn btn-link" type="button" onClick={closePicker}>
-              Cancel
-            </button>
-            <button className="btn btn-primary" type="button" onClick={closePicker}>
-              Select Audio
-            </button>
-          </div>
+          <MediaPickerFooter>
+            {(footer) => (
+              <>
+                <UrlOrUpload
+                  onUrlChange={onUrlSelection}
+                  onMediaSelectionChange={onMediaSelection}
+                  projectSlug={commandContext.projectSlug}
+                  mimeFilter={MIMETYPE_FILTERS.AUDIO}
+                  selectionType={SELECTION_TYPES.SINGLE}
+                />
+                <div className="audio-clip-footer left-[5px] flex flex-wrap items-center justify-end">
+                  {footer}
+                  <button className="btn btn-link" type="button" onClick={closePicker}>
+                    Cancel
+                  </button>
+                  <button className="btn btn-primary" type="button" onClick={closePicker}>
+                    Select Audio
+                  </button>
+                </div>
+              </>
+            )}
+          </MediaPickerFooter>
         </div>
       )}
     </AudioClipProvider>

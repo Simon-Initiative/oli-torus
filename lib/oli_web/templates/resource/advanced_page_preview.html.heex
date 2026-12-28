@@ -28,11 +28,22 @@
 <div
   id="delivery_container"
   class={
-    if assigns[:instructor_preview_shell?] == true,
-      do: "adaptive-preview-shell pt-20",
-      else: ""
+    case {assigns[:instructor_preview_shell?] == true, assigns[:page_access_conditions?] == true} do
+      {true, true} -> "adaptive-preview-shell pt-20 page-access-conditions"
+      {true, false} -> "adaptive-preview-shell pt-20"
+      _ -> ""
+    end
   }
 >
+  <div
+    :if={assigns[:page_access_conditions?] == true}
+    class="fixed inset-x-0 top-20 z-[1050] bg-Specially-Tokens-Background-lesson-page px-4 py-6"
+  >
+    <OliWeb.Components.Delivery.PageAccessConditionsBanner.banner
+      section_slug={@section.slug}
+      class="mx-auto box-border max-w-[720px]"
+    />
+  </div>
   {react_component("Components.Delivery", @app_params)}
 </div>
 

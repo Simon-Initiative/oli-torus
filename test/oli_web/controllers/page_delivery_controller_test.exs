@@ -6,13 +6,14 @@ defmodule OliWeb.PageDeliveryControllerTest do
   import Oli.Utils.Seeder.Utils
   import Phoenix.LiveViewTest
 
-  alias Oli.Authoring.Course
+  alias Lti_1p3.Roles.ContextRoles
   alias Oli.Seeder
   alias Oli.Accounts
   alias Oli.Activities
   alias Oli.Delivery.{Sections, Settings}
   alias Oli.Delivery.Attempts.{Core, PageLifecycle}
   alias Oli.Delivery.Attempts.Core.{ResourceAttempt, PartAttempt, ResourceAccess}
+  alias Oli.Delivery.Page.PageContext
   alias Oli.Resources.Collaboration
   alias OliWeb.Delivery.Instructor.PreviewRoutes
   alias OliWeb.Common.{FormatDateTime, Utils}
@@ -25,6 +26,18 @@ defmodule OliWeb.PageDeliveryControllerTest do
     |> element("#eventIntercept")
     |> render_hook("survey_scripts_loaded", %{"loaded" => true})
   end
+
+  # Visiting an ungraded page realizes its bank selection into a new page attempt.
+  defp visit_bank_page(section, bank_page, user) do
+    %PageContext{resource_attempts: [attempt | _]} =
+      PageContext.create_for_visit(section, bank_page.slug, user, UUID.uuid4())
+
+    attempt
+  end
+
+  defp review_path(section, bank_page, attempt),
+    do:
+      ~p"/sections/#{section.slug}/page/#{bank_page.slug}/attempt/#{attempt.attempt_guid}/review"
 
   defp create_attempt(student, section, revision, resource_attempt_data) do
     resource_access = get_or_insert_resource_access(student, section, revision)
@@ -674,7 +687,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
       section: section
     } do
       {:ok, section} =
-        Sections.update_section(section, %{
+        put_section_fields(section, %{
           requires_enrollment: true
         })
 
@@ -688,7 +701,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
 
     test "handles student access who is not enrolled", %{conn: conn, section: section} do
       {:ok, section} =
-        Sections.update_section(section, %{
+        put_section_fields(section, %{
           requires_enrollment: true
         })
 
@@ -705,7 +718,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
       section: section
     } do
       {:ok, section} =
-        Sections.update_section(section, %{
+        put_section_fields(section, %{
           requires_payment: true,
           amount: Money.new(100, "USD"),
           has_grace_period: false,
@@ -728,7 +741,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
       section: section
     } do
       {:ok, section} =
-        Sections.update_section(section, %{
+        put_section_fields(section, %{
           requires_payment: true,
           amount: Money.new(100, "USD"),
           has_grace_period: false
@@ -752,7 +765,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
       section: section
     } do
       {:ok, section} =
-        Sections.update_section(section, %{
+        put_section_fields(section, %{
           requires_payment: true,
           amount: Money.new(100, "USD"),
           has_grace_period: false,
@@ -921,7 +934,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
       section: section,
       page_revision: page_revision
     } do
-      {:ok, section} = Sections.update_section(section, %{grade_passback_enabled: true})
+      {:ok, section} = put_section_fields(section, %{grade_passback_enabled: true})
       enroll_as_student(%{section: section, user: user})
 
       attempt = create_attempt(user, section, page_revision, %{lifecycle_state: :active})
@@ -955,7 +968,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
       enroll_as_student(%{section: section, user: user})
 
       sr = Sections.get_section_resource(section.id, page_revision.resource_id)
-      Sections.update_section_resource(sr, %{password: "password"})
+      put_section_resource_fields(sr, %{password: "password"})
 
       conn = get(conn, ~p"/sections/#{section.slug}/lesson/#{page_revision.slug}")
 
@@ -1026,7 +1039,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
       project: project
     } do
       {:ok, _project_with_license} =
-        Course.update_project(project, %{
+        Oli.TestHelpers.update_project_fixture(project, %{
           attributes: %{
             license: %{license_type: :custom, custom_license_details: "This is a custom license"}
           }
@@ -1054,7 +1067,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
       project: project
     } do
       {:ok, _project_with_license} =
-        Course.update_project(project, %{
+        Oli.TestHelpers.update_project_fixture(project, %{
           attributes: %{
             license: %{license_type: :none, custom_license_details: ""}
           }
@@ -1082,7 +1095,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
       project: project
     } do
       {:ok, _project_with_license} =
-        Course.update_project(project, %{
+        Oli.TestHelpers.update_project_fixture(project, %{
           attributes: %{
             license: %{license_type: :custom, custom_license_details: "This is a custom license"}
           }
@@ -1110,7 +1123,9 @@ defmodule OliWeb.PageDeliveryControllerTest do
       project: project
     } do
       {:ok, _project_with_license} =
-        Course.update_project(project, %{attributes: %{license: %{license_type: :cc_by}}})
+        Oli.TestHelpers.update_project_fixture(project, %{
+          attributes: %{license: %{license_type: :cc_by}}
+        })
 
       enroll_as_student(%{section: section, user: user})
 
@@ -1158,7 +1173,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
 
       # change the start date to tomorrow
       tomorrow = DateTime.utc_now() |> DateTime.add(1, :day)
-      Sections.update_section_resource(sr, %{start_date: tomorrow})
+      put_section_resource_fields(sr, %{start_date: tomorrow})
 
       # now start the attempt
       conn =
@@ -1197,7 +1212,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
       sr = Sections.get_section_resource(section.id, page_revision.resource_id)
 
       tomorrow = DateTime.utc_now() |> DateTime.add(-1, :day)
-      Sections.update_section_resource(sr, %{start_date: tomorrow})
+      put_section_resource_fields(sr, %{start_date: tomorrow})
 
       conn = get(conn, ~p"/sections/#{section.slug}/lesson/#{page_revision.slug}")
 
@@ -1240,7 +1255,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
       sr = Sections.get_section_resource(section.id, page_revision.resource_id)
 
       tomorrow = DateTime.utc_now() |> DateTime.add(1, :day)
-      Sections.update_section_resource(sr, %{start_date: tomorrow})
+      put_section_resource_fields(sr, %{start_date: tomorrow})
 
       conn = get(conn, ~p"/sections/#{section.slug}/lesson/#{page_revision.slug}")
       html_response = html_response(conn, 200)
@@ -1309,7 +1324,8 @@ defmodule OliWeb.PageDeliveryControllerTest do
         map.author.email
       )
 
-      Oli.Authoring.Editing.PageEditor.edit(
+      Oli.Authoring.Audited.edit_page(
+        author_audit_context(),
         project.slug,
         page_revision.slug,
         map.author.email,
@@ -1322,7 +1338,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
         map.author.email
       )
 
-      {:ok, pub} = Oli.Publishing.publish_project(project, "some changes", map.author.id)
+      {:ok, pub} = Oli.TestHelpers.publish_project_fixture(project, "some changes", map.author.id)
       Sections.update_section_project_publication(section, project.id, pub.id)
       Oli.Delivery.Sections.rebuild_section_resources(section: section, publication: pub)
 
@@ -1387,7 +1403,8 @@ defmodule OliWeb.PageDeliveryControllerTest do
         map.author.email
       )
 
-      Oli.Authoring.Editing.PageEditor.edit(
+      Oli.Authoring.Audited.edit_page(
+        author_audit_context(),
         project.slug,
         page_revision.slug,
         map.author.email,
@@ -1400,7 +1417,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
         map.author.email
       )
 
-      {:ok, pub} = Oli.Publishing.publish_project(project, "some changes", map.author.id)
+      {:ok, pub} = Oli.TestHelpers.publish_project_fixture(project, "some changes", map.author.id)
       Sections.update_section_project_publication(section, project.id, pub.id)
       Oli.Delivery.Sections.rebuild_section_resources(section: section, publication: pub)
 
@@ -1418,7 +1435,8 @@ defmodule OliWeb.PageDeliveryControllerTest do
         map.author.email
       )
 
-      Oli.Authoring.Editing.PageEditor.edit(
+      Oli.Authoring.Audited.edit_page(
+        author_audit_context(),
         project.slug,
         page_revision.slug,
         map.author.email,
@@ -1431,7 +1449,8 @@ defmodule OliWeb.PageDeliveryControllerTest do
         map.author.email
       )
 
-      {:ok, latest_pub} = Oli.Publishing.publish_project(project, "some changes", map.author.id)
+      {:ok, latest_pub} =
+        Oli.TestHelpers.publish_project_fixture(project, "some changes", map.author.id)
 
       Sections.update_section_project_publication(section, project.id, latest_pub.id)
       Sections.rebuild_section_resources(section: section, publication: latest_pub)
@@ -1553,7 +1572,8 @@ defmodule OliWeb.PageDeliveryControllerTest do
         map.author.email
       )
 
-      Oli.Authoring.Editing.PageEditor.edit(
+      Oli.Authoring.Audited.edit_page(
+        author_audit_context(),
         project.slug,
         page_revision.slug,
         map.author.email,
@@ -1567,7 +1587,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
       )
 
       {:ok, pub} =
-        Oli.Publishing.publish_project(project, "add some content breaks", map.author.id)
+        Oli.TestHelpers.publish_project_fixture(project, "add some content breaks", map.author.id)
 
       Sections.update_section_project_publication(section, project.id, pub.id)
       Oli.Delivery.Sections.rebuild_section_resources(section: section, publication: pub)
@@ -1739,7 +1759,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
       activity_provider = &Oli.Delivery.ActivityProvider.provide/6
 
       Oli.Delivery.Sections.get_section_resource(section.id, page.resource.id)
-      |> Oli.Delivery.Sections.update_section_resource(%{time_limit: 5})
+      |> put_section_resource_fields(%{time_limit: 5})
 
       insert(:resource_access,
         user: user,
@@ -1874,7 +1894,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
       stub_current_time(~U[2023-11-04 20:00:00Z])
 
       {:ok, section} =
-        Sections.update_section(section, %{
+        put_section_fields(section, %{
           requires_enrollment: true
         })
 
@@ -1929,8 +1949,10 @@ defmodule OliWeb.PageDeliveryControllerTest do
       enroll_as_student(%{section: section, user: enrolled_user})
       enroll_as_student(%{section: section, user: another_user})
 
-      {:ok, _} = Oli.Accounts.delete_author(author)
-      {:ok, _} = Oli.Accounts.delete_user(another_user)
+      Oli.Repo.delete!(author)
+      admin = insert(:author, system_role_id: Oli.Accounts.SystemRole.role_id().account_admin)
+      context = Oli.Auditing.Context.for_actor(admin, source: :ui)
+      {:ok, _} = Oli.Accounts.Audited.delete_user(context, another_user.id)
 
       # user should still be able to access
       conn =
@@ -1953,7 +1975,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
       user = insert(:user)
 
       {:ok, section} =
-        Sections.update_section(section, %{
+        put_section_fields(section, %{
           requires_payment: true,
           amount: Money.new(:USD, 100),
           has_grace_period: false,
@@ -1974,7 +1996,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
       user = insert(:user)
 
       {:ok, section} =
-        Sections.update_section(section, %{
+        put_section_fields(section, %{
           requires_payment: true,
           amount: Money.new(100, "USD"),
           has_grace_period: false,
@@ -1997,7 +2019,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
       user = insert(:user)
 
       {:ok, section} =
-        Sections.update_section(section, %{
+        put_section_fields(section, %{
           requires_payment: true,
           amount: Money.new(100, "USD"),
           has_grace_period: false,
@@ -2117,7 +2139,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
       user = insert(:user)
 
       {:ok, section} =
-        Sections.update_section(section, %{
+        put_section_fields(section, %{
           display_curriculum_item_numbering: true,
           customizations: %{unit: "Volume", module: "Chapter", section: "Lesson"}
         })
@@ -2146,7 +2168,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
       user = insert(:user)
 
       {:ok, section} =
-        Sections.update_section(section, %{
+        put_section_fields(section, %{
           display_curriculum_item_numbering: true
         })
 
@@ -2175,7 +2197,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
       user = insert(:user)
 
       {:ok, section} =
-        Sections.update_section(section, %{
+        put_section_fields(section, %{
           display_curriculum_item_numbering: false
         })
 
@@ -2318,6 +2340,52 @@ defmodule OliWeb.PageDeliveryControllerTest do
     end
   end
 
+  describe "instructor preview notes in review" do
+    setup [:user_conn]
+
+    setup do
+      bank_selection_section_fixture()
+    end
+
+    test "shows a note before each bank-selected question when instructors review their own attempt",
+         %{conn: conn, user: user, section: section, bank_page: bank_page} do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      attempt = visit_bank_page(section, bank_page, user)
+
+      html =
+        conn
+        |> get(review_path(section, bank_page, attempt))
+        |> html_response(200)
+
+      notes = html |> Floki.parse_document!() |> Floki.find("[data-instructor-preview-note]")
+
+      assert length(notes) == 2
+
+      assert html =~
+               "This is one example of a question students may receive from the activity bank."
+    end
+
+    test "does not show notes when instructors review a student's attempt", %{
+      conn: conn,
+      user: user,
+      section: section,
+      bank_page: bank_page
+    } do
+      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      student = insert(:user)
+      Sections.enroll(student.id, section.id, [ContextRoles.get_role(:context_learner)])
+      attempt = visit_bank_page(section, bank_page, student)
+
+      html =
+        conn
+        |> get(review_path(section, bank_page, attempt))
+        |> html_response(200)
+
+      assert html =~ "activity-container"
+      refute html =~ "data-instructor-preview-note"
+    end
+  end
+
   describe "preview redirects to not authorized when not logged in" do
     setup [:section_with_assessment]
 
@@ -2387,7 +2455,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
       conn: conn,
       section: section
     } do
-      {:ok, updated_section} = Sections.update_section(section, %{slug: "test_slug_preview"})
+      {:ok, updated_section} = put_section_fields(section, %{slug: "test_slug_preview"})
 
       conn =
         get(
@@ -2579,6 +2647,29 @@ defmodule OliWeb.PageDeliveryControllerTest do
                "<div data-react-class=\"Components.Delivery\" data-react-props=\""
     end
 
+    test "page preview - adaptive renders through the admin's preview user", %{
+      map: %{adaptive_page_revision: revision},
+      section: section
+    } do
+      # A shared hidden instructor left by the old preview flow is never selected.
+      hidden_user = insert(:user, hidden: true)
+      Sections.enroll(hidden_user.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      {:ok, conn: conn, admin: admin} = admin_conn(%{conn: build_conn()})
+
+      conn =
+        get(conn, Routes.page_delivery_path(conn, :page_preview, section.slug, revision.slug))
+
+      {:ok, preview_user} = Accounts.PreviewUsers.resolve_preview_user(admin)
+
+      assert html_response(conn, 200) =~
+               "<div data-react-class=\"Components.Delivery\" data-react-props=\""
+
+      assert conn.assigns.current_user.id == preview_user.id
+      refute conn.assigns.current_user.id == hidden_user.id
+      assert Sections.is_instructor?(hidden_user, section.slug)
+      refute get_session(conn, :current_user_id)
+    end
+
     test "adaptive screen preview - renders a single-screen adaptive delivery for instructor", %{
       conn: conn,
       user: user
@@ -2601,10 +2692,56 @@ defmodule OliWeb.PageDeliveryControllerTest do
           )
         )
 
-      html = html_response(conn, 200)
+      [props] =
+        conn
+        |> html_response(200)
+        |> Floki.parse_document!()
+        |> Floki.attribute(~s([data-react-class="Components.Delivery"]), "data-react-props")
 
-      refute html =~
-               "Instructor preview of adaptive activities by admin accounts is not supported"
+      # Only the requested screen is delivered.
+      assert [
+               %{
+                 "type" => "group",
+                 "children" => [%{"activity_id" => activity_id, "custom" => custom}]
+               }
+             ] = Jason.decode!(props)["content"]["model"]
+
+      assert activity_id == revision.resource_id
+      assert custom["sequenceName"] == revision.title
+    end
+
+    test "adaptive screen preview - does not show the Page Access Conditions banner", %{
+      conn: conn,
+      user: user
+    } do
+      %{section: section, page_revision: page_revision, revision: revision} =
+        section_with_adaptive_screen_revision()
+
+      enroll_as_instructor(%{section: section, user: user})
+      section = gate_resource_fixture(section, page_revision.resource_id)
+      conn = log_in_user(conn, user)
+
+      screen_html =
+        conn
+        |> get(
+          Routes.page_delivery_path(
+            conn,
+            :adaptive_screen_preview,
+            section.slug,
+            page_revision.slug,
+            revision.slug
+          )
+        )
+        |> html_response(200)
+
+      refute screen_html =~ "page-access-conditions-banner"
+
+      page_html =
+        conn
+        |> get(Routes.page_delivery_path(conn, :page_preview, section.slug, page_revision.slug))
+        |> html_response(200)
+
+      assert page_html =~ "page-access-conditions-banner"
     end
 
     test "page preview - graded basic pages redirect to instructor preview lesson", %{
@@ -2779,7 +2916,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
       user = insert(:user)
 
       {:ok, section} =
-        Sections.update_section(section, %{
+        put_section_fields(section, %{
           requires_enrollment: true
         })
 
@@ -3732,7 +3869,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
     map = Seeder.add_page(map, exploration_page_2, :container, :exploration_page_2)
 
     {:ok, publication} =
-      Oli.Publishing.publish_project(map.project, "some changes", map.author.id)
+      Oli.TestHelpers.publish_project_fixture(map.project, "some changes", map.author.id)
 
     map = Map.merge(map, %{publication: publication, contains_explorations: true})
 
@@ -3848,7 +3985,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
     map = Seeder.add_page(map, page_attrs, :container, :page)
 
     {:ok, publication} =
-      Oli.Publishing.publish_project(map.project, "mixed preview page", map.author.id)
+      Oli.TestHelpers.publish_project_fixture(map.project, "mixed preview page", map.author.id)
 
     map =
       Map.merge(map, %{publication: publication})
@@ -3866,7 +4003,8 @@ defmodule OliWeb.PageDeliveryControllerTest do
     %{project: project} = insert_project_with_resource(author)
     institution = insert(:institution, institution_email: author.email)
 
-    {:ok, publication} = Oli.Publishing.publish_project(project, "some changes", author.id)
+    {:ok, publication} =
+      Oli.TestHelpers.publish_project_fixture(project, "some changes", author.id)
 
     section =
       section_fixture(%{

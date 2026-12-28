@@ -1,3 +1,5 @@
+import { withPreviewContextUrl } from '../../../phoenix/preview_context';
+
 const INTERNAL_COURSE_LINK_PREFIX = '/course/link/';
 
 const extractPageSlug = (href: string): { pageSlug: string; suffix: string } | null => {
@@ -59,14 +61,17 @@ export const resolveAdaptiveIframeSource = (href?: string, pathname?: string): s
     return `/authoring/project/${workspaceAuthorMatch[1]}/preview/${pageSlug}${suffix}`;
   }
 
+  // Delivery pages keep the tab's preview context, so the frame runs as the same preview user.
   const instructorPreviewMatch = path.match(/^\/sections\/([^/]+)\/instructor\/page\/[^/]+/);
   if (instructorPreviewMatch?.[1]) {
-    return `/sections/${instructorPreviewMatch[1]}/instructor/page/${pageSlug}${suffix}`;
+    return withPreviewContextUrl(
+      `/sections/${instructorPreviewMatch[1]}/instructor/page/${pageSlug}${suffix}`,
+    );
   }
 
   const sectionMatch = path.match(/^\/sections\/([^/]+)/);
   if (sectionMatch?.[1]) {
-    return `/sections/${sectionMatch[1]}/lesson/${pageSlug}${suffix}`;
+    return withPreviewContextUrl(`/sections/${sectionMatch[1]}/lesson/${pageSlug}${suffix}`);
   }
 
   return href;

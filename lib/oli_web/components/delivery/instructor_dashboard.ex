@@ -8,6 +8,7 @@ defmodule OliWeb.Components.Delivery.InstructorDashboard do
   alias OliWeb.Components.Delivery.UserAccount
   alias OliWeb.Components.Header
   alias OliWeb.Common.SessionContext
+  alias OliWeb.PreviewContext
   alias Phoenix.LiveView.JS
 
   attr(:ctx, SessionContext)
@@ -119,7 +120,7 @@ defmodule OliWeb.Components.Delivery.InstructorDashboard do
     if preview_mode do
       Routes.instructor_dashboard_path(OliWeb.Endpoint, :preview, section.slug, :content)
     else
-      ~p"/sections/#{section.slug}"
+      PreviewContext.entry_path(~p"/sections/#{section.slug}")
     end
   end
 

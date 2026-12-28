@@ -49,6 +49,38 @@ describe('resolveAdaptiveIframeSource', () => {
     expect(resolved).toBe('/sections/demo-section/lesson/page_two');
   });
 
+  it("keeps a preview tab's context on delivery routes", () => {
+    const meta = document.createElement('meta');
+    meta.name = 'preview-context';
+    meta.content = 'tok';
+    document.head.appendChild(meta);
+
+    const lesson = new URL(
+      resolveAdaptiveIframeSource(
+        '/course/link/page_two',
+        '/sections/demo-section/lesson/page-one',
+      ),
+    );
+    const instructorPage = new URL(
+      resolveAdaptiveIframeSource(
+        '/course/link/page_two',
+        '/sections/demo-section/instructor/page/page-one',
+      ),
+    );
+    const authoring = resolveAdaptiveIframeSource(
+      '/course/link/page_two',
+      '/authoring/project/demo-course/preview/page-one',
+    );
+
+    document.head.innerHTML = '';
+
+    expect(lesson.pathname).toBe('/sections/demo-section/lesson/page_two');
+    expect(lesson.searchParams.get('preview_ctx')).toBe('tok');
+    expect(instructorPage.pathname).toBe('/sections/demo-section/instructor/page/page_two');
+    expect(instructorPage.searchParams.get('preview_ctx')).toBe('tok');
+    expect(authoring).toBe('/authoring/project/demo-course/preview/page_two');
+  });
+
   it('keeps external urls unchanged', () => {
     const resolved = resolveAdaptiveIframeSource(
       'https://example.org/embed',

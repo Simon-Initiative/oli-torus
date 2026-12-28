@@ -848,7 +848,7 @@ defmodule OliWeb.ManualGrading.ScoringLiveTest do
         :partly_pending
       )
 
-    {:ok, Map.take(map, [:partly, :partly_done, :partly_pending])}
+    {:ok, Map.take(map, [:partly, :partly_done, :partly_pending, :ra_b])}
   end
 
   describe "narrow screens: the selected input inside the panel" do
@@ -942,6 +942,14 @@ defmodule OliWeb.ManualGrading.ScoringLiveTest do
       html = view |> element("button", "Resolve Attempt State") |> render_click()
       assert html =~ "Stale attempt resolved."
       assert Floki.find(doc(html), "#submission-position") == []
+
+      assert_audited(:stale_attempt_resolved,
+        section_id: ctx.section.id,
+        entity_id: ctx.ra_b.attempt_guid,
+        affected_user_id: ctx.user_b.id,
+        actor: ctx.instructor,
+        source: :ui
+      )
 
       assert {:error, {:redirect, %{flash: %{"info" => @notice}}}} =
                live(ctx.conn, ctx.scoring_route.(ctx.partly.id))
@@ -1043,6 +1051,19 @@ defmodule OliWeb.ManualGrading.ScoringLiveTest do
       states = part_states(ctx)
       assert {:evaluated, 1.0, _} = states[ctx.g1]
       assert {:evaluated, 0.5, _} = states[ctx.g2]
+
+      for {guid, score} <- [{ctx.g1, 1.0}, {ctx.g2, 0.5}] do
+        event =
+          assert_audited(:manual_scoring_applied,
+            section_id: ctx.section.id,
+            entity_id: guid,
+            affected_user_id: ctx.user_b.id,
+            actor: ctx.instructor,
+            source: :ui
+          )
+
+        assert event.changes["score"]["after"] == score
+      end
 
       assert Floki.find(d, "#scoring-form input, #scoring-form textarea") == []
       assert text(d, "#part_#{ctx.g1}") =~ "1.0 / 1.0"
@@ -1213,7 +1234,8 @@ defmodule OliWeb.ManualGrading.ScoringLiveTest do
       change_draft(ctx.view, valid(ctx))
 
       {:ok, _} =
-        Oli.Delivery.Attempts.ManualGrading.apply_manual_scoring(
+        Oli.Delivery.Attempts.Audited.apply_manual_scoring(
+          audit_context(),
           ctx.section,
           Oli.Delivery.Attempts.ManualGrading.fetch_submitted_attempt(
             ctx.section,
@@ -1283,7 +1305,8 @@ defmodule OliWeb.ManualGrading.ScoringLiveTest do
       change_draft(view, %{"score_#{g1}" => "1", "feedback_#{g1}" => "Draft"})
 
       {:ok, _} =
-        Oli.Delivery.Attempts.ManualGrading.apply_manual_scoring(
+        Oli.Delivery.Attempts.Audited.apply_manual_scoring(
+          audit_context(),
           ctx.section,
           Oli.Delivery.Attempts.ManualGrading.fetch_submitted_attempt(
             ctx.section,

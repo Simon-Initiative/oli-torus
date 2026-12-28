@@ -30,7 +30,7 @@ defmodule Oli.Delivery.ProjectPreviewTest do
     end
 
     test "enqueues one creation job and reports updating", %{project: project, author: author} do
-      {:ok, _} = Publishing.publish_project(project, "initial", author.id)
+      {:ok, _} = Oli.TestHelpers.publish_project_fixture(project, "initial", author.id)
 
       assert ProjectPreview.request(project) == {:updating, nil}
       assert ProjectPreview.request(project) == {:updating, nil}
@@ -45,7 +45,7 @@ defmodule Oli.Delivery.ProjectPreviewTest do
       project: project,
       author: author
     } do
-      {:ok, _} = Publishing.publish_project(project, "initial", author.id)
+      {:ok, _} = Oli.TestHelpers.publish_project_fixture(project, "initial", author.id)
       {:ok, {:created, section}} = ProjectPreview.bring_up_to_date(project.id, :ensure)
       # The sync job enqueued by Publish finds the section up to date.
       drain_preview_jobs()
@@ -63,8 +63,8 @@ defmodule Oli.Delivery.ProjectPreviewTest do
       page1: page1,
       page2: page2
     } do
-      {:ok, _} = Publishing.publish_project(project, "first", author.id)
-      {:ok, latest} = Publishing.publish_project(project, "second", author.id)
+      {:ok, _} = Oli.TestHelpers.publish_project_fixture(project, "first", author.id)
+      {:ok, latest} = Oli.TestHelpers.publish_project_fixture(project, "second", author.id)
 
       assert :ok = perform_job(Worker, %{"project_id" => project.id, "mode" => "ensure"})
 
@@ -106,7 +106,7 @@ defmodule Oli.Delivery.ProjectPreviewTest do
     end
 
     test "repeated creation reuses the current section", %{project: project, author: author} do
-      {:ok, _} = Publishing.publish_project(project, "initial", author.id)
+      {:ok, _} = Oli.TestHelpers.publish_project_fixture(project, "initial", author.id)
 
       {:ok, {:created, section}} = ProjectPreview.bring_up_to_date(project.id, :ensure)
       assert {:ok, :up_to_date} = ProjectPreview.bring_up_to_date(project.id, :ensure)
@@ -119,7 +119,7 @@ defmodule Oli.Delivery.ProjectPreviewTest do
       project: project,
       author: author
     } do
-      {:ok, _} = Publishing.publish_project(project, "initial", author.id)
+      {:ok, _} = Oli.TestHelpers.publish_project_fixture(project, "initial", author.id)
       {:ok, {:created, _section}} = ProjectPreview.bring_up_to_date(project.id, :ensure)
 
       assert {:error, changeset} =
@@ -155,7 +155,7 @@ defmodule Oli.Delivery.ProjectPreviewTest do
     } do
       assert {:ok, :unpublished} = ProjectPreview.bring_up_to_date(project.id, :ensure)
 
-      {:ok, _} = Publishing.publish_project(project, "initial", author.id)
+      {:ok, _} = Oli.TestHelpers.publish_project_fixture(project, "initial", author.id)
       assert {:ok, :no_section} = ProjectPreview.bring_up_to_date(project.id, :sync)
       assert ProjectPreview.current_section(project.id) == nil
     end
@@ -163,7 +163,7 @@ defmodule Oli.Delivery.ProjectPreviewTest do
 
   describe "updates" do
     setup %{project: project, author: author} do
-      {:ok, first} = Publishing.publish_project(project, "initial", author.id)
+      {:ok, first} = Oli.TestHelpers.publish_project_fixture(project, "initial", author.id)
       {:ok, {:created, section}} = ProjectPreview.bring_up_to_date(project.id, :ensure)
 
       %{first: first, section: section}
@@ -178,7 +178,7 @@ defmodule Oli.Delivery.ProjectPreviewTest do
       working = Publishing.project_working_publication(project.slug)
       %{resource: new_page} = Seeder.create_page("New page", working, project, author)
       Seeder.attach_pages_to([new_page], root, root_rev, working)
-      {:ok, latest} = Publishing.publish_project(project, "add page", author.id)
+      {:ok, latest} = Oli.TestHelpers.publish_project_fixture(project, "add page", author.id)
 
       assert {:updating, _} = ProjectPreview.status(project.id)
       drain_preview_jobs()
@@ -204,8 +204,8 @@ defmodule Oli.Delivery.ProjectPreviewTest do
       first: first,
       section: section
     } do
-      {:ok, _second} = Publishing.publish_project(project, "second", author.id)
-      {:ok, third} = Publishing.publish_project(project, "third", author.id)
+      {:ok, _second} = Oli.TestHelpers.publish_project_fixture(project, "second", author.id)
+      {:ok, third} = Oli.TestHelpers.publish_project_fixture(project, "third", author.id)
 
       # Whatever triggered them, every run applies the latest publication.
       assert {:ok, {:updated, _}} = ProjectPreview.bring_up_to_date(project.id, :sync)
@@ -222,8 +222,10 @@ defmodule Oli.Delivery.ProjectPreviewTest do
       first: first,
       section: section
     } do
-      {:ok, _} = Sections.soft_delete_section(section)
-      {:ok, _} = Publishing.publish_project(project, "second", author.id)
+      {:ok, _} =
+        Oli.Delivery.Sections.Audited.delete_section(Oli.TestHelpers.audit_context(), section)
+
+      {:ok, _} = Oli.TestHelpers.publish_project_fixture(project, "second", author.id)
 
       assert {:ok, :no_section} = ProjectPreview.bring_up_to_date(project.id, :sync)
       assert Sections.get_current_publication(section.id, project.id).id == first.id
@@ -243,7 +245,7 @@ defmodule Oli.Delivery.ProjectPreviewTest do
       working = Publishing.project_working_publication(project.slug)
       %{resource: new_page} = Seeder.create_page("New page", working, project, author)
       Seeder.attach_pages_to([new_page], root, root_rev, working)
-      {:ok, latest} = Publishing.publish_project(project, "add page", author.id)
+      {:ok, latest} = Oli.TestHelpers.publish_project_fixture(project, "add page", author.id)
 
       # Only the sync job enqueued by this Publish remains.
       delete_preview_jobs(except_publication: latest)
@@ -282,7 +284,7 @@ defmodule Oli.Delivery.ProjectPreviewTest do
       working = Publishing.project_working_publication(project.slug)
       %{resource: new_page} = Seeder.create_page("New page", working, project, author)
       Seeder.attach_pages_to([new_page], root, root_rev, working)
-      {:ok, _} = Publishing.publish_project(project, "add page", author.id)
+      {:ok, _} = Oli.TestHelpers.publish_project_fixture(project, "add page", author.id)
 
       # Until the update runs, the depot still serves the previous hierarchy.
       refute new_page.id in cached_hierarchy_ids(section)
@@ -329,7 +331,7 @@ defmodule Oli.Delivery.ProjectPreviewTest do
         working
       )
 
-      {:ok, _} = Publishing.publish_project(project, "edit page", author.id)
+      {:ok, _} = Oli.TestHelpers.publish_project_fixture(project, "edit page", author.id)
       assert {:ok, {:updated, _}} = ProjectPreview.bring_up_to_date(project.id, :sync)
 
       # The section now serves the new revision of the page...
@@ -348,7 +350,7 @@ defmodule Oli.Delivery.ProjectPreviewTest do
 
   describe "reset" do
     setup %{project: project, author: author} = context do
-      {:ok, first} = Publishing.publish_project(project, "first", author.id)
+      {:ok, first} = Oli.TestHelpers.publish_project_fixture(project, "first", author.id)
 
       section =
         if context[:without_worker_lock] do
@@ -368,7 +370,7 @@ defmodule Oli.Delivery.ProjectPreviewTest do
           section
         end
 
-      {:ok, latest} = Publishing.publish_project(project, "second", author.id)
+      {:ok, latest} = Oli.TestHelpers.publish_project_fixture(project, "second", author.id)
       delete_preview_jobs()
       %{first: first, section: section, latest: latest}
     end
@@ -409,13 +411,15 @@ defmodule Oli.Delivery.ProjectPreviewTest do
 
     test "retries failed initial creation, and a delayed ensure leaves an existing preview alone",
          %{project: project, section: section, author: author} do
-      {:ok, _} = Sections.soft_delete_section(section)
+      {:ok, _} =
+        Oli.Delivery.Sections.Audited.delete_section(Oli.TestHelpers.audit_context(), section)
+
       assert {:failed, nil} = ProjectPreview.status(project.id)
       assert {:updating, nil} = ProjectPreview.request_reset(project.id, nil)
       assert [%Oban.Job{args: %{"mode" => "ensure"} = args}] = preview_jobs()
       assert %{success: 1} = drain_preview_jobs()
 
-      {:ok, _} = Publishing.publish_project(project, "third", author.id)
+      {:ok, _} = Oli.TestHelpers.publish_project_fixture(project, "third", author.id)
       delete_preview_jobs()
       assert :ok = perform_job(Worker, args)
       assert {:failed, %{id: id}} = ProjectPreview.status(project.id)
@@ -480,7 +484,7 @@ defmodule Oli.Delivery.ProjectPreviewTest do
       conn = hold_project_lock(project.id)
       assert {:snooze, _} = perform_job(Worker, args)
 
-      {:ok, latest} = Publishing.publish_project(project, "during reset", author.id)
+      {:ok, latest} = Oli.TestHelpers.publish_project_fixture(project, "during reset", author.id)
 
       assert %{rows: [[true]]} =
                Postgrex.query!(conn, "SELECT pg_advisory_unlock($1, $2)", [62_170, project.id])
@@ -507,7 +511,7 @@ defmodule Oli.Delivery.ProjectPreviewTest do
 
       assert %{success: 1} = drain_preview_jobs()
       id = ProjectPreview.current_section(project.id).id
-      {:ok, _} = Publishing.publish_project(project, "third", author.id)
+      {:ok, _} = Oli.TestHelpers.publish_project_fixture(project, "third", author.id)
       delete_preview_jobs()
 
       Oban.insert!(Worker.new(reset_args))
@@ -536,7 +540,7 @@ defmodule Oli.Delivery.ProjectPreviewTest do
       project: project,
       author: author
     } do
-      {:ok, _} = Publishing.publish_project(project, "initial", author.id)
+      {:ok, _} = Oli.TestHelpers.publish_project_fixture(project, "initial", author.id)
 
       assert_enqueued(worker: Worker, args: %{"project_id" => project.id, "mode" => "sync"})
       refute_enqueued(worker: Oli.Delivery.Updates.Worker)
@@ -546,8 +550,8 @@ defmodule Oli.Delivery.ProjectPreviewTest do
       project: project,
       author: author
     } do
-      {:ok, first} = Publishing.publish_project(project, "first", author.id)
-      {:ok, second} = Publishing.publish_project(project, "second", author.id)
+      {:ok, first} = Oli.TestHelpers.publish_project_fixture(project, "first", author.id)
+      {:ok, second} = Oli.TestHelpers.publish_project_fixture(project, "second", author.id)
 
       assert [first.id, second.id] ==
                preview_jobs() |> Enum.map(& &1.args["publication_id"]) |> Enum.sort()
@@ -556,7 +560,7 @@ defmodule Oli.Delivery.ProjectPreviewTest do
     test "a rolled-back publish leaves no preview job", %{project: project, author: author} do
       {:error, :aborted} =
         Repo.transaction(fn ->
-          {:ok, _} = Publishing.publish_project(project, "initial", author.id)
+          {:ok, _} = Oli.TestHelpers.publish_project_fixture(project, "initial", author.id)
           Repo.rollback(:aborted)
         end)
 
@@ -568,11 +572,11 @@ defmodule Oli.Delivery.ProjectPreviewTest do
       project: project,
       author: author
     } do
-      {:ok, _} = Publishing.publish_project(project, "initial", author.id)
+      {:ok, _} = Oli.TestHelpers.publish_project_fixture(project, "initial", author.id)
       {:ok, {:created, section}} = ProjectPreview.bring_up_to_date(project.id, :ensure)
       delete_preview_jobs()
 
-      {:ok, latest} = Publishing.publish_project(project, "second", author.id)
+      {:ok, latest} = Oli.TestHelpers.publish_project_fixture(project, "second", author.id)
       assert {:updating, _} = ProjectPreview.status(project.id)
 
       assert %{success: 1, failure: 0} = Oban.drain_queue(queue: :updates)
@@ -585,7 +589,7 @@ defmodule Oli.Delivery.ProjectPreviewTest do
       author: author,
       institution: institution
     } do
-      {:ok, first} = Publishing.publish_project(project, "initial", author.id)
+      {:ok, first} = Oli.TestHelpers.publish_project_fixture(project, "initial", author.id)
       {:ok, {:created, preview}} = ProjectPreview.bring_up_to_date(project.id, :ensure)
 
       {:ok, ordinary} =
@@ -600,8 +604,14 @@ defmodule Oli.Delivery.ProjectPreviewTest do
 
       {:ok, ordinary} = Sections.create_section_resources(ordinary, first)
 
-      {:ok, second} = Publishing.publish_project(project, "second", author.id)
-      Publishing.push_publication_update_to_sections(project, first, second)
+      {:ok, second} = Oli.TestHelpers.publish_project_fixture(project, "second", author.id)
+
+      Publishing.push_publication_update_to_sections(
+        Oli.TestHelpers.audit_context(),
+        project,
+        first,
+        second
+      )
 
       pushed_slugs =
         all_enqueued(worker: Oli.Delivery.Updates.Worker)
@@ -621,9 +631,9 @@ defmodule Oli.Delivery.ProjectPreviewTest do
 
   describe "status/1" do
     setup %{project: project, author: author} do
-      {:ok, _} = Publishing.publish_project(project, "initial", author.id)
+      {:ok, _} = Oli.TestHelpers.publish_project_fixture(project, "initial", author.id)
       {:ok, {:created, section}} = ProjectPreview.bring_up_to_date(project.id, :ensure)
-      {:ok, _} = Publishing.publish_project(project, "second", author.id)
+      {:ok, _} = Oli.TestHelpers.publish_project_fixture(project, "second", author.id)
 
       %{section: section}
     end
@@ -693,14 +703,23 @@ defmodule Oli.Delivery.ProjectPreviewTest do
       project: project
     } do
       # Same state as a creation whose job was discarded and pruned.
-      {:ok, _} = Sections.soft_delete_section(ProjectPreview.current_section(project.id))
+      {:ok, _} =
+        Oli.Delivery.Sections.Audited.delete_section(
+          Oli.TestHelpers.audit_context(),
+          ProjectPreview.current_section(project.id)
+        )
+
       delete_preview_jobs()
 
       assert ProjectPreview.status(project.id) == {:failed, nil}
     end
 
     test "without a section, only creation work counts as updating", %{project: project} do
-      {:ok, _} = Sections.soft_delete_section(ProjectPreview.current_section(project.id))
+      {:ok, _} =
+        Oli.Delivery.Sections.Audited.delete_section(
+          Oli.TestHelpers.audit_context(),
+          ProjectPreview.current_section(project.id)
+        )
 
       # The sync job enqueued by Publish never creates a section.
       assert ProjectPreview.status(project.id) == {:failed, nil}
@@ -713,7 +732,7 @@ defmodule Oli.Delivery.ProjectPreviewTest do
       %{project: other, author: other_author} = Seeder.base_project_with_resource2()
       delete_preview_jobs()
       # Publishing the other project enqueues its own sync job.
-      {:ok, _} = Publishing.publish_project(other, "other", other_author.id)
+      {:ok, _} = Oli.TestHelpers.publish_project_fixture(other, "other", other_author.id)
 
       assert ProjectPreview.status(project.id) == {:failed, %{id: section.id, slug: section.slug}}
     end
@@ -721,7 +740,7 @@ defmodule Oli.Delivery.ProjectPreviewTest do
 
   describe "worker" do
     setup %{project: project, author: author} do
-      {:ok, _} = Publishing.publish_project(project, "initial", author.id)
+      {:ok, _} = Oli.TestHelpers.publish_project_fixture(project, "initial", author.id)
       :ok
     end
 
@@ -749,7 +768,7 @@ defmodule Oli.Delivery.ProjectPreviewTest do
 
   describe "section type" do
     setup %{project: project, author: author, institution: institution} do
-      {:ok, _} = Publishing.publish_project(project, "initial", author.id)
+      {:ok, _} = Oli.TestHelpers.publish_project_fixture(project, "initial", author.id)
       {:ok, {:created, preview}} = ProjectPreview.bring_up_to_date(project.id, :ensure)
 
       ordinary =

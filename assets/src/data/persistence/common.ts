@@ -1,3 +1,4 @@
+import { withPreviewContextHeader } from '../../phoenix/preview_context';
 import { getBaseURL } from './config';
 
 const fetch = (window as any).fetch;
@@ -35,7 +36,12 @@ export function makeRequest<SuccessType>(
   params: HttpRequestParams,
 ): Promise<SuccessType | ServerError> {
   const method = params.method ? params.method : 'GET';
-  const headers = params.headers ? params.headers : { 'Content-Type': 'application/json' };
+  const headers = withPreviewContextHeader(
+    (params.headers ? params.headers : { 'Content-Type': 'application/json' }) as Record<
+      string,
+      string
+    >,
+  );
   const hasTextResult = params.hasTextResult ? params.hasTextResult : false;
 
   const { body, url, query } = params;
@@ -58,7 +64,7 @@ export function makeRequest<SuccessType>(
     })
       .then((response: Response) => {
         if (!response.ok) {
-          response.text().then((text) => {
+          return response.text().then((text) => {
             // Error responses from the server should always return
             // objects of type { message: string }
             let message;

@@ -3,7 +3,6 @@ defmodule Oli.AutomationSetup do
   Sets up data in a torus instance that is meant be used with automated e2e tests to
   enable testing of content in remote torus instances.
   """
-  alias Lti_1p3.Roles.ContextRoles
 
   alias Oli.Accounts.User
   alias Oli.Analytics.Summary.ResourcePartResponse
@@ -135,8 +134,17 @@ defmodule Oli.AutomationSetup do
       project_sections =
         from(s in Section, where: s.base_project_id == ^project.id)
 
+      context = Oli.Auditing.Context.for_system(:playwright_teardown, source: :job)
+
       result =
         Multi.new()
+        # The deletion and its audit event commit together
+        |> Multi.run(:audit, fn _repo, _changes ->
+          case Oli.Authoring.Audited.record_project_teardown(context, project) do
+            :ok -> {:ok, :recorded}
+            error -> error
+          end
+        end)
         # Full-course archives can contain delivery sections in addition to the
         # section created by automation setup. Release every section owned by
         # this disposable project before revision deletion cascades into its
@@ -222,10 +230,16 @@ defmodule Oli.AutomationSetup do
   def teardown_section(slug) do
     with {:ok, section} <-
            Oli.Delivery.Sections.get_section_by(slug: slug) |> can_delete_section(),
-         {:ok, _} <- delete_section_with_responses(section) do
+         {:ok, _} <-
+           Oli.Delivery.Sections.Audited.teardown_section(
+             Oli.Auditing.Context.for_system(:playwright_teardown, source: :api),
+             section
+           ) do
       %{success: true}
     else
-      {:error, message} -> %{success: false, message: message}
+      {:error, message} when is_binary(message) -> %{success: false, message: message}
+      # The deletion or its audit event failed; nothing was removed
+      {:error, _reason} -> %{success: false, message: "Could not delete section"}
       _ -> %{success: false, message: "Unknown Reason"}
     end
   rescue
@@ -235,13 +249,24 @@ defmodule Oli.AutomationSetup do
   end
 
   @doc """
-  Hard deletes the named community and, by cascade, its associations. Only names
-  starting with "#{@automation_community_prefix}" are accepted.
+  Hard deletes the named community (in any status) and, by cascade, its associations, and
+  records the deletion. Only names starting with "#{@automation_community_prefix}" are accepted.
   """
   def teardown_community(@automation_community_prefix <> _ = name) do
-    case Repo.delete_all(from(c in Community, where: c.name == ^name)) do
-      {0, _} -> %{success: false, message: "Community not found"}
-      {_count, _} -> %{success: true}
+    with id when not is_nil(id) <-
+           Repo.one(from(c in Community, where: c.name == ^name, select: c.id)),
+         {:ok, _} <-
+           Oli.Groups.Audited.hard_delete_community(
+             Oli.Auditing.Context.for_system(:playwright_teardown, source: :api),
+             id,
+             name
+           ) do
+      %{success: true}
+    else
+      nil -> %{success: false, message: "Community not found"}
+      {:error, :not_found} -> %{success: false, message: "Community not found"}
+      # The deletion or its audit event failed; nothing was removed
+      {:error, _reason} -> %{success: false, message: "Could not delete community"}
     end
   end
 
@@ -250,20 +275,6 @@ defmodule Oli.AutomationSetup do
       success: false,
       message: "Can only delete communities named '#{@automation_community_prefix}...'"
     }
-  end
-
-  # student_responses references sections with ON DELETE NO ACTION. Learner
-  # teardown only clears the rows of the learner named in the request, so any
-  # other student who answered in the section (e.g. a second scenario learner)
-  # would otherwise block the section delete.
-  defp delete_section_with_responses(section) do
-    Multi.new()
-    |> Multi.delete_all(
-      :student_responses,
-      from(sr in StudentResponse, where: sr.section_id == ^section.id)
-    )
-    |> Multi.delete(:section, section)
-    |> Repo.transaction()
   end
 
   def teardown_educator(email, password) do
@@ -283,7 +294,8 @@ defmodule Oli.AutomationSetup do
   end
 
   defp publish_project(project, author_id) do
-    Oli.Publishing.publish_project(
+    Oli.Publishing.Audited.publish_project(
+      setup_context(),
       project,
       "Automated test setup",
       author_id
@@ -296,8 +308,11 @@ defmodule Oli.AutomationSetup do
   end
 
   defp create_project(archive_file, author) do
-    Oli.Interop.Ingest.ingest(archive_file, author)
+    Oli.Interop.Ingest.ingest(archive_file, author, setup_context())
   end
+
+  # End-to-end fixture setup is technical work, recorded under the Setup PW system actor.
+  defp setup_context, do: Oli.Auditing.Context.for_system(:playwright_setup, source: :api)
 
   defp create_section(false, _, _, _) do
     {:ok, nil}
@@ -315,27 +330,24 @@ defmodule Oli.AutomationSetup do
         labels -> Map.from_struct(labels)
       end
 
-    {:ok, section} =
-      Oli.Delivery.Sections.create_section_from_source(
-        %{
-          title: "Automation test section",
-          context_id: UUID.uuid4(),
-          start_date: Timex.now(),
-          end_date: Timex.add(Timex.now(), Timex.Duration.from_days(1)),
-          base_project_id: project.id,
-          open_and_free: true,
-          customizations: customizations
-        },
-        project
-      )
-
-    Oli.Delivery.Sections.create_section_resources(section, publication)
-
-    Oli.Delivery.Sections.enroll(educator.id, section.id, [
-      ContextRoles.get_role(:context_instructor)
-    ])
-
-    {:ok, section}
+    with {:ok, section} <-
+           Oli.Delivery.Sections.Audited.create_section_from_publication(
+             setup_context(),
+             %{publication | project: project},
+             %{
+               title: "Automation test section",
+               context_id: UUID.uuid4(),
+               start_date: Timex.now(),
+               end_date: Timex.add(Timex.now(), Timex.Duration.from_days(1)),
+               base_project_id: project.id,
+               open_and_free: true,
+               customizations: customizations
+             },
+             # The educator's enrollment is part of the creation, as in the course builder
+             enroll: educator
+           ) do
+      {:ok, section}
+    end
   end
 
   defp create_learner(false, _section) do
@@ -346,7 +358,7 @@ defmodule Oli.AutomationSetup do
     password = random_password()
 
     {:ok, user} =
-      Oli.Accounts.register_independent_user(%{
+      insert_fixture_user(%{
         email: generate_email("learner"),
         given_name: "Test",
         family_name: "Learner",
@@ -361,13 +373,18 @@ defmodule Oli.AutomationSetup do
 
     {:ok, user} = confirm_user_email(user)
 
-    if section do
-      Oli.Delivery.Sections.enroll(user.id, section.id, [
-        ContextRoles.get_role(:context_learner)
-      ])
+    with :ok <- enroll_learner(user, section) do
+      {:ok, {user, password}}
     end
+  end
 
-    {:ok, {user, password}}
+  defp enroll_learner(_user, nil), do: :ok
+
+  defp enroll_learner(user, section) do
+    case Oli.Delivery.Sections.Audited.enroll_users(setup_context(), section, [user.id], :student) do
+      {:ok, _enrollments} -> :ok
+      {:error, reason} -> {:error, reason}
+    end
   end
 
   defp create_educator(false, _) do
@@ -378,7 +395,7 @@ defmodule Oli.AutomationSetup do
     password = random_password()
 
     {:ok, user} =
-      Oli.Accounts.register_independent_user(%{
+      insert_fixture_user(%{
         email: generate_email("educator"),
         given_name: "Test",
         family_name: "Educator",
@@ -395,6 +412,24 @@ defmodule Oli.AutomationSetup do
     {:ok, user} = confirm_user_email(user)
 
     {:ok, {user, password}}
+  end
+
+  # These accounts are E2E fixtures created and torn down by the automation API, not by a
+  # person, so they are inserted directly and not audited, like their teardown.
+  defp insert_fixture_user(attrs) do
+    %User{independent_learner: true, guest: false}
+    |> User.registration_changeset(attrs,
+      email_verification_required: Oli.Accounts.user_email_verification_required?()
+    )
+    |> Repo.insert()
+  end
+
+  defp insert_fixture_author(attrs) do
+    %Oli.Accounts.Author{}
+    |> Oli.Accounts.Author.registration_changeset(attrs,
+      email_verification_required: Oli.Accounts.author_email_verification_required?()
+    )
+    |> Repo.insert()
   end
 
   # User.registration_changeset does not cast email confirmation attrs, so
@@ -417,7 +452,7 @@ defmodule Oli.AutomationSetup do
     password = random_password()
 
     {:ok, user} =
-      Oli.Accounts.register_author(%{
+      insert_fixture_author(%{
         email: generate_email("author"),
         given_name: "Test",
         family_name: "Author",

@@ -14,8 +14,10 @@ defmodule Oli.Analytics.Backfill.Inventory.OrchestratorWorker do
   alias Oli.Analytics.Backfill.InventoryRun
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"run_id" => run_id}}) when is_integer(run_id) do
+  def perform(%Oban.Job{args: %{"run_id" => run_id}} = job) when is_integer(run_id) do
     run = Inventory.get_run!(run_id)
+    # A failed attempt that Oban will retry writes `:failed` to the run without an outcome event
+    opts = [final_attempt: job.attempt >= job.max_attempts]
 
     case ensure_preparable(run) do
       {:discard, reason} ->
@@ -23,21 +25,21 @@ defmodule Oli.Analytics.Backfill.Inventory.OrchestratorWorker do
         {:discard, reason}
 
       :ok ->
-        execute(run)
+        execute(run, opts)
     end
   end
 
-  def perform(%Oban.Job{args: %{"run_id" => run_id}}) do
+  def perform(%Oban.Job{args: %{"run_id" => run_id}} = job) do
     case parse_run_id(run_id) do
       {:ok, parsed_id} ->
-        perform(%Oban.Job{args: %{"run_id" => parsed_id}})
+        perform(%{job | args: %{"run_id" => parsed_id}})
 
       :error ->
         {:discard, "invalid run id"}
     end
   end
 
-  defp execute(%InventoryRun{} = run) do
+  defp execute(%InventoryRun{} = run, opts) do
     with {:ok, run} <- Inventory.transition_run(run, :preparing, %{error: nil}),
          {:ok, manifest} <- fetch_manifest(run),
          files <- manifest_files(manifest),
@@ -45,25 +47,11 @@ defmodule Oli.Analytics.Backfill.Inventory.OrchestratorWorker do
          {:ok, run} <- annotate_run(run, manifest, length(files)),
          {:ok, run} <- Inventory.recompute_run_aggregates(run),
          :ok <- enqueue_batches(run, batches) do
-      next_status = if Enum.empty?(batches), do: :completed, else: :running
-
-      case Inventory.transition_run(run, next_status) do
-        {:ok, _} ->
-          :ok
-
-        {:error, reason} ->
-          Logger.warning(
-            "Failed to transition run #{run.id} to #{next_status}: #{inspect(reason)}"
-          )
-
-          {:ok, run}
-      end
-
-      :ok
+      finish_preparation(run, batches, opts)
     else
       {:error, reason} ->
         Logger.error("Inventory orchestrator failed for run #{run.id}: #{format_error(reason)}")
-        handle_failure(run, reason)
+        handle_failure(run, reason, opts)
 
       {:discard, reason} ->
         Logger.info("Inventory orchestrator discarded for run #{run.id}: #{format_error(reason)}")
@@ -299,8 +287,29 @@ defmodule Oli.Analytics.Backfill.Inventory.OrchestratorWorker do
 
   defp parse_run_id(_), do: :error
 
-  defp handle_failure(run, reason) do
-    Inventory.transition_run(run, :failed, %{error: format_error(reason)})
+  # An empty manifest completes the run here, so a failed write (such as its outcome event) is
+  # retried: nothing else would finish the run. With batches, the run completes when they do,
+  # and a retry would replace batches that may already be running.
+  defp finish_preparation(run, [], opts) do
+    case Inventory.transition_run(run, :completed) do
+      {:ok, _} -> :ok
+      {:error, reason} -> handle_failure(run, reason, opts)
+    end
+  end
+
+  defp finish_preparation(run, _batches, _opts) do
+    case Inventory.transition_run(run, :running) do
+      {:ok, _} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning("Failed to transition run #{run.id} to running: #{inspect(reason)}")
+        :ok
+    end
+  end
+
+  defp handle_failure(run, reason, opts) do
+    Inventory.transition_run(run, :failed, %{error: format_error(reason)}, opts)
     {:error, reason}
   end
 

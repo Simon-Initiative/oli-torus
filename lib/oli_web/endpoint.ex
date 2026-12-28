@@ -12,7 +12,7 @@ defmodule OliWeb.Endpoint do
   ]
 
   socket("/v1/api/state", OliWeb.UserSocket,
-    websocket: true,
+    websocket: [connect_info: [session: @session_options]],
     longpoll: false
   )
 

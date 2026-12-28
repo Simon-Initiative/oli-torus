@@ -5,7 +5,6 @@ defmodule Oli.Delivery.Sections.SchedulingTest do
 
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.Scheduling
-  alias Oli.Publishing
 
   describe "scheduling operations" do
     setup do
@@ -17,7 +16,8 @@ defmodule Oli.Delivery.Sections.SchedulingTest do
       institution: institution,
       author: author
     } do
-      {:ok, initial_pub} = Publishing.publish_project(project, "some changes", author.id)
+      {:ok, initial_pub} =
+        Oli.TestHelpers.publish_project_fixture(project, "some changes", author.id)
 
       # Create a course section using the initial publication
       {:ok, section} =
@@ -60,7 +60,8 @@ defmodule Oli.Delivery.Sections.SchedulingTest do
       assert page_two.scheduling_type == :read_by
 
       assert {:ok, 2} =
-               Scheduling.update(
+               Oli.Delivery.Sections.Audited.update_schedule(
+                 audit_context(),
                  section,
                  [
                    %{
@@ -110,7 +111,8 @@ defmodule Oli.Delivery.Sections.SchedulingTest do
       institution: institution,
       author: author
     } do
-      {:ok, initial_pub} = Publishing.publish_project(project, "some changes", author.id)
+      {:ok, initial_pub} =
+        Oli.TestHelpers.publish_project_fixture(project, "some changes", author.id)
 
       # Create a course section using the initial publication
       {:ok, section1} =
@@ -150,7 +152,8 @@ defmodule Oli.Delivery.Sections.SchedulingTest do
       # Simulate a malicious client-side attempt to bulk edit section resource
       # schedule of srs from not this section
       assert {:ok, 0} =
-               Scheduling.update(
+               Oli.Delivery.Sections.Audited.update_schedule(
+                 audit_context(),
                  section2,
                  [
                    %{

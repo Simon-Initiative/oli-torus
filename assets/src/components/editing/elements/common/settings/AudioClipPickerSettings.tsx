@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { Provider } from 'react-redux';
 import { Maybe } from 'tsmonad';
+import { CurriculumMediaModal } from 'components/media/MediaPickerFooter';
 import { UrlOrUpload } from 'components/media/UrlOrUpload';
 import { MIMETYPE_FILTERS, SELECTION_TYPES } from 'components/media/manager/MediaManager';
-import { Modal, ModalSize } from 'components/modal/Modal';
+import { ModalSize } from 'components/modal/Modal';
 import { modalActions } from 'actions/modal';
 import { configureStore } from 'state/store';
 import { MediaItem } from 'types/media';
@@ -53,7 +54,8 @@ const MediaLibrary: React.FC<Props> = ({ projectSlug, resolve }) => {
   };
   return (
     <AudioClipProvider>
-      <Modal
+      <CurriculumMediaModal
+        clearMediaSelection={() => setSelected(Maybe.nothing<AudioSource>())}
         backdrop="static"
         title="Select Audio"
         size={ModalSize.X_LARGE}
@@ -72,7 +74,7 @@ const MediaLibrary: React.FC<Props> = ({ projectSlug, resolve }) => {
           mimeFilter={MIMETYPE_FILTERS.AUDIO}
           selectionType={SELECTION_TYPES.SINGLE}
         />
-      </Modal>
+      </CurriculumMediaModal>
     </AudioClipProvider>
   );
 };

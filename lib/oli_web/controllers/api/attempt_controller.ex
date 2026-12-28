@@ -15,6 +15,8 @@ defmodule OliWeb.Api.AttemptController do
 
   require Logger
 
+  plug OliWeb.Plugs.PreviewAttemptOwner, activity: ["activity_attempt_guid", "attemptGuids"]
+
   @moduledoc tags: ["User State Service: Intrinsic State"]
 
   defmodule UserStateUpdateResponse do
@@ -372,7 +374,7 @@ defmodule OliWeb.Api.AttemptController do
             Attempts.get_latest_part_attempts(attempt.attempt_guid),
             parsed_model,
             nil,
-            nil,
+            resource_attempt.revision,
             effective_settings
           )
 
@@ -419,13 +421,16 @@ defmodule OliWeb.Api.AttemptController do
          200 => {"Update Response", "application/json", UserStateUpdateResponse}
        }
   def save_part(conn, %{
-        "activity_attempt_guid" => _attempt_guid,
+        "activity_attempt_guid" => activity_attempt_guid,
         "part_attempt_guid" => part_attempt_guid,
         "response" => response
       }) do
-    case Activity.save_student_input([
-           %{attempt_guid: part_attempt_guid, response: response}
-         ]) do
+    case Activity.save_student_input(
+           [
+             %{attempt_guid: part_attempt_guid, response: response}
+           ],
+           activity_attempt_guid: activity_attempt_guid
+         ) do
       {:ok, _} ->
         json(conn, %{"type" => "success"})
 
@@ -445,7 +450,7 @@ defmodule OliWeb.Api.AttemptController do
          200 => {"Update Response", "application/json", UserStateUpdateResponse}
        }
   def save_active_part(conn, %{
-        "activity_attempt_guid" => _attempt_guid,
+        "activity_attempt_guid" => activity_attempt_guid,
         "part_attempt_guid" => part_attempt_guid,
         "response" => response
       }) do
@@ -453,7 +458,8 @@ defmodule OliWeb.Api.AttemptController do
            [
              %{attempt_guid: part_attempt_guid, response: response}
            ],
-           only_active: true
+           only_active: true,
+           activity_attempt_guid: activity_attempt_guid
          ) do
       {:ok, _} ->
         json(conn, %{"type" => "success"})
@@ -511,7 +517,7 @@ defmodule OliWeb.Api.AttemptController do
       {:ok, evaluations} ->
         maybe_fire_trigger(
           section_slug,
-          Plug.Conn.get_session(conn, :current_user_id),
+          current_user_id(conn),
           evaluations
         )
 
@@ -520,6 +526,14 @@ defmodule OliWeb.Api.AttemptController do
       {:error, e} ->
         {_, msg} = Oli.Utils.log_error("Could not submit part", e)
         error(conn, 500, msg)
+    end
+  end
+
+  # The user the request acts for: the preview user in a preview, never the session's login.
+  defp current_user_id(conn) do
+    case conn.assigns[:current_user] do
+      %{id: id} -> id
+      _ -> nil
     end
   end
 
@@ -632,7 +646,7 @@ defmodule OliWeb.Api.AttemptController do
       }) do
     case Activity.request_hint(activity_attempt_guid, part_attempt_guid) do
       {:ok, {hint, trigger, has_more_hints}} ->
-        maybe_fire_trigger(section_slug, Plug.Conn.get_session(conn, :current_user_id), trigger)
+        maybe_fire_trigger(section_slug, current_user_id(conn), trigger)
 
         json(conn, %{"type" => "success", "hint" => hint, "hasMoreHints" => has_more_hints})
 
@@ -657,13 +671,16 @@ defmodule OliWeb.Api.AttemptController do
        responses: %{
          200 => {"Update Response", "application/json", UserStateUpdateResponse}
        }
-  def save_activity(conn, %{"activity_attempt_guid" => _attempt_guid, "partInputs" => part_inputs}) do
+  def save_activity(conn, %{
+        "activity_attempt_guid" => activity_attempt_guid,
+        "partInputs" => part_inputs
+      }) do
     parsed =
       Enum.map(part_inputs, fn %{"attemptGuid" => attempt_guid, "response" => response} ->
         %{attempt_guid: attempt_guid, response: response}
       end)
 
-    case Activity.save_student_input(parsed) do
+    case Activity.save_student_input(parsed, activity_attempt_guid: activity_attempt_guid) do
       {:ok, _} ->
         json(conn, %{"type" => "success"})
 
@@ -683,7 +700,7 @@ defmodule OliWeb.Api.AttemptController do
          200 => {"Update Response", "application/json", UserStateUpdateResponse}
        }
   def save_active_activity(conn, %{
-        "activity_attempt_guid" => _attempt_guid,
+        "activity_attempt_guid" => activity_attempt_guid,
         "partInputs" => part_inputs
       }) do
     parsed =
@@ -691,7 +708,10 @@ defmodule OliWeb.Api.AttemptController do
         %{attempt_guid: attempt_guid, response: response}
       end)
 
-    case Activity.save_student_input(parsed, only_active: true) do
+    case Activity.save_student_input(parsed,
+           only_active: true,
+           activity_attempt_guid: activity_attempt_guid
+         ) do
       {:ok, _} ->
         json(conn, %{"type" => "success"})
 
@@ -743,12 +763,12 @@ defmodule OliWeb.Api.AttemptController do
       {:ok, evaluations} ->
         maybe_fire_trigger(
           section_slug,
-          Plug.Conn.get_session(conn, :current_user_id),
+          current_user_id(conn),
           evaluations
         )
 
         section = conn.assigns[:section]
-        user_id = Plug.Conn.get_session(conn, :current_user_id)
+        user_id = current_user_id(conn)
 
         llm_feedback =
           maybe_generate_llm_feedback(

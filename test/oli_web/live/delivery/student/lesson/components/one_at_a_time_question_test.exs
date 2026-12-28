@@ -4,7 +4,6 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestionTest do
   import LiveComponentTests
   import Oli.Factory
 
-  alias Oli.Delivery.Sections
   alias OliWeb.Common.SessionContext
   alias OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion
 
@@ -350,7 +349,9 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestionTest do
       section = insert(:section, type: :preview)
       params = put_in(component_params.ctx.section, section)
       {:ok, view, _html} = live_component_isolated(conn, OneAtATimeQuestion, params)
-      {:ok, _retired} = Sections.soft_delete_section(section)
+
+      {:ok, _retired} =
+        Oli.Delivery.Sections.Audited.delete_section(Oli.TestHelpers.audit_context(), section)
 
       view |> element("#question_2_button") |> render_click()
 
@@ -481,9 +482,45 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestionTest do
 
       assert lcd
              |> element("div[data-role='question-points-feedback']")
-             |> render() =~ "2.5 / 6.0"
+             |> render() =~ "2.5 / 6"
 
       assert has_element?(lcd, "div[data-role='question-feedback']")
+    end
+
+    for {part_score, expected} <- [{2.0, "1 / 2"}, {2 / 3, "0.33 / 2"}] do
+      test "a submitted Average bank question displays #{expected}", %{
+        conn: conn,
+        component_params: component_params
+      } do
+        question = question_3_submitted()
+
+        state =
+          question.state
+          |> Map.merge(%{
+            "partScoringStrategyId" => 1,
+            "bankAveragePoints" => 2.0,
+            "outOf" => 2.0
+          })
+          |> Map.update!("parts", fn [correct, incorrect] ->
+            [
+              Map.merge(correct, %{"score" => unquote(part_score), "outOf" => 2.0}),
+              Map.merge(incorrect, %{"score" => 0.0, "outOf" => 2.0})
+            ]
+          end)
+
+        {:ok, lcd, _html} =
+          live_component_isolated(
+            conn,
+            OneAtATimeQuestion,
+            update_question(component_params, 3, %{question | state: state})
+          )
+
+        lcd |> element("#question_3_button") |> render_click()
+
+        assert lcd
+               |> element("div[data-role='question-points-feedback']")
+               |> render() =~ unquote(expected)
+      end
     end
 
     test "progress bar matches the amount of submitted questions", %{

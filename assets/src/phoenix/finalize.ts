@@ -1,5 +1,6 @@
 import { PartResponse, Success } from 'components/activities';
 import * as PageLifecycle from 'data/persistence/page_lifecycle';
+import { withPreviewContextUrl } from './preview_context';
 
 /**
  * Finalizes an attempt, then redirects the browser to the 'redirectTo' URL received
@@ -21,7 +22,7 @@ export function finalize(
   retryFailedActivitySaves().then(() => {
     PageLifecycle.finalizePageAttempt(sectionSlug, revisionSlug, attemptGuid).then((result) => {
       if (result.result === 'success' && result.commandResult === 'success') {
-        location.href = result.redirectTo;
+        location.href = withPreviewContextUrl(result.redirectTo);
       } else {
         if (result.result === 'success' && result.commandResult === 'failure') {
           console.info('Page finalization failure: ' + result.reason);

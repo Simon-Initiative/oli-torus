@@ -36,12 +36,14 @@ defmodule Oli.Delivery.Sections.SectionResourceDepotTest do
         resource = Sections.get_section_resource(section.id, revision.resource_id)
 
         assert {:ok, _} =
-                 Sections.update_section_resource(resource, %{
+                 resource
+                 |> SectionResource.changeset(%{
                    removed_from_schedule: true,
                    scheduling_type: scheduling_type,
                    start_date: start_date,
                    end_date: end_date
                  })
+                 |> Oli.Repo.update()
       end
 
       projected =
@@ -392,6 +394,53 @@ defmodule Oli.Delivery.Sections.SectionResourceDepotTest do
     end
   end
 
+  describe "get_cached_resources_by_ids/2" do
+    setup [:create_project]
+
+    test "reads a section this node holds and never loads one", %{
+      section: %{id: section_id},
+      page_1_revision: page_1_revision
+    } do
+      resource_ids = [page_1_revision.resource_id]
+
+      assert SectionResourceDepot.get_cached_resources_by_ids(section_id, resource_ids) ==
+               :not_cached
+
+      refute Depot.table_exists?(@depot_desc, section_id)
+
+      SectionResourceDepot.get_resources_by_ids(section_id, resource_ids)
+
+      assert {:ok, [%SectionResource{resource_id: resource_id}]} =
+               SectionResourceDepot.get_cached_resources_by_ids(section_id, resource_ids)
+
+      assert resource_id == page_1_revision.resource_id
+    end
+
+    test "reads each requested resource of a held section, skipping unknown IDs", %{
+      section: %{id: section_id},
+      page_1_revision: page_1,
+      page_2_revision: page_2,
+      module_1_revision: module_1
+    } do
+      SectionResourceDepot.get_resources_by_ids(section_id, [page_1.resource_id])
+      wanted = [page_1.resource_id, page_2.resource_id, module_1.resource_id, page_1.resource_id]
+
+      assert {:ok, found} =
+               SectionResourceDepot.get_cached_resources_by_ids(section_id, wanted ++ [-1])
+
+      assert found |> Enum.map(& &1.resource_id) |> Enum.sort() ==
+               Enum.sort([page_1.resource_id, page_2.resource_id, module_1.resource_id])
+    end
+
+    test "checking a section that is not cached creates no atom" do
+      section_id = System.unique_integer([:positive]) + 900_000_000
+      name = "#{@depot_desc.table_name_prefix}_#{section_id}"
+
+      assert SectionResourceDepot.get_cached_resources_by_ids(section_id, [1]) == :not_cached
+      assert_raise ArgumentError, fn -> String.to_existing_atom(name) end
+    end
+  end
+
   describe "get_section_resources_by_type_ids/2" do
     setup [:create_project]
 
@@ -516,7 +565,7 @@ defmodule Oli.Delivery.Sections.SectionResourceDepotTest do
       sub_objective_sr =
         Sections.get_section_resource(section_id, sub_objective_revision.resource_id)
 
-      Sections.update_section_resource(sub_objective_sr, %{hidden: true})
+      put_section_resource_fields(sub_objective_sr, %{hidden: true})
 
       assert [%SectionResource{revision_id: revision_id}] =
                SectionResourceDepot.objectives(section_id, hidden: false)
@@ -672,7 +721,7 @@ defmodule Oli.Delivery.Sections.SectionResourceDepotTest do
 
     # Set page as hidden
     section_resource = Sections.get_section_resource(section.id, hidden_page_revision.resource_id)
-    Sections.update_section_resource(section_resource, %{hidden: true})
+    put_section_resource_fields(section_resource, %{hidden: true})
 
     %{
       section: section,

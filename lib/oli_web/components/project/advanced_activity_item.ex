@@ -3,7 +3,6 @@ defmodule OliWeb.Components.Project.AdvancedActivityItem do
 
   alias Oli.Accounts
   alias Oli.Accounts.Author
-  alias Oli.Activities
 
   attr :activity, :map, required: true
   attr :project, :map, required: true
@@ -37,7 +36,7 @@ defmodule OliWeb.Components.Project.AdvancedActivityItem do
 
     with %Author{} = author <- Accounts.get_author(current_author.id),
          true <- Accounts.can_access?(author, project) do
-      toggle(socket, activity, project)
+      toggle(socket, author, activity, project)
     else
       _ ->
         send(self(), {:flash_message, {:error, "You don't have access to this project."}})
@@ -45,8 +44,8 @@ defmodule OliWeb.Components.Project.AdvancedActivityItem do
     end
   end
 
-  defp toggle(socket, %{project_status: :enabled} = activity, project) do
-    case Activities.disable_activity_in_project(project.id, activity.id) do
+  defp toggle(socket, author, %{project_status: :enabled} = activity, project) do
+    case set_status(author, project, activity, :disabled) do
       :ok ->
         send(
           self(),
@@ -55,14 +54,14 @@ defmodule OliWeb.Components.Project.AdvancedActivityItem do
 
         {:noreply, assign(socket, activity: %{activity | project_status: :disabled})}
 
-      {:error, message} ->
-        send(self(), {:flash_message, {:error, message}})
+      {:error, reason} ->
+        send(self(), {:flash_message, {:error, error_message(reason)}})
         {:noreply, socket}
     end
   end
 
-  defp toggle(socket, %{project_status: :disabled} = activity, project) do
-    case Activities.enable_activity_in_project(project.id, activity.id) do
+  defp toggle(socket, author, %{project_status: :disabled} = activity, project) do
+    case set_status(author, project, activity, :enabled) do
       :ok ->
         send(
           self(),
@@ -71,9 +70,21 @@ defmodule OliWeb.Components.Project.AdvancedActivityItem do
 
         {:noreply, assign(socket, activity: %{activity | project_status: :enabled})}
 
-      {:error, message} ->
-        send(self(), {:flash_message, {:error, message}})
+      {:error, reason} ->
+        send(self(), {:flash_message, {:error, error_message(reason)}})
         {:noreply, socket}
     end
   end
+
+  defp set_status(author, project, activity, status) do
+    Oli.Activities.Audited.set_project_activity_status(
+      Oli.Auditing.Context.for_actor(author, source: :ui),
+      project.id,
+      activity.id,
+      status
+    )
+  end
+
+  defp error_message(message) when is_binary(message), do: message
+  defp error_message(_reason), do: "The activity could not be updated."
 end

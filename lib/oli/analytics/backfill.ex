@@ -9,12 +9,9 @@ defmodule Oli.Analytics.Backfill do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Ecto.Multi
   alias Oli.Analytics.Backfill.BackfillRun
   alias Oli.Analytics.Backfill.Inventory
   alias Oli.Analytics.Backfill.Notifier
-  alias Oli.Analytics.Backfill.Worker
-  alias Oli.Accounts.Author
   alias Oli.Repo
 
   require Logger
@@ -61,63 +58,27 @@ defmodule Oli.Analytics.Backfill do
   end
 
   @doc """
-  Schedule a new ClickHouse backfill run.
-
-  This function persists the run metadata and enqueues the corresponding Oban
-  job in an atomic transaction. When `initiated_by` is provided, the originating
-  author is recorded for auditing.
-  """
-  @spec schedule_backfill(map() | keyword(), Author.t()) ::
-          {:ok, BackfillRun.t()} | {:error, term()}
-  def schedule_backfill(attrs, %Author{} = initiated_by) do
-    attrs =
-      attrs
-      |> normalize_attrs()
-      |> maybe_apply_default_target_table()
-      |> drop_server_fields()
-
-    changeset =
-      %BackfillRun{}
-      |> BackfillRun.creation_changeset(attrs)
-      |> Ecto.Changeset.put_change(:initiated_by_id, initiated_by.id)
-
-    multi =
-      Multi.new()
-      |> Multi.insert(:run, changeset)
-      |> Multi.run(:job, fn _repo, %{run: run} ->
-        args = %{"run_id" => run.id}
-
-        args
-        |> Worker.new()
-        |> Oban.insert()
-      end)
-
-    case Repo.transaction(multi) do
-      {:ok, %{run: run}} ->
-        _ = Notifier.broadcast(:manual_backfill)
-        {:ok, Repo.preload(run, :initiated_by)}
-
-      {:error, :run, changeset, _} ->
-        {:error, changeset}
-
-      {:error, :job, reason, %{run: run}} ->
-        Repo.delete(run)
-        {:error, reason}
-
-      {:error, _step, reason, _} ->
-        {:error, reason}
-    end
-  end
-
-  @doc """
   Update a backfill run using the base changeset.
+
+  Entering `completed` or `failed` records `clickhouse_backfill_finished` in the same
+  transaction, unless the run already had that status. Pass `final_attempt: false` for a
+  worker attempt that Oban will retry: its failure records nothing.
   """
-  @spec update_run(BackfillRun.t(), map()) ::
-          {:ok, BackfillRun.t()} | {:error, Ecto.Changeset.t()}
-  def update_run(%BackfillRun{} = run, attrs) do
-    run
-    |> BackfillRun.system_changeset(attrs)
-    |> Repo.update()
+  @spec update_run(BackfillRun.t(), map(), keyword()) ::
+          {:ok, BackfillRun.t()} | {:error, term()}
+  def update_run(%BackfillRun{} = run, attrs, opts \\ []) do
+    Repo.transaction(fn ->
+      previous_status =
+        from(r in BackfillRun, where: r.id == ^run.id, select: r.status, lock: "FOR UPDATE")
+        |> Repo.one()
+
+      with {:ok, updated} <- run |> BackfillRun.system_changeset(attrs) |> Repo.update(),
+           :ok <- Oli.Analytics.Backfill.Audited.record_transition(updated, previous_status, opts) do
+        updated
+      else
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
     |> tap(fn
       {:ok, _run} -> Notifier.broadcast(:manual_backfill)
       _ -> :ok
@@ -139,19 +100,18 @@ defmodule Oli.Analytics.Backfill do
   attributes. Timestamps are automatically managed when entering terminal
   states.
   """
-  @spec transition_to(BackfillRun.t(), BackfillRun.status(), map()) ::
-          {:ok, BackfillRun.t()} | {:error, Ecto.Changeset.t()}
-  def transition_to(%BackfillRun{} = run, status, attrs \\ %{}) do
+  @spec transition_to(BackfillRun.t(), BackfillRun.status(), map(), keyword()) ::
+          {:ok, BackfillRun.t()} | {:error, term()}
+  def transition_to(%BackfillRun{} = run, status, attrs \\ %{}, opts \\ []) do
     attrs =
       attrs
       |> normalize_attrs()
       |> Map.put(:status, status)
       |> maybe_apply_status_timestamps(run, status)
 
-    update_run(run, attrs)
+    update_run(run, attrs, opts)
   end
 
-  @terminal_statuses [:completed, :failed, :cancelled]
   @optimization_metadata_key "optimization"
   @optimize_after_backfill_key "optimize_after_backfill"
 
@@ -259,9 +219,14 @@ defmodule Oli.Analytics.Backfill do
   @doc """
   Marks the optimization phase as failed and records the failure explicitly.
   """
-  @spec fail_optimization(BackfillRun.t(), String.t(), map()) ::
-          {:ok, BackfillRun.t()} | {:error, Ecto.Changeset.t()}
-  def fail_optimization(%BackfillRun{} = run, error_message, optimization_updates \\ %{}) do
+  @spec fail_optimization(BackfillRun.t(), String.t(), map(), keyword()) ::
+          {:ok, BackfillRun.t()} | {:error, term()}
+  def fail_optimization(
+        %BackfillRun{} = run,
+        error_message,
+        optimization_updates \\ %{},
+        opts \\ []
+      ) do
     optimization =
       build_optimization_metadata(run, optimization_updates)
       |> Map.merge(%{
@@ -270,26 +235,15 @@ defmodule Oli.Analytics.Backfill do
         "error" => error_message
       })
 
-    transition_to(run, :failed, %{
-      metadata: merge_metadata(run.metadata, %{@optimization_metadata_key => optimization}),
-      error: error_message
-    })
-  end
-
-  @doc """
-  Permanently delete a backfill run that has finished.
-  """
-  @spec delete_run(BackfillRun.t()) :: {:ok, BackfillRun.t()} | {:error, term()}
-  def delete_run(%BackfillRun{} = run) do
-    if run.status in @terminal_statuses do
-      Repo.delete(run)
-      |> tap(fn
-        {:ok, _run} -> Notifier.broadcast(:manual_backfill)
-        _ -> :ok
-      end)
-    else
-      {:error, :not_deletable}
-    end
+    transition_to(
+      run,
+      :failed,
+      %{
+        metadata: merge_metadata(run.metadata, %{@optimization_metadata_key => optimization}),
+        error: error_message
+      },
+      opts
+    )
   end
 
   @doc """
@@ -384,19 +338,6 @@ defmodule Oli.Analytics.Backfill do
       value -> Map.put(creds, :session_token, value)
     end
   end
-
-  defp maybe_apply_default_target_table(attrs) do
-    case Map.get(attrs, :target_table) do
-      nil -> Map.put(attrs, :target_table, default_target_table())
-      "" -> Map.put(attrs, :target_table, default_target_table())
-      target when is_binary(target) -> Map.put(attrs, :target_table, String.trim(target))
-    end
-  end
-
-  defp drop_server_fields(attrs) when is_map(attrs),
-    do: Map.drop(attrs, [:initiated_by_id, :status])
-
-  defp drop_server_fields(attrs), do: attrs
 
   defp normalize_attrs(attrs) when is_list(attrs), do: Enum.into(attrs, %{})
   defp normalize_attrs(%{} = attrs), do: attrs

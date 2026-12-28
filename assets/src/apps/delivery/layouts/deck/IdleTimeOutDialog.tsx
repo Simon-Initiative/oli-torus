@@ -7,6 +7,7 @@ import {
   setScreenIdleExpirationTime,
 } from 'apps/delivery/store/features/page/slice';
 import { readGlobal } from 'data/persistence/extrinsic';
+import { withPreviewContextUrl } from '../../../../phoenix/preview_context';
 import { setScreenIdleTimeOutTriggered } from '../../store/features/adaptivity/slice';
 
 const ScreenIdleTimeOutDialog: React.FC<any> = (props) => {
@@ -21,7 +22,7 @@ const ScreenIdleTimeOutDialog: React.FC<any> = (props) => {
   const dispatch = useDispatch();
   const handleSessionExpire = () => {
     dispatch(setScreenIdleExpirationTime({ screenIdleExpireTime: Date.now() }));
-    (window as Window).location = props.signoutUrl || overviewURL;
+    (window as Window).location = withPreviewContextUrl(props.signoutUrl || overviewURL);
 
     dispatch(setScreenIdleTimeOutTriggered({ screenIdleTimeOutTriggered: false }));
   };

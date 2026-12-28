@@ -1,5 +1,8 @@
 defmodule Oli.Delivery.Sections.Updates do
-  @moduledoc "Applies publication changes while retaining section-owned curriculum and tool choices."
+  @moduledoc """
+  Applies publication changes while retaining section-owned curriculum and tool choices.
+  `Oli.Delivery.Sections.Audited.apply_publication_update/3` runs the update.
+  """
 
   require Logger
   import Ecto.Query, warn: false
@@ -9,8 +12,7 @@ defmodule Oli.Delivery.Sections.Updates do
   alias Oli.Delivery.Sections
   alias Oli.Publishing
   alias Oli.Resources.ResourceType
-  alias Oli.Publishing.Publications.{Publication, PublicationDiff}
-  alias Oli.Delivery.Updates.Broadcaster
+  alias Oli.Publishing.Publications.PublicationDiff
   alias Oli.Delivery.Sections.PostProcessing
   alias Oli.Delivery.Hierarchy.HierarchyNode
   alias Oli.Resources.Numbering
@@ -49,61 +51,26 @@ defmodule Oli.Delivery.Sections.Updates do
                                     :feedback_scheduled_date
                                   ]}
 
-  @doc """
-  Serializes projection writes with JIT migration by locking the Section first.
-
-  Gracefully applies the specified publication update to a given section by leaving the existing
-  curriculum and section modifications in-tact while applying the structural changes that
-  occurred between the old and new publication.
-
-  This implementation makes the assumption that a resource_id is unique within a curriculum.
-  That is, a resource can only allowed to be added once in a single location within a curriculum.
-  This makes it simpler to apply changes to the existing curriculum but if necessary, this implementation
-  could be extended to not just apply the changes to the first node found that contains the changed resource,
-  but any/all nodes in the hierarchy which reference the changed resource.
-
-  Missing LTI selections (resource configurations chosen in external tools) are
-  initialized from the applied publication after destination resources and projections
-  are finalized. Initialization failure rolls back the update.
-  """
-  @spec apply_publication_update(%Section{}, integer()) :: {:ok, %Section{}} | {:error, term()}
-  def apply_publication_update(
-        %Section{id: section_id} = section,
-        publication_id
-      ) do
-    Broadcaster.broadcast_update_progress(section.id, publication_id, 0)
-
-    new_publication = Publishing.get_publication!(publication_id)
-    current_publication = Sections.get_current_publication(section_id, new_publication.project_id)
-
-    result =
-      Repo.transaction(fn ->
-        case apply_update_in_transaction(section, current_publication, new_publication) do
-          {:ok, updated_section} -> updated_section
-          {:error, reason} -> Repo.rollback(reason)
-        end
-      end)
-
-    finish_update(section, new_publication, result)
-
-    result
-  end
-
-  @doc """
-  Applies `new_publication` to `section`, assuming the section currently pins
-  `current_publication` for the publication's project.
-
-  Must run inside a caller-owned transaction; it locks the section row first, so callers
-  that read section state to decide on the update should take that lock before reading.
-  On `{:error, reason}` the caller must roll back. Cache invalidation and progress
-  broadcasts are not performed here; call `finish_update/3` after the transaction ends.
-  """
-  @spec apply_update_in_transaction(%Section{}, %Publication{}, %Publication{}) ::
-          {:ok, %Section{}} | {:error, term()}
-  def apply_update_in_transaction(%Section{} = section, current_publication, new_publication) do
-    SectionResourceMigration.lock_section!(section.id)
-
-    case do_update(section, new_publication.project_id, current_publication, new_publication) do
+  @doc false
+  # The update of `Oli.Delivery.Sections.Audited.apply_publication_update/3`, which owns the
+  # transaction and the section lock and reads `current_publication` under that lock.
+  #
+  # Gracefully applies `new_publication` to the section by leaving the existing curriculum and
+  # section modifications intact while applying the structural changes that occurred between
+  # the old and new publication.
+  #
+  # This implementation makes the assumption that a resource_id is unique within a curriculum.
+  # That is, a resource can only allowed to be added once in a single location within a
+  # curriculum. This makes it simpler to apply changes to the existing curriculum but if
+  # necessary, this implementation could be extended to not just apply the changes to the first
+  # node found that contains the changed resource, but any/all nodes in the hierarchy which
+  # reference the changed resource.
+  #
+  # Missing LTI selections (resource configurations chosen in external tools) are initialized
+  # from the applied publication after destination resources and projections are finalized.
+  # Returns `{:ok, updated_section}` or `{:error, reason}`; the caller rolls back on error.
+  def apply_in_transaction(section, project_id, current_publication, new_publication) do
+    case do_update(section, project_id, current_publication, new_publication) do
       {:ok, _} ->
         SectionResourceMigration.migrate(section.id)
         updated_section = do_post_processing_steps(section)
@@ -113,34 +80,9 @@ defmodule Oli.Delivery.Sections.Updates do
           {:error, reason} -> {:error, reason}
         end
 
-      e ->
-        {:error, e}
+      error ->
+        {:error, error}
     end
-  end
-
-  @doc """
-  Runs the post-transaction steps of an update given the transaction `result`: on success
-  it clears the section caches and broadcasts completion; otherwise it broadcasts that
-  the update is no longer progressing.
-  """
-  @spec finish_update(%Section{}, %Publication{}, {:ok, term()} | {:error, term()}) :: :ok
-  def finish_update(%Section{} = section, new_publication, result) do
-    case result do
-      {:ok, _} ->
-        Oli.Delivery.Sections.SectionCache.clear(section.slug)
-
-        Oli.Delivery.DepotCoordinator.clear_synchronously(
-          Oli.Delivery.Sections.SectionResourceDepot.depot_desc(),
-          section.id
-        )
-
-        Broadcaster.broadcast_update_progress(section.id, new_publication.id, :complete)
-
-      _ ->
-        Broadcaster.broadcast_update_progress(section.id, new_publication.id, 0)
-    end
-
-    :ok
   end
 
   defp do_post_processing_steps(section) do

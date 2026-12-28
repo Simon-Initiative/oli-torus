@@ -171,4 +171,27 @@ defmodule Oli.Content.Report.HtmlTest do
                ~s|<div data-react-class="Components.LikertReportRenderer" data-react-props="|
     end
   end
+
+  describe "author page preview" do
+    test "labels the sample report data" do
+      rendered =
+        Report.render(
+          %Context{mode: :author_preview},
+          %{"id" => "1855946510", "type" => "report", "activityId" => 1},
+          Report.Html
+        )
+        |> Phoenix.HTML.raw()
+        |> Phoenix.HTML.safe_to_string()
+
+      assert rendered =~
+               ~s|<div class="activity-report-label flex items-center !pr-2"><span class="flex-1">Report</span>|
+
+      assert rendered =~ ~s|aria-label="Preview limitation: Activity report"|
+
+      assert rendered =~
+               "This is sample data. Actual activity reports are not available in page preview."
+
+      assert rendered =~ ~s|data-react-class="Components.VegaLiteRenderer"|
+    end
+  end
 end

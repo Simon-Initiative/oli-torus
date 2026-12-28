@@ -1,3 +1,5 @@
+import { withPreviewContextHeader } from '../../../../phoenix/preview_context';
+
 export interface Post {
   id: number;
   content: string;
@@ -29,9 +31,18 @@ export interface CreatePostResponseError {
   result: 'error';
 }
 
-export const deletePost = (sectionSlug: string, resourceId: string, postId: number) => {
+export interface DeletePostResponse {
+  result: 'success' | 'failure';
+}
+
+export const deletePost = (
+  sectionSlug: string,
+  resourceId: string,
+  postId: number,
+): Promise<DeletePostResponse> => {
   return fetch(`/api/v1/discussion/${sectionSlug}/${resourceId}/${postId}`, {
     method: 'DELETE',
+    headers: withPreviewContextHeader(),
   }).then((r) => r.json());
 };
 
@@ -48,9 +59,9 @@ export const createPost = (
   return fetch(`/api/v1/discussion/${sectionSlug}/${resourceId}`, {
     method: 'POST',
     body: JSON.stringify(body),
-    headers: {
+    headers: withPreviewContextHeader({
       'Content-Type': 'application/json',
-    },
+    }),
   }).then((r) => r.json());
 };
 
@@ -62,7 +73,9 @@ export const postToThreadedPost = (post: Post): ThreadedPost => ({
 });
 
 export const getPosts = (sectionSlug: string, resourceId: string) => {
-  return fetch(`/api/v1/discussion/${sectionSlug}/${resourceId}`)
+  return fetch(`/api/v1/discussion/${sectionSlug}/${resourceId}`, {
+    headers: withPreviewContextHeader(),
+  })
     .then((r) => r.json())
     .then(threadPosts);
 };

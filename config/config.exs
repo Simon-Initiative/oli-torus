@@ -255,7 +255,8 @@ config :oli, Oban,
     {
       Oban.Plugins.Cron,
       crontab: [
-        {"*/2 * * * *", OliWeb.DatasetStatusPoller, queue: :default}
+        {"*/2 * * * *", OliWeb.DatasetStatusPoller, queue: :default},
+        {"0 8 1 * *", Oli.Auditing.PartitionMaintenanceWorker, queue: :default}
       ]
     }
   ],
@@ -399,9 +400,15 @@ config :oli, :datashop,
 config :oli, :student_sign_in,
   background_color: System.get_env("STUDENT_SIGNIN_BACKGROUND_COLOR", "#FF82E4")
 
-# Preserve Phoenix's default credential filters and redact captcha submissions
-# in HTTP and LiveView parameter logging in every environment.
-config :phoenix, :filter_parameters, ["password", "secret", "token", "g-recaptcha-response"]
+# Preserve Phoenix's default credential filters and redact captcha submissions and preview
+# context tokens in HTTP and LiveView parameter logging in every environment.
+config :phoenix, :filter_parameters, [
+  "password",
+  "secret",
+  "token",
+  "g-recaptcha-response",
+  "preview_ctx"
+]
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.

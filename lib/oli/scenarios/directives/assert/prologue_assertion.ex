@@ -3,7 +3,6 @@ defmodule Oli.Scenarios.Directives.Assert.PrologueAssertion do
   Handles student prologue state assertions.
   """
 
-  alias Lti_1p3.Roles.ContextRoles
   alias Oli.Delivery.Page.PrologueState
   alias Oli.Delivery.Sections
   alias Oli.Publishing.DeliveryResolver
@@ -123,9 +122,13 @@ defmodule Oli.Scenarios.Directives.Assert.PrologueAssertion do
   defp ensure_enrollment(user, section) do
     case Sections.get_enrollment(section.slug, user.id) do
       nil ->
-        learner_role = ContextRoles.get_role(:context_learner)
-
-        case Sections.enroll([user.id], section.id, [learner_role]) do
+        # A simulated learner enrolls themselves, as on the enrollment page
+        case Sections.Audited.enroll_users(
+               Oli.Auditing.Context.for_actor(user, source: :scenario),
+               section,
+               [user.id],
+               :student
+             ) do
           {:ok, _enrollments} -> {:ok, :enrolled}
           error -> {:error, "Failed to enroll: #{inspect(error)}"}
         end

@@ -5,11 +5,13 @@ defmodule Oli.AccountsTest do
 
   alias Oli.Accounts
   alias Oli.Accounts.{User, UserToken}
-  alias Oli.Accounts.{Author, AuthorPreferences, User, UserPreferences}
+  alias Oli.Accounts.{Audited, Author, AuthorPreferences, User, UserPreferences}
+  alias Oli.Auditing.{Context, Error}
+  alias Oli.Authoring.Authors.AuthorProject
   alias Oli.Groups
   alias Oli.Groups.CommunityAccount
   alias Oli.Delivery.Sections
-  alias Lti_1p3.Roles.ContextRoles
+  alias Oli.Delivery.Sections.{Enrollment, Section}
   alias Lti_1p3.Roles.PlatformRoles
 
   describe "authors" do
@@ -27,39 +29,11 @@ defmodule Oli.AccountsTest do
       assert author.system_role_id == Accounts.SystemRole.role_id().author
 
       {:ok, author} =
-        Accounts.insert_or_update_author(%{
-          email: author.email,
+        Oli.TestHelpers.update_account_fixture(author, %{
           system_role_id: Accounts.SystemRole.role_id().system_admin
         })
 
       assert author.system_role_id == Accounts.SystemRole.role_id().system_admin
-    end
-
-    test "admin_update_author/3 only lets a system admin change the system role" do
-      system_admin = author_fixture(%{system_role_id: Accounts.SystemRole.role_id().system_admin})
-
-      account_admin =
-        author_fixture(%{system_role_id: Accounts.SystemRole.role_id().account_admin})
-
-      author = author_fixture()
-      admin_role = Accounts.SystemRole.role_id().system_admin
-
-      {:ok, refused} =
-        Accounts.admin_update_author(
-          author,
-          %{"system_role_id" => admin_role, "given_name" => "Renamed"},
-          account_admin
-        )
-
-      assert refused.given_name == "Renamed"
-      assert refused.system_role_id == Accounts.SystemRole.role_id().author
-      assert Oli.Auditing.list_events(event_type: :author_role_changed) == []
-
-      {:ok, granted} =
-        Accounts.admin_update_author(author, %{"system_role_id" => admin_role}, system_admin)
-
-      assert granted.system_role_id == admin_role
-      assert [_event] = Oli.Auditing.list_events(event_type: :author_role_changed)
     end
 
     test "admin helper hierarchy matches the system role levels" do
@@ -71,8 +45,7 @@ defmodule Oli.AccountsTest do
       assert Accounts.is_system_admin?(author) == false
 
       {:ok, author} =
-        Accounts.insert_or_update_author(%{
-          email: author.email,
+        Oli.TestHelpers.update_account_fixture(author, %{
           system_role_id: Accounts.SystemRole.role_id().system_admin
         })
 
@@ -83,8 +56,7 @@ defmodule Oli.AccountsTest do
       assert Accounts.is_system_admin?(author) == true
 
       {:ok, author} =
-        Accounts.insert_or_update_author(%{
-          email: author.email,
+        Oli.TestHelpers.update_account_fixture(author, %{
           system_role_id: Accounts.SystemRole.role_id().account_admin
         })
 
@@ -95,8 +67,7 @@ defmodule Oli.AccountsTest do
       assert Accounts.is_system_admin?(author) == false
 
       {:ok, author} =
-        Accounts.insert_or_update_author(%{
-          email: author.email,
+        Oli.TestHelpers.update_account_fixture(author, %{
           system_role_id: Accounts.SystemRole.role_id().content_admin
         })
 
@@ -138,40 +109,6 @@ defmodule Oli.AccountsTest do
       assert Accounts.get_author_preference(author, :timezone, "default") == "default"
     end
 
-    test "set_author_preference/3 sets an author preference" do
-      author = insert(:author)
-
-      assert {:ok, author} =
-               Accounts.set_author_preference(author, :timezone, "America/Los_Angeles")
-
-      assert author.preferences.timezone == "America/Los_Angeles"
-    end
-
-    test "set_author_preference/3 fetches an author by id and sets the preference" do
-      author = insert(:author)
-
-      assert {:ok, author} =
-               Accounts.set_author_preference(author.id, :timezone, "America/Los_Angeles")
-
-      assert author.preferences.timezone == "America/Los_Angeles"
-    end
-
-    test "update author data from edit account form successfully" do
-      author = insert(:author)
-
-      attrs = %{
-        "current_password" => "password_1",
-        "email" => "new_email@example.com",
-        "family_name" => "new family name",
-        "given_name" => "new given name"
-      }
-
-      assert {:ok, author = %Author{}} = Accounts.update_author(author, attrs)
-      assert author.email == attrs["email"]
-      assert author.family_name == attrs["family_name"]
-      assert author.given_name == attrs["given_name"]
-    end
-
     test "update author data with an email used by another author fails" do
       author_1 = insert(:author)
       author_2 = insert(:author)
@@ -183,7 +120,15 @@ defmodule Oli.AccountsTest do
         "password_confirmation" => "password_2"
       }
 
-      assert {:error, changeset = %Ecto.Changeset{}} = Accounts.update_author(author_2, attrs)
+      context = Oli.Auditing.Context.for_actor(insert(:author), source: :ui)
+
+      assert {:error, changeset = %Ecto.Changeset{}} =
+               Accounts.Audited.admin_update_author(
+                 context,
+                 author_2.id,
+                 Map.take(attrs, ["email"])
+               )
+
       assert changeset.valid? == false
 
       assert changeset.errors == [
@@ -267,46 +212,38 @@ defmodule Oli.AccountsTest do
                )
     end
 
-    test "update_user/2 with valid data updates the user", %{user: user} do
-      assert {:ok, %User{} = user} = Accounts.update_user(user, @update_attrs)
-      assert user.email == "some_updated_email@example.com"
-      assert user.given_name == "some updated given_name"
-      assert user.family_name == "some updated family_name"
-      assert user.sub == "some updated sub"
-      assert user.picture == "some updated picture"
+    test "update_user/2 updates the unprotected fields", %{user: user} do
+      assert {:ok, %User{} = user} =
+               Accounts.update_user(user, %{research_opt_out: true, state: %{"k" => "v"}})
+
+      assert user.research_opt_out == true
+      assert user.state == %{"k" => "v"}
+    end
+
+    test "update_user/2 rejects protected fields and writes nothing", %{user: user} do
+      assert {:error, changeset} =
+               Accounts.update_user(user, Map.put(@update_attrs, :research_opt_out, true))
+
+      refute changeset.valid?
+      assert {_message, [validation: :protected]} = changeset.errors[:email]
+      assert {_message, [validation: :protected]} = changeset.errors[:sub]
+
+      reloaded = Accounts.get_user!(user.id)
+      assert reloaded.email == user.email
+      assert reloaded.research_opt_out == user.research_opt_out
+    end
+
+    test "update_user/2 rejects preferences and writes nothing", %{user: user} do
+      assert {:error, changeset} =
+               Accounts.update_user(user, %{preferences: %{timezone: "America/Lima"}})
+
+      assert {_message, [validation: :protected]} = changeset.errors[:preferences]
+      assert Accounts.get_user!(user.id).preferences == user.preferences
     end
 
     test "update_user/2 with invalid data returns error changeset", %{user: user} do
       assert {:error, %Ecto.Changeset{}} = Accounts.update_user(user, @invalid_attrs)
       assert user.email == Accounts.get_user!(user.id).email
-    end
-
-    test "delete_user/1 deletes the user", %{user: user} do
-      assert {:ok, %User{}} = Accounts.delete_user(user)
-      assert_raise Ecto.NoResultsError, fn -> Accounts.get_user!(user.id) end
-    end
-
-    test "update_user_platform_roles/2 updates a users platform roles", %{user: user} do
-      user = Repo.preload(user, [:platform_roles])
-      assert user.platform_roles == []
-
-      updated_roles = [
-        Lti_1p3.Roles.PlatformRoles.get_role(:system_administrator),
-        Lti_1p3.Roles.PlatformRoles.get_role(:institution_instructor)
-      ]
-
-      {:ok, _user} = Accounts.update_user_platform_roles(user, updated_roles)
-
-      user = Accounts.get_user!(user.id, preload: [:platform_roles])
-
-      assert Lti_1p3.Roles.PlatformRoles.has_roles?(
-               user,
-               [
-                 Lti_1p3.Roles.PlatformRoles.get_role(:system_administrator),
-                 Lti_1p3.Roles.PlatformRoles.get_role(:institution_instructor)
-               ],
-               :all
-             )
     end
 
     test "get_author_with_community_admin_count/1 returns the author with the community_admin_count as zero" do
@@ -465,46 +402,6 @@ defmodule Oli.AccountsTest do
       assert Accounts.get_user_preference(user, :show_math_previews?, false)
     end
 
-    test "set_user_preference/3 sets an user preference" do
-      user = insert(:user)
-
-      assert {:ok, user} = Accounts.set_user_preference(user, :timezone, "America/Los_Angeles")
-      assert user.preferences.timezone == "America/Los_Angeles"
-    end
-
-    test "set_user_preference/3 fetches an user by id and sets the preference" do
-      user = insert(:user)
-
-      assert {:ok, user} = Accounts.set_user_preference(user.id, :timezone, "America/Los_Angeles")
-      assert user.preferences.timezone == "America/Los_Angeles"
-    end
-
-    test "update_user_context_role/2 updates the context role for a specific enrollment" do
-      user = insert(:user)
-      section = insert(:section)
-
-      {:ok, enrollment} =
-        Sections.enroll(user.id, section.id, [
-          Lti_1p3.Roles.ContextRoles.get_role(:context_learner)
-        ])
-
-      user_role_id = Sections.get_user_role_from_enrollment(enrollment)
-
-      assert user_role_id == 4
-
-      Accounts.update_user_context_role(
-        enrollment,
-        ContextRoles.get_role(:context_instructor)
-      )
-
-      enrollment = Sections.get_enrollment(section.slug, user.id)
-
-      user_role_id_changed = Sections.get_user_role_from_enrollment(enrollment)
-
-      refute user_role_id_changed == 4
-      assert user_role_id_changed == 3
-    end
-
     test "get_users_by_email/1 returns the users from a list of emails" do
       insert(:user, %{email: "user_with_email_1@test.com"})
       insert(:user, %{email: "user_with_email_2@test.com"})
@@ -521,14 +418,18 @@ defmodule Oli.AccountsTest do
              ]
     end
 
-    test "bulk_create_invited_users/2" do
+    test "invite_users_multi/4 creates the invited users" do
       inviter_author = insert(:author)
       invited_users = ["non_existant_user_1@test.com", "non_existant_user_2@test.com"]
 
-      Accounts.bulk_create_invited_users(
-        ["non_existant_user_1@test.com", "non_existant_user_2@test.com"],
-        inviter_author
-      )
+      {:ok, %{invited: {2, _created}}} =
+        Ecto.Multi.new()
+        |> Accounts.Audited.invite_users_multi(
+          :invited,
+          Oli.Auditing.Context.for_actor(inviter_author, source: :ui),
+          invited_users
+        )
+        |> Repo.transaction()
 
       users =
         User
@@ -548,10 +449,9 @@ defmodule Oli.AccountsTest do
         "given_name" => "new given name"
       }
 
-      assert {:ok, user = %User{}} = Accounts.update_user(user, attrs)
-      assert user.email == attrs["email"]
-      assert user.family_name == attrs["family_name"]
-      assert user.given_name == attrs["given_name"]
+      assert {:error, changeset} = Accounts.update_user(user, attrs)
+      assert {_message, [validation: :protected]} = changeset.errors[:email]
+      assert Accounts.get_user!(user.id).email == user.email
     end
 
     test "update user password fails when the new password is less than 8 characters long" do
@@ -583,7 +483,11 @@ defmodule Oli.AccountsTest do
         "password_confirmation" => "password_2"
       }
 
-      assert {:error, changeset = %Ecto.Changeset{}} = Accounts.update_user(user_2, attrs)
+      context = Oli.Auditing.Context.for_actor(insert(:author), source: :ui)
+
+      assert {:error, changeset = %Ecto.Changeset{}} =
+               Accounts.Audited.admin_update_user(context, user_2.id, Map.take(attrs, ["email"]))
+
       assert changeset.valid? == false
 
       assert changeset.errors == [
@@ -611,21 +515,21 @@ defmodule Oli.AccountsTest do
       # returns false when the user is an LTI student
       {:ok, user} =
         insert(:user, %{independent_learner: false, can_create_sections: false})
-        |> Accounts.update_user_platform_roles([PlatformRoles.get_role(:institution_student)])
+        |> put_platform_roles_fixture([PlatformRoles.get_role(:institution_student)])
 
       refute Accounts.can_manage_linked_account?(user)
 
       # returns true when user is an institution instructor
       {:ok, user} =
         insert(:user)
-        |> Accounts.update_user_platform_roles([PlatformRoles.get_role(:institution_instructor)])
+        |> put_platform_roles_fixture([PlatformRoles.get_role(:institution_instructor)])
 
       assert Accounts.can_manage_linked_account?(user)
 
       # returns true when user is an institution admin
       {:ok, user} =
         insert(:user)
-        |> Accounts.update_user_platform_roles([
+        |> put_platform_roles_fixture([
           PlatformRoles.get_role(:system_administrator),
           PlatformRoles.get_role(:institution_administrator)
         ])
@@ -722,7 +626,7 @@ defmodule Oli.AccountsTest do
         Lti_1p3.Roles.ContextRoles.get_role(:context_learner)
       ])
 
-      Accounts.update_user_platform_roles(user, [
+      put_platform_roles_fixture(user, [
         Lti_1p3.Roles.PlatformRoles.get_role(:institution_instructor),
         Lti_1p3.Roles.PlatformRoles.get_role(:institution_student)
       ])
@@ -1012,7 +916,12 @@ defmodule Oli.AccountsTest do
     end
 
     test "updates the email with a valid token", %{user: user, token: token, email: email} do
-      assert Accounts.update_user_email(user, token) == :ok
+      assert Accounts.Audited.confirm_email_change(
+               Oli.Auditing.Context.for_actor(user, source: :ui),
+               user,
+               token
+             ) == :ok
+
       changed_user = Repo.get!(User, user.id)
       assert changed_user.email != user.email
       assert changed_user.email == email
@@ -1021,20 +930,36 @@ defmodule Oli.AccountsTest do
     end
 
     test "does not update email with invalid token", %{user: user} do
-      assert Accounts.update_user_email(user, "oops") == :error
+      assert Accounts.Audited.confirm_email_change(
+               Oli.Auditing.Context.for_actor(user, source: :ui),
+               user,
+               "oops"
+             ) == :error
+
       assert Repo.get!(User, user.id).email == user.email
       assert Repo.get_by(UserToken, user_id: user.id)
     end
 
     test "does not update email if user email changed", %{user: user, token: token} do
-      assert Accounts.update_user_email(%{user | email: "current@example.com"}, token) == :error
+      assert Accounts.Audited.confirm_email_change(
+               Oli.Auditing.Context.for_actor(user, source: :ui),
+               %{user | email: "current@example.com"},
+               token
+             ) == :error
+
       assert Repo.get!(User, user.id).email == user.email
       assert Repo.get_by(UserToken, user_id: user.id)
     end
 
     test "does not update email if token expired", %{user: user, token: token} do
       {1, nil} = Repo.update_all(UserToken, set: [inserted_at: ~N[2020-01-01 00:00:00]])
-      assert Accounts.update_user_email(user, token) == :error
+
+      assert Accounts.Audited.confirm_email_change(
+               Oli.Auditing.Context.for_actor(user, source: :ui),
+               user,
+               token
+             ) == :error
+
       assert Repo.get!(User, user.id).email == user.email
       assert Repo.get_by(UserToken, user_id: user.id)
     end
@@ -1045,10 +970,20 @@ defmodule Oli.AccountsTest do
       email: email
     } do
       old_email = user.email
-      {:ok, _} = Accounts.update_user(user, %{email: unique_user_email()})
+
+      {:ok, _} =
+        Accounts.Audited.admin_update_user(Oli.TestHelpers.audit_context(), user.id, %{
+          email: unique_user_email()
+        })
+
       other_user = user_fixture(%{email: old_email})
 
-      assert Accounts.update_user_email(other_user, token) == :error
+      assert Accounts.Audited.confirm_email_change(
+               Oli.Auditing.Context.for_actor(other_user, source: :ui),
+               other_user,
+               token
+             ) == :error
+
       assert Repo.get!(User, other_user.id).email == old_email
       refute Repo.get_by(User, email: email)
     end
@@ -1081,10 +1016,15 @@ defmodule Oli.AccountsTest do
 
     test "validates password", %{user: user} do
       {:error, changeset} =
-        Accounts.update_user_password(user, valid_user_password(), %{
-          password: "not valid",
-          password_confirmation: "another"
-        })
+        Accounts.Audited.change_password(
+          Oli.Auditing.Context.for_actor(user, source: :ui),
+          user,
+          valid_user_password(),
+          %{
+            password: "not valid",
+            password_confirmation: "another"
+          }
+        )
 
       assert %{
                password: ["should be at least 12 character(s)"],
@@ -1096,7 +1036,12 @@ defmodule Oli.AccountsTest do
       too_long = String.duplicate("db", 100)
 
       {:error, changeset} =
-        Accounts.update_user_password(user, valid_user_password(), %{password: too_long})
+        Accounts.Audited.change_password(
+          Oli.Auditing.Context.for_actor(user, source: :ui),
+          user,
+          valid_user_password(),
+          %{password: too_long}
+        )
 
       assert "should be at most 72 character(s)" in errors_on(changeset).password
     end
@@ -1105,22 +1050,32 @@ defmodule Oli.AccountsTest do
       invalid_current_password = "invalid"
 
       {:error, changeset} =
-        Accounts.update_user_password(user, invalid_current_password, %{
-          current_password: invalid_current_password,
-          password: "new_valid_password",
-          password_confirmation: "new_valid_password"
-        })
+        Accounts.Audited.change_password(
+          Oli.Auditing.Context.for_actor(user, source: :ui),
+          user,
+          invalid_current_password,
+          %{
+            current_password: invalid_current_password,
+            password: "new_valid_password",
+            password_confirmation: "new_valid_password"
+          }
+        )
 
       assert %{current_password: ["is not valid"]} = errors_on(changeset)
     end
 
     test "updates the password", %{user: user} do
       {:ok, user} =
-        Accounts.update_user_password(user, valid_user_password(), %{
-          current_password: valid_user_password(),
-          password: "new valid password",
-          password_confirmation: "new valid password"
-        })
+        Accounts.Audited.change_password(
+          Oli.Auditing.Context.for_actor(user, source: :ui),
+          user,
+          valid_user_password(),
+          %{
+            current_password: valid_user_password(),
+            password: "new valid password",
+            password_confirmation: "new valid password"
+          }
+        )
 
       assert is_nil(user.password)
       assert Accounts.get_independent_user_by_email_and_password(user.email, "new valid password")
@@ -1130,11 +1085,16 @@ defmodule Oli.AccountsTest do
       _ = Accounts.generate_user_session_token(user)
 
       {:ok, _} =
-        Accounts.update_user_password(user, valid_user_password(), %{
-          current_password: valid_user_password(),
-          password: "new valid password",
-          password_confirmation: "new valid password"
-        })
+        Accounts.Audited.change_password(
+          Oli.Auditing.Context.for_actor(user, source: :ui),
+          user,
+          valid_user_password(),
+          %{
+            current_password: valid_user_password(),
+            password: "new valid password",
+            password_confirmation: "new valid password"
+          }
+        )
 
       refute Repo.get_by(UserToken, user_id: user.id)
     end
@@ -1183,15 +1143,6 @@ defmodule Oli.AccountsTest do
     end
   end
 
-  describe "delete_user_session_token/1" do
-    test "deletes the token" do
-      user = user_fixture()
-      token = Accounts.generate_user_session_token(user)
-      assert Accounts.delete_user_session_token(token) == :ok
-      refute Accounts.get_user_by_session_token(token)
-    end
-  end
-
   describe "deliver_user_confirmation_instructions/2" do
     setup do
       %{
@@ -1206,7 +1157,11 @@ defmodule Oli.AccountsTest do
     test "sends token through notification", %{user: user} do
       token =
         extract_user_token(fn url ->
-          Accounts.deliver_user_confirmation_instructions(user, url)
+          Accounts.deliver_user_confirmation_instructions(
+            Oli.Auditing.Context.for_system(:unauthenticated_request, source: :ui),
+            user,
+            url
+          )
         end)
 
       {:ok, token} = Base.url_decode64(token, padding: false)
@@ -1223,14 +1178,18 @@ defmodule Oli.AccountsTest do
 
       token =
         extract_user_token(fn url ->
-          Accounts.deliver_user_confirmation_instructions(user, url)
+          Accounts.deliver_user_confirmation_instructions(
+            Oli.Auditing.Context.for_system(:unauthenticated_request, source: :ui),
+            user,
+            url
+          )
         end)
 
       %{user: user, token: token}
     end
 
     test "confirms the email with a valid token", %{user: user, token: token} do
-      assert {:ok, confirmed_user} = Accounts.confirm_user(token)
+      assert {:ok, confirmed_user} = Accounts.Audited.confirm_email(:user, token)
       assert confirmed_user.email_confirmed_at
       assert confirmed_user.email_confirmed_at != user.email_confirmed_at
       assert Repo.get!(User, user.id).email_confirmed_at
@@ -1238,14 +1197,14 @@ defmodule Oli.AccountsTest do
     end
 
     test "does not confirm with invalid token", %{user: user} do
-      assert Accounts.confirm_user("oops") == :error
+      assert Accounts.Audited.confirm_email(:user, "oops") == :error
       refute Repo.get!(User, user.id).email_confirmed_at
       assert Repo.get_by(UserToken, user_id: user.id)
     end
 
     test "does not confirm email if token expired", %{user: user, token: token} do
       {1, nil} = Repo.update_all(UserToken, set: [inserted_at: ~N[2020-01-01 00:00:00]])
-      assert Accounts.confirm_user(token) == :error
+      assert Accounts.Audited.confirm_email(:user, token) == :error
       refute Repo.get!(User, user.id).email_confirmed_at
       assert Repo.get_by(UserToken, user_id: user.id)
     end
@@ -1259,7 +1218,11 @@ defmodule Oli.AccountsTest do
     test "sends token through notification", %{user: user} do
       token =
         extract_user_token(fn url ->
-          Accounts.deliver_user_reset_password_instructions(user, url)
+          Accounts.deliver_user_reset_password_instructions(
+            Oli.Auditing.Context.for_system(:unauthenticated_request, source: :ui),
+            user,
+            url
+          )
         end)
 
       {:ok, token} = Base.url_decode64(token, padding: false)
@@ -1276,7 +1239,11 @@ defmodule Oli.AccountsTest do
 
       token =
         extract_user_token(fn url ->
-          Accounts.deliver_user_reset_password_instructions(user, url)
+          Accounts.deliver_user_reset_password_instructions(
+            Oli.Auditing.Context.for_system(:unauthenticated_request, source: :ui),
+            user,
+            url
+          )
         end)
 
       %{user: user, token: token}
@@ -1306,10 +1273,14 @@ defmodule Oli.AccountsTest do
 
     test "validates password", %{user: user} do
       {:error, changeset} =
-        Accounts.reset_user_password(user, %{
-          password: "not valid",
-          password_confirmation: "another"
-        })
+        Accounts.Audited.reset_password(
+          Oli.Auditing.Context.for_actor(user, source: :ui),
+          user,
+          %{
+            password: "not valid",
+            password_confirmation: "another"
+          }
+        )
 
       assert %{
                password: ["should be at least 12 character(s)"],
@@ -1319,19 +1290,39 @@ defmodule Oli.AccountsTest do
 
     test "validates maximum values for password for security", %{user: user} do
       too_long = String.duplicate("db", 100)
-      {:error, changeset} = Accounts.reset_user_password(user, %{password: too_long})
+
+      {:error, changeset} =
+        Accounts.Audited.reset_password(
+          Oli.Auditing.Context.for_actor(user, source: :ui),
+          user,
+          %{password: too_long}
+        )
+
       assert "should be at most 72 character(s)" in errors_on(changeset).password
     end
 
     test "updates the password", %{user: user} do
-      {:ok, updated_user} = Accounts.reset_user_password(user, %{password: "new valid password"})
+      {:ok, updated_user} =
+        Accounts.Audited.reset_password(
+          Oli.Auditing.Context.for_actor(user, source: :ui),
+          user,
+          %{password: "new valid password"}
+        )
+
       assert is_nil(updated_user.password)
       assert Accounts.get_independent_user_by_email_and_password(user.email, "new valid password")
     end
 
     test "deletes all tokens for the given user", %{user: user} do
       _ = Accounts.generate_user_session_token(user)
-      {:ok, _} = Accounts.reset_user_password(user, %{password: "new valid password"})
+
+      {:ok, _} =
+        Accounts.Audited.reset_password(
+          Oli.Auditing.Context.for_actor(user, source: :ui),
+          user,
+          %{password: "new valid password"}
+        )
+
       refute Repo.get_by(UserToken, user_id: user.id)
     end
   end
@@ -1402,15 +1393,30 @@ defmodule Oli.AccountsTest do
                  author_id: author_project.author_id,
                  project_id: author_project.project_id
                ).status == :pending_confirmation
+
+        assert Repo.all(
+                 from(e in Oli.Auditing.LogEvent,
+                   where: e.event_type == :project_collaborator_changed
+                 )
+               ) == []
       end
     end
   end
 
   describe "admin invitation actions" do
-    test "accepts a user invitation and keeps its token linked to the redeemed enrollment" do
+    test "accepts and audits a user invitation and keeps its token linked to the redeemed enrollment" do
+      admin = insert(:author)
+      context = Context.for_actor(admin, source: :ui)
       project = insert(:project, title: "Admin Course")
       section = insert(:section, base_project: project, title: "Admin Section")
-      user = insert(:user, invitation_accepted_at: nil, email_confirmed_at: nil)
+
+      user =
+        insert(:user,
+          invitation_accepted_at: nil,
+          email_confirmed_at: nil,
+          email_verified: false,
+          independent_learner: false
+        )
 
       enrollment =
         insert(:enrollment, user: user, section: section, status: :pending_confirmation)
@@ -1425,19 +1431,87 @@ defmodule Oli.AccountsTest do
                Accounts.list_pending_user_invitations(user.id)
 
       assert enrollment_id == enrollment.id
-      assert {:ok, _} = Accounts.admin_accept_user_invitation(user, enrollment)
+
+      assert %Enrollment{section: %Section{id: section_id}} =
+               Accounts.get_pending_user_invitation(user.id, enrollment.id)
+
+      assert section_id == section.id
+
+      assert {:ok, _} =
+               Audited.admin_accept_user_invitation(context, user.id, enrollment.id)
 
       accepted_user = Repo.get!(User, user.id)
-      accepted_enrollment = Repo.get!(Oli.Delivery.Sections.Enrollment, enrollment.id)
+      accepted_enrollment = Repo.get!(Enrollment, enrollment.id)
 
       assert accepted_enrollment.status == :enrolled
       assert accepted_user.email_confirmed_at
-      assert accepted_user.invitation_accepted_at
+      assert accepted_user.invitation_accepted_at == accepted_user.email_confirmed_at
+      assert accepted_user.email_verified
+      assert accepted_user.independent_learner
       assert Accounts.list_pending_user_invitations(user.id) == []
 
       assert Accounts.get_user_token_by_enrollment_invitation_token(
                Base.url_encode64("user-invitation", padding: false)
              )
+
+      filters = [
+        actor: admin,
+        source: :ui,
+        affected_user_id: user.id,
+        section_id: section.id,
+        project_id: project.id,
+        institution_id: section.institution_id
+      ]
+
+      accepted = assert_audited(:invitation_accepted, filters)
+      updated = assert_audited(:account_updated, filters)
+      permissions = assert_audited(:account_permissions_changed, filters)
+      timestamp = DateTime.to_iso8601(accepted_user.email_confirmed_at)
+
+      assert {accepted.entity_type, accepted.entity_id} == {:enrollment, to_string(enrollment.id)}
+      assert accepted.event_key == "enrollment:#{enrollment.id}:invitation_accepted"
+
+      assert accepted.changes == %{
+               "status" => %{
+                 "operation" => "set",
+                 "before" => "pending_confirmation",
+                 "after" => "enrolled"
+               }
+             }
+
+      assert {updated.entity_type, updated.entity_id} == {:user, to_string(user.id)}
+      assert updated.operation_id == accepted.operation_id
+
+      assert updated.changes == %{
+               "email_confirmed_at" => %{
+                 "operation" => "set",
+                 "before" => nil,
+                 "after" => timestamp
+               },
+               "invitation_accepted_at" => %{
+                 "operation" => "set",
+                 "before" => nil,
+                 "after" => timestamp
+               },
+               "email_verified" => %{"operation" => "set", "before" => false, "after" => true}
+             }
+
+      assert {permissions.entity_type, permissions.entity_id} == {:user, to_string(user.id)}
+      assert permissions.operation_id == accepted.operation_id
+
+      assert permissions.changes == %{
+               "independent_learner" => %{
+                 "operation" => "set",
+                 "before" => false,
+                 "after" => true
+               }
+             }
+
+      for event <- [accepted, updated, permissions] do
+        assert event.details == %{}
+        assert event.refs == []
+        refute inspect(stored_audit_fields(event)) =~ "user-invitation"
+      end
     end
 
     test "lists user invitations ordered by section title" do
@@ -1464,15 +1538,23 @@ defmodule Oli.AccountsTest do
       enrollment =
         insert(:enrollment, user: user, section: section, status: :pending_confirmation)
 
+      insert(:user_token, user: user, context: "enrollment_invitation:#{section.slug}")
       Repo.update!(Ecto.Changeset.change(enrollment, status: :rejected))
 
       assert {:error, :invalid_pending_invitation} =
-               Accounts.admin_accept_user_invitation(user, enrollment)
+               Audited.admin_accept_user_invitation(
+                 audit_context(),
+                 user.id,
+                 enrollment.id
+               )
 
-      assert Repo.get!(Oli.Delivery.Sections.Enrollment, enrollment.id).status == :rejected
+      assert Repo.get!(Enrollment, enrollment.id).status == :rejected
+      assert audit_events(:invitation_accepted, affected_user_id: user.id) == []
     end
 
-    test "declines a user invitation and keeps its token linked to the rejected enrollment" do
+    test "declines and audits a user invitation and keeps its token linked to the rejected enrollment" do
+      admin = insert(:author)
+      context = Context.for_actor(admin, source: :ui)
       project = insert(:project)
       section = insert(:section, base_project: project)
       user = insert(:user)
@@ -1486,13 +1568,40 @@ defmodule Oli.AccountsTest do
         non_hashed_token: "rejected-user-invitation"
       )
 
-      assert {:ok, _} = Accounts.admin_decline_user_invitation(user, enrollment)
-      assert Repo.get!(Oli.Delivery.Sections.Enrollment, enrollment.id).status == :rejected
+      assert {:ok, _} =
+               Audited.admin_decline_user_invitation(context, user.id, enrollment.id)
+
+      assert Repo.get!(Enrollment, enrollment.id).status == :rejected
       assert Accounts.list_pending_user_invitations(user.id) == []
 
       assert Accounts.get_user_token_by_enrollment_invitation_token(
                Base.url_encode64("rejected-user-invitation", padding: false)
              )
+
+      filters = [
+        actor: admin,
+        source: :ui,
+        affected_user_id: user.id,
+        section_id: section.id,
+        project_id: project.id,
+        institution_id: section.institution_id
+      ]
+
+      event = assert_audited(:enrollment_changed, filters)
+      assert {event.entity_type, event.entity_id} == {:enrollment, to_string(enrollment.id)}
+      assert event.event_key == "enrollment:#{enrollment.id}:enrollment_changed"
+
+      assert event.changes == %{
+               "status" => %{
+                 "operation" => "set",
+                 "before" => "pending_confirmation",
+                 "after" => "rejected"
+               }
+             }
+
+      assert audit_events(:invitation_accepted, affected_user_id: user.id) == []
+      assert audit_events(:account_updated, affected_user_id: user.id) == []
+      assert audit_events(:account_permissions_changed, affected_user_id: user.id) == []
     end
 
     test "does not decline a user invitation after its pending status changes" do
@@ -1502,12 +1611,18 @@ defmodule Oli.AccountsTest do
       enrollment =
         insert(:enrollment, user: user, section: section, status: :pending_confirmation)
 
+      insert(:user_token, user: user, context: "enrollment_invitation:#{section.slug}")
       Repo.update!(Ecto.Changeset.change(enrollment, status: :enrolled))
 
       assert {:error, :invalid_pending_invitation} =
-               Accounts.admin_decline_user_invitation(user, enrollment)
+               Audited.admin_decline_user_invitation(
+                 audit_context(),
+                 user.id,
+                 enrollment.id
+               )
 
-      assert Repo.get!(Oli.Delivery.Sections.Enrollment, enrollment.id).status == :enrolled
+      assert Repo.get!(Enrollment, enrollment.id).status == :enrolled
+      assert audit_events(:enrollment_changed, affected_user_id: user.id) == []
     end
 
     test "does not accept or decline an expired user invitation" do
@@ -1536,16 +1651,25 @@ defmodule Oli.AccountsTest do
       assert Accounts.get_pending_user_invitation(user.id, enrollment.id) == nil
 
       assert {:error, :invalid_pending_invitation} =
-               Accounts.admin_accept_user_invitation(user, enrollment)
+               Audited.admin_accept_user_invitation(
+                 audit_context(),
+                 user.id,
+                 enrollment.id
+               )
 
       assert {:error, :invalid_pending_invitation} =
-               Accounts.admin_decline_user_invitation(user, enrollment)
+               Audited.admin_decline_user_invitation(
+                 audit_context(),
+                 user.id,
+                 enrollment.id
+               )
 
-      assert Repo.get!(Oli.Delivery.Sections.Enrollment, enrollment.id).status ==
-               :pending_confirmation
+      assert Repo.get!(Enrollment, enrollment.id).status == :pending_confirmation
+      assert audit_events(:invitation_accepted, affected_user_id: user.id) == []
+      assert audit_events(:enrollment_changed, affected_user_id: user.id) == []
     end
 
-    test "does not accept a tokenless user invitation" do
+    test "does not accept or decline a tokenless user invitation" do
       user = insert(:user)
       section = insert(:section)
 
@@ -1553,19 +1677,198 @@ defmodule Oli.AccountsTest do
         insert(:enrollment, user: user, section: section, status: :pending_confirmation)
 
       assert {:error, :invalid_pending_invitation} =
-               Accounts.admin_accept_user_invitation(user, enrollment)
+               Audited.admin_accept_user_invitation(
+                 audit_context(),
+                 user.id,
+                 enrollment.id
+               )
+
+      assert {:error, :invalid_pending_invitation} =
+               Audited.admin_decline_user_invitation(
+                 audit_context(),
+                 user.id,
+                 enrollment.id
+               )
+
+      assert Repo.get!(Enrollment, enrollment.id).status == :pending_confirmation
+      assert audit_events(:invitation_accepted, affected_user_id: user.id) == []
+      assert audit_events(:enrollment_changed, affected_user_id: user.id) == []
     end
 
-    test "accepts an author invitation and keeps its token linked to the redeemed project" do
+    test "rejects either admin action using an enrollment belonging to another user" do
+      user = insert(:user)
+      other_user = insert(:user)
+      section = insert(:section)
+
+      enrollment =
+        insert(:enrollment, user: other_user, section: section, status: :pending_confirmation)
+
+      for invitee <- [user, other_user] do
+        insert(:user_token, user: invitee, context: "enrollment_invitation:#{section.slug}")
+      end
+
+      before = audit_event_count()
+
+      assert {:error, :invalid_pending_invitation} =
+               Audited.admin_accept_user_invitation(
+                 audit_context(),
+                 user.id,
+                 enrollment.id
+               )
+
+      assert {:error, :invalid_pending_invitation} =
+               Audited.admin_decline_user_invitation(
+                 audit_context(),
+                 user.id,
+                 enrollment.id
+               )
+
+      assert Repo.get!(Enrollment, enrollment.id).status == :pending_confirmation
+      assert audit_event_count() == before
+    end
+
+    test "skips account events when acceptance changes only the enrollment and rejects a repeat" do
+      admin = insert(:author)
+      context = Context.for_actor(admin, source: :ui)
+      now = ~U[2026-10-29 14:05:08Z]
+      stub_current_time(now)
+
+      user =
+        insert(:user,
+          invitation_accepted_at: now,
+          email_confirmed_at: now,
+          email_verified: true,
+          independent_learner: true
+        )
+
+      section = insert(:section)
+
+      enrollment =
+        insert(:enrollment, user: user, section: section, status: :pending_confirmation)
+
+      insert(:user_token, user: user, context: "enrollment_invitation:#{section.slug}")
+
+      assert {:ok, %Enrollment{status: :enrolled}} =
+               Audited.admin_accept_user_invitation(context, user.id, enrollment.id)
+
+      assert {:error, :invalid_pending_invitation} =
+               Audited.admin_accept_user_invitation(context, user.id, enrollment.id)
+
+      filters = [actor: admin, source: :ui, affected_user_id: user.id, section_id: section.id]
+      assert_audited(:invitation_accepted, filters)
+      assert audit_events(:account_updated, affected_user_id: user.id) == []
+      assert audit_events(:account_permissions_changed, affected_user_id: user.id) == []
+    end
+
+    test "provider provisioning still leaves the email verification claim outside its audit diff" do
+      user = insert(:user, email_verified: false)
+      context = Context.for_system(:provider_provisioning)
+
+      change = fn locked -> change(locked, email_verified: true, given_name: "Verified") end
+
+      assert {:ok, %User{email_verified: true}} =
+               Audited.provision_account(context, {:user, user.id, change, "sso"})
+
+      event = assert_audited(:account_updated, affected_user_id: user.id)
+
+      assert event.changes == %{
+               "given_name" => %{
+                 "operation" => "set",
+                 "before" => user.given_name,
+                 "after" => "Verified"
+               }
+             }
+    end
+
+    test "rolls back both writes and the account events when the invitation acceptance audit insert fails" do
+      user =
+        insert(:user,
+          invitation_accepted_at: nil,
+          email_confirmed_at: nil,
+          email_verified: false,
+          independent_learner: false
+        )
+
+      section = insert(:section)
+
+      enrollment =
+        insert(:enrollment, user: user, section: section, status: :pending_confirmation)
+
+      token = insert(:user_token, user: user, context: "enrollment_invitation:#{section.slug}")
+
+      Repo.query!("""
+      CREATE FUNCTION pg_temp.reject_invitation_acceptance() RETURNS trigger AS $$
+      BEGIN
+        RAISE EXCEPTION 'invitation acceptance audit insert rejected by test';
+      END;
+      $$ LANGUAGE plpgsql
+      """)
+
+      Repo.query!("""
+      CREATE TRIGGER reject_invitation_acceptance BEFORE INSERT ON audit_log_events
+        FOR EACH ROW WHEN (NEW.event_type = 'invitation_accepted')
+        EXECUTE FUNCTION pg_temp.reject_invitation_acceptance()
+      """)
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, %Error{code: :insert_failed}} =
+                 Audited.admin_accept_user_invitation(
+                   audit_context(),
+                   user.id,
+                   enrollment.id
+                 )
+      end)
+
+      assert Repo.get!(Enrollment, enrollment.id).status == :pending_confirmation
+      assert Repo.get!(UserToken, token.id)
+
+      assert %User{
+               invitation_accepted_at: nil,
+               email_confirmed_at: nil,
+               email_verified: false,
+               independent_learner: false
+             } = Repo.get!(User, user.id)
+
+      assert audit_events(:invitation_accepted, affected_user_id: user.id) == []
+      assert audit_events(:account_updated, affected_user_id: user.id) == []
+      assert audit_events(:account_permissions_changed, affected_user_id: user.id) == []
+    end
+
+    test "rolls back the decline when its audit insert fails" do
+      user = insert(:user)
+      section = insert(:section)
+
+      enrollment =
+        insert(:enrollment, user: user, section: section, status: :pending_confirmation)
+
+      token = insert(:user_token, user: user, context: "enrollment_invitation:#{section.slug}")
+      reject_audit_inserts()
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, %Error{code: :insert_failed}} =
+                 Audited.admin_decline_user_invitation(
+                   audit_context(),
+                   user.id,
+                   enrollment.id
+                 )
+      end)
+
+      assert Repo.get!(Enrollment, enrollment.id).status == :pending_confirmation
+      assert Repo.get!(UserToken, token.id)
+      assert audit_events(:enrollment_changed, affected_user_id: user.id) == []
+    end
+
+    test "accepts and audits an author invitation and keeps its token linked to the redeemed project" do
+      admin = insert(:author)
+      context = Context.for_actor(admin, source: :ui)
       author = insert(:author, invitation_accepted_at: nil, email_confirmed_at: nil)
       project = insert(:project, title: "Admin Project")
 
-      author_project =
-        insert(:author_project,
-          author_id: author.id,
-          project_id: project.id,
-          status: :pending_confirmation
-        )
+      insert(:author_project,
+        author_id: author.id,
+        project_id: project.id,
+        status: :pending_confirmation
+      )
 
       insert(:author_token,
         author: author,
@@ -1577,19 +1880,71 @@ defmodule Oli.AccountsTest do
                Accounts.list_pending_author_invitations(author.id)
 
       assert project_id == project.id
-      assert {:ok, _} = Accounts.admin_accept_author_invitation(author, author_project)
+
+      assert {:ok, %AuthorProject{status: :accepted}} =
+               Audited.admin_respond_to_project_invitation(
+                 context,
+                 author.id,
+                 project.id,
+                 :accepted
+               )
 
       accepted_author = Repo.get!(Author, author.id)
-      accepted_project = Repo.get_by!(Oli.Authoring.Authors.AuthorProject, author_id: author.id)
+      accepted_project = Repo.get_by!(AuthorProject, author_id: author.id, project_id: project.id)
 
       assert accepted_project.status == :accepted
       assert accepted_author.email_confirmed_at
-      assert accepted_author.invitation_accepted_at
+      assert accepted_author.invitation_accepted_at == accepted_author.email_confirmed_at
       assert Accounts.list_pending_author_invitations(author.id) == []
 
       assert Accounts.get_author_token_by_collaboration_invitation_token(
                Base.url_encode64("author-invitation", padding: false)
              )
+
+      assert {:error, :invalid_pending_invitation} =
+               Audited.admin_respond_to_project_invitation(
+                 context,
+                 author.id,
+                 project.id,
+                 :accepted
+               )
+
+      assert Repo.get!(Author, author.id).email_confirmed_at == accepted_author.email_confirmed_at
+
+      filters = [actor: admin, source: :ui, affected_author_id: author.id]
+      account_event = assert_audited(:account_updated, filters)
+      project_event = assert_audited(:project_collaborator_changed, project_id: project.id)
+      timestamp = DateTime.to_iso8601(accepted_author.email_confirmed_at)
+
+      assert {account_event.entity_type, account_event.entity_id} ==
+               {:author, to_string(author.id)}
+
+      assert account_event.project_id == nil
+      assert account_event.operation_id == project_event.operation_id
+
+      assert account_event.changes == %{
+               "email_confirmed_at" => %{
+                 "operation" => "set",
+                 "before" => nil,
+                 "after" => timestamp
+               },
+               "invitation_accepted_at" => %{
+                 "operation" => "set",
+                 "before" => nil,
+                 "after" => timestamp
+               }
+             }
+
+      assert {project_event.entity_type, project_event.entity_id} ==
+               {:project, to_string(project.id)}
+
+      assert project_event.changes == %{
+               "status" => %{
+                 "operation" => "set",
+                 "before" => "pending_confirmation",
+                 "after" => "accepted"
+               }
+             }
     end
 
     test "lists author invitations ordered by project title" do
@@ -1637,22 +1992,28 @@ defmodule Oli.AccountsTest do
       Repo.update!(Ecto.Changeset.change(author_project, status: :rejected))
 
       assert {:error, :invalid_pending_invitation} =
-               Accounts.admin_accept_author_invitation(author, author_project)
+               Audited.admin_respond_to_project_invitation(
+                 author_audit_context(),
+                 author.id,
+                 project.id,
+                 :accepted
+               )
 
       assert Repo.get_by!(Oli.Authoring.Authors.AuthorProject, author_id: author.id).status ==
                :rejected
     end
 
-    test "declines an author invitation and keeps its token linked to the rejected project" do
-      author = insert(:author)
+    test "declines and audits an author invitation and keeps its token linked to the rejected project" do
+      admin = insert(:author)
+      context = Context.for_actor(admin, source: :ui)
+      author = insert(:author, email_confirmed_at: nil, invitation_accepted_at: nil)
       project = insert(:project)
 
-      author_project =
-        insert(:author_project,
-          author_id: author.id,
-          project_id: project.id,
-          status: :pending_confirmation
-        )
+      insert(:author_project,
+        author_id: author.id,
+        project_id: project.id,
+        status: :pending_confirmation
+      )
 
       insert(:author_token,
         author: author,
@@ -1660,7 +2021,13 @@ defmodule Oli.AccountsTest do
         non_hashed_token: "rejected-author-invitation"
       )
 
-      assert {:ok, _} = Accounts.admin_decline_author_invitation(author, author_project)
+      assert {:ok, %AuthorProject{status: :rejected}} =
+               Audited.admin_respond_to_project_invitation(
+                 context,
+                 author.id,
+                 project.id,
+                 :rejected
+               )
 
       assert Repo.get_by!(Oli.Authoring.Authors.AuthorProject, author_id: author.id).status ==
                :rejected
@@ -1670,6 +2037,110 @@ defmodule Oli.AccountsTest do
       assert Accounts.get_author_token_by_collaboration_invitation_token(
                Base.url_encode64("rejected-author-invitation", padding: false)
              )
+
+      event =
+        assert_audited(:project_collaborator_changed,
+          actor: admin,
+          source: :ui,
+          project_id: project.id,
+          affected_author_id: author.id
+        )
+
+      assert event.changes == %{
+               "status" => %{
+                 "operation" => "set",
+                 "before" => "pending_confirmation",
+                 "after" => "rejected"
+               }
+             }
+
+      assert %Author{email_confirmed_at: nil, invitation_accepted_at: nil} =
+               Repo.get!(Author, author.id)
+
+      assert audit_events(:account_updated, affected_author_id: author.id) == []
+    end
+
+    test "rolls back project acceptance, account confirmation, and the account event when the project audit insert fails" do
+      context = author_audit_context()
+      author = insert(:author, email_confirmed_at: nil, invitation_accepted_at: nil)
+      project = insert(:project)
+
+      insert(:author_project,
+        author_id: author.id,
+        project_id: project.id,
+        status: :pending_confirmation
+      )
+
+      token =
+        insert(:author_token, author: author, context: "collaborator_invitation:#{project.slug}")
+
+      Repo.query!("""
+      CREATE FUNCTION pg_temp.reject_project_collaborator_change() RETURNS trigger AS $$
+      BEGIN
+        RAISE EXCEPTION 'project collaborator audit insert rejected by test';
+      END;
+      $$ LANGUAGE plpgsql
+      """)
+
+      Repo.query!("""
+      CREATE TRIGGER reject_project_collaborator_change BEFORE INSERT ON audit_log_events
+        FOR EACH ROW WHEN (NEW.event_type = 'project_collaborator_changed')
+        EXECUTE FUNCTION pg_temp.reject_project_collaborator_change()
+      """)
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, %Error{code: :insert_failed}} =
+                 Audited.admin_respond_to_project_invitation(
+                   context,
+                   author.id,
+                   project.id,
+                   :accepted
+                 )
+      end)
+
+      assert Repo.get_by!(AuthorProject, author_id: author.id, project_id: project.id).status ==
+               :pending_confirmation
+
+      assert Repo.reload!(token)
+
+      assert %Author{email_confirmed_at: nil, invitation_accepted_at: nil} =
+               Repo.reload!(author)
+
+      assert audit_events(:project_collaborator_changed, project_id: project.id) == []
+      assert audit_events(:account_updated, affected_author_id: author.id) == []
+    end
+
+    test "rolls back project decline when its audit insert fails" do
+      context = author_audit_context()
+      author = insert(:author)
+      project = insert(:project)
+
+      insert(:author_project,
+        author_id: author.id,
+        project_id: project.id,
+        status: :pending_confirmation
+      )
+
+      token =
+        insert(:author_token, author: author, context: "collaborator_invitation:#{project.slug}")
+
+      reject_audit_inserts()
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, %Error{code: :insert_failed}} =
+                 Audited.admin_respond_to_project_invitation(
+                   context,
+                   author.id,
+                   project.id,
+                   :rejected
+                 )
+      end)
+
+      assert Repo.get_by!(AuthorProject, author_id: author.id, project_id: project.id).status ==
+               :pending_confirmation
+
+      assert Repo.reload!(token)
+      assert audit_events(:project_collaborator_changed, project_id: project.id) == []
     end
 
     test "does not decline an author invitation after its pending status changes" do
@@ -1686,7 +2157,12 @@ defmodule Oli.AccountsTest do
       Repo.update!(Ecto.Changeset.change(author_project, status: :accepted))
 
       assert {:error, :invalid_pending_invitation} =
-               Accounts.admin_decline_author_invitation(author, author_project)
+               Audited.admin_respond_to_project_invitation(
+                 author_audit_context(),
+                 author.id,
+                 project.id,
+                 :rejected
+               )
 
       assert Repo.get_by!(Oli.Authoring.Authors.AuthorProject, author_id: author.id).status ==
                :accepted
@@ -1696,12 +2172,11 @@ defmodule Oli.AccountsTest do
       author = insert(:author)
       project = insert(:project)
 
-      author_project =
-        insert(:author_project,
-          author_id: author.id,
-          project_id: project.id,
-          status: :pending_confirmation
-        )
+      insert(:author_project,
+        author_id: author.id,
+        project_id: project.id,
+        status: :pending_confirmation
+      )
 
       token =
         insert(:author_token,
@@ -1721,11 +2196,17 @@ defmodule Oli.AccountsTest do
       assert Accounts.list_pending_author_invitations(author.id) == []
       assert Accounts.get_pending_author_invitation(author.id, project.id) == nil
 
-      assert {:error, :invalid_pending_invitation} =
-               Accounts.admin_accept_author_invitation(author, author_project)
+      context = author_audit_context()
 
-      assert {:error, :invalid_pending_invitation} =
-               Accounts.admin_decline_author_invitation(author, author_project)
+      for status <- [:accepted, :rejected] do
+        assert {:error, :invalid_pending_invitation} =
+                 Audited.admin_respond_to_project_invitation(
+                   context,
+                   author.id,
+                   project.id,
+                   status
+                 )
+      end
 
       assert Repo.get_by!(Oli.Authoring.Authors.AuthorProject, author_id: author.id).status ==
                :pending_confirmation
@@ -1735,43 +2216,19 @@ defmodule Oli.AccountsTest do
       author = insert(:author)
       project = insert(:project)
 
-      author_project =
-        insert(:author_project,
-          author_id: author.id,
-          project_id: project.id,
-          status: :pending_confirmation
-        )
+      insert(:author_project,
+        author_id: author.id,
+        project_id: project.id,
+        status: :pending_confirmation
+      )
 
       assert {:error, :invalid_pending_invitation} =
-               Accounts.admin_accept_author_invitation(author, author_project)
-    end
-  end
-
-  describe "delete_enrollment_invitation_tokens/2" do
-    test "deletes all invitation tokens for a list of emails in the provided section" do
-      user_1 = insert(:user)
-      user_2 = insert(:user)
-      user_3 = insert(:user, email: "julian_alvarez@afa.com")
-      user_4 = insert(:user, email: "lionel_messi@afa.com")
-
-      insert(:user_token, user: user_1, context: "enrollment_invitation:first_section")
-      insert(:user_token, user: user_2, context: "enrollment_invitation:first_section")
-      insert(:user_token, user: user_3, context: "enrollment_invitation:first_section")
-      insert(:user_token, user: user_4, context: "enrollment_invitation:first_section")
-      insert(:user_token, user: user_1, context: "enrollment_invitation:other_section")
-      insert(:user_token, user: user_2, context: "enrollment_invitation:other_section")
-
-      assert length(Repo.all(UserToken)) == 6
-
-      Accounts.delete_enrollment_invitation_tokens("first_section", [user_1.email, user_2.email])
-      Accounts.delete_enrollment_invitation_tokens("other_section", [user_1.email, user_2.email])
-
-      [user_token_1, user_token_2] = Repo.all(UserToken) |> Enum.sort_by(& &1.sent_to)
-
-      assert user_token_1.context == "enrollment_invitation:first_section"
-      assert user_token_1.sent_to == "julian_alvarez@afa.com"
-      assert user_token_2.context == "enrollment_invitation:first_section"
-      assert user_token_2.sent_to == "lionel_messi@afa.com"
+               Audited.admin_respond_to_project_invitation(
+                 author_audit_context(),
+                 author.id,
+                 project.id,
+                 :accepted
+               )
     end
   end
 

@@ -34,6 +34,11 @@ defmodule OliWeb.LegacySuperactivityController do
   alias Oli.Publishing.AuthoringResolver
   alias Oli.Repo
   alias Lti_1p3.Roles.ContextRoles
+  alias OliWeb.PreviewContext
+
+  plug OliWeb.Plugs.PreviewAttemptOwner,
+       [activity: ["attempt_guid", "activityContextGuid", "reviewAttemptGuid"]]
+       when action in [:context, :process]
 
   @default_preview_max_file_bytes 1_000_000
   @default_preview_model_max_bytes 100_000
@@ -75,7 +80,15 @@ defmodule OliWeb.LegacySuperactivityController do
   def context(conn, %{"attempt_guid" => attempt_guid} = params) do
     with {:ok, context} <- fetch_context(conn, attempt_guid),
          :ok <- authorize_read(context) do
-      json(conn, context_response(conn.host, context, request_mode(params, context)))
+      json(
+        conn,
+        context_response(
+          conn.host,
+          context,
+          request_mode(params, context),
+          conn.assigns[:preview_token]
+        )
+      )
     else
       {:error, :unauthorized} ->
         error(conn, 403, "Unauthorized")
@@ -886,16 +899,16 @@ defmodule OliWeb.LegacySuperactivityController do
   end
 
   defp context_response(host, %LegacySuperactivityContext{} = context),
-    do: context_response(host, context, "delivery")
+    do: context_response(host, context, "delivery", nil)
 
-  defp context_response(_host, %LegacySuperactivityContext{} = context, mode) do
+  defp context_response(_host, %LegacySuperactivityContext{} = context, mode, preview_token) do
     auto_finalize_page = auto_finalize_single_embedded_page?(context)
 
     %{
       attempt_guid: context.activity_attempt.attempt_guid,
       src_url: "#{context.host_url}/superactivity/#{context.base}/#{context.src}",
       activity_type: context.activity_attempt.revision.activity_type.slug,
-      server_url: command_server_url(context, mode),
+      server_url: command_server_url(context, mode, preview_token),
       user_guid: context.user.id,
       mode: mode,
       part_ids: Enum.map(context.activity_attempt.part_attempts, & &1.part_id),
@@ -909,18 +922,26 @@ defmodule OliWeb.LegacySuperactivityController do
     }
   end
 
-  defp command_server_url(%LegacySuperactivityContext{} = context, "review") do
-    query =
-      URI.encode_query(%{
-        mode: "review",
-        reviewAttemptGuid: context.activity_attempt.attempt_guid
-      })
+  # In a preview the superactivity calls the server without Torus headers, so the URL carries
+  # the preview context.
+  defp command_server_url(%LegacySuperactivityContext{} = context, mode, preview_token) do
+    params =
+      case mode do
+        "review" -> [mode: "review", reviewAttemptGuid: context.activity_attempt.attempt_guid]
+        _ -> []
+      end
 
-    "#{context.host_url}/jcourse/superactivity/server?#{query}"
+    params =
+      case preview_token do
+        nil -> params
+        token -> params ++ [{PreviewContext.param(), token}]
+      end
+
+    case params do
+      [] -> "#{context.host_url}/jcourse/superactivity/server"
+      params -> "#{context.host_url}/jcourse/superactivity/server?#{URI.encode_query(params)}"
+    end
   end
-
-  defp command_server_url(%LegacySuperactivityContext{} = context, _mode),
-    do: "#{context.host_url}/jcourse/superactivity/server"
 
   defp request_mode(params, %LegacySuperactivityContext{} = context) do
     requested_mode = Map.get(params, "mode") || Map.get(params, "activityMode")

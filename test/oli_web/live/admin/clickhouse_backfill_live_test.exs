@@ -271,7 +271,7 @@ defmodule OliWeb.Admin.ClickhouseBackfillLiveTest do
       assert html =~ "50.0% complete"
     end
 
-    test "schedules inventory dry run", %{conn: conn} do
+    test "schedules inventory dry run", %{conn: conn, admin: admin} do
       Repo.delete_all(InventoryRun)
       clear_oban_jobs()
 
@@ -298,6 +298,13 @@ defmodule OliWeb.Admin.ClickhouseBackfillLiveTest do
       rendered = render(view)
       assert rendered =~ "Dry run: Yes"
       assert rendered =~ "Inventory batch run has been enqueued"
+
+      assert_audited(:clickhouse_backfill_scheduled,
+        actor: admin,
+        source: :ui,
+        entity_id: "inventory_run:#{run.id}",
+        event_key: "clickhouse_backfill:inventory:scheduled"
+      )
     end
 
     test "inventory scheduling uses config-driven defaults", %{conn: conn} do
@@ -392,7 +399,7 @@ defmodule OliWeb.Admin.ClickhouseBackfillLiveTest do
       assert html =~ "Skipped objects: 7"
     end
 
-    test "allows deleting completed backfill run", %{conn: conn} do
+    test "allows deleting completed backfill run", %{conn: conn, admin: admin} do
       Repo.delete_all(BackfillRun)
 
       run =
@@ -413,9 +420,15 @@ defmodule OliWeb.Admin.ClickhouseBackfillLiveTest do
 
       refute Repo.get(BackfillRun, run.id)
       assert render(view) =~ "Run #{run.id} deleted"
+
+      assert_audited(:clickhouse_backfill_deleted,
+        actor: admin,
+        source: :ui,
+        entity_id: "backfill_run:#{run.id}"
+      )
     end
 
-    test "allows deleting completed inventory run", %{conn: conn} do
+    test "allows deleting completed inventory run", %{conn: conn, admin: admin} do
       Repo.delete_all(InventoryRun)
 
       run =
@@ -438,6 +451,12 @@ defmodule OliWeb.Admin.ClickhouseBackfillLiveTest do
 
       refute Repo.get(InventoryRun, run.id)
       assert render(view) =~ "Inventory run #{run.id} deleted"
+
+      assert_audited(:clickhouse_backfill_deleted,
+        actor: admin,
+        source: :ui,
+        entity_id: "inventory_run:#{run.id}"
+      )
     end
 
     test "shows validation error for invalid JSON settings", %{conn: conn} do
@@ -456,7 +475,7 @@ defmodule OliWeb.Admin.ClickhouseBackfillLiveTest do
       refute html =~ "Backfill job has been enqueued"
     end
 
-    test "enqueues backfill job on submit", %{conn: conn} do
+    test "enqueues backfill job on submit", %{conn: conn, admin: admin} do
       Repo.delete_all(BackfillRun)
 
       {:ok, view, _html} = live(conn, @route)
@@ -483,6 +502,13 @@ defmodule OliWeb.Admin.ClickhouseBackfillLiveTest do
       assert run.metadata["optimize_after_backfill"] == false
 
       assert_enqueued(worker: Oli.Analytics.Backfill.Worker, args: %{"run_id" => run.id})
+
+      assert_audited(:clickhouse_backfill_scheduled,
+        actor: admin,
+        source: :ui,
+        entity_id: "backfill_run:#{run.id}",
+        event_key: "clickhouse_backfill:backfill:scheduled"
+      )
     end
 
     test "can disable post-backfill optimize when scheduling a backfill", %{conn: conn} do
@@ -891,7 +917,7 @@ defmodule OliWeb.Admin.ClickhouseBackfillLiveTest do
       assert rendered =~ "HTTP receive timeout: 420000 ms"
     end
 
-    test "cancel inventory run transitions status to cancelled", %{conn: conn} do
+    test "cancel inventory run transitions status to cancelled", %{conn: conn, admin: admin} do
       run =
         %InventoryRun{
           inventory_date: ~D[2024-07-01],
@@ -954,6 +980,12 @@ defmodule OliWeb.Admin.ClickhouseBackfillLiveTest do
       rendered = render(view)
       assert rendered =~ "Run #{run.id} cancellation requested"
       assert rendered =~ "Cancelled"
+
+      assert_audited(:clickhouse_backfill_canceled,
+        actor: admin,
+        source: :ui,
+        entity_id: "inventory_run:#{run.id}"
+      )
     end
 
     test "pause inventory run transitions status to paused", %{conn: conn} do

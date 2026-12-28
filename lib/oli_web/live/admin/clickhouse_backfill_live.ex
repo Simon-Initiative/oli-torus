@@ -8,13 +8,16 @@ defmodule OliWeb.Admin.ClickhouseBackfillLive do
   import Ecto.Changeset, only: [add_error: 3]
 
   alias Jason
+  alias Oli.Accounts.Author
   alias Oli.Analytics.Backfill
+  alias Oli.Analytics.Backfill.Audited, as: AuditedBackfill
   alias Oli.Analytics.Backfill.BackfillRun
   alias Oli.Analytics.ClickhouseAnalytics
   alias Oli.Analytics.Backfill.Inventory
   alias Oli.Analytics.Backfill.InventoryBatch
   alias Oli.Analytics.Backfill.InventoryRun
   alias Oli.Analytics.Backfill.Notifier
+  alias Oli.Auditing.Context
   alias Oli.Features
   alias OliWeb.Common.Breadcrumb
 
@@ -22,6 +25,7 @@ defmodule OliWeb.Admin.ClickhouseBackfillLive do
   on_mount OliWeb.LiveSessionPlugs.SetCtx
 
   @runs_limit 25
+  @audit_failure_message "The change was not applied because it could not be recorded. Please try again."
   @inventory_runs_limit 25
 
   @impl true
@@ -141,7 +145,9 @@ defmodule OliWeb.Admin.ClickhouseBackfillLive do
   def handle_event("schedule", %{"backfill" => params}, socket) do
     with :ok <- ClickhouseAnalytics.validate_credentials(:admin),
          {:ok, attrs, _raw_inputs} <- normalize_form_params(params) do
-      case Backfill.schedule_backfill(attrs, socket.assigns[:current_author]) do
+      author = socket.assigns[:current_author]
+
+      case AuditedBackfill.schedule_backfill(audit_context(author), author, attrs) do
         {:ok, _run} ->
           {:noreply,
            socket
@@ -153,7 +159,7 @@ defmodule OliWeb.Admin.ClickhouseBackfillLive do
              form: to_form(reset_changeset(), as: :backfill)
            )}
 
-        {:error, %Ecto.Changeset{} = changeset} ->
+        {:error, %Ecto.Changeset{data: %BackfillRun{}} = changeset} ->
           {:noreply,
            assign(socket,
              changeset: Map.put(changeset, :action, :insert),
@@ -197,7 +203,11 @@ defmodule OliWeb.Admin.ClickhouseBackfillLive do
   def handle_event("delete_backfill_run", %{"id" => id}, socket) do
     with {run_id, _} <- Integer.parse(to_string(id)),
          run <- Backfill.get_run!(run_id),
-         {:ok, _} <- Backfill.delete_run(run) do
+         {:ok, _} <-
+           AuditedBackfill.delete_backfill_run(
+             audit_context(socket.assigns[:current_author]),
+             run
+           ) do
       {:noreply,
        socket
        |> put_flash(:info, "Run #{run_id} deleted.")
@@ -435,7 +445,9 @@ defmodule OliWeb.Admin.ClickhouseBackfillLive do
           )
         )
 
-      case Inventory.schedule_run(attrs, socket.assigns[:current_author]) do
+      author = socket.assigns[:current_author]
+
+      case AuditedBackfill.schedule_inventory_run(audit_context(author), author, attrs) do
         {:ok, _run} ->
           defaults = inventory_default_inputs(socket.assigns.inventory_config)
 
@@ -455,7 +467,7 @@ defmodule OliWeb.Admin.ClickhouseBackfillLive do
 
           {:noreply, socket}
 
-        {:error, %Ecto.Changeset{} = error_changeset} ->
+        {:error, %Ecto.Changeset{data: %InventoryRun{}} = error_changeset} ->
           error_changeset = Map.put(error_changeset, :action, :insert)
           form_inputs = inventory_inputs_from_params(params, socket.assigns.inventory_config)
 
@@ -503,7 +515,11 @@ defmodule OliWeb.Admin.ClickhouseBackfillLive do
   def handle_event("cancel_inventory_run", %{"id" => id}, socket) do
     with {run_id, _} <- Integer.parse(to_string(id)),
          run <- Inventory.get_run!(run_id),
-         {:ok, _run} <- Inventory.cancel_run(run) do
+         {:ok, _run} <-
+           AuditedBackfill.cancel_inventory_run(
+             audit_context(socket.assigns[:current_author]),
+             run
+           ) do
       socket =
         socket
         |> put_flash(:info, "Run #{run_id} cancellation requested.")
@@ -531,7 +547,11 @@ defmodule OliWeb.Admin.ClickhouseBackfillLive do
   def handle_event("delete_inventory_run", %{"id" => id}, socket) do
     with {run_id, _} <- Integer.parse(to_string(id)),
          run <- Inventory.get_run!(run_id),
-         {:ok, _} <- Inventory.delete_run(run) do
+         {:ok, _} <-
+           AuditedBackfill.delete_inventory_run(
+             audit_context(socket.assigns[:current_author]),
+             run
+           ) do
       {:noreply,
        socket
        |> put_flash(:info, "Inventory run #{run_id} deleted.")
@@ -2634,6 +2654,14 @@ defmodule OliWeb.Admin.ClickhouseBackfillLive do
   defp tab_button_classes(false) do
     "px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
   end
+
+  defp audit_context(%Author{} = author), do: Context.for_actor(author, source: :ui)
+  defp audit_context(_author), do: nil
+
+  defp format_error(%Oli.Auditing.Error{}), do: @audit_failure_message
+
+  defp format_error(%Ecto.Changeset{data: %Oli.Auditing.LogEvent{}}),
+    do: @audit_failure_message
 
   defp format_error(%Ecto.Changeset{} = changeset), do: inspect(changeset)
   defp format_error({:error, reason}), do: format_error(reason)

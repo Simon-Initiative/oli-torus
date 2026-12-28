@@ -2,7 +2,7 @@ defmodule Oli.GenAI.PrimaryOnlyTest do
   use Oli.DataCase, async: false
 
   alias Oli.GenAI
-  alias Oli.GenAI.{Execution, PoolManager, PrimaryOnly, Router, TransportPool}
+  alias Oli.GenAI.{Execution, PoolManager, PrimaryOnly, Router, TestProviders, TransportPool}
   alias Oli.GenAI.Completions.Message
 
   setup do
@@ -30,7 +30,7 @@ defmodule Oli.GenAI.PrimaryOnlyTest do
     end)
 
     {:ok, provider} =
-      GenAI.create_provider(%{
+      TestProviders.create(%{
         name: "Emergency",
         adapter: :open_ai,
         api_key: "secret",
@@ -38,14 +38,14 @@ defmodule Oli.GenAI.PrimaryOnlyTest do
       })
 
     {:ok, model} =
-      GenAI.create_registered_model(%{
+      Oli.GenAI.Audited.create(Oli.TestHelpers.audit_context(), :registered_model, %{
         name: "Primary",
         model: "primary",
         provider_id: provider.id
       })
 
     {:ok, config} =
-      GenAI.create_service_config(%{
+      Oli.GenAI.Audited.create(Oli.TestHelpers.audit_context(), :service_config, %{
         name: "Emergency",
         primary_model_id: model.id,
         primary_pool_capacity: 1
@@ -76,7 +76,7 @@ defmodule Oli.GenAI.PrimaryOnlyTest do
   end
 
   test "explicit local Providers work without an HTTP endpoint or pool", c do
-    {:ok, _} = GenAI.update_provider(c.provider, %{adapter: :null, base_url: nil, api_key: nil})
+    {:ok, _} = TestProviders.update(c.provider, %{adapter: :null, base_url: nil, api_key: nil})
     assert {:ok, %{pool: nil}} = Router.route(c.ctx, c.config)
 
     assert {:ok, %{"choices" => [%{"message" => %{"content" => content}}]}} =
@@ -172,7 +172,13 @@ defmodule Oli.GenAI.PrimaryOnlyTest do
 
   test "requests for another ServiceConfig preserve existing emergency pools", c do
     {:ok, original} = Router.route(c.ctx, c.config)
-    {:ok, other} = GenAI.create_service_config(%{name: "Other", primary_model_id: c.model.id})
+
+    {:ok, other} =
+      Oli.GenAI.Audited.create(Oli.TestHelpers.audit_context(), :service_config, %{
+        name: "Other",
+        primary_model_id: c.model.id
+      })
+
     assert {:ok, other_plan} = Router.route(c.ctx, other)
     assert other_plan.pool != original.pool
     assert {:ok, repeated} = Router.route(c.ctx, c.config)
@@ -183,7 +189,7 @@ defmodule Oli.GenAI.PrimaryOnlyTest do
 
   test "fresh database edits rotate the independent pool and fence old plans", c do
     {:ok, original} = Router.route(c.ctx, c.config)
-    {:ok, _} = GenAI.update_provider(c.provider, %{api_key: "rotated-secret"})
+    {:ok, _} = TestProviders.update(c.provider, %{api_key: "rotated-secret"})
     {:ok, current} = Router.route(c.ctx, c.config)
     assert current.pool == original.pool
     assert current.provider.api_key == "rotated-secret"

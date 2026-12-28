@@ -6,7 +6,7 @@ defmodule OliWeb.Admin.ExternalTools.ExternalToolsViewTest do
   import Oli.Factory
   import Oli.TestHelpers
 
-  alias Oli.Lti.PlatformExternalTools
+  alias Oli.Repo
   alias OliWeb.Admin.ExternalTools.{ExternalToolsView, TableModel}
 
   describe "External Tools LiveView" do
@@ -236,7 +236,7 @@ defmodule OliWeb.Admin.ExternalTools.ExternalToolsViewTest do
       conn: conn,
       deployment2: deployment2
     } do
-      {:ok, _} = PlatformExternalTools.set_availability(deployment2, :private)
+      deployment2 |> Ecto.Changeset.change(availability: :private) |> Repo.update!()
 
       {:ok, view, _html} =
         live(

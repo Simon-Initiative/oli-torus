@@ -67,6 +67,28 @@ defmodule Oli.GenAI.Provider do
     Enum.reduce(@policy_fields, changeset, &validate_number(&2, &1, greater_than: 0))
   end
 
+  @doc """
+  Replaces literal credentials in a Provider URL with their endpoint placeholders.
+
+  Pass the credentials in API key, organization key order, and optionally the credentials they
+  replace in the same order, so a URL that still holds a rotated key is masked too. Empty or
+  absent keys are ignored. Longer keys are replaced first, so a key that contains another is
+  masked whole.
+  """
+  @spec safe_url(String.t() | nil, [binary() | nil], [binary() | nil]) :: String.t() | nil
+  def safe_url(url, keys, previous_keys \\ [])
+
+  def safe_url(nil, _keys, _previous_keys), do: nil
+
+  def safe_url(url, keys, previous_keys) do
+    placeholders = [":api_key", ":secondary_api_key"]
+
+    (Enum.zip(keys, placeholders) ++ Enum.zip(previous_keys, placeholders))
+    |> Enum.filter(fn {key, _} -> is_binary(key) and byte_size(key) > 0 end)
+    |> Enum.sort_by(fn {key, _} -> byte_size(key) end, :desc)
+    |> Enum.reduce(url, fn {key, replacement}, acc -> String.replace(acc, key, replacement) end)
+  end
+
   @doc "Realizes the existing adapter's endpoint templates using the selected model and Provider credentials."
   def endpoint(%{base_url: url} = provider, model) when is_binary(url) do
     identifier =

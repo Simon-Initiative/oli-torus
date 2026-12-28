@@ -15,8 +15,7 @@ defmodule Oli.Delivery.Sections.PreviewSectionUpdatesTest do
     PostProcessing,
     Section,
     SectionResource,
-    SectionResourceMigration,
-    Updates
+    SectionResourceMigration
   }
 
   alias Oli.Delivery.PreviousNextIndex
@@ -39,7 +38,7 @@ defmodule Oli.Delivery.Sections.PreviewSectionUpdatesTest do
       page2: page2,
       revision2: revision2
     } do
-      {:ok, pub1} = Publishing.publish_project(project, "initial", author.id)
+      {:ok, pub1} = Oli.TestHelpers.publish_project_fixture(project, "initial", author.id)
       preview = create_section(project, pub1, :preview)
       # An ordinary project section receiving the same updates, for parity checks.
       ordinary = create_section(project, pub1, :enrollable)
@@ -120,10 +119,16 @@ defmodule Oli.Delivery.Sections.PreviewSectionUpdatesTest do
   end
 
   defp publish_and_apply(project, author, sections) do
-    {:ok, publication} = Publishing.publish_project(project, "changes", author.id)
+    {:ok, publication} = Oli.TestHelpers.publish_project_fixture(project, "changes", author.id)
 
     Enum.each(sections, fn section ->
-      assert {:ok, _} = Updates.apply_publication_update(section, publication.id)
+      assert {:ok, _} =
+               Oli.Delivery.Sections.Audited.apply_publication_update(
+                 Oli.TestHelpers.audit_context(),
+                 section,
+                 publication.id
+               )
+
       assert Sections.get_current_publication(section.id, project.id).id == publication.id
     end)
 

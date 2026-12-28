@@ -17,7 +17,7 @@ defmodule OliWeb.Delivery.InstructorDashboard.InitialAssigns do
       {:error, error} ->
         {:halt, redirect(socket, to: Routes.static_page_path(OliWeb.Endpoint, error))}
 
-      {_user_type, _user, section} ->
+      {_user_type, actor, section} ->
         section =
           section
           |> Oli.Repo.preload([:base_project, :root_section_resource])
@@ -29,7 +29,8 @@ defmodule OliWeb.Delivery.InstructorDashboard.InitialAssigns do
            description: section.description,
            section_slug: section_slug,
            preview_mode: socket.assigns[:live_action] == :preview,
-           section: section
+           section: section,
+           audit_actor: actor
          )}
     end
   end

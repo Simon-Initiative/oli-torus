@@ -3,6 +3,8 @@ defmodule OliWeb.LtiController do
   use OliWeb, :verified_routes
 
   alias Oli.Accounts
+  alias Oli.Auditing.Context
+  alias Oli.Delivery.PreviewContext
   alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.Section
   alias Oli.Delivery.SecureAssessments
@@ -216,7 +218,22 @@ defmodule OliWeb.LtiController do
     end)
   end
 
-  defp issue_launch_session(user, nil), do: {:ok, Accounts.generate_user_session_token(user)}
+  # Runs inside the launch transaction, so a later launch failure also rolls back the session
+  # and its login event.
+  defp issue_launch_session(user, nil) do
+    Ecto.Multi.new()
+    |> Accounts.Audited.issue_session_multi(
+      :session,
+      Context.for_actor(user, source: :ui),
+      {user, :lti, []}
+    )
+    |> Oli.Repo.transaction()
+    |> case do
+      {:ok, %{session: %{token: token}}} -> {:ok, token}
+      {:error, _step, reason, _changes} -> {:error, reason}
+    end
+  end
+
   defp issue_launch_session(user, admission), do: SecureAssessments.issue_session(user, admission)
 
   defp get_institution_and_registration(issuer, client_id, deployment_id) do
@@ -242,7 +259,7 @@ defmodule OliWeb.LtiController do
         {:ok, nil}
 
       section ->
-        Sections.update_section(section, %{
+        Sections.sync_lti_services(section, %{
           grade_passback_enabled: AGS.grade_passback_enabled?(lti_params),
           line_items_service_url: AGS.get_line_items_url(lti_params, registration),
           nrps_enabled: NRPS.nrps_enabled?(lti_params),
@@ -282,9 +299,15 @@ defmodule OliWeb.LtiController do
   defp update_user_platform_roles(user, lti_params) do
     with {:ok, lti_roles} <- lti_roles_claim(lti_params),
          platform_roles <- PlatformRoles.get_roles_by_uris(lti_roles) do
-      case Accounts.update_user_platform_roles(user, platform_roles) do
-        {:ok, _user} -> :ok
-        {:error, _changeset} -> {:error, :failed_to_update_platform_roles}
+      context = Context.for_system(:provider_provisioning)
+
+      # Composed into the launch transaction; a failure rolls the whole launch back.
+      Ecto.Multi.new()
+      |> Accounts.Audited.sync_platform_roles_multi(:roles, context, {user.id, platform_roles})
+      |> Oli.Repo.transaction()
+      |> case do
+        {:ok, _changes} -> :ok
+        {:error, _step, _reason, _changes} -> {:error, :failed_to_update_platform_roles}
       end
     end
   end
@@ -308,22 +331,17 @@ defmodule OliWeb.LtiController do
             lti_params["https://purl.imsglobal.org/spec/lti/claim/roles"]
           )
 
-        existing_enrollment =
-          Sections.get_enrollment(section.slug, user.id, filter_by_status: false)
-
+        # Composed into the launch transaction. A suspended enrollment is left as it is, and a
+        # launch that changes nothing records nothing.
         with :ok <- Sections.ensure_enrollment_allowed(user, section) do
-          case existing_enrollment do
-            %{status: :suspended} ->
-              :ok
-
-            _ ->
-              case Sections.enroll(user.id, section.id, context_roles) do
-                {:ok, _enrollment} ->
-                  :ok
-
-                {:error, _changeset} ->
-                  {:error, :failed_to_enroll_user_in_section}
-              end
+          case Sections.Audited.provision_lti_enrollment(
+                 Context.for_system(:provider_provisioning),
+                 section,
+                 user,
+                 context_roles
+               ) do
+            {:ok, _enrollment_or_suspended} -> :ok
+            {:error, _reason} -> {:error, :failed_to_enroll_user_in_section}
           end
         end
     end
@@ -697,8 +715,8 @@ defmodule OliWeb.LtiController do
          user_id,
          _launch_context
        ) do
-    user = conn.assigns[:current_user] || Accounts.get_user!(user_id, preload: [:platform_roles])
     author = conn.assigns[:current_author]
+    user = delivery_launch_user(conn, user_id, section)
 
     context_roles = Lti_1p3.Roles.Lti_1p3_User.get_context_roles(user, section.slug)
     platform_roles = Lti_1p3.Roles.Lti_1p3_User.get_platform_roles(user)
@@ -825,6 +843,20 @@ defmodule OliWeb.LtiController do
 
     {user, platform_instance.target_link_uri, nil, roles, additional_claims ++ custom_claims,
      :deep_linking_request}
+  end
+
+  # The login hint names the user who started the launch. In a Student Preview tab that is the
+  # logged-in author's preview user, which the browser session never holds (a real learner may be
+  # logged in to the same browser), so the hint's user launches when the author may still preview
+  # the section as that user. Any other launch uses the session's user, as before.
+  defp delivery_launch_user(conn, user_id, section) do
+    case PreviewContext.validate(conn.assigns[:current_author], user_id, section) do
+      {:ok, %PreviewContext{preview_user: preview_user}} ->
+        Oli.Repo.preload(preview_user, :platform_roles)
+
+      {:error, _reason} ->
+        conn.assigns[:current_user] || Accounts.get_user!(user_id, preload: [:platform_roles])
+    end
   end
 
   # Produces the tool-facing identity and roles for either account namespace.

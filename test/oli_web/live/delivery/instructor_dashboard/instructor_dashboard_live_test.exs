@@ -172,10 +172,10 @@ defmodule OliWeb.Delivery.InstructorDashboard.InstructorDashboardLiveTest do
 
       assert has_element?(view, "div", "Overview of course section details")
 
-      # Student Preview opened from Manage returns to Manage.
+      # Student Preview opened from Manage is a preview entry that returns to Manage.
       assert has_element?(
                view,
-               ~s|a[href="/sections/#{section.slug}?return_to=%2Fsections%2F#{section.slug}%2Fmanage"]|,
+               ~s|a[href="/sections/#{section.slug}?preview_entry=true&return_to=%2Fsections%2F#{section.slug}%2Fmanage"]|,
                "Preview Course as Student"
              )
     end

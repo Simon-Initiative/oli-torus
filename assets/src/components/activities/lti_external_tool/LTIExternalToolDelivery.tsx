@@ -21,6 +21,7 @@ import {
 import { configureStore } from 'state/store';
 import { DeliveryElement, DeliveryElementProps } from '../DeliveryElement';
 import { DeliveryElementProvider, useDeliveryElementContext } from '../DeliveryElementProvider';
+import { PreviewLimitationNotice } from '../common/delivery/PreviewLimitationNotice';
 import { GradedPoints } from '../common/delivery/graded_points/GradedPoints';
 import * as ActivityTypes from '../types';
 import { LTIExternalToolSchema } from './schema';
@@ -66,17 +67,15 @@ export const LTIExternalTool: React.FC = () => {
 
       if (mode === 'author_preview') {
         return (
-          <button className="flex flex-row w-full justify-between shadow-lg px-4 py-3 mb-4 bg-white rounded-lg border-2 border-gray-100 text-left text-primary font-semibold hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2">
+          <div className="flex flex-row w-full justify-between items-center shadow-lg px-4 py-3 mb-4 bg-white rounded-lg border-2 border-gray-100 text-left text-primary font-semibold">
             {ltiToolDetails.name}
-            <div className="relative group">
-              <div className="p-1 rounded-lg flex justify-center items-center overflow-hidden">
-                <i className="fa-solid fa-triangle-exclamation text-amber-400"></i>
-              </div>
-              <div className="absolute left-1/2 -translate-x-1/2 -top-12 w-52 px-1 py-2 bg-white border rounded shadow-lg hidden group-hover:block z-10 self-stretch text-center justify-center text-xs font-bold leading-none text-black">
-                You cannot interact with this tool in the authoring preview.
-              </div>
-            </div>
-          </button>
+            <PreviewLimitationNotice
+              contentType="LTI external tool"
+              message="You cannot interact with this tool in page preview."
+              // the card stays white in dark mode, so keep the icon dark there
+              triggerClassName="dark:text-Text-text-charcoal"
+            />
+          </div>
         );
       }
 

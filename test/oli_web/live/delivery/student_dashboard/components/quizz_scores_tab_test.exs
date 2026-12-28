@@ -232,7 +232,7 @@ defmodule OliWeb.Delivery.StudentDashboard.Components.QuizzScoresTabTest do
                "#{graded_page_5.title}"
              )
 
-      Sections.unenroll_learner(student.id, section.id)
+      unenroll_fixture(student.id, section.id, [ContextRoles.get_role(:context_learner)])
 
       assert Oli.Grading.get_scores_for_section_and_user(section.id, student.id) |> length() == 6
 

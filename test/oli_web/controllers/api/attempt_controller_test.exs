@@ -245,6 +245,149 @@ defmodule OliWeb.AttemptControllerTest do
     end
   end
 
+  describe "part attempt guid scoped to the activity attempt in the request" do
+    setup [:setup_session, :setup_part_attempts]
+
+    test "save_part only writes part attempts of the activity attempt", %{
+      conn: conn,
+      map: map,
+      own_part: own_part,
+      other_part: other_part
+    } do
+      activity_attempt_guid = map.activity_attempt1.attempt_guid
+
+      for part <- [own_part, other_part] do
+        conn
+        |> patch(
+          ~p"/api/v1/state/course/#{map.section.slug}/activity_attempt/#{activity_attempt_guid}/part_attempt/#{part.attempt_guid}",
+          %{"response" => %{"input" => "Hello World"}}
+        )
+        |> json_response(200)
+      end
+
+      assert response_of(own_part) == %{"input" => "Hello World"}
+      assert response_of(other_part) == other_part.response
+    end
+
+    test "save_active_part only writes part attempts of the activity attempt", %{
+      conn: conn,
+      map: map,
+      own_part: own_part,
+      other_part: other_part
+    } do
+      path =
+        &~p"/api/v1/state/course/#{map.section.slug}/activity_attempt/#{map.activity_attempt1.attempt_guid}/part_attempt/#{&1.attempt_guid}/active"
+
+      body = %{"response" => %{"input" => "Hello World"}}
+
+      assert %{"type" => "success"} = conn |> patch(path.(own_part), body) |> json_response(200)
+      assert %{"error" => true} = conn |> patch(path.(other_part), body) |> json_response(403)
+
+      assert response_of(own_part) == %{"input" => "Hello World"}
+      assert response_of(other_part) == other_part.response
+    end
+
+    test "save_activity only writes part attempts of the activity attempt", %{
+      conn: conn,
+      map: map,
+      own_part: own_part,
+      other_part: other_part
+    } do
+      conn
+      |> patch(
+        ~p"/api/v1/state/course/#{map.section.slug}/activity_attempt/#{map.activity_attempt1.attempt_guid}",
+        %{
+          "partInputs" => [
+            %{"attemptGuid" => own_part.attempt_guid, "response" => %{"input" => "Hello World"}},
+            %{"attemptGuid" => other_part.attempt_guid, "response" => %{"input" => "Hello World"}}
+          ]
+        }
+      )
+      |> json_response(200)
+
+      assert response_of(own_part) == %{"input" => "Hello World"}
+      assert response_of(other_part) == other_part.response
+    end
+
+    test "save_active_activity only writes part attempts of the activity attempt", %{
+      conn: conn,
+      map: map,
+      own_part: own_part,
+      other_part: other_part
+    } do
+      path =
+        ~p"/api/v1/state/course/#{map.section.slug}/activity_attempt/#{map.activity_attempt1.attempt_guid}/active"
+
+      body = fn part ->
+        %{
+          "partInputs" => [
+            %{"attemptGuid" => part.attempt_guid, "response" => %{"input" => "Hello World"}}
+          ]
+        }
+      end
+
+      assert %{"type" => "success"} = conn |> patch(path, body.(own_part)) |> json_response(200)
+      assert %{"error" => true} = conn |> patch(path, body.(other_part)) |> json_response(403)
+
+      assert response_of(own_part) == %{"input" => "Hello World"}
+      assert response_of(other_part) == other_part.response
+    end
+
+    test "get_hint only returns hints for part attempts of the activity attempt", %{
+      conn: conn,
+      map: map,
+      own_part: own_part,
+      other_part: other_part
+    } do
+      {:ok, _} =
+        Core.update_activity_attempt(map.activity_attempt1, %{
+          transformed_model: %{
+            "authoring" => %{
+              "parts" => [
+                %{
+                  "id" => "1",
+                  "responses" => [],
+                  "hints" => [
+                    %{
+                      "id" => "h1",
+                      "content" => [%{"type" => "p", "children" => [%{"text" => "hint one"}]}]
+                    }
+                  ],
+                  "scoringStrategy" => "best",
+                  "evaluationStrategy" => "regex"
+                }
+              ]
+            }
+          }
+        })
+
+      path =
+        &~p"/api/v1/state/course/#{map.section.slug}/activity_attempt/#{map.activity_attempt1.attempt_guid}/part_attempt/#{&1.attempt_guid}/hint"
+
+      assert %{"type" => "success", "hint" => %{"id" => "h1"}} =
+               conn |> get(path.(own_part)) |> json_response(200)
+
+      assert conn |> get(path.(other_part)) |> response(404)
+
+      assert Core.get_part_attempt_by(attempt_guid: own_part.attempt_guid).hints == ["h1"]
+      assert Core.get_part_attempt_by(attempt_guid: other_part.attempt_guid).hints == []
+    end
+  end
+
+  defp setup_part_attempts(%{map: map}) do
+    [own_part] = Core.get_latest_part_attempts(map.activity_attempt1.attempt_guid)
+
+    other_part =
+      map.activity_attempt2.attempt_guid
+      |> Core.get_latest_part_attempts()
+      |> Enum.find(&(&1.part_id == own_part.part_id))
+
+    {:ok, own_part: own_part, other_part: other_part}
+  end
+
+  defp response_of(part_attempt),
+    do: Core.get_part_attempt_by(attempt_guid: part_attempt.attempt_guid).response
+
   defp setup_session(%{conn: conn}) do
     map =
       Seeder.base_project_with_resource2()
