@@ -69,12 +69,13 @@ defmodule OliWeb.Components.Delivery.Layouts do
 
   def header(assigns) do
     ~H"""
+    <%!-- Keyboard focus raises the header over the preview guidance, which covers it on narrow screens. --%>
     <div
       id="header"
       class={[
         "sticky w-full py-2.5 h-14 flex flex-row gap-6 bg-delivery-header dark:bg-black border-b border-[#0F0D0F]/5 dark:border-[#0F0D0F]",
         if(preview_header?(assigns),
-          do: "top-20 z-[60]",
+          do: "top-20 z-[60] [&:has(:focus-visible)]:z-[71]",
           else: "top-0 z-50"
         )
       ]}
