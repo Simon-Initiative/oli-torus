@@ -140,7 +140,7 @@ defmodule OliWeb.Projects.ReviewCardsTest do
   end
 
   defp publish(%{project: project, author: author}) do
-    {:ok, publication} = Publishing.publish_project(project, "changes", author.id)
+    {:ok, publication} = publish_project_fixture(project, "changes", author.id)
     "v#{publication.edition}.#{publication.major}.#{publication.minor}"
   end
 
