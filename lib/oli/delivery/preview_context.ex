@@ -17,6 +17,7 @@ defmodule Oli.Delivery.PreviewContext do
   alias Oli.Accounts
   alias Oli.Accounts.{Author, PreviewUsers, User}
   alias Oli.Auditing.Context
+  alias Oli.Authoring.Course.Project
   alias Oli.Delivery.Attempts.Core.{ActivityAttempt, ResourceAccess, ResourceAttempt}
   alias Oli.Delivery.Sections.{Blueprint, Enrollment, Section}
   alias Oli.Repo
@@ -71,6 +72,8 @@ defmodule Oli.Delivery.PreviewContext do
   Authorizes the author to preview the section:
 
     * blueprint (template) section: an admin, or an author of the blueprint's base project;
+    * project preview section (`type: :preview`): an unlocked author with access to the project
+      (see `Oli.Accounts.can_access?/2`), while the section and the project are active;
     * any other section: an admin (see `Oli.Accounts.is_admin?/1`).
 
   An enrollment in the section does not grant access. Returns `:ok` or
@@ -84,6 +87,17 @@ defmodule Oli.Delivery.PreviewContext do
     end
   end
 
+  def authorize(%Author{locked_at: nil} = author, %Section{type: :preview, status: :active} = s) do
+    with %Project{status: :active} = project <- Repo.get(Project, s.base_project_id),
+         true <- Accounts.can_access?(author, project) do
+      :ok
+    else
+      _ -> {:error, :unauthorized}
+    end
+  end
+
+  def authorize(_author, %Section{type: :preview}), do: {:error, :unauthorized}
+
   def authorize(%Author{} = author, %Section{}) do
     case Accounts.is_admin?(author) do
       true -> :ok
@@ -94,40 +108,42 @@ defmodule Oli.Delivery.PreviewContext do
   def authorize(_author, _section), do: {:error, :unauthorized}
 
   @doc """
-  Returns the ids of the preview users that own the given activity (`:activity`) or resource
-  (`:resource`) attempts. Attempts of other users, and unknown guids, are ignored.
+  Returns the preview users that own the given activity (`:activity`) or resource
+  (`:resource`) attempts, with the section of each attempt. Attempts of other users, and
+  unknown guids, are ignored.
   """
-  @spec preview_attempt_owner_ids(:activity | :resource, [String.t()]) :: [pos_integer()]
-  def preview_attempt_owner_ids(_kind, []), do: []
+  @spec preview_attempt_owners(:activity | :resource, [String.t()]) :: [
+          %{user_id: pos_integer(), section_id: pos_integer(), section_type: atom()}
+        ]
+  def preview_attempt_owners(_kind, []), do: []
 
-  def preview_attempt_owner_ids(:activity, guids) do
-    Repo.all(
-      from(aa in ActivityAttempt,
-        join: ra in ResourceAttempt,
-        on: ra.id == aa.resource_attempt_id,
-        join: access in ResourceAccess,
-        on: access.id == ra.resource_access_id,
-        join: u in User,
-        on: u.id == access.user_id,
-        where: aa.attempt_guid in ^guids and u.is_preview,
-        distinct: true,
-        select: u.id
-      )
+  def preview_attempt_owners(:activity, guids) do
+    from(ra in ResourceAttempt,
+      join: aa in ActivityAttempt,
+      on: aa.resource_attempt_id == ra.id,
+      where: aa.attempt_guid in ^guids
     )
+    |> preview_owners()
   end
 
-  def preview_attempt_owner_ids(:resource, guids) do
-    Repo.all(
-      from(ra in ResourceAttempt,
-        join: access in ResourceAccess,
-        on: access.id == ra.resource_access_id,
-        join: u in User,
-        on: u.id == access.user_id,
-        where: ra.attempt_guid in ^guids and u.is_preview,
-        distinct: true,
-        select: u.id
-      )
+  def preview_attempt_owners(:resource, guids) do
+    from(ra in ResourceAttempt, where: ra.attempt_guid in ^guids)
+    |> preview_owners()
+  end
+
+  defp preview_owners(resource_attempts) do
+    from(ra in resource_attempts,
+      join: access in ResourceAccess,
+      on: access.id == ra.resource_access_id,
+      join: u in User,
+      on: u.id == access.user_id,
+      join: s in Section,
+      on: s.id == access.section_id,
+      where: u.is_preview,
+      distinct: true,
+      select: %{user_id: u.id, section_id: s.id, section_type: s.type}
     )
+    |> Repo.all()
   end
 
   defp owned_preview_user(%Author{id: author_id}, preview_user_id) do

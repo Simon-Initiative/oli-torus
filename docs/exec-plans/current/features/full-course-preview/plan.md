@@ -9,7 +9,7 @@
 
 How to read this plan:
 
-- Phases 1 to 4 cover MER-6235, phases 5 and 6 cover MER-6236, phases 7 and 8 cover MER-6237, phases 9 and 10 cover MER-6238, and phases 11 and 12 cover MER-6239.
+- Phases 1 to 4 cover MER-6235, phases 5 and 6 cover MER-6236, phases 7 and 8 cover MER-6237, phases 9 and 10 cover MER-6238, phases 11 and 12 cover MER-6239, and phases 13 to 15 cover MER-6241.
 - The remaining sub-tasks are outlined below. Refine each in this file when it starts, keeping the AC mapping.
 
 Sub-task order and dependencies:
@@ -303,10 +303,38 @@ Final MER-6237 verification: 839 tests, 0 failures (43 excluded), seed 948423. T
 
 ## MER-6241: preview identity (FR-009; needs MER-6225)
 
-- [ ] Enroll the author's current preview user in the current preview section using the role rule.
-- [ ] Carry the validated author, preview-user and section context through Learn, pages and activities, reusing MER-6225's delivery-context handling.
-- [ ] Audit delivery paths that branch on `type: :enrollable` or `:blueprint` for `:preview` (Jira note of 2026-12-10).
-- [ ] Verification: AC-025 to AC-027.
+Refined on 2026-12-29 from [MER-6241](https://eliterate.atlassian.net/browse/MER-6241), its Jira note on `type: :enrollable`, [FDD section 7](fdd.md#7-provisional-boundaries-for-later-sub-tasks) and MER-6225's [design](../author-preview-user-delivery/fdd.md) and [session-identity audit](../author-preview-user-delivery/session-identity-audit.md). Deliver one PR to the integration branch with one tested commit per phase, reviewed against base `95ee840e86`.
+
+Decisions (2026-12-29):
+
+- **Reuse MER-6225.** The signed `preview_ctx` token, the plug, the LiveView hook, the client transport and `PreviewAttemptOwner` carry the context. Project previews only add their own rules to them; there is no second mechanism.
+- **Authorization.** A preview section requires an active section, an active project and an unlocked author with access to the project (`Accounts.can_access?/2`), checked on every request. An enrollment never grants access.
+- **A project preview always runs as a preview user.** Without a valid context, a page load starts one for the logged-in author when authorized. Everything else (other people, real learners even if enrolled, API requests) is rejected. This closes the case of a lost token in a browser with a real learner.
+- **The token belongs to its section.** In a project preview, a token issued for another section is a mismatch: pages re-enter with a fresh context and APIs return 403. Attempts of a preview section are accepted only with that section's context.
+- **Student-only by section type.** The enrollment keeps the role rule (instructor for admins), but role lookups inside a preview section always answer learner, and admin bypasses for reviews do not apply. One rule covers audience content, reviews, LTI roles and activities.
+
+### Phase 13: preview context for project previews (AC-026, AC-027)
+
+- [x] Add the project-preview rule to `Oli.Delivery.PreviewContext.authorize/2`, and make the section match part of `OliWeb.PreviewContext.validate/3` for preview sections.
+- [x] Make `OliWeb.PreviewContext.resolve/5` require a context in preview sections, with or without a real login. `SetSection` refuses a preview section mounted without one.
+- [x] Bind attempts of preview sections to the context's section in `PreviewAttemptOwner`.
+- [x] Establish the context in the launch view's readiness check and add it to the Learn redirect. A provisioning failure is retried like any other temporary failure.
+
+Verification: domain, transport, plug, hook and launch tests for authors, admins, members removed, inactive projects, retired sections, foreign, forged, stale and mismatched tokens, with and without a real learner. Existing shell tests enter as the author instead of as a directly enrolled learner.
+
+### Phase 14: student-only presentation for every role (AC-025)
+
+- [ ] Answer learner for role lookups in preview sections (`get_context_roles`, `get_user_roles` and the superactivity enrollment).
+- [ ] Drop the admin bypass for attempt reviews and the gradebook and enrollment exports in preview sections.
+- [ ] Audit the delivery paths that branch on `:enrollable` or `:blueprint`, and the session-identity paths, for project previews. Record the result here.
+
+Verification: the enrollment role stays as MER-6220 defines, including after a reset; instructor-only content, other users' attempts and exports stay closed to an admin's preview user; ordinary and template sections keep their roles.
+
+### Phase 15: end-to-end coverage and final review (AC-025 to AC-027)
+
+- [ ] Integration tests over real preview sections: launch to Learn, page and activity for an author and an admin; two project previews, a learner tab and an admin section preview in one browser session; attempts, progress and grading; reset of the preview user.
+- [ ] Run the affected suites, format, compile and frontend preview-context tests. Record evidence for AC-025 to AC-027 and the pending identity parts of AC-017, and validate the trace.
+- [ ] Final review of the complete diff following `.review/`.
 
 ## MER-6238: Publish entry point and preview shell (FR-010)
 

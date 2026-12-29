@@ -10,11 +10,13 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLiveTest do
 
   alias Lti_1p3.Roles.ContextRoles
   alias Oli.Accounts.{Author, SystemRole}
+  alias Oli.Accounts.PreviewUsers
   alias Oli.Delivery.ProjectPreview
   alias Oli.Delivery.ProjectPreview.Worker
   alias Oli.Delivery.Sections
   alias Oli.Repo
   alias Oli.Seeder
+  alias OliWeb.PreviewContext
   alias OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLive
 
   @updating_text "Preview is updating. You will be taken to the course when it is ready."
@@ -105,8 +107,78 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLiveTest do
 
       {:ok, view, _html} = live(conn, launch_path(project))
 
-      assert_redirect(view, learn_path(section.slug), 1_000)
+      assert_enters_learn(view, section.slug)
       refute_enqueued(worker: Worker)
+    end
+  end
+
+  describe "preview user" do
+    setup %{project: project, author: author} do
+      publish(project, author)
+      {:ok, {:created, section}} = ProjectPreview.bring_up_to_date(project.id, :ensure)
+      drain_preview_jobs()
+      %{section: section}
+    end
+
+    test "enters as the author's preview user with a learner enrollment, and an admin with an instructor one",
+         %{conn: conn, project: project, author: author, section: section} do
+      admin = insert(:author, system_role_id: SystemRole.role_id().content_admin)
+
+      for {launcher, role} <- [{author, :context_learner}, {admin, :context_instructor}] do
+        {:ok, view, _html} = live(log_in_author(conn, launcher), launch_path(project))
+        claims = assert_enters_learn(view, section.slug)
+
+        {:ok, preview_user} = PreviewUsers.resolve_preview_user(launcher)
+        assert claims.author_id == launcher.id
+        assert claims.preview_user_id == preview_user.id
+
+        assert [%{id: role_id}] =
+                 Sections.get_enrollment(section.slug, preview_user.id)
+                 |> Repo.preload(:context_roles)
+                 |> Map.fetch!(:context_roles)
+
+        assert role_id == ContextRoles.get_role(role).id
+      end
+    end
+
+    test "a later launch after resetting the preview user uses the replacement", %{
+      conn: conn,
+      project: project,
+      author: author,
+      section: section
+    } do
+      {:ok, view, _html} = live(conn, launch_path(project))
+      %{preview_user_id: first_id} = assert_enters_learn(view, section.slug)
+
+      {:ok, replacement} =
+        Oli.Accounts.Audited.reset_preview_user(
+          Oli.Auditing.Context.for_actor(author, source: :ui),
+          author
+        )
+
+      {:ok, view, _html} = live(conn, launch_path(project))
+      %{preview_user_id: second_id} = assert_enters_learn(view, section.slug)
+
+      assert second_id == replacement.id
+      refute second_id == first_id
+    end
+
+    @tag capture_log: true
+    test "a preview user that cannot be provisioned keeps the author waiting, then recovers", %{
+      conn: conn,
+      project: project,
+      section: section
+    } do
+      # Makes the enrollment insert fail without breaking the readiness check.
+      Repo.query!(
+        "ALTER TABLE enrollments ADD CONSTRAINT refuse_all CHECK (section_id <> #{section.id}) NOT VALID"
+      )
+
+      {:ok, view, _html} = live(conn, launch_path(project))
+      assert eventually(fn -> has_element?(view, "#preview-check-failed") end)
+
+      Repo.query!("ALTER TABLE enrollments DROP CONSTRAINT refuse_all")
+      assert_enters_learn(view, section.slug)
     end
   end
 
@@ -124,7 +196,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLiveTest do
       drain_preview_jobs()
 
       %{slug: slug} = ProjectPreview.current_section(project.id)
-      assert_redirect(view, learn_path(slug), 1_000)
+      assert_enters_learn(view, slug)
     end
 
     test "rechecks without enqueuing more work or repeating the announcement", %{
@@ -166,7 +238,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLiveTest do
       assert render(view) =~ @updating_text
 
       drain_preview_jobs()
-      assert_redirect(view, learn_path(section.slug), 1_000)
+      assert_enters_learn(view, section.slug)
 
       assert Sections.get_current_publication(section.id, project.id).id == second.id
     end
@@ -183,10 +255,10 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLiveTest do
 
       drain_preview_jobs()
       %{slug: slug} = ProjectPreview.current_section(project.id)
-      assert_redirect(view, learn_path(slug), 1_000)
+      assert_enters_learn(view, slug)
 
       {:ok, remounted, _html} = live(conn, launch_path(project))
-      assert_redirect(remounted, learn_path(slug), 1_000)
+      assert_enters_learn(remounted, slug)
     end
   end
 
@@ -239,7 +311,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLiveTest do
       assert eventually(fn -> render(view) =~ @updating_text end)
 
       drain_preview_jobs()
-      assert_redirect(view, learn_path(section.slug), 1_000)
+      assert_enters_learn(view, section.slug)
     end
 
     test "a reconnect checks the status, so a failed creation stays failed and nothing is enqueued",
@@ -327,8 +399,8 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLiveTest do
       drain_preview_jobs()
       %{slug: slug} = ProjectPreview.current_section(project.id)
       refute slug == section.slug
-      assert_redirect(admin_view, learn_path(slug), 1_000)
-      assert_redirect(author_view, learn_path(slug), 1_000)
+      assert_enters_learn(admin_view, slug)
+      assert_enters_learn(author_view, slug)
     end
 
     test "checks revoked access at submission", %{
@@ -366,7 +438,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLiveTest do
       assert render_async(view) =~ @updating_text
       refute_enqueued(worker: Worker, args: %{"mode" => "reset"})
       drain_preview_jobs()
-      assert_redirect(view, learn_path(section.slug), 1_000)
+      assert_enters_learn(view, section.slug)
     end
 
     @tag capture_log: true
@@ -394,11 +466,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLiveTest do
       project: project,
       section: section
     } do
-      user = insert(:user)
-      Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
-      Sections.mark_section_visited_for_student(section, user)
-      learner_conn = log_in_user(build_conn(), user)
-      {:ok, open_preview, _html} = live(learner_conn, learn_path(section.slug))
+      {:ok, open_preview, _html} = live(conn, learn_path(section.slug))
 
       assert {:updating, _} = ProjectPreview.request_reset(project.id, section.id)
       assert %{success: 1} = drain_preview_jobs()
@@ -406,9 +474,6 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLiveTest do
 
       assert %{"error" => "Reopen the preview from the project to continue."} =
                assert_redirect(open_preview, "/workspaces/student")
-
-      assert learner_conn |> get(learn_path(section.slug)) |> html_response(404) =~
-               "Reopen the preview from the project"
 
       author_html = conn |> get(learn_path(section.slug)) |> html_response(404)
       assert author_html =~ "Reopen the preview from the project"
@@ -426,9 +491,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLiveTest do
              |> response(404)
 
       replacement = ProjectPreview.current_section(project.id)
-      Sections.enroll(user.id, replacement.id, [ContextRoles.get_role(:context_learner)])
-      Sections.mark_section_visited_for_student(replacement, user)
-      assert {:ok, _view, _html} = live(learner_conn, learn_path(replacement.slug))
+      assert {:ok, _view, _html} = live(conn, learn_path(replacement.slug))
     end
   end
 
@@ -463,12 +526,25 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLiveTest do
     publication
   end
 
+  # The launch hands Learn a signed preview context, which is returned.
+  defp assert_enters_learn(view, slug) do
+    {to, _flash} = assert_redirect(view, 1_000)
+    %URI{path: path, query: query} = URI.parse(to)
+
+    assert path == learn_path(slug)
+    assert %{"preview_ctx" => token} = URI.decode_query(query)
+    assert {:ok, claims} = PreviewContext.verify(token)
+    assert claims.section_id == Sections.get_section_by_slug(slug).id
+
+    claims
+  end
+
   # Completes the pending creation so the view redirects and stops checking before the
   # test (and its database ownership) ends.
   defp finish_launch(view, project) do
     drain_preview_jobs()
     %{slug: slug} = ProjectPreview.current_section(project.id)
-    assert_redirect(view, learn_path(slug), 1_000)
+    assert_enters_learn(view, slug)
   end
 
   defp drain_preview_jobs do

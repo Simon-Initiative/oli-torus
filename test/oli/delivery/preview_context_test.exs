@@ -23,6 +23,13 @@ defmodule Oli.Delivery.PreviewContextTest do
     %{author: author, section: section}
   end
 
+  defp project_preview do
+    author = insert(:author)
+    project = insert(:project, authors: [author])
+    section = insert(:section, base_project: project, type: :preview, status: :active)
+    %{author: author, project: project, section: section}
+  end
+
   defp enrollable_section, do: insert(:section, type: :enrollable)
 
   describe "authorize/2" do
@@ -45,6 +52,35 @@ defmodule Oli.Delivery.PreviewContextTest do
     test "rejects regular authors on enrollable sections" do
       assert {:error, :unauthorized} =
                PreviewContext.authorize(insert(:author), enrollable_section())
+    end
+
+    test "lets only authors of the project and admins preview a project preview" do
+      %{author: author, project: project, section: section} = project_preview()
+
+      assert :ok = PreviewContext.authorize(author, section)
+      assert :ok = PreviewContext.authorize(admin(), section)
+      assert {:error, :unauthorized} = PreviewContext.authorize(insert(:author), section)
+
+      Repo.delete_all(from(ap in "authors_projects", where: ap.project_id == ^project.id))
+      assert {:error, :unauthorized} = PreviewContext.authorize(author, section)
+    end
+
+    test "rejects locked authors, retired sections and deleted projects, also for admins" do
+      %{author: author, project: project, section: section} = project_preview()
+
+      locked = %{author | locked_at: DateTime.utc_now()}
+      assert {:error, :unauthorized} = PreviewContext.authorize(locked, section)
+
+      for actor <- [author, admin()] do
+        assert {:error, :unauthorized} =
+                 PreviewContext.authorize(actor, %{section | status: :deleted})
+      end
+
+      Repo.update!(Ecto.Changeset.change(project, status: :deleted))
+
+      for actor <- [author, admin()] do
+        assert {:error, :unauthorized} = PreviewContext.authorize(actor, section)
+      end
     end
 
     test "rejects a missing author" do

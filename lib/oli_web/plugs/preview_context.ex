@@ -11,6 +11,8 @@ defmodule OliWeb.Plugs.PreviewContext do
       route or a preview entry link (`OliWeb.PreviewContext.entry_path/1`) as an admin who is
       not an instructor of the section, gets a new context. LiveViews
       then put the token in the URL (see `OliWeb.LiveSessionPlugs.SetPreviewContext`).
+    * Without a token in a project preview section, an HTML GET enters the preview as the
+      logged-in author and any other request is rejected, even with a real user logged in.
     * Anything else is left unchanged.
   """
 

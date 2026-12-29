@@ -21,7 +21,6 @@ defmodule OliWeb.LiveSessionPlugs.SetPreviewContext do
 
   use OliWeb, :verified_routes
 
-  alias Oli.Accounts
   alias Oli.Accounts.User
   alias Oli.Delivery.Sections
   alias OliWeb.{PreviewContext, UserAuth}
@@ -84,9 +83,10 @@ defmodule OliWeb.LiveSessionPlugs.SetPreviewContext do
   defp already_applied?(socket, token),
     do: not is_nil(token) and socket.assigns.preview_token == token
 
-  # The section is only loaded when a context may be involved.
+  # The section is only loaded when a context may be involved: a token, or an author who could
+  # start a preview (any author in a project preview section, admins elsewhere).
   defp section(token, author, %{"section_slug" => slug}, mode) do
-    case not is_nil(token) or (mode != :token_only and Accounts.is_admin?(author)) do
+    case not is_nil(token) or (mode != :token_only and not is_nil(author)) do
       true -> Sections.get_section_by_slug(slug)
       false -> nil
     end

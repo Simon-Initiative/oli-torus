@@ -15,6 +15,13 @@ defmodule OliWeb.LiveSessionPlugs.SetSection do
       %Section{type: :preview, status: status} when status != :active ->
         {:halt, section_unavailable(socket, "Reopen the preview from the project to continue.")}
 
+      # A project preview only runs as an author's preview user. `SetPreviewContext` does not
+      # look up the section for people without a token, so they are refused here.
+      %Section{type: :preview}
+      when not is_map_key(socket.assigns, :preview_context) or
+             is_nil(socket.assigns.preview_context) ->
+        {:halt, section_unavailable(socket, "Reopen the preview from the project to continue.")}
+
       section ->
         section =
           case section.required_survey_resource_id do
