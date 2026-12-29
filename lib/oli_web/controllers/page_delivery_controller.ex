@@ -381,14 +381,14 @@ defmodule OliWeb.PageDeliveryController do
   def render_content_html(
         %{section_slug: section_slug},
         %{"displayApplicationChrome" => true, "advancedDelivery" => true} = content,
-        page_slug,
+        page_revision,
         preview_token
       ) do
     # Render the internal page iframe for adaptive delivery within the torus navigation
-    AdaptiveIFrame.delivery(section_slug, page_slug, content, preview_token)
+    AdaptiveIFrame.delivery(section_slug, page_revision, content, preview_token)
   end
 
-  def render_content_html(render_context, content, _page_slug, _preview_token) do
+  def render_content_html(render_context, content, _page_revision, _preview_token) do
     # Render a basic page content.  This is the default for all pages that do not have
     # displayApplicationChrome set to true
     Page.render(render_context, content, Page.Html)
@@ -668,7 +668,7 @@ defmodule OliWeb.PageDeliveryController do
       render_content_html(
         render_context,
         attempt_content,
-        context.page.slug,
+        context.page,
         conn.assigns[:preview_token]
       )
 

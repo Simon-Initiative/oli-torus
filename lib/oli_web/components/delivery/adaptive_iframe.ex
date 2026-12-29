@@ -129,7 +129,7 @@ defmodule OliWeb.Components.Delivery.AdaptiveIFrame do
   It always asks for the revealed page, which the gating plug ignores for learners.
   `preview_token` is `nil` outside a preview tab.
   """
-  def delivery(section_slug, revision_slug, content, preview_token) do
+  def delivery(section_slug, page_revision, content, preview_token) do
     size = get_size(content)
 
     url =
@@ -137,17 +137,24 @@ defmodule OliWeb.Components.Delivery.AdaptiveIFrame do
         OliWeb.Endpoint,
         :page_fullscreen,
         section_slug,
-        revision_slug
+        page_revision.slug
       )
       |> GatingPreview.revealed_path()
       |> PreviewContext.with_token(preview_token)
 
-    iframe(url, size)
+    iframe(url, size, title_attribute(page_revision.title))
   end
 
-  defp iframe(url, size) do
+  # The iframe is built as a raw string, so the title has to be escaped here.
+  defp title_attribute(title) do
+    escaped_title = title |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
+
+    " title=\"#{escaped_title}\""
+  end
+
+  defp iframe(url, size, attributes \\ "") do
     {width, height} = size
 
-    "<iframe width=\"#{width}\" height=\"#{height}\" src=\"#{url}\" class=\"bg-white mx-auto mb-24\"></iframe>"
+    "<iframe#{attributes} width=\"#{width}\" height=\"#{height}\" src=\"#{url}\" class=\"bg-white mx-auto mb-24\"></iframe>"
   end
 end

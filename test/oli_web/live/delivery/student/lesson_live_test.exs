@@ -3121,7 +3121,7 @@ defmodule OliWeb.Delivery.Student.LessonLiveTest do
       )
       |> html_response(200)
       |> Floki.parse_document!()
-      |> Floki.attribute("iframe[src*='/page_fullscreen/']", "src")
+      |> Floki.attribute("iframe[title='#{page.title}'][src*='/page_fullscreen/']", "src")
 
     src
   end
