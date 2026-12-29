@@ -29,10 +29,14 @@ defmodule OliWeb.Qa.QaLive do
 
     subscribe(project.slug)
 
+    working_publication = Oli.Publishing.project_working_publication(project.slug)
+
     {:ok,
      socket
-     |> assign(State.initialize_state(ctx, project, read_current_review(project)))
-     |> assign(publication: ReviewCards.publication_state(project))}
+     |> assign(
+       State.initialize_state(ctx, project, read_current_review(project, working_publication))
+     )
+     |> assign(publication: ReviewCards.publication_state(project, working_publication))}
   end
 
   # spin up subscriptions for running of reviews and dismissal of warnings
@@ -42,7 +46,14 @@ defmodule OliWeb.Qa.QaLive do
     Subscriber.subscribe_to_warning_new(project_slug)
   end
 
-  def read_current_review(project) do
+  @doc """
+  Returns the active warnings, the parent pages of the activities they refer to, and the reviews
+  of the project. Pass `working_publication` when it is already loaded, to avoid fetching it again.
+  """
+  def read_current_review(project),
+    do: read_current_review(project, Oli.Publishing.project_working_publication(project.slug))
+
+  def read_current_review(project, working_publication) do
     warnings = Qa.Warnings.list_active_warnings(project.id)
     qa_reviews = Qa.Reviews.list_reviews(project.id)
 
@@ -52,9 +63,7 @@ defmodule OliWeb.Qa.QaLive do
         r.resource_type_id == Oli.Resources.ResourceType.id_for_activity()
       end)
       |> Enum.map(fn r -> r.resource_id end)
-      |> Oli.Publishing.determine_parent_pages(
-        Oli.Publishing.project_working_publication(project.slug).id
-      )
+      |> Oli.Publishing.determine_parent_pages(working_publication.id)
 
     {warnings, parent_pages, qa_reviews}
   end

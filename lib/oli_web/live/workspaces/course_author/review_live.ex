@@ -15,9 +15,12 @@ defmodule OliWeb.Workspaces.CourseAuthor.ReviewLive do
 
     subscribe(project.slug)
 
+    working_publication = Publishing.project_working_publication(project.slug)
+    current_review = read_current_review(project, working_publication)
+
     initial_state =
-      Map.merge(State.initialize_state(ctx, project, read_current_review(project)), %{
-        publication: ReviewCards.publication_state(project),
+      Map.merge(State.initialize_state(ctx, project, current_review), %{
+        publication: ReviewCards.publication_state(project, working_publication),
         resource_slug: project.slug,
         resource_title: project.title
       })
@@ -104,7 +107,14 @@ defmodule OliWeb.Workspaces.CourseAuthor.ReviewLive do
     Subscriber.subscribe_to_warning_new(project_slug)
   end
 
-  def read_current_review(project) do
+  @doc """
+  Returns the active warnings, the parent pages of the activities they refer to, and the reviews
+  of the project. Pass `working_publication` when it is already loaded, to avoid fetching it again.
+  """
+  def read_current_review(project),
+    do: read_current_review(project, Publishing.project_working_publication(project.slug))
+
+  def read_current_review(project, working_publication) do
     warnings = Qa.Warnings.list_active_warnings(project.id)
     qa_reviews = Qa.Reviews.list_reviews(project.id)
 
@@ -112,9 +122,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.ReviewLive do
       warnings
       |> Enum.filter(fn w -> w.revision.resource_type_id == ResourceType.id_for_activity() end)
       |> Enum.map(fn w -> w.revision.resource_id end)
-      |> Publishing.determine_parent_pages(
-        Publishing.project_working_publication(project.slug).id
-      )
+      |> Publishing.determine_parent_pages(working_publication.id)
 
     {warnings, parent_pages, qa_reviews}
   end

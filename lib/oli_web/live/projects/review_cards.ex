@@ -9,6 +9,7 @@ defmodule OliWeb.Projects.ReviewCards do
 
   alias Oli.Authoring.Course.Project
   alias Oli.Publishing
+  alias Oli.Publishing.Publications.Publication
   alias OliWeb.Common.Utils
   alias OliWeb.Components.DesignTokens.Primitives.Button
   alias OliWeb.Icons
@@ -18,9 +19,11 @@ defmodule OliWeb.Projects.ReviewCards do
   @doc """
   Returns the latest published version of the project and the number of draft changes it does
   not include, or `nil` when the project was never published.
+
+  `working_publication` is the project's current working publication, which holds the draft.
   """
-  @spec publication_state(%Project{}) :: publication_state() | nil
-  def publication_state(%Project{slug: slug}) do
+  @spec publication_state(%Project{}, %Publication{}) :: publication_state() | nil
+  def publication_state(%Project{slug: slug}, working_publication) do
     case Publishing.get_latest_published_publication_by_slug(slug) do
       nil ->
         nil
@@ -28,11 +31,7 @@ defmodule OliWeb.Projects.ReviewCards do
       latest ->
         %{
           version: Utils.render_version(latest.edition, latest.major, latest.minor),
-          draft_changes:
-            Publishing.count_publication_changes(
-              latest,
-              Publishing.project_working_publication(slug)
-            )
+          draft_changes: Publishing.count_publication_changes(latest, working_publication)
         }
     end
   end
@@ -41,7 +40,7 @@ defmodule OliWeb.Projects.ReviewCards do
 
   attr :publication, :map,
     required: true,
-    doc: "the result of `publication_state/1`, `nil` when the project was never published"
+    doc: "the result of `publication_state/2`, `nil` when the project was never published"
 
   attr :publish_path, :string, required: true
 
