@@ -9,7 +9,7 @@
 
 How to read this plan:
 
-- Phases 1 to 4 cover MER-6235, phases 5 and 6 cover MER-6236, phases 7 and 8 cover MER-6237, and phases 9 and 10 cover MER-6238.
+- Phases 1 to 4 cover MER-6235, phases 5 and 6 cover MER-6236, phases 7 and 8 cover MER-6237, phases 9 and 10 cover MER-6238, and phases 11 and 12 cover MER-6239.
 - The remaining sub-tasks are outlined below. Refine each in this file when it starts, keeping the AC mapping.
 
 Sub-task order and dependencies:
@@ -388,10 +388,52 @@ Before the MER-6238 PR, run format, `mix compile --warnings-as-errors` and the a
 
 ## MER-6239: Review card (FR-011)
 
-- [ ] Run `ui_workflow` with the Review screenshots and nodes.
-- [ ] Card with the three publication states, version and excluded draft-change count, reusing Publish's version and diff helpers.
-- [ ] Opens the 6236 launch view in an announced new tab. Existing QA checks, warnings and chart are preserved.
-- [ ] Verification: AC-031 to AC-033.
+Refined on 2026-12-22 from [MER-6239](https://eliterate.atlassian.net/browse/MER-6239), the MER-6217 description and the design brief [design/review-card.md](design/review-card.md). Deliver one PR to the integration branch with one tested commit per phase.
+
+Decisions (2026-12-22):
+
+- **Scope.** The brief is the visual contract: page title, Automated Review card and Full Course Preview card. The review logic, events, subscriptions and results area (filters, warnings list and details) keep their behavior and styles. Neither Review page has a chart, so "the chart" in Jira is read as that results area.
+- **Both Review pages.** `Workspaces.CourseAuthor.ReviewLive` and the legacy `Qa.QaLive` render the same cards component, as Publish does with `PublicationDetails`. The working-content "Preview Course" link is removed from both. Page previews from the editor are unchanged.
+- **Draft-change count.** Review needs only the number, so it uses a count query instead of `Publishing.diff_publications/2`, which loads every revision of both publications plus their links. On the four largest published projects of a local database (5,200 to 7,400 resources) the diff took 1.6 to 2.3 s and the SQL count 0.04 to 0.19 s, with equal results (0, 8, 0 and 0 changes).
+- **Loaded on mount, not asynchronously.** With that cost, the card is complete on first render. It needs no loading state, layout shift or live announcement. The card does not subscribe to publications: a stale card is harmless because the launch view resolves the latest publication itself.
+- **Identity stays in MER-6241.** Entering Learn as an ordinary author remains pending there, as in MER-6238.
+
+### Phase 11: draft-change count (AC-031)
+
+Goal: the number of draft changes is available without loading the content of both publications.
+
+- [x] Add a documented function to `Oli.Publishing` that counts, in one query, the resources that differ between a published and a working publication: added, deleted, or pointing to another revision. Ignore deleted revisions on both sides, as `get_resource_revisions_for_publication/1` does.
+
+Verification:
+
+- `test/oli/publishing_test.exs`: no changes, a changed, an added and a deleted resource, a combination of them, and a resource deleted in both publications. Each case also asserts that the count equals `map_size(diff_publications(...).changes)`, so Review and Publish cannot show different numbers.
+
+### Phase 12: Review cards (AC-031 to AC-033, Review entry point of AC-017)
+
+Goal: both Review pages show the two cards in the three publication states, with the existing review intact.
+
+- [x] Add the cards component next to `PublicationDetails`, following the brief: labelled sections with `h3` headings, badge, description, draft notice (singular and plural), supporting text and actions. It receives the project, the publication state and the Publish path of the page that renders it.
+- [x] Resolve the publication state on mount from the latest published publication, the working publication and the phase 11 count. Skip the count when the project was never published.
+- [x] Open full course preview reuses the client-side `phx:template-preview-open` dispatch from Publish, with the sr-only new-tab text. Go to Publish navigates in the same tab.
+- [x] Render the component in `ReviewLive`, with the title styled as on Publish, and in `QaLive`. Keep the "Run review" event, id and `phx-disable-with`.
+
+Verification:
+
+- AC-031: LiveView tests for both pages cover never published (no preview action), published without drafts, and published with one and with several draft changes. They check version, count, text and which actions are present.
+- AC-032 and AC-017: the action targets the project's launch route and announces the new tab, and "Preview Course" is gone. Running a review, filtering, selecting and dismissing a warning still work and leave the card in place. Update the "Preview Course" and "Run Review" assertions in `test/oli_web/live/workspaces/course_author_test.exs`.
+- AC-033: section and heading association, action names, and the draft notice as text. The card has no dynamic updates, so there is nothing to announce.
+- Regression: `test/oli/publishing_test.exs`, `test/oli_web/live/qa_logic_test.exs`, `test/oli_web/live/publish_live_test.exs`, `test/oli_web/live/workspaces/course_author_test.exs` and `test/oli_web/live/workspaces/course_author/`.
+- Browser, once at the end of MER-6239: the three states against Figma, light and dark mode (including the "Publish to unlock" badge), stacked layout, 200 to 400% zoom, keyboard and focus, the results area below the cards, and the load time of Review on a large project.
+
+Before the MER-6239 PR, run format, `mix compile --warnings-as-errors` and the suites above. Record evidence in `requirements.yml` for AC-031 to AC-033 and the Review part of AC-017, and validate the trace. Run one final review of the complete MER-6239 diff using the applicable `.review/` guidelines (security, performance, Elixir, UI) and record the results here.
+
+MER-6239 results (2026-12-22):
+
+- The legacy Review page crashed as soon as a review had warnings, because its filter components had no `id`. The new tests exposed it, and it is fixed here.
+- The "Publish to unlock" badge blended into the dark card, so it uses a translucent white fill (`white/20`) in dark mode.
+- Regression run (`requirements.yml` command for AC-031 to AC-033): 502 tests, 0 failures (1 excluded), seed 127502, with clean ExUnit output. `mix format --check-formatted` and `MIX_ENV=test mix compile --warnings-as-errors` are clean.
+- Final review, with separate security, performance, Elixir and UI reviewers following `.review/`: no blocking findings. The only finding, the dark badge, is fixed.
+- The three buttons use a white focus ring in dark mode, like Exit preview, because the default ring of `Button` has 2.79:1 contrast on the dark card. The primitive itself is unchanged.
 
 ## Final completion
 
