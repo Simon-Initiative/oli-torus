@@ -339,14 +339,31 @@ Audit results (2026-12-29). MER-6225's [session-identity audit](../author-previe
 | `PageDeliveryController.review_attempt/2`, `ReviewLive` | The author's admin role bypassed the student's review rules | Fixed for preview sections |
 | LTI delivery launch (`LtiController.authorize_redirect/2`) | An invalid preview user in the login hint fell back to the learner logged in to the browser, and admins launched with administrator roles | Fixed: the launch is refused, and tools always see a learner |
 | LTI deep-link configuration, `AuthorizeSection` (exports, bulk enrollment), scheduling API | Open to admins in a preview section | Closed, as management features. This resolves MER-6235's note on `InviteController.create_bulk/2` |
+| Activity documents with `mode=preview` (`Api.ActivityController`) | Returned the authoring model, with the answers, to admins | Closed in preview sections (final review) |
 | Direct reads of session `current_user_id` / `user_token` | Only login, invitations and tech support remain | Kept: they concern the real account |
-| Activity, state, blob, xAPI, discussion and trigger requests, the user socket | Read `current_user` or the socket's validated user | No change |
+| Activity, state, blob, discussion and trigger requests, the user socket | Read `current_user` or the socket's validated user | No change |
+| xAPI video events keyed by section and activity reports | Their routes have no section slug, so an enrolled learner without a context was accepted | Closed: they require the section's own context (final review) |
+| Student header (account menu, logo link) | An admin got the authoring menu and a link to the authoring workspace | Fixed: same header as the preview user (final review) |
+| `Sections.fetch_instructors/1` (AI assistant, superactivity context) | Listed an admin's preview user as an instructor | Fixed: a preview section has no instructors (final review) |
 
 ### Phase 15: end-to-end coverage and final review (AC-025 to AC-027)
 
-- [ ] Integration tests over real preview sections: launch to Learn, page and activity for an author and an admin; two project previews, a learner tab and an admin section preview in one browser session; attempts, progress and grading; reset of the preview user.
-- [ ] Run the affected suites, format, compile and frontend preview-context tests. Record evidence for AC-025 to AC-027 and the pending identity parts of AC-017, and validate the trace.
-- [ ] Final review of the complete diff following `.review/`.
+- [x] Integration tests over real preview sections: launch to Learn, page and activity for an author and an admin; two project previews, a learner tab and an admin section preview in one browser session; attempts, progress and grading; reset of the preview user.
+- [x] Run the affected suites, format, compile and frontend preview-context tests. Record evidence for AC-025 to AC-027 and the pending identity parts of AC-017, and validate the trace.
+- [x] Final review of the complete diff following `.review/`.
+
+Tests: `test/oli_web/live/delivery/student/full_course_preview_identity_test.exs` runs the flows above through the router. A graded attempt is started one level below its request, because `PageLifecycle.start/6` sets a transaction isolation level that the test sandbox refuses. The full backend suite, run in two halves: 12,306 tests and 40 doctests, one failure (`Oli.Utils.JSONValidationTest`, a 5-second task timeout under load that passes on its own).
+
+Final review (2026-12-29), with separate Elixir and performance, and security and requirements reviewers. No critical or high findings.
+
+- **Fixed:** the admin's account menu and logo link, the two APIs that name the section only by id, the instructor list and `mode=preview` activity documents (see the phase 14 table).
+- **Accepted:**
+  - An already open LiveView checks on each event that the section is still active, but not the author's access or a reset of the preview user; those are checked on its next mount and on every HTTP and API request. This is MER-6225's rule (its FDD section 10). The writes stay with the old preview user.
+  - When Reset Preview finds the preview already up to date and the preview user cannot be created, the launch view shows the failed-reset message. The next status check recovers by itself.
+  - Authors without a token cost one more section query on each delivery LiveView mount, needed to know that the section is a project preview.
+- **Existing behavior outside this ticket:**
+  - `DirectedDiscussionChannel` does not authorize joins, in any section.
+  - Sign Out in the student menu ends the browser's learner login, in every preview that uses a preview user.
 
 ## MER-6238: Publish entry point and preview shell (FR-010)
 

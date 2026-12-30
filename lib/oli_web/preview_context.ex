@@ -185,6 +185,11 @@ defmodule OliWeb.PreviewContext do
   def real_user(%{preview_context: %Context{}} = assigns), do: assigns[:real_user]
   def real_user(assigns), do: assigns[:current_user]
 
+  @doc "The id of the section the request's preview context belongs to, or `nil` without one."
+  @spec section_id(map()) :: pos_integer() | nil
+  def section_id(%{preview_context: %Context{section: %Section{id: id}}}), do: id
+  def section_id(_assigns), do: nil
+
   @doc """
   Applies the context to the socket, like `apply_to_conn/3`. `real_user` must already be
   assigned. The session context (`ctx`) is built later by `OliWeb.LiveSessionPlugs.SetCtx`.

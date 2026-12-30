@@ -123,6 +123,12 @@ defmodule OliWeb.Delivery.Student.FullCoursePreviewShellTest do
              |> with_token.()
              |> get(~p"/api/v1/scheduling/#{section.slug}")
              |> response(401)
+
+      # The authoring model of an activity, with its answers.
+      assert conn
+             |> with_token.()
+             |> get(~p"/api/v1/storage/course/#{section.slug}/resource/1?mode=preview")
+             |> response(403)
     end
   end
 

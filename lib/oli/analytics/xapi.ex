@@ -73,6 +73,14 @@ defmodule Oli.Analytics.XAPI do
     %{section_id: section_id, bundle_id: bundle_id}
   end
 
+  @doc """
+  Builds the statement bundle for a client-side video event of the user `expected_user_id`.
+
+  `preview_section_id` is the section of the request's preview context, if any: an event keyed by
+  section is accepted for a project preview section only when it is that one.
+  """
+  def construct_bundle(event, expected_user_id, preview_section_id \\ nil)
+
   def construct_bundle(
         %{
           "category" => "video",
@@ -80,7 +88,8 @@ defmodule Oli.Analytics.XAPI do
           "host_name" => host_name,
           "key" => %{"page_attempt_guid" => page_attempt_guid}
         } = event,
-        expected_user_id
+        expected_user_id,
+        _preview_section_id
       )
       when event_type in ["played", "paused", "completed", "seeked"] do
     # From the page_attempt_guid, we can issue a single query to get
@@ -176,7 +185,8 @@ defmodule Oli.Analytics.XAPI do
           "host_name" => host_name,
           "key" => %{"resource_id" => resource_id, "section_id" => section_id}
         } = event,
-        expected_user_id
+        expected_user_id,
+        preview_section_id
       )
       when event_type in ["played", "paused", "completed", "seeked"] do
     section_resource =
@@ -193,12 +203,13 @@ defmodule Oli.Analytics.XAPI do
           host_name,
           section_resource,
           section_id,
-          expected_user_id
+          expected_user_id,
+          preview_section_id
         )
     end
   end
 
-  def construct_bundle(_, _), do: {:error, "Unsupported XAPI statement build request"}
+  def construct_bundle(_, _, _), do: {:error, "Unsupported XAPI statement build request"}
 
   defp construct_resource_video_bundle(
          event,
@@ -206,15 +217,19 @@ defmodule Oli.Analytics.XAPI do
          host_name,
          section_resource,
          section_id,
-         expected_user_id
+         expected_user_id,
+         preview_section_id
        ) do
     query =
       from e in Oli.Delivery.Sections.Enrollment,
         join: spp in Oli.Delivery.Sections.SectionsProjectsPublications,
         on: spp.section_id == e.section_id,
+        join: s in Oli.Delivery.Sections.Section,
+        on: s.id == e.section_id,
         where:
           e.section_id == ^section_id and e.user_id == ^expected_user_id and
             spp.project_id == ^section_resource.project_id,
+        where: s.type != :preview or s.id == type(^preview_section_id, :integer),
         select: {e.id, spp.publication_id},
         limit: 1
 

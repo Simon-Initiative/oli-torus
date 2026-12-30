@@ -1742,9 +1742,20 @@ defmodule Oli.Delivery.Sections do
 
   @doc """
   Returns the set of all instructors with :context_instructor or :context_content_developer role in the given section.
+
+  A project preview section has none: an admin's preview user acts as a learner in it (see
+  `delivery_context_roles/2`).
   """
   def fetch_instructors(section_slug) do
-    list_enrollments(section_slug)
+    from(e in Enrollment,
+      join: s in Section,
+      on: e.section_id == s.id,
+      where:
+        s.slug == ^section_slug and s.type != :preview and s.status == :active and
+          e.status == :enrolled,
+      preload: [:user, :context_roles]
+    )
+    |> Repo.all()
     |> Enum.filter(fn e ->
       contains_instructor_role?(e.context_roles)
     end)

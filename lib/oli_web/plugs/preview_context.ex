@@ -50,7 +50,11 @@ defmodule OliWeb.Plugs.PreviewContext do
         PreviewContext.apply_to_conn(conn, context, token)
 
       {:error, _reason} when html_get? ->
+        # A static layout: the plug may run before the delivery layout is set, and the authoring
+        # layout, which would render for a logged-in author, needs assigns that are missing here.
         conn
+        |> put_root_layout({OliWeb.LayoutView, :secure_restricted})
+        |> put_layout(false)
         |> put_view(OliWeb.PageDeliveryView)
         |> put_status(403)
         |> render("not_authorized.html")

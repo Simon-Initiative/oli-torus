@@ -479,14 +479,38 @@ requirements:
   - id: AC-025
     title: The author's current preview user is enrolled using the role rule (instructor
       for admins, learner for regular authors) and always sees the student-only presentation
+    evidence:
+    - path: repo:test/oli_web/live/delivery/student/full_course_preview_identity_test.exs
+      supports: An admin's preview user, enrolled as an instructor, reads the page without
+        instructor-only content, gets the student header and is not listed as an instructor.
+        Reviews follow the student's rules (repo:test/oli_web/live/delivery/student/review_live_test.exs),
+        and management features stay closed (repo:test/oli_web/live/delivery/student/full_course_preview_shell_test.exs).
+      command: mix test
+      result: '2026-12-29: 12306 tests, 1 unrelated timeout that passes on its own (76 excluded), seeds 993123 and 366783'
   - id: AC-026
     title: A real learner tab, several project previews and admin section previews
       keep their own user and section context through navigation, refresh and reconnect,
       without logging the preview user in
+    evidence:
+    - path: repo:test/oli_web/live/delivery/student/full_course_preview_identity_test.exs
+      supports: Two project previews, a learner's course and an admin preview of that course, open
+        in one browser session, keep their own user and section through interaction and reload.
+        A reconnect without the token in the URL keeps the context, and the browser's logins do
+        not change.
+      command: mix test
+      result: '2026-12-29: 12306 tests, 1 unrelated timeout that passes on its own (76 excluded), seeds 993123 and 366783'
   - id: AC-027
     title: Attempts, progress, grading and activity effects belong only to the preview
       user and section; invalid or stale contexts are rejected without falling back
       to another identity
+    evidence:
+    - path: repo:test/oli_web/live/delivery/student/full_course_preview_identity_test.exs
+      supports: Graded and practice pages record attempts, score and progress only for the preview
+        user, with and without a learner logged in. Enrolled learners, outsiders, and missing,
+        forged, stale or other-section contexts are refused on pages and APIs, also after the
+        author loses access or resets the preview user.
+      command: mix test
+      result: '2026-12-29: 12306 tests, 1 unrelated timeout that passes on its own (76 excluded), seeds 993123 and 366783'
 - id: FR-010
   title: '[MER-6238] Publish offers Preview published course and the preview shell'
   acceptance_criteria:
