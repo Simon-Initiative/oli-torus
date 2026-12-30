@@ -41,6 +41,8 @@ defmodule Oli.Lti.SectionDeepLinkLaunch do
   def resolve(actor, section_slug, resource_id) when is_binary(section_slug) do
     with {:ok, resource_id} <- parse_resource_id(resource_id),
          %Section{status: :active} = section <- Sections.get_section_by_slug(section_slug),
+         # A project preview is used as a student, so its tools are never configured there.
+         false <- section.type == :preview,
          true <- allowed?(actor, section_slug),
          %Revision{activity_type_id: type, deleted: false} = revision <-
            DeliveryResolver.from_resource_id(section_slug, resource_id),
@@ -58,6 +60,8 @@ defmodule Oli.Lti.SectionDeepLinkLaunch do
   def resolve(_, _, _), do: {:error, :configuration_unavailable}
 
   @doc "Checks configuration access using a section and deployment already resolved by the caller."
+  def can_configure?(_actor, %Section{type: :preview}, _deployment), do: false
+
   def can_configure?(actor, %Section{status: :active} = section, %{
         status: :enabled,
         deep_linking_enabled: true,

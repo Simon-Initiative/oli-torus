@@ -9,7 +9,9 @@ defmodule Oli.Delivery.PreviewContextTest do
   alias Oli.Accounts.{SystemRole, User}
   alias Oli.Auditing.Context, as: AuditContext
   alias Oli.Delivery.Attempts.Core.ResourceAccess
+  alias Oli.Delivery.Audience
   alias Oli.Delivery.PreviewContext
+  alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.{Enrollment, EnrollmentContextRole}
   alias Oli.Repo
 
@@ -213,6 +215,61 @@ defmodule Oli.Delivery.PreviewContextTest do
 
       assert {:error, :provisioning_failed} = PreviewContext.establish(author, section)
       assert preview_user_count(author) == 0
+    end
+  end
+
+  describe "roles inside a project preview" do
+    test "stay learner for every author, while the enrollment keeps the role rule" do
+      %{author: author, section: section} = project_preview()
+      template_admin = admin()
+
+      for {actor, stored_role} <- [
+            {author, :context_learner},
+            {template_admin, :context_instructor}
+          ] do
+        {:ok, %{preview_user: first}} = PreviewContext.establish(actor, section)
+
+        {:ok, _replacement} =
+          AccountsAudited.reset_preview_user(AuditContext.for_actor(actor, source: :ui), actor)
+
+        {:ok, %{preview_user: replacement}} = PreviewContext.establish(actor, section)
+        refute replacement.id == first.id
+
+        for user <- [first, replacement] do
+          assert enrollment_roles(user, section) == [stored_role]
+
+          assert Sections.get_user_roles(user, section.slug) == %{
+                   is_instructor?: false,
+                   is_student?: true
+                 }
+
+          refute Sections.has_instructor_role?(user, section.slug)
+          refute Sections.is_instructor?(user, section.slug)
+          assert Audience.audience_role(user, section.slug) == :student
+        end
+      end
+    end
+
+    test "keep the instructor role in an ordinary section" do
+      author = admin()
+      section = enrollable_section()
+      {:ok, %{preview_user: user}} = PreviewContext.establish(author, section)
+
+      assert Sections.is_instructor?(user, section.slug)
+      assert %{is_instructor?: true} = Sections.get_user_roles(user, section.slug)
+      assert Audience.audience_role(user, section.slug) == :instructor
+    end
+
+    test "are empty without an enrollment" do
+      %{section: section} = project_preview()
+      user = insert(:user)
+
+      refute Sections.is_instructor?(user, section.slug)
+
+      assert Sections.get_user_roles(user, section.slug) == %{
+               is_instructor?: false,
+               is_student?: false
+             }
     end
   end
 

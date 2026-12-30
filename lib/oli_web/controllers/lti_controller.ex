@@ -572,10 +572,15 @@ defmodule OliWeb.LtiController do
     end
   end
 
-  defp authorize_configuration(_conn, %{"section" => slug}, _user_id, _params) do
+  defp authorize_configuration(conn, %{"section" => slug}, user_id, _params) do
     case Sections.get_section_by_slug(slug) do
-      %Section{type: :preview, status: status} when status != :active ->
-        {:error, :configuration_unavailable}
+      # A project preview only launches as the logged-in author's current preview user, never as
+      # the learner logged in to the browser. Retired previews fail the same check.
+      %Section{type: :preview} = section ->
+        case PreviewContext.validate(conn.assigns[:current_author], user_id, section) do
+          {:ok, _context} -> {:ok, section}
+          {:error, _reason} -> {:error, :configuration_unavailable}
+        end
 
       %Section{} = section ->
         {:ok, section}
@@ -724,7 +729,7 @@ defmodule OliWeb.LtiController do
     roles =
       context_roles ++
         platform_roles ++
-        if Oli.Accounts.is_admin?(author),
+        if section.type != :preview and Oli.Accounts.is_admin?(author),
           do: [
             PlatformRoles.get_role(:system_administrator),
             PlatformRoles.get_role(:institution_administrator)

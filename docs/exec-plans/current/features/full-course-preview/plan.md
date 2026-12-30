@@ -324,11 +324,23 @@ Verification: domain, transport, plug, hook and launch tests for authors, admins
 
 ### Phase 14: student-only presentation for every role (AC-025)
 
-- [ ] Answer learner for role lookups in preview sections (`get_context_roles`, `get_user_roles` and the superactivity enrollment).
-- [ ] Drop the admin bypass for attempt reviews and the gradebook and enrollment exports in preview sections.
-- [ ] Audit the delivery paths that branch on `:enrollable` or `:blueprint`, and the session-identity paths, for project previews. Record the result here.
+- [x] Answer learner for role lookups in preview sections (`Sections.delivery_context_roles/2`, used by `get_context_roles`, `get_user_roles` and the superactivity enrollment).
+- [x] Drop the admin bypass for attempt reviews and the gradebook and enrollment exports in preview sections.
+- [x] Audit the delivery paths that branch on `:enrollable` or `:blueprint`, and the session-identity paths, for project previews. Record the result here.
 
 Verification: the enrollment role stays as MER-6220 defines, including after a reset; instructor-only content, other users' attempts and exports stay closed to an admin's preview user; ordinary and template sections keep their roles.
+
+Audit results (2026-12-29). MER-6225's [session-identity audit](../author-preview-user-delivery/session-identity-audit.md) still covers the shared paths; these are the ones specific to project previews:
+
+| Path | Finding | Handling |
+|---|---|---|
+| Student delivery paths matching `type: :enrollable` | None. The remaining matches are authoring, listings, remix, creation and paywall, which MER-6235 already closes to preview sections or which never apply to them | No change. `:preview` follows the default (non-blueprint) branch |
+| `ContextRoles` / `Sections` role lookups (audience, page context, review policy, paywall, account labels, LTI claims, superactivity) | An admin's preview user acted as an instructor | Fixed in one rule, `Sections.delivery_context_roles/2` |
+| `PageDeliveryController.review_attempt/2`, `ReviewLive` | The author's admin role bypassed the student's review rules | Fixed for preview sections |
+| LTI delivery launch (`LtiController.authorize_redirect/2`) | An invalid preview user in the login hint fell back to the learner logged in to the browser, and admins launched with administrator roles | Fixed: the launch is refused, and tools always see a learner |
+| LTI deep-link configuration, `AuthorizeSection` (exports, bulk enrollment), scheduling API | Open to admins in a preview section | Closed, as management features. This resolves MER-6235's note on `InviteController.create_bulk/2` |
+| Direct reads of session `current_user_id` / `user_token` | Only login, invitations and tech support remain | Kept: they concern the real account |
+| Activity, state, blob, xAPI, discussion and trigger requests, the user socket | Read `current_user` or the socket's validated user | No change |
 
 ### Phase 15: end-to-end coverage and final review (AC-025 to AC-027)
 

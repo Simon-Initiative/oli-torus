@@ -382,7 +382,8 @@ defmodule Oli.Delivery.Sections do
   end
 
   @doc """
-  Determines the user roles (student / instructor) in a given section
+  Determines the user roles (student / instructor) in a given section. A project preview
+  section always answers student (see `delivery_context_roles/2`).
   """
   def get_user_roles(%User{id: user_id}, section_slug) do
     from(
@@ -392,16 +393,33 @@ defmodule Oli.Delivery.Sections do
       where:
         e.user_id == ^user_id and s.slug == ^section_slug and s.status == :active and
           e.status == :enrolled,
-      preload: :context_roles
+      preload: :context_roles,
+      select: {e, s.type}
     )
     |> Repo.one()
+    |> case do
+      nil -> []
+      {enrollment, type} -> delivery_context_roles(type, enrollment.context_roles)
+    end
     |> reduce_to_roles(%{is_instructor?: false, is_student?: false})
   end
 
-  defp reduce_to_roles(nil, roles), do: roles
+  @doc """
+  Returns the context roles that apply when a user enrolled with `context_roles` uses a
+  section of the given type.
 
-  defp reduce_to_roles(%Enrollment{} = enrollment, roles) do
-    Enum.reduce(enrollment.context_roles, roles, fn context_role, acum ->
+  A project preview section (`:preview`) shows the course as a student, so any enrollment in it
+  acts as a learner, including an admin's preview user, whose stored enrollment keeps the
+  instructor role. Every other section returns the roles unchanged.
+  """
+  @spec delivery_context_roles(atom(), [struct()]) :: [struct()]
+  def delivery_context_roles(:preview, [_ | _]),
+    do: EctoProvider.Marshaler.to([ContextRoles.get_role(:context_learner)])
+
+  def delivery_context_roles(_section_type, context_roles), do: context_roles
+
+  defp reduce_to_roles(context_roles, roles) do
+    Enum.reduce(context_roles, roles, fn context_role, acum ->
       case context_role do
         %Lti_1p3.DataProviders.EctoProvider.ContextRole{id: id} when id in @instructor_role_ids ->
           Map.put(acum, :is_instructor?, true)

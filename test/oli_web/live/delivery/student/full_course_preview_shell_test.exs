@@ -98,6 +98,34 @@ defmodule OliWeb.Delivery.Student.FullCoursePreviewShellTest do
     end
   end
 
+  describe "management features" do
+    test "exports, bulk enrollment and scheduling are closed, also for admins", %{
+      section: section
+    } do
+      conn = log_in_author(build_conn(), admin())
+      # Exports and enrollment need the context on POST requests.
+      token = get(conn, ~p"/sections/#{section.slug}/learn").assigns.preview_token
+      with_token = &put_req_header(&1, "x-torus-preview-context", token)
+
+      assert conn |> get(~p"/sections/#{section.slug}/grades/export") |> response(403)
+
+      assert conn
+             |> with_token.()
+             |> post(~p"/sections/#{section.slug}/enrollments/export")
+             |> response(403)
+
+      assert conn
+             |> with_token.()
+             |> post(~p"/sections/#{section.slug}/enrollments", %{})
+             |> response(403)
+
+      assert conn
+             |> with_token.()
+             |> get(~p"/api/v1/scheduling/#{section.slug}")
+             |> response(401)
+    end
+  end
+
   describe "learner flows that do not apply" do
     test "the course opens without the onboarding redirect, and has no survey or payment to require",
          %{
