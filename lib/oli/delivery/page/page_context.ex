@@ -362,9 +362,7 @@ defmodule Oli.Delivery.Page.PageContext do
     {state, [resource_attempt], latest_attempts, final_context}
   end
 
-  # for a map of activity ids to latest attempt tuples (where the first tuple item is the activity attempt)
-  # return the parent objective revisions of all attached objectives
-  # if an attached objective is a parent, include that in the return list
+  # Advanced pages render their own header.
   defp rollup_objectives(%{content: %{"advancedDelivery" => true}}, _, _, _) do
     []
   end

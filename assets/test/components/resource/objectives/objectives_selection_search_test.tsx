@@ -36,6 +36,28 @@ const renderEmptyPageSelector = () =>
     />,
   );
 
+it('selects a sub-objective alongside a parent in the well-formed page picker', () => {
+  const onEdit = jest.fn();
+  render(
+    <ObjectivesSelection
+      objectives={objectives}
+      selected={[1]}
+      editMode={true}
+      projectSlug="project"
+      attachmentType="page"
+      loWellFormed={true}
+      onEdit={onEdit}
+    />,
+  );
+
+  const input = screen.getByRole('textbox');
+  fireEvent.focus(input);
+  fireEvent.change(input, { target: { value: 'Child' } });
+  fireEvent.click(screen.getByRole('option', { name: 'Child' }));
+
+  expect(onEdit).toHaveBeenCalledWith([1, 2]);
+});
+
 describe('well-formed activity objective search', () => {
   it('uses the page descriptor when no objectives are available', () => {
     renderEmptyPageSelector();

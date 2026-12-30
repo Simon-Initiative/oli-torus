@@ -17,8 +17,8 @@ defmodule Oli.Authoring.LearningObjectives.ProjectClassifierTest do
              ])
     end
 
-    test "rejects sub-objectives on pages" do
-      refute ProjectClassifier.well_formed?([
+    test "accepts sub-objectives on pages" do
+      assert ProjectClassifier.well_formed?([
                objective_row(1, [2]),
                objective_row(2),
                content_row(:page, %{"attached" => [2]})
@@ -72,12 +72,15 @@ defmodule Oli.Authoring.LearningObjectives.ProjectClassifierTest do
     end
 
     test "classifies and persists a project with a sub-objective on a page", map do
-      revise_page_objectives(map, [map.sub_objective.resource.id])
+      child_id = map.sub_objective.resource.id
 
-      assert {:ok, false} =
+      revise_page_objectives(map, [map.objective.resource.id, child_id])
+      create_activity(map, [child_id])
+
+      assert {:ok, true} =
                ProjectClassifier.ensure_classified(map.project, map.publication)
 
-      assert Repo.get!(Project, map.project.id).lo_well_formed == false
+      assert Repo.get!(Project, map.project.id).lo_well_formed == true
     end
 
     test "classifies and persists a project with a top-level objective on an activity", map do

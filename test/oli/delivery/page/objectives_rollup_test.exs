@@ -73,6 +73,34 @@ defmodule Oli.Delivery.Page.ObjectivesRollupTest do
       |> Seeder.add_page(attrs3, :p3)
     end
 
+    test "shows a directly attached sub-objective shared by multiple parents",
+         %{project: project, o1: child} = map do
+      %{parent: parent} =
+        map
+        |> Seeder.add_objective_with_children("Parent objective", [:o1], :parent)
+        |> Seeder.add_objective_with_children("Other parent", [:o1], :other_parent)
+
+      page = %{objectives: %{"attached" => [child.revision.resource_id]}}
+
+      assert ["objective one"] ==
+               ObjectivesRollup.rollup_objectives(
+                 page,
+                 [],
+                 Oli.Publishing.AuthoringResolver,
+                 project.slug
+               )
+
+      page = %{objectives: %{"attached" => [parent.resource.id, child.resource.id]}}
+
+      assert ["Parent objective", "objective one"] ==
+               ObjectivesRollup.rollup_objectives(
+                 page,
+                 [],
+                 Oli.Publishing.AuthoringResolver,
+                 project.slug
+               )
+    end
+
     test "rolls up correctly when directly attached to page",
          %{
            project: project,
