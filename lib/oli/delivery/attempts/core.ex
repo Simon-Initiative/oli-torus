@@ -1,5 +1,6 @@
 defmodule Oli.Delivery.Attempts.Core do
   import Ecto.Query, warn: false
+  import Oli.Accounts.SyntheticUsers, only: [is_synthetic: 1]
 
   require Logger
 
@@ -67,29 +68,37 @@ defmodule Oli.Delivery.Attempts.Core do
   end
 
   @doc """
-  For a given section and page resource id, determine whether any learner resource attempts are
-  present without exposing learner-specific details.
+  For a given section and page resource id, determine whether any resource attempts of real users
+  are present without exposing learner-specific details.
   """
   def has_any_resource_attempts?(%Section{id: section_id}, resource_id) do
     from(access in ResourceAccess,
       join: attempt in ResourceAttempt,
       on: access.id == attempt.resource_access_id,
-      where: access.section_id == ^section_id and access.resource_id == ^resource_id
+      join: user in assoc(access, :user),
+      where: access.section_id == ^section_id and access.resource_id == ^resource_id,
+      where: not is_synthetic(user)
     )
     |> Repo.exists?()
   end
 
   @doc """
-  For a given section and page resource id, determine whether any learner page access exists
+  For a given section and page resource id, determine whether any page access of real users exists
   without exposing learner-specific details.
   """
   def has_any_resource_accesses?(%Section{id: section_id}, resource_id) do
     from(access in ResourceAccess,
-      where: access.section_id == ^section_id and access.resource_id == ^resource_id
+      join: user in assoc(access, :user),
+      where: access.section_id == ^section_id and access.resource_id == ^resource_id,
+      where: not is_synthetic(user)
     )
     |> Repo.exists?()
   end
 
+  @doc """
+  Browses the LMS grade updates of a section. Updates of synthetic users (see
+  `Oli.Accounts.SyntheticUsers`) are left out.
+  """
   def browse_lms_grade_updates(
         %Paging{limit: limit, offset: offset},
         %Sorting{field: field, direction: direction},
@@ -125,6 +134,7 @@ defmodule Oli.Delivery.Attempts.Core do
       |> where(^by_section)
       |> where(^filter_by_text)
       |> where(^filter_by_user)
+      |> where([_, _, u], is_nil(u.id) or not is_synthetic(u))
       |> limit(^limit)
       |> offset(^offset)
       |> select_merge([_, _, u], %{
@@ -298,7 +308,7 @@ defmodule Oli.Delivery.Attempts.Core do
   end
 
   @doc """
-    Retrieves all graded resource access where the last lms grade sync failed
+    Retrieves all graded resource access of real users where the last lms grade sync failed
     for a given section.
 
     `[
@@ -325,6 +335,7 @@ defmodule Oli.Delivery.Attempts.Core do
         on:
           revision.id == published_resource.revision_id and
             revision.resource_id == resource_access.resource_id,
+        where: not is_synthetic(user),
         where:
           section.slug == ^section_slug and
             section.status == :active and

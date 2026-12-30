@@ -7,6 +7,7 @@ defmodule Oli.Delivery.Experiments.RewardHandoff do
   """
 
   import Ecto.Query, warn: false
+  import Oli.Accounts.SyntheticUsers, only: [is_synthetic: 1]
 
   require Logger
 
@@ -33,7 +34,8 @@ defmodule Oli.Delivery.Experiments.RewardHandoff do
 
   The first attempt in canonical `(attempt_number, id)` order governs eligibility.
   Pending attempts block later attempts, and accepted rewards are claimed and applied
-  to the experiment posterior in one transaction.
+  to the experiment posterior in one transaction. Attempts of synthetic users (see
+  `Oli.Accounts.SyntheticUsers`) are never rewarded.
   """
   @spec record_evaluated_resource_attempt(integer()) :: :ok | {:error, term()}
   def record_evaluated_resource_attempt(resource_attempt_id)
@@ -44,7 +46,10 @@ defmodule Oli.Delivery.Experiments.RewardHandoff do
         :ok
 
       context ->
-        process_resource_attempt_context(context)
+        case context.synthetic? do
+          true -> :ok
+          false -> process_resource_attempt_context(context)
+        end
     end
   end
 
@@ -106,6 +111,7 @@ defmodule Oli.Delivery.Experiments.RewardHandoff do
       on: section.id == resource_access.section_id,
       join: enrollment in Oli.Delivery.Sections.Enrollment,
       on: enrollment.section_id == section.id and enrollment.user_id == resource_access.user_id,
+      join: user in assoc(resource_access, :user),
       where: resource_attempt.id == ^resource_attempt_id,
       select: %{
         resource_attempt: resource_attempt,
@@ -113,7 +119,8 @@ defmodule Oli.Delivery.Experiments.RewardHandoff do
         section_id: section.id,
         project_id: section.base_project_id,
         enrollment_id: enrollment.id,
-        user_id: resource_access.user_id
+        user_id: resource_access.user_id,
+        synthetic?: is_synthetic(user)
       }
     )
     |> Repo.one()

@@ -1,5 +1,6 @@
 defmodule Oli.Delivery.CustomLogs.LegacyLogs do
   import Ecto.Query, warn: false
+  import Oli.Accounts.SyntheticUsers, only: [is_synthetic: 1]
   alias Oli.Repo
   alias Oli.Resources.Revision
 
@@ -18,6 +19,10 @@ defmodule Oli.Delivery.CustomLogs.LegacyLogs do
 
   @chars "abcdefghijklmnopqrstuvwxyz1234567890" |> String.split("", trim: true)
 
+  @doc """
+  Records the activity log of an attempt and sends it to xAPI. Logs of synthetic users (see
+  `Oli.Accounts.SyntheticUsers`) are discarded.
+  """
   def create(doc, host_name) do
     activity_attempt_guid = to_string(xpath(doc, ~x"//*/@external_object_id"))
     action = to_string(xpath(doc, ~x"//*/@action_id"))
@@ -29,6 +34,7 @@ defmodule Oli.Delivery.CustomLogs.LegacyLogs do
         on: aa.resource_attempt_id == ra.id,
         join: a in ResourceAccess,
         on: ra.resource_access_id == a.id,
+        join: u in assoc(a, :user),
         join: s in Oli.Delivery.Sections.Section,
         on: a.section_id == s.id,
         left_join: e in Oli.Delivery.Sections.Enrollment,
@@ -43,6 +49,7 @@ defmodule Oli.Delivery.CustomLogs.LegacyLogs do
         on: aa.revision_id == r2.id,
         join: at in assoc(r2, :activity_type),
         where: aa.attempt_guid == ^activity_attempt_guid,
+        where: not is_synthetic(u),
         select: {aa, ra, a, r1, sr.project_id, spp.publication_id, s, at, e.id}
       )
       |> Repo.one()

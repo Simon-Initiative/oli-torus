@@ -18,6 +18,20 @@ defmodule Oli.Analytics.Summary.EventualCorrectnessTest do
     Seeder.publish_project(map)
   end
 
+  test "synthetic users are not counted as learners", ctx do
+    summary(ctx, ctx.alice.id, 1, 1, 1)
+    summary(ctx, ctx.bob.id, 0, 1, 0)
+    aggregate_summaries(ctx, 1, 1, 1)
+
+    assert insight(ctx, []).eventually_correct == 0.5
+
+    ctx.bob |> Ecto.Changeset.change(is_preview: true, author_id: nil) |> Repo.update!()
+    assert insight(ctx, []).eventually_correct == 1.0
+
+    ctx.bob |> Ecto.Changeset.change(hidden: true) |> Repo.update!()
+    assert insight(ctx, [ctx.section.id]).eventually_correct == 1.0
+  end
+
   test "historical successes survive wrong retries and repeated successes count once", ctx do
     # Alice was correct on her first try, then submitted nine wrong answers.
     # Bob was initially wrong, then answered correctly seven times.
@@ -103,6 +117,43 @@ defmodule Oli.Analytics.Summary.EventualCorrectnessTest do
 
   test "missing student evidence does not fall back to submission accuracy", ctx do
     aggregate_summaries(ctx, 8, 18, 1)
+    assert insight(ctx, []).eventually_correct == nil
+  end
+
+  test "a section only attempted by synthetic users does not hide the rate of the others", ctx do
+    summary(ctx, ctx.alice.id, 1, 2, 1)
+    aggregate_summaries(ctx, 1, 2, 1)
+
+    # Statistics of the second section accumulated before synthetic users were left out.
+    second = Seeder.create_section(ctx)
+    summary(second, ctx.bob.id, 1, 2, 1)
+
+    Repo.insert!(%ResourceSummary{
+      section_id: second.section.id,
+      resource_id: ctx.question.resource.id,
+      resource_type_id: Oli.Resources.ResourceType.id_for_activity(),
+      part_id: "part1",
+      num_correct: 1,
+      num_attempts: 2,
+      num_first_attempts: 1
+    })
+
+    ctx.bob |> Ecto.Changeset.change(hidden: true) |> Repo.update!()
+
+    assert [%{num_attempted: 1, num_correct: 1}] =
+             EventualCorrectness.counts_query(ctx.project.id, []) |> Repo.all()
+
+    assert insight(ctx, []).eventually_correct == 1.0
+  end
+
+  test "synthetic attempts do not hide that learner summaries are missing", ctx do
+    summary(ctx, ctx.bob.id, 1, 2, 1)
+    aggregate_summaries(ctx, 8, 10, 4)
+    ctx.bob |> Ecto.Changeset.change(is_preview: true, author_id: nil) |> Repo.update!()
+
+    assert [%{num_attempted: nil, num_correct: nil}] =
+             EventualCorrectness.counts_query(ctx.project.id, []) |> Repo.all()
+
     assert insight(ctx, []).eventually_correct == nil
   end
 

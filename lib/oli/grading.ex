@@ -25,6 +25,7 @@ defmodule Oli.Grading do
   alias Oli.Grading.GradebookRow
   alias Oli.Grading.GradebookScore
   alias Oli.Activities.Realizer.Selection
+  alias Oli.Accounts.SyntheticUsers
   alias Oli.Analytics.DataTables.DataTable
   alias Lti_1p3.Tool.Services.AGS
   alias Lti_1p3.Tool.Services.AGS.Score
@@ -39,13 +40,14 @@ defmodule Oli.Grading do
 
   If sent successfully, returns {:ok, :synced}
 
-  If grade passback not enabled, returns {:ok, :not_synced}
+  If grade passback not enabled, or the user is synthetic (see `Oli.Accounts.SyntheticUsers`) and
+  so unknown to the LMS, returns {:ok, :not_synced}
 
   If error encountered, returns {:error, error}
   """
   def send_score_to_lms(section, user, %ResourceAccess{} = resource_access, access_token_provider) do
-    # First check to see if grade passback is enabled
-    if section.grade_passback_enabled do
+    # First check to see if grade passback is enabled for this user
+    if section.grade_passback_enabled && !SyntheticUsers.synthetic?(user) do
       case access_token_provider.() do
         {:ok, access_token} -> send_score(section, user, resource_access, access_token)
         e -> e

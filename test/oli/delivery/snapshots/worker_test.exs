@@ -12,6 +12,7 @@ defmodule Oli.Delivery.Snapshots.WorkerTest do
     StudentResponse
   }
 
+  alias Oli.Analytics.XAPI.StatementBundle
   alias Oli.Delivery.Snapshots.Worker
   alias Oli.LearningModel.{AttemptApplication, LearningState, PriorActivityPartEvidence}
   alias Oli.LearningModel.LktAoaFixtures
@@ -116,6 +117,48 @@ defmodule Oli.Delivery.Snapshots.WorkerTest do
 
       assert state.attempt_count == 1
       assert state.unique_activity_part_count == 1
+    end
+
+    test "synthetic users only keep their own summaries and send nothing to xAPI" do
+      for attrs <- [[hidden: true], [is_preview: true, author_id: nil]] do
+        %{section: section, group: group, objectives: [objective], user: user} =
+          LktAoaFixtures.lkt_fixture()
+
+        user |> Ecto.Changeset.change(attrs) |> Repo.update!()
+
+        assert Worker.perform_now(attempt_guids(group), section.slug, &send(self(), &1)) == :ok
+        refute_received %StatementBundle{}
+
+        summaries = Repo.all(ResourceSummary)
+
+        assert Enum.map(summaries, & &1.resource_type_id) |> Enum.uniq() |> length() == 3
+        assert Enum.all?(summaries, &(&1.section_id == section.id and &1.user_id == user.id))
+        assert Repo.aggregate(ResponseSummary, :count) == 0
+        assert Repo.aggregate(ResourcePartResponse, :count) == 0
+        assert Repo.aggregate(StudentResponse, :count) == 0
+
+        assert Repo.get_by!(LearningState,
+                 section_id: section.id,
+                 user_id: user.id,
+                 learning_objective_id: objective.id
+               ).attempt_count == 1
+
+        Repo.delete_all(ResourceSummary)
+      end
+    end
+
+    test "real users add to the section and project summaries and send their attempts to xAPI" do
+      %{section: section, group: group, user: user} = LktAoaFixtures.lkt_fixture()
+
+      assert Worker.perform_now(attempt_guids(group), section.slug, fn bundle ->
+               send(self(), bundle)
+               :ok
+             end) == :ok
+
+      assert_received %StatementBundle{category: :attempt_evaluated}
+
+      assert Repo.all(ResourceSummary) |> Enum.map(& &1.user_id) |> Enum.uniq() |> Enum.sort() ==
+               [-1, user.id]
     end
 
     test "lkt_aoa bulk input supports multiple parts and multi-objective mappings" do

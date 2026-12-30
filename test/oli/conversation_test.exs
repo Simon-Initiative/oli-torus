@@ -123,6 +123,20 @@ defmodule Oli.ConversationTest do
       assert is_list(student1_result)
       assert Enum.count(student1_result) == 2
     end
+
+    test "leaves out hidden and preview users", %{
+      section: section,
+      student1: student1,
+      student2: student2
+    } do
+      student1 |> Ecto.Changeset.change(hidden: true) |> Oli.Repo.update!()
+
+      student2
+      |> Ecto.Changeset.change(is_preview: true, author_id: nil)
+      |> Oli.Repo.update!()
+
+      assert Conversation.get_students_with_conversation_count(section.id) == []
+    end
   end
 
   describe "get_student_resource_conversation_messages/3" do

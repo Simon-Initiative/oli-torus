@@ -7,6 +7,7 @@ defmodule Oli.Accounts.UserBrowseTest do
   alias Oli.Accounts.{UserBrowseOptions}
   alias Lti_1p3.Roles.ContextRoles
   import Ecto.Query, warn: false
+  import Oli.Factory
 
   def browse(offset, field, direction, text_search, include) do
     Accounts.browse_users(
@@ -91,6 +92,18 @@ defmodule Oli.Accounts.UserBrowseTest do
       results = browse(0, :enrollments_count, :desc, nil, false)
       assert length(results) == 3
       assert hd(results).total_count == 5
+    end
+
+    test "hidden and preview users are never listed" do
+      insert(:user, name: "A Hidden", hidden: true)
+      insert(:user, name: "A Preview", is_preview: true, author: nil)
+
+      results = browse(0, :name, :asc, nil, true)
+      assert hd(results).total_count == 10
+      assert hd(results).name == "A"
+
+      assert browse(0, :name, :asc, "A Hidden", true) == []
+      assert browse(0, :name, :asc, "A Preview", true) == []
     end
   end
 end

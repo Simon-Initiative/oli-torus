@@ -177,6 +177,18 @@ defmodule Oli.Delivery.Attempts.CoreTest do
       assert Core.has_any_resource_accesses?(ctx.section, ctx.resource.id)
     end
 
+    test "accesses and attempts of hidden and preview users are not reported", ctx do
+      resource = insert(:resource)
+
+      for user <- [insert(:user, hidden: true), insert(:user, is_preview: true, author: nil)] do
+        access = insert(:resource_access, user: user, section: ctx.section, resource: resource)
+        insert(:resource_attempt, resource_access: access)
+      end
+
+      refute Core.has_any_resource_accesses?(ctx.section, resource.id)
+      refute Core.has_any_resource_attempts?(ctx.section, resource.id)
+    end
+
     test "has_any_resource_accesses?/2 returns false when no learner accesses exist", ctx do
       other_resource = insert(:resource)
 

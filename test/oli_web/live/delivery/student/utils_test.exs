@@ -11,6 +11,16 @@ defmodule OliWeb.Delivery.Student.UtilsTest do
   alias Oli.Delivery.Sections.SectionResourceDepot
   alias Oli.Resources
   alias OliWeb.Delivery.Student.Utils
+  alias Phoenix.LiveView.Socket
+
+  test "no page viewed event is emitted for hidden and preview users" do
+    for attrs <- [[hidden: true], [is_preview: true, author: nil]] do
+      # Building the event needs the section and the page context, missing here.
+      socket = %Socket{assigns: %{__changed__: %{}, current_user: insert(:user, attrs)}}
+
+      assert Utils.emit_page_viewed_event(socket) == socket
+    end
+  end
 
   test "page headers retain operative dates for removed assignments" do
     settings = %Oli.Delivery.Settings.Combined{

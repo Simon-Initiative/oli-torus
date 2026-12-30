@@ -260,6 +260,22 @@ defmodule Oli.Analytics.Summary.UpsertTest do
           "Option 2"
         )
 
+      # Attempts of synthetic users are not rebuilt.
+      for user <- [
+            Oli.Factory.insert(:user, hidden: true),
+            Oli.Factory.insert(:user, is_preview: true, author: nil)
+          ] do
+        insert_adaptive_summary_attempt(
+          section,
+          page1,
+          page1_revision,
+          adaptive,
+          user,
+          2,
+          "Option 2"
+        )
+      end
+
       legacy_rpr =
         Repo.insert!(%ResourcePartResponse{
           resource_id: adaptive.resource.id,

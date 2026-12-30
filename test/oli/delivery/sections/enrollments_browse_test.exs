@@ -159,24 +159,20 @@ defmodule Oli.Delivery.Sections.EnrollmentsBrowseTest do
 
       {:ok, %{preview_user: preview_user}} = PreviewContext.establish(admin, section)
 
-      browse_first = fn exclude_hidden ->
-        Sections.browse_enrollments(
-          section,
-          %Paging{offset: 0, limit: 1},
-          %Sorting{field: :name, direction: :asc},
-          %EnrollmentBrowseOptions{
-            is_student: false,
-            is_instructor: true,
-            text_search: nil,
-            exclude_hidden: exclude_hidden
-          }
-        )
-      end
+      assert preview_user.id in Enum.map(Repo.all(assoc(section, :enrollments)), & &1.user_id)
 
-      assert [%{id: first_id}] = browse_first.(false)
-      assert first_id in [hidden_user.id, preview_user.id]
+      assert [%{id: id, total_count: 1}] =
+               Sections.browse_enrollments(
+                 section,
+                 %Paging{offset: 0, limit: 1},
+                 %Sorting{field: :name, direction: :asc},
+                 %EnrollmentBrowseOptions{
+                   is_student: false,
+                   is_instructor: true,
+                   text_search: nil
+                 }
+               )
 
-      assert [%{id: id, total_count: 1}] = browse_first.(true)
       assert id == instructor.id
     end
   end

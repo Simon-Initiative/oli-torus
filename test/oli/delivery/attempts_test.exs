@@ -634,8 +634,18 @@ defmodule Oli.Delivery.AttemptsTest do
         last_grade_update_id: last_grade_update.id
       )
 
-      assert length(Attempts.get_failed_grade_sync_resource_accesses_for_section(section.slug)) ==
-               2
+      for user <- [insert(:user, hidden: true), insert(:user, is_preview: true, author: nil)] do
+        insert(:resource_access,
+          user: user,
+          section: section,
+          resource: page_revision.resource,
+          last_successful_grade_update_id: nil,
+          last_grade_update_id: last_grade_update.id
+        )
+      end
+
+      failed = Attempts.get_failed_grade_sync_resource_accesses_for_section(section.slug)
+      assert Enum.sort(Enum.map(failed, & &1.user_id)) == Enum.sort([user1.id, user2.id])
     end
 
     test "get latest attempt - activity attempts", %{
