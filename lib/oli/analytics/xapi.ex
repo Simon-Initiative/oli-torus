@@ -76,8 +76,9 @@ defmodule Oli.Analytics.XAPI do
   @doc """
   Builds the statement bundle for a client-side video event of the user `expected_user_id`.
 
-  `preview_section_id` is the section of the request's preview context, if any: an event keyed by
-  section is accepted for a project preview section only when it is that one.
+  `preview_section_id` is the section of the request's preview context, if any: an event is
+  accepted for a project preview section only when it is that one, whether the event is keyed by
+  page attempt or by section.
   """
   def construct_bundle(event, expected_user_id, preview_section_id \\ nil)
 
@@ -89,7 +90,7 @@ defmodule Oli.Analytics.XAPI do
           "key" => %{"page_attempt_guid" => page_attempt_guid}
         } = event,
         expected_user_id,
-        _preview_section_id
+        preview_section_id
       )
       when event_type in ["played", "paused", "completed", "seeked"] do
     # From the page_attempt_guid, we can issue a single query to get
@@ -111,7 +112,9 @@ defmodule Oli.Analytics.XAPI do
         on: s.id == a.section_id,
         # Events from a player left open during Reset Preview must not reach the retired section.
         where: p.attempt_guid == ^page_attempt_guid,
-        where: s.type != :preview or s.status == :active,
+        where:
+          s.type != :preview or
+            (s.status == :active and s.id == type(^preview_section_id, :integer)),
         order_by: [desc: p.attempt_number],
         limit: 1,
         select:

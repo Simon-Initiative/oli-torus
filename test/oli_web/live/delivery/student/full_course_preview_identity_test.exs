@@ -294,16 +294,18 @@ defmodule OliWeb.Delivery.Student.FullCoursePreviewIdentityTest do
       author: author,
       project: project,
       section: section,
+      page: graded_page,
       practice_page: page
     } do
       learner = insert(:user)
       Sections.enroll(learner.id, section.id, [ContextRoles.get_role(:context_learner)])
       conn = browser(author, learner)
       token = conn |> launch(project) |> token_in()
+      attempt = start_graded_attempt(preview_user(author), section, graded_page)
       %{project: other_project} = published_preview(author)
       other_token = conn |> launch(other_project) |> token_in()
 
-      emit = fn conn ->
+      emit = fn conn, key ->
         conn
         |> post(~p"/api/v1/xapi/delivery", %{
           "event" => %{
@@ -315,16 +317,21 @@ defmodule OliWeb.Delivery.Student.FullCoursePreviewIdentityTest do
             "video_play_time" => 0,
             "content_element_id" => "1"
           },
-          "key" => %{"resource_id" => page.resource_id, "section_id" => section.id}
+          "key" => key
         })
         |> json_response(200)
       end
 
       with_token = &put_req_header(conn, "x-torus-preview-context", &1)
 
-      assert %{"result" => "failure"} = emit.(conn)
-      assert %{"result" => "failure"} = emit.(with_token.(other_token))
-      assert %{"result" => "success"} = emit.(with_token.(token))
+      for key <- [
+            %{"resource_id" => page.resource_id, "section_id" => section.id},
+            %{"page_attempt_guid" => attempt.attempt_guid}
+          ] do
+        assert %{"result" => "failure"} = emit.(conn, key)
+        assert %{"result" => "failure"} = emit.(with_token.(other_token), key)
+        assert %{"result" => "success"} = emit.(with_token.(token), key)
+      end
 
       assert conn
              |> get(~p"/api/v1/activity/report/#{section.id}/#{page.resource_id}")
@@ -394,11 +401,7 @@ defmodule OliWeb.Delivery.Student.FullCoursePreviewIdentityTest do
         resource: Repo.get!(Oli.Resources.Resource, page.resource_id)
       )
 
-      {:ok, replacement} =
-        Oli.Accounts.Audited.reset_preview_user(
-          Oli.Auditing.Context.for_actor(author, source: :ui),
-          author
-        )
+      replacement = reset_preview_user(author)
 
       assert conn
              |> put_req_header("x-torus-preview-context", token)
@@ -409,6 +412,57 @@ defmodule OliWeb.Delivery.Student.FullCoursePreviewIdentityTest do
       assert assigns(view).current_user.id == replacement.id
       # Only the superseded user has progress; the replacement starts from zero.
       assert only_users_with_progress(section) == [old_user.id]
+    end
+  end
+
+  describe "a lesson left open" do
+    setup %{author: author, project: project, section: section, page: page} do
+      conn = browser(author, insert(:user))
+      token = conn |> launch(project) |> token_in()
+      attempt = start_graded_attempt(preview_user(author), section, page)
+
+      path = PreviewContext.with_token(~p"/sections/#{section.slug}/lesson/#{page.slug}", token)
+      {:ok, lesson, _html} = live(conn, path)
+
+      {:ok, lesson: lesson, attempt: attempt}
+    end
+
+    test "submits the attempt while the context is valid", %{lesson: lesson, attempt: attempt} do
+      render_hook(lesson, "finalize_attempt", %{})
+
+      refute Repo.reload!(attempt).lifecycle_state == :active
+    end
+
+    test "cannot submit the attempt after the preview user is reset", %{
+      author: author,
+      lesson: lesson,
+      attempt: attempt
+    } do
+      reset_preview_user(author)
+
+      assert_closed_without_changes(lesson, attempt)
+    end
+
+    test "cannot submit the attempt after the author loses access to the project", %{
+      author: author,
+      lesson: lesson,
+      attempt: attempt
+    } do
+      Repo.delete_all(from(ap in "authors_projects", where: ap.author_id == ^author.id))
+
+      assert_closed_without_changes(lesson, attempt)
+    end
+
+    test "cannot submit the attempt after the author is locked", %{
+      author: author,
+      lesson: lesson,
+      attempt: attempt
+    } do
+      author
+      |> Ecto.Changeset.change(locked_at: DateTime.utc_now(:second))
+      |> Repo.update!()
+
+      assert_closed_without_changes(lesson, attempt)
     end
   end
 
@@ -492,6 +546,9 @@ defmodule OliWeb.Delivery.Student.FullCoursePreviewIdentityTest do
   end
 
   defp start_graded_attempt(user, section, page) do
+    # A page visit records the access that the attempt belongs to.
+    Core.track_access(page.resource_id, section.id, user.id)
+
     {:ok, _attempt_state} =
       PageLifecycle.Graded.start(%VisitContext{
         publication_id:
@@ -507,6 +564,28 @@ defmodule OliWeb.Delivery.Student.FullCoursePreviewIdentityTest do
           Oli.Delivery.Settings.get_combined_settings(page, section.id, user.id),
         activity_provider: &Oli.Delivery.ActivityProvider.provide/6
       })
+
+    Core.get_latest_resource_attempt(page.resource_id, section.slug, user.id)
+  end
+
+  defp reset_preview_user(author) do
+    {:ok, replacement} =
+      Oli.Accounts.Audited.reset_preview_user(
+        Oli.Auditing.Context.for_actor(author, source: :ui),
+        author
+      )
+
+    replacement
+  end
+
+  defp assert_closed_without_changes(lesson, attempt) do
+    render_hook(lesson, "finalize_attempt", %{})
+
+    assert %{"error" => "Reopen the preview from the project to continue."} =
+             assert_redirect(lesson, "/workspaces/student")
+
+    assert %ResourceAttempt{lifecycle_state: :active, date_submitted: nil, score: nil} =
+             Repo.reload!(attempt)
   end
 
   defp token_in(path),

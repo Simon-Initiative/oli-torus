@@ -748,17 +748,21 @@ defmodule Oli.Delivery.Sections do
 
   """
   def list_enrollments(section_slug) do
-    query =
-      from(
-        e in Enrollment,
-        join: s in Section,
-        on: e.section_id == s.id,
-        where: s.slug == ^section_slug and s.status == :active and e.status == :enrolled,
-        preload: [:user, :context_roles],
-        select: e
-      )
+    section_slug
+    |> active_enrollments_query()
+    |> Repo.all()
+  end
 
-    Repo.all(query)
+  defp active_enrollments_query(section_slug) do
+    from(
+      e in Enrollment,
+      join: s in Section,
+      as: :section,
+      on: e.section_id == s.id,
+      where: s.slug == ^section_slug and s.status == :active and e.status == :enrolled,
+      preload: [:user, :context_roles],
+      select: e
+    )
   end
 
   @doc """
@@ -1747,14 +1751,9 @@ defmodule Oli.Delivery.Sections do
   `delivery_context_roles/2`).
   """
   def fetch_instructors(section_slug) do
-    from(e in Enrollment,
-      join: s in Section,
-      on: e.section_id == s.id,
-      where:
-        s.slug == ^section_slug and s.type != :preview and s.status == :active and
-          e.status == :enrolled,
-      preload: [:user, :context_roles]
-    )
+    section_slug
+    |> active_enrollments_query()
+    |> where([section: s], s.type != :preview)
     |> Repo.all()
     |> Enum.filter(fn e ->
       contains_instructor_role?(e.context_roles)

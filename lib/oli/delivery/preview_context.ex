@@ -69,6 +69,27 @@ defmodule Oli.Delivery.PreviewContext do
   end
 
   @doc """
+  Validates again a context that an open LiveView already applied, before it handles another
+  event. The author and the section are reloaded, so a locked author, a lost access, a reset of
+  the preview user and a retired section are all noticed (see `validate/3`).
+
+  Returns `{:ok, %PreviewContext{}}` or `{:error, reason}` (see the module doc).
+  """
+  @spec revalidate(Author.t() | nil, User.t() | nil, Section.t()) ::
+          {:ok, t()} | {:error, error()}
+  def revalidate(%Author{id: author_id}, %User{id: preview_user_id}, %Section{id: section_id}) do
+    case Repo.get(Section, section_id) do
+      %Section{} = section ->
+        validate(Accounts.get_author(author_id), preview_user_id, section)
+
+      nil ->
+        {:error, :unauthorized}
+    end
+  end
+
+  def revalidate(_author, _preview_user, _section), do: {:error, :unauthorized}
+
+  @doc """
   Authorizes the author to preview the section:
 
     * blueprint (template) section: an admin, or an author of the blueprint's base project;

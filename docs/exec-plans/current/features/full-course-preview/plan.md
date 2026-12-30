@@ -358,9 +358,12 @@ Final review (2026-12-29), with separate Elixir and performance, and security an
 
 - **Fixed:** the admin's account menu and logo link, the two APIs that name the section only by id, the instructor list and `mode=preview` activity documents (see the phase 14 table).
 - **Accepted:**
-  - An already open LiveView checks on each event that the section is still active, but not the author's access or a reset of the preview user; those are checked on its next mount and on every HTTP and API request. This is MER-6225's rule (its FDD section 10). The writes stay with the old preview user.
   - When Reset Preview finds the preview already up to date and the preview user cannot be created, the launch view shows the failed-reset message. The next status check recovers by itself.
   - Authors without a token cost one more section query on each delivery LiveView mount, needed to know that the section is a project preview.
+- **Changed after PR review (2026-12-30):**
+  - An already open LiveView in a project preview checks the author's access, the preview user and the section before each event, through `PreviewContext.revalidate/3`. Previews of other sections keep MER-6225's rule (its FDD section 10), which checks on the next mount.
+  - An LTI launch from a project preview uses the preview user of its single validation.
+  - xAPI video events keyed by page attempt require the section's own context, like the ones keyed by section.
 - **Existing behavior outside this ticket:**
   - `DirectedDiscussionChannel` does not authorize joins, in any section.
   - Sign Out in the student menu ends the browser's learner login, in every preview that uses a preview user.

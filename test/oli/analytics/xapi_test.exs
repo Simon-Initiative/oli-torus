@@ -196,7 +196,8 @@ defmodule Oli.Analytics.XAPITest do
                    "video_play_time" => 0,
                    "content_element_id" => "video-in-unselected-branch"
                  },
-                 user.id
+                 user.id,
+                 section_id
                )
     end
 
