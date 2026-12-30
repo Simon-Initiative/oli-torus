@@ -2,9 +2,19 @@ defmodule OliWeb.Delivery.Actions.StudentsToTransferTableModel do
   use Phoenix.Component
 
   alias OliWeb.Common.Table.{ColumnSpec, SortableTableModel}
-  alias OliWeb.Common.FormatDateTime
+  alias OliWeb.Common.{FormatDateTime, SessionContext}
 
-  def new(students, target) do
+  def new(students, target, ctx \\ SessionContext.init()) do
+    timezone =
+      FormatDateTime.tz_preference_or_default(
+        ctx.author,
+        ctx.user,
+        ctx.section,
+        ctx.browser_timezone
+      )
+
+    timezone_name = FormatDateTime.timezone_name(timezone)
+
     column_specs = [
       %ColumnSpec{
         name: :name,
@@ -14,7 +24,7 @@ defmodule OliWeb.Delivery.Actions.StudentsToTransferTableModel do
       },
       %ColumnSpec{
         name: :enrollment_date,
-        label: "ENROLLMENT DATE",
+        label: "ENROLLMENT DATE (#{timezone_name})",
         render_fn: &__MODULE__.render_date/3
       }
     ]
@@ -24,7 +34,7 @@ defmodule OliWeb.Delivery.Actions.StudentsToTransferTableModel do
       column_specs: column_specs,
       event_suffix: "",
       id_field: [:id],
-      data: %{target: target}
+      data: %{target: target, timezone: timezone}
     )
   end
 
@@ -42,7 +52,9 @@ defmodule OliWeb.Delivery.Actions.StudentsToTransferTableModel do
     assigns = Map.put(assigns, :enrollment_date, student.enrollment_date)
 
     ~H"""
-    {FormatDateTime.format_datetime(@enrollment_date, show_timezone: false)}
+    {FormatDateTime.format_datetime(FormatDateTime.convert_datetime(@enrollment_date, @timezone),
+      show_timezone: false
+    )}
     """
   end
 end

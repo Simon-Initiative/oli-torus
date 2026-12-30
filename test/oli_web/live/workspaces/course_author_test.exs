@@ -148,6 +148,7 @@ defmodule OliWeb.Workspaces.CourseAuthorTest do
 
       assert project_row =~ project.title
       assert project_row =~ admin.name
+      assert render(view) =~ "Created (New York, NY)"
       assert project_row =~ admin.email
       assert project_row =~ "Active"
     end

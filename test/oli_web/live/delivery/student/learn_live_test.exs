@@ -2729,10 +2729,10 @@ defmodule OliWeb.Delivery.Student.ContentLiveTest do
       group_by_not_yet_scheduled_div =
         element(view, ~s{div[data-role="pages-grouped-by--Not yet scheduled"]})
 
-      assert render(group_by_read_by_date_div) =~ "Read by: Fri Nov 3, 2023"
+      assert render(group_by_read_by_date_div) =~ "Read by: Fri Nov 3, 2023 (UTC)"
       assert render(group_by_read_by_date_div) =~ "Page 11"
 
-      assert render(group_by_due_by_date_div) =~ "Due by: Fri Nov 3, 2023"
+      assert render(group_by_due_by_date_div) =~ "Due by: Fri Nov 3, 2023 (UTC)"
       assert render(group_by_due_by_date_div) =~ "Page 12"
 
       assert render(group_by_not_yet_scheduled_div) =~ "None"

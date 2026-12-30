@@ -1,6 +1,7 @@
 defmodule OliWeb.Admin.RegistrationsTableModel do
   use Phoenix.Component
 
+  alias OliWeb.Common.FormatDateTime
   alias OliWeb.Common.Table.{ColumnSpec, Common, SortableTableModel}
   alias OliWeb.Router.Helpers, as: Routes
 
@@ -24,7 +25,7 @@ defmodule OliWeb.Admin.RegistrationsTableModel do
         },
         %ColumnSpec{
           name: :inserted_at,
-          label: "Created",
+          label: "Created (#{FormatDateTime.timezone_name(ctx.local_tz)})",
           render_fn: &Common.render_date/3
         },
         %ColumnSpec{

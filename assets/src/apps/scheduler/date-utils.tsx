@@ -212,18 +212,120 @@ export const weekGeometry = (dayGeometry: DayGeometry): WeekGeometry[] => {
   }, [] as WeekGeometry[]);
 };
 
-export const dateTimeInTorusFormat = (d: Date | null) => {
+interface DateTimeParts {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+}
+
+const resolvedTimeZone = (timeZone?: string) => {
+  if (!timeZone) return Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  try {
+    return new Intl.DateTimeFormat('en-US', { timeZone }).resolvedOptions().timeZone;
+  } catch (_error) {
+    return 'UTC';
+  }
+};
+
+const dateTimeParts = (date: Date, timeZone?: string): DateTimeParts => {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: resolvedTimeZone(timeZone),
+    hour12: false,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).formatToParts(date);
+
+  const value = (type: string) => Number(parts.find((part) => part.type === type)?.value);
+
+  return {
+    year: value('year'),
+    month: value('month'),
+    day: value('day'),
+    hour: value('hour'),
+    minute: value('minute'),
+    second: value('second'),
+  };
+};
+
+const timeZoneOffset = (date: Date, timeZone: string) => {
+  const parts = dateTimeParts(date, timeZone);
+  return (
+    Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second) -
+    date.getTime()
+  );
+};
+
+const dateInTimeZone = (value: string, timeZone: string) => {
+  const [date, time] = value.split('T');
+  const [year, month, day] = date.split('-').map(Number);
+  const [hour, minute] = time.split(':').map(Number);
+  const wallTime = Date.UTC(year, month - 1, day, hour, minute);
+  let instant = new Date(wallTime - timeZoneOffset(new Date(wallTime), timeZone));
+
+  // Recalculate once in case the initial guess crossed a DST transition.
+  instant = new Date(wallTime - timeZoneOffset(instant, timeZone));
+
+  const localizedParts = dateTimeParts(instant, timeZone);
+  const localizedValue = `${localizedParts.year}-${padLeft(localizedParts.month, 2)}-${padLeft(
+    localizedParts.day,
+    2,
+  )}T${padLeft(localizedParts.hour, 2)}:${padLeft(localizedParts.minute, 2)}`;
+
+  if (localizedValue !== value) {
+    throw new Error(`The local time ${value} does not exist in ${timeZone}`);
+  }
+
+  return instant;
+};
+
+const formatDateTimeParts = (
+  date: Date,
+  timeZone: string,
+  separator = 'T',
+  includeSeconds = false,
+) => {
+  const parts = dateTimeParts(date, timeZone);
+  const seconds = includeSeconds ? `:${padLeft(parts.second, 2)}` : '';
+
+  return `${parts.year}-${padLeft(parts.month, 2)}-${padLeft(parts.day, 2)}${separator}${padLeft(
+    parts.hour,
+    2,
+  )}:${padLeft(parts.minute, 2)}${seconds}`;
+};
+
+export const timezoneAbbreviation = (date: Date | null, timeZone: string) => {
+  return (
+    new Intl.DateTimeFormat('en-US', {
+      timeZone: resolvedTimeZone(timeZone),
+      timeZoneName: 'short',
+    })
+      .formatToParts(date || new Date())
+      .find((part) => part.type === 'timeZoneName')?.value || 'UTC'
+  );
+};
+
+export const dateTimeInTorusFormat = (d: Date | null, timeZone?: string) => {
   // Format that <input type="datetime-local"> requires: 2022-01-02T13:01
   if (!d) return null;
+  if (timeZone) return formatDateTimeParts(d, timeZone, ' ', true);
   return `${d.getFullYear()}-${padLeft(d.getMonth() + 1, 2)}-${padLeft(
     d.getDate(),
     2,
   )} ${d.getHours()}:${padLeft(d.getMinutes(), 2)}:${padLeft(d.getSeconds(), 2)}`;
 };
 
-export const dateWithTimeLabel = (d: Date | null) => {
+export const dateWithTimeLabel = (d: Date | null, timeZone?: string) => {
   // Format that <input type="datetime-local"> requires: 2022-01-02T13:01
   if (!d) return null;
+  if (timeZone) return formatDateTimeParts(d, timeZone);
   return `${d.getFullYear()}-${padLeft(d.getMonth() + 1, 2)}-${padLeft(d.getDate(), 2)}T${padLeft(
     d.getHours(),
     2,
@@ -269,9 +371,10 @@ export const toDateWithoutTime = (date: Date | DateWithoutTime | null): DateWith
   return new DateWithoutTime(date.getFullYear(), date.getMonth(), date.getDate());
 };
 
-export const stringToDateWithTime = (s: string): Date => {
+export const stringToDateWithTime = (s: string, timeZone?: string): Date => {
   const parts = s.split('T');
   if (parts.length !== 2) throw new Error(`Invalid date string: ${s}`);
+  if (timeZone) return dateInTimeZone(s, timeZone);
   const [date, time] = parts;
   const dateParts = date.split('-').map((s) => parseInt(s, 10));
   if (dateParts.length !== 3) throw new Error(`Invalid date string: ${s}`);

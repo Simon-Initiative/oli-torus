@@ -44,6 +44,8 @@ defmodule OliWeb.Workspaces.CourseAuthor.ActivitiesLiveTest do
              |> render() =~
                "Browse All Activities"
 
+      assert render(view) =~ ~r/Last Updated \([A-Z]{2,4}\)/
+
       assert has_element?(
                view,
                "input[id=\"text-search-input\"]"

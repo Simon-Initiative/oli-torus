@@ -1,5 +1,6 @@
 defmodule OliWeb.Components.Delivery.StudentProgressTabelModel do
   use Phoenix.Component
+  alias OliWeb.Common.FormatDateTime
   alias OliWeb.Common.Table.{ColumnSpec, SortableTableModel}
   alias OliWeb.Router.Helpers, as: Routes
   alias OliWeb.Progress.ResourceTitle
@@ -49,13 +50,13 @@ defmodule OliWeb.Components.Delivery.StudentProgressTabelModel do
         },
         %ColumnSpec{
           name: :inserted_at,
-          label: "First Visited",
+          label: "First Visited (#{FormatDateTime.timezone_name(ctx.local_tz)})",
           render_fn: &OliWeb.Common.Table.Common.render_date/3,
           sortable: false
         },
         %ColumnSpec{
           name: :updated_at,
-          label: "Last Visited",
+          label: "Last Visited (#{FormatDateTime.timezone_name(ctx.local_tz)})",
           render_fn: &OliWeb.Common.Table.Common.render_date/3,
           sortable: false
         }

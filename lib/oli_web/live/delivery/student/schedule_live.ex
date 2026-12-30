@@ -152,7 +152,12 @@ defmodule OliWeb.Delivery.Student.ScheduleLive do
       <div class="flex flex-col">
         <div class="text-sm font-medium leading-none mb-6">
           <ComponentsUtils.timezone_info timezone={
-            FormatDateTime.tz_preference_or_default(@ctx.author, @ctx.user, @ctx.browser_timezone)
+            FormatDateTime.tz_preference_or_default(
+              @ctx.author,
+              @ctx.user,
+              @ctx.section,
+              @ctx.browser_timezone
+            )
           } />
         </div>
         <%= for {{month, _year}, weekly_schedule} <- @schedule do %>

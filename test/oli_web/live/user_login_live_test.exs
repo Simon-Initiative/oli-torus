@@ -11,6 +11,7 @@ defmodule OliWeb.UserLoginLiveTest do
       assert html =~ "Sign in"
       assert html =~ "Create an account"
       assert html =~ "Forgot password?"
+      refute html =~ "timezone world icon"
     end
 
     test "redirects if already logged in", %{conn: conn} do

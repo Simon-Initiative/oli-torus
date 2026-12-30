@@ -302,6 +302,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.PagesLiveTest do
                "Browse All Pages"
 
       assert has_element?(view, "button", "Create")
+      assert render(view) =~ ~r/Last Updated \([A-Z]{2,4}\)/
 
       assert has_element?(
                view,

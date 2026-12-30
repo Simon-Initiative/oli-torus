@@ -111,6 +111,7 @@ defmodule OliWeb.CommunityLiveTest do
 
       assert has_element?(view, "##{c1.id}")
       refute has_element?(view, "##{c2.id}")
+      assert render(view) =~ ~r/Created \([A-Z]{2,4}\)/
 
       view
       |> element("#community-filters form")
