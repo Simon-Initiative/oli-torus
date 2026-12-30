@@ -638,6 +638,7 @@ end
 defimpl Lti_1p3.Roles.Lti_1p3_User, for: Oli.Accounts.User do
   import Ecto.Query, warn: false
   alias Oli.Repo
+  alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.Section
   alias Oli.Delivery.Sections.Enrollment
 
@@ -655,11 +656,11 @@ defimpl Lti_1p3.Roles.Lti_1p3_User, for: Oli.Accounts.User do
         join: s in Section,
         on: e.section_id == s.id,
         where: e.user_id == ^user_id and s.slug == ^section_slug,
-        select: e
+        select: {e, s.type}
 
     case Repo.one(query) do
       nil -> []
-      enrollment -> enrollment.context_roles
+      {enrollment, type} -> Sections.delivery_context_roles(type, enrollment.context_roles)
     end
   end
 end

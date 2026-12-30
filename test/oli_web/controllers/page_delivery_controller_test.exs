@@ -447,14 +447,14 @@ defmodule OliWeb.PageDeliveryControllerTest do
     } do
       %{section: section, page_revision: page_revision} = section_with_adaptive_screen_revision()
       section = section |> Ecto.Changeset.change(type: :preview) |> Oli.Repo.update!()
-      user = user_fixture(%{independent_learner: false})
-
-      enroll_as_student(%{section: section, user: user})
+      author = insert(:author)
+      insert(:author_project, author_id: author.id, project_id: section.base_project_id)
+      {:ok, %{preview_user: user}} = Oli.Delivery.PreviewContext.establish(author, section)
       create_attempt(user, section, page_revision, %{lifecycle_state: :active})
 
       html =
         conn
-        |> log_in_user(user)
+        |> log_in_author(author)
         |> get(~p"/sections/#{section.slug}/adaptive_lesson/#{page_revision.slug}")
         |> html_response(200)
 
@@ -467,7 +467,7 @@ defmodule OliWeb.PageDeliveryControllerTest do
 
       html =
         conn
-        |> log_in_user(user)
+        |> log_in_author(author)
         |> get(
           ~p"/sections/#{section.slug}/adaptive_lesson/#{page_revision.slug}/attempt/#{attempt.attempt_guid}/review"
         )
@@ -477,6 +477,32 @@ defmodule OliWeb.PageDeliveryControllerTest do
       assert html =~ "reviewMode&quot;:true"
     end
 
+    test "an admin in a project preview reviews only their own preview user's attempts", %{
+      conn: conn
+    } do
+      %{section: section, page_revision: page_revision} = section_with_adaptive_screen_revision()
+      section = section |> Ecto.Changeset.change(type: :preview) |> Oli.Repo.update!()
+      admin = insert(:author, system_role_id: Accounts.SystemRole.role_id().content_admin)
+      {:ok, %{preview_user: user}} = Oli.Delivery.PreviewContext.establish(admin, section)
+      other_user = insert(:user)
+      enroll_as_student(%{section: section, user: other_user})
+
+      review = fn attempt_owner ->
+        attempt =
+          create_attempt(attempt_owner, section, page_revision, %{lifecycle_state: :evaluated})
+
+        conn
+        |> log_in_author(admin)
+        |> get(
+          ~p"/sections/#{section.slug}/adaptive_lesson/#{page_revision.slug}/attempt/#{attempt.attempt_guid}/review"
+        )
+        |> html_response(200)
+      end
+
+      assert review.(user) =~ "reviewMode&quot;:true"
+      assert review.(other_user) =~ "Not authorized"
+    end
+
     test "the adaptive iframe of a preview page with chrome does not repeat the banner", %{
       conn: conn
     } do
@@ -484,14 +510,14 @@ defmodule OliWeb.PageDeliveryControllerTest do
         section_with_adaptive_screen_revision(display_application_chrome: true)
 
       section = section |> Ecto.Changeset.change(type: :preview) |> Oli.Repo.update!()
-      user = user_fixture(%{independent_learner: false})
-
-      enroll_as_student(%{section: section, user: user})
+      author = insert(:author)
+      insert(:author_project, author_id: author.id, project_id: section.base_project_id)
+      {:ok, %{preview_user: user}} = Oli.Delivery.PreviewContext.establish(author, section)
       create_attempt(user, section, page_revision, %{lifecycle_state: :active})
 
       html =
         conn
-        |> log_in_user(user)
+        |> log_in_author(author)
         |> get(~p"/sections/#{section.slug}/page_fullscreen/#{page_revision.slug}")
         |> html_response(200)
 

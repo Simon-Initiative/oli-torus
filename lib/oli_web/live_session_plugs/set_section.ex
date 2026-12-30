@@ -4,7 +4,7 @@ defmodule OliWeb.LiveSessionPlugs.SetSection do
   import Phoenix.LiveView, only: [attach_hook: 4, push_navigate: 2, put_flash: 3]
   import Phoenix.Component, only: [assign: 2]
 
-  alias Oli.Delivery.{ProjectPreview, Sections}
+  alias Oli.Delivery.{PreviewContext, Sections}
   alias Oli.Delivery.Sections.Section
 
   def on_mount(:default, %{"section_slug" => section_slug}, _session, socket) do
@@ -13,6 +13,13 @@ defmodule OliWeb.LiveSessionPlugs.SetSection do
         {:halt, section_unavailable(socket, "Section not found")}
 
       %Section{type: :preview, status: status} when status != :active ->
+        {:halt, section_unavailable(socket, "Reopen the preview from the project to continue.")}
+
+      # A project preview only runs as an author's preview user. `SetPreviewContext` does not
+      # look up the section for people without a token, so they are refused here.
+      %Section{type: :preview}
+      when not is_map_key(socket.assigns, :preview_context) or
+             is_nil(socket.assigns.preview_context) ->
         {:halt, section_unavailable(socket, "Reopen the preview from the project to continue.")}
 
       section ->
@@ -37,13 +44,18 @@ defmodule OliWeb.LiveSessionPlugs.SetSection do
     {:cont, assign(socket, section: nil, ctx: update_ctx_section(socket.assigns[:ctx], nil))}
   end
 
-  defp guard_open_preview(socket, %Section{type: :preview, id: section_id}) do
+  # An open project preview checks its whole context before every event: the section may be
+  # retired, the preview user reset or the author's access lost after the mount. Events of live
+  # components do not run these hooks; a component that writes data checks it by itself.
+  defp guard_open_preview(socket, %Section{type: :preview} = section) do
     guard = fn _arg1, _arg2, socket ->
-      case ProjectPreview.active_section?(section_id) do
-        true ->
+      %{author: author, preview_user: preview_user} = socket.assigns.preview_context
+
+      case PreviewContext.revalidate(author, preview_user, section) do
+        {:ok, _context} ->
           {:cont, socket}
 
-        false ->
+        {:error, _reason} ->
           {:halt, section_unavailable(socket, "Reopen the preview from the project to continue.")}
       end
     end

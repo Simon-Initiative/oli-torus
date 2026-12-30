@@ -543,6 +543,11 @@ defmodule OliWeb.Api.ActivityController do
   defp is_preview_mode?(%{query_params: %{"mode" => "preview"}}), do: true
   defp is_preview_mode?(_), do: false
 
+  # Preview mode returns the authoring model, with the answers. A project preview is used as a
+  # student, so nobody gets it there.
+  defp has_access?(%{assigns: %{section: %{type: :preview}}}, _user, _section_slug, true),
+    do: false
+
   defp has_access?(conn, user, section_slug, is_preview_mode) do
     current_author = conn.assigns[:current_author]
 

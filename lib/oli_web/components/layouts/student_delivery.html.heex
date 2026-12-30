@@ -21,7 +21,7 @@
       />
       <Components.Delivery.Layouts.header
         ctx={@ctx}
-        is_admin={@is_admin}
+        is_admin={@is_admin && !assigns[:full_course_preview_mode]}
         section={@section}
         instructor_view={@instructor_view}
         preview_header={assigns[:preview_view] in [:instructor, :student]}
@@ -34,7 +34,7 @@
         <Components.Delivery.Layouts.sidebar_nav
           :if={@section}
           ctx={@ctx}
-          is_admin={@is_admin}
+          is_admin={@is_admin && !assigns[:full_course_preview_mode]}
           section={@section}
           active_tab={assigns[:active_tab]}
           instructor_view={@instructor_view}

@@ -437,6 +437,30 @@ defmodule OliWeb.Delivery.Student.ReviewLiveTest do
       assert redirect_path == Utils.learn_live_path(section.slug)
     end
 
+    test "an admin in a project preview follows the student's review rules", %{
+      section: section,
+      page_1: page_1
+    } do
+      section = section |> Ecto.Changeset.change(type: :preview) |> Repo.update!()
+      admin = insert(:author, system_role_id: Oli.Accounts.SystemRole.role_id().content_admin)
+      {:ok, %{preview_user: preview_user}} = Oli.Delivery.PreviewContext.establish(admin, section)
+      attempt = create_attempt(preview_user, section, page_1)
+      conn = log_in_author(build_conn(), admin)
+      path = Utils.review_live_path(section.slug, page_1.slug, attempt.attempt_guid)
+
+      assert {:ok, _view, _html} = live(conn, path)
+
+      insert(:delivery_setting, %{
+        section: section,
+        user: preview_user,
+        resource: page_1.resource,
+        review_submission: :disallow
+      })
+
+      assert {:error, {:redirect, %{to: redirect_path}}} = live(conn, path)
+      assert URI.parse(redirect_path).path == Utils.learn_live_path(section.slug)
+    end
+
     test "redirects when the reviewed attempt was deleted", %{
       conn: conn,
       section: section,

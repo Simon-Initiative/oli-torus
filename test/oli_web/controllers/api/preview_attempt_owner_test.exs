@@ -231,6 +231,47 @@ defmodule OliWeb.Api.PreviewAttemptOwnerTest do
     end
   end
 
+  describe "attempts of a project preview" do
+    setup %{map: map} do
+      Repo.update!(Ecto.Changeset.change(map.section, type: :preview))
+      :ok
+    end
+
+    test "are accepted only with that section's context", %{
+      conn: conn,
+      map: map,
+      admin: admin,
+      token: token
+    } do
+      other = insert(:section, type: :preview, base_project: insert(:project))
+      {:ok, context} = Context.establish(admin, other)
+      other_token = PreviewContext.sign(context)
+
+      finalize = fn conn ->
+        post(conn, ~p"/api/v1/page_lifecycle", %{
+          "action" => "finalize",
+          "section_slug" => map.section.slug,
+          "revision_slug" => map.page.revision.slug,
+          "attempt_guid" => map.attempt.attempt_guid
+        })
+      end
+
+      # The other preview belongs to the same preview user, but it is another section.
+      assert context.preview_user.id == map.preview_user.id
+      assert conn |> with_context(other_token) |> finalize.() |> response(403)
+      assert conn |> with_context(other_token) |> save_active_part(map) |> response(403)
+      assert conn |> finalize.() |> response(403)
+      assert conn |> save_active_part(map) |> response(403)
+      assert Repo.get!(ResourceAttempt, map.attempt.id).lifecycle_state == :active
+
+      assert %{"type" => "success"} =
+               conn |> with_context(token) |> save_active_part(map) |> json_response(200)
+
+      assert conn |> with_context(token) |> finalize.() |> json_response(200)
+      assert Repo.get!(ResourceAttempt, map.attempt.id).lifecycle_state == :evaluated
+    end
+  end
+
   test "grades the preview user's page attempt and leaves the learner untouched", %{
     conn: conn,
     map: map,

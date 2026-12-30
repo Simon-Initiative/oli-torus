@@ -21,8 +21,10 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLive do
   failed creation on its own. Each check reloads the author and the project and rechecks access, so
   revoked access stops the preview.
 
-  `OliWeb.LiveSessionPlugs.AuthorizeProject` authorizes the author on mount. MER-6241 adds
-  the author's preview-user context to the Learn redirect in `redirect_to_learn/2`.
+  `OliWeb.LiveSessionPlugs.AuthorizeProject` authorizes the author on mount. When the preview
+  is ready, the check enrolls the author's preview user in it and the redirect to Learn carries
+  the signed preview context (`OliWeb.PreviewContext`). The author's and any learner's logins are
+  not changed. If that context cannot be created, the check counts as failed and is retried.
   """
 
   use OliWeb, :live_view
@@ -31,8 +33,10 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLive do
   alias Oli.Accounts.Author
   alias Oli.Authoring.Course
   alias Oli.Authoring.Course.Project
-  alias Oli.Delivery.ProjectPreview
+  alias Oli.Delivery.{PreviewContext, ProjectPreview, Sections}
+  alias Oli.Delivery.Sections.Section
   alias OliWeb.Icons
+  alias OliWeb.PreviewContext, as: PreviewToken
 
   @default_check_interval_ms 3_000
 
@@ -145,10 +149,26 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLive do
         :status -> ProjectPreview.status(project.id)
         {:reset, section_id} -> ProjectPreview.request_reset(project.id, section_id)
       end
+      |> with_preview_context(author)
     else
       _ -> :denied
     end
   end
+
+  # The section may be retired after its status was read; the next check then resolves the
+  # current state.
+  defp with_preview_context({:ready, %{id: section_id}}, author) do
+    with %Section{} = section <- Sections.get_section_by(id: section_id),
+         {:ok, context} <- PreviewContext.establish(author, section) do
+      {:enter,
+       PreviewToken.with_token(~p"/sections/#{section.slug}/learn", PreviewToken.sign(context))}
+    else
+      nil -> {:error, :section_unavailable}
+      {:error, _reason} = error -> error
+    end
+  end
+
+  defp with_preview_context(status, _author), do: status
 
   # A never-published project keeps using `request/1`, so a later Publish starts the creation.
   defp apply_result(socket, {:error, :unpublished}),
@@ -158,7 +178,7 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLive do
     do: settle(socket, :unpublished, :request, @settled_interval_factor)
 
   defp apply_result(socket, {:error, _reason}), do: retry_later(socket)
-  defp apply_result(socket, {:ready, section}), do: redirect_to_learn(socket, section)
+  defp apply_result(socket, {:enter, learn_path}), do: redirect(socket, to: learn_path)
   defp apply_result(socket, {:updating, _section}), do: settle(socket, :updating, :status, 1)
 
   defp apply_result(socket, {:failed, nil}),
@@ -211,9 +231,6 @@ defmodule OliWeb.Workspaces.CourseAuthor.FullCoursePreviewLive do
     Process.send_after(self(), {:check, ref}, check_interval_ms() * interval_factor)
     assign(socket, check_ref: ref)
   end
-
-  defp redirect_to_learn(socket, %{slug: slug}),
-    do: redirect(socket, to: ~p"/sections/#{slug}/learn")
 
   defp check_interval_ms,
     do:

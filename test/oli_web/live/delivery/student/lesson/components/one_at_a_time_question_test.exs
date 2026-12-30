@@ -309,6 +309,37 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestionTest do
     }
   end
 
+  # Mounts the component as an author's preview user, whose events are accepted.
+  defp mount_in_preview(conn, component_params) do
+    project = insert(:project)
+    author = insert(:author)
+    insert(:author_project, author_id: author.id, project_id: project.id)
+    section = insert(:section, type: :preview, base_project: project)
+    {:ok, context} = Oli.Delivery.PreviewContext.establish(author, section)
+
+    ctx = %{
+      component_params.ctx
+      | section: section,
+        author: author,
+        user: context.preview_user
+    }
+
+    {:ok, view, _html} =
+      live_component_isolated(conn, OneAtATimeQuestion, %{component_params | ctx: ctx})
+
+    view |> element("#question_2_button") |> render_click()
+    assert has_element?(view, "#question_2_button[disabled]")
+
+    {view, context}
+  end
+
+  defp assert_event_refused(view) do
+    view |> element("#question_1_button") |> render_click()
+
+    assert %{"error" => "Reopen the preview from the project to continue."} =
+             assert_redirect(view, "/workspaces/student")
+  end
+
   describe "one at a time question component" do
     setup do
       {:ok,
@@ -346,17 +377,30 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestionTest do
       conn: conn,
       component_params: component_params
     } do
-      section = insert(:section, type: :preview)
-      params = put_in(component_params.ctx.section, section)
-      {:ok, view, _html} = live_component_isolated(conn, OneAtATimeQuestion, params)
+      {view, context} = mount_in_preview(conn, component_params)
 
       {:ok, _retired} =
-        Oli.Delivery.Sections.Audited.delete_section(Oli.TestHelpers.audit_context(), section)
+        Oli.Delivery.Sections.Audited.delete_section(
+          Oli.TestHelpers.audit_context(),
+          context.section
+        )
 
-      view |> element("#question_2_button") |> render_click()
+      assert_event_refused(view)
+    end
 
-      assert %{"error" => "Reopen the preview from the project to continue."} =
-               assert_redirect(view, "/workspaces/student")
+    test "a mounted preview component refuses events after the preview user is reset", %{
+      conn: conn,
+      component_params: component_params
+    } do
+      {view, context} = mount_in_preview(conn, component_params)
+
+      {:ok, _replacement} =
+        Oli.Accounts.Audited.reset_preview_user(
+          Oli.Auditing.Context.for_actor(context.author, source: :ui),
+          context.author
+        )
+
+      assert_event_refused(view)
     end
 
     test "can be navigated through the questions menu or the footer buttons", %{

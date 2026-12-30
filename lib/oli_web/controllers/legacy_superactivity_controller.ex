@@ -683,6 +683,7 @@ defmodule OliWeb.LegacySuperactivityController do
     enrollment =
       Sections.get_enrollment(section.slug, user.id)
       |> Repo.preload([:context_roles])
+      |> with_delivery_roles(section)
 
     save_files =
       ActivityLifecycle.get_activity_attempt_save_files(
@@ -1017,6 +1018,15 @@ defmodule OliWeb.LegacySuperactivityController do
       value when value in ["average", "best", "most_recent", "total"] -> value
       _ -> "total"
     end
+  end
+
+  defp with_delivery_roles(nil, _section), do: nil
+
+  defp with_delivery_roles(enrollment, section) do
+    %{
+      enrollment
+      | context_roles: Sections.delivery_context_roles(section.type, enrollment.context_roles)
+    }
   end
 
   defp preview_context?(%LegacySuperactivityContext{} = context) do

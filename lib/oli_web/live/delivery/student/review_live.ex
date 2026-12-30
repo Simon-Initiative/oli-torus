@@ -39,7 +39,8 @@ defmodule OliWeb.Delivery.Student.ReviewLive do
       ) do
     Logger.debug("ReviewLive mount")
 
-    is_admin = Map.get(socket.assigns, :is_admin, false)
+    # A project preview is reviewed as a student, so the author's admin role does not apply.
+    is_admin = section.type != :preview and Map.get(socket.assigns, :is_admin, false)
     current_user = Map.get(socket.assigns, :current_user)
 
     if connected?(socket) do

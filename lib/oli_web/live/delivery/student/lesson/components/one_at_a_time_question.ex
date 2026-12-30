@@ -6,7 +6,7 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion do
 
   alias Oli.Delivery.Attempts.Core
   alias Oli.Delivery.Attempts.ActivityLifecycle.Evaluate
-  alias Oli.Delivery.ProjectPreview
+  alias Oli.Delivery.PreviewContext
   alias Oli.Delivery.Attempts.ActivityLifecycle.Utils
   alias Oli.Delivery.Attempts.Scoring
   alias Oli.Resources.ScoringStrategy
@@ -297,7 +297,7 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion do
          :ok <- authorize_question(event, params, socket) do
       handle_authorized_event(event, params, socket)
     else
-      {:error, :retired_preview} ->
+      {:error, :preview_unavailable} ->
         {:noreply,
          socket
          |> put_flash(:error, "Reopen the preview from the project to continue.")
@@ -311,10 +311,10 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion do
     end
   end
 
-  defp authorize_preview(%{section: %{type: :preview, id: id}}) do
-    case ProjectPreview.active_section?(id) do
-      true -> :ok
-      false -> {:error, :retired_preview}
+  defp authorize_preview(%{section: %{type: :preview} = section, author: author, user: user}) do
+    case PreviewContext.revalidate(author, user, section) do
+      {:ok, _context} -> :ok
+      {:error, _reason} -> {:error, :preview_unavailable}
     end
   end
 

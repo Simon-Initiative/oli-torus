@@ -62,15 +62,6 @@ defmodule Oli.Delivery.ProjectPreview do
   end
 
   @doc """
-  Checks whether a preview section is still active, including for already mounted views.
-  """
-  @spec active_section?(integer()) :: boolean()
-  def active_section?(section_id) do
-    from(s in preview_sections(), where: s.id == ^section_id and s.status == :active)
-    |> Repo.exists?()
-  end
-
-  @doc """
   Checks whether a resource attempt GUID or a resource access id belongs to a retired
   preview, for page lifecycle requests that target progress instead of a section URL.
   """

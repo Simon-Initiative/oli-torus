@@ -1302,6 +1302,74 @@ defmodule OliWeb.LtiControllerTest do
       assert sub == context.preview_user.sub
     end
 
+    test "authorize_redirect launches a project preview as a learner and never falls back to the session's learner",
+         %{conn: conn} do
+      admin = insert(:author, system_role_id: Oli.Accounts.SystemRole.role_id().content_admin)
+      section = insert(:section, type: :preview, base_project: insert(:project))
+      {:ok, context} = Oli.Delivery.PreviewContext.establish(admin, section)
+      learner = user_fixture()
+      Sections.enroll(learner.id, section.id, [ContextRoles.get_role(:context_learner)])
+
+      # The preview tab started the launch, so the login hint names the preview user.
+      {:ok, %LoginHint{value: login_hint}} =
+        LoginHints.create_login_hint(context.preview_user.id, %{
+          "section" => section.slug,
+          "resource_id" => "1"
+        })
+
+      {:ok, {_, _, _}} =
+        Oli.Lti.Audited.register_external_tool(Oli.TestHelpers.audit_context(), %{
+          "name" => "some-platform",
+          "description" => "some-description",
+          "target_link_uri" => "target_link_uri",
+          "client_id" => "some-client-id",
+          "login_url" => "some-login-url",
+          "keyset_url" => "some-keyset-url",
+          "redirect_uris" => "some-valid-url"
+        })
+
+      params = %{
+        "client_id" => "some-client-id",
+        "login_hint" => login_hint,
+        "lti_message_hint" => "some-lti-message-hint",
+        "nonce" => "some-nonce",
+        "prompt" => "none",
+        "redirect_uri" => "some-valid-url",
+        "response_mode" => "form_post",
+        "response_type" => "id_token",
+        "scope" => "openid",
+        "state" => "some-state"
+      }
+
+      launch = fn ->
+        conn
+        |> log_in_author(admin)
+        |> log_in_user(learner)
+        |> get(Routes.lti_path(conn, :authorize_redirect, params))
+      end
+
+      [id_token] =
+        launch.()
+        |> html_response(200)
+        |> Floki.parse_document!()
+        |> Floki.attribute("input[name=id_token]", "value")
+
+      assert {:ok, %{"sub" => sub} = claims} = Joken.peek_claims(id_token)
+      assert sub == context.preview_user.sub
+
+      # The admin's preview user is enrolled as an instructor, but the tool sees a learner.
+      assert [learner_role] = claims["https://purl.imsglobal.org/spec/lti/claim/roles"]
+      assert learner_role == ContextRoles.get_role(:context_learner).uri
+
+      {:ok, _replacement} =
+        Oli.Accounts.Audited.reset_preview_user(
+          Oli.Auditing.Context.for_actor(admin, source: :ui),
+          admin
+        )
+
+      assert response(launch.(), 403) == "Tool configuration is unavailable"
+    end
+
     test "authorize_redirect get successful for author", %{conn: conn} do
       %{author: author, project: project} = Oli.Seeder.base_project_with_resource2()
 

@@ -18,10 +18,7 @@ defmodule OliWeb.Delivery.Student.FullCoursePreviewShellTest do
     %{slug: slug} = ProjectPreview.current_section(project.id)
 
     section = Sections.get_section_by_slug(slug)
-    student = insert(:user, independent_learner: true)
-    Sections.enroll(student.id, section.id, [ContextRoles.get_role(:context_learner)])
-
-    %{conn: log_in_user(conn, student), section: section, page: page, student: student}
+    %{conn: log_in_author(conn, author), section: section, page: page}
   end
 
   describe "shell" do
@@ -47,38 +44,25 @@ defmodule OliWeb.Delivery.Student.FullCoursePreviewShellTest do
       assert_student_only_shell(html, "lesson")
     end
 
-    test "an instructor-role enrollment still gets the student-only shell", %{
-      conn: conn,
+    test "an admin's instructor-role preview user still gets the student-only shell", %{
       section: section
     } do
-      instructor = insert(:user)
-      Sections.enroll(instructor.id, section.id, [ContextRoles.get_role(:context_instructor)])
+      conn = log_in_author(build_conn(), admin())
 
-      html =
-        conn
-        |> log_in_user(instructor)
-        |> get(~p"/sections/#{section.slug}/learn")
-        |> html_response(200)
-
-      assert html =~ ~s(id="full-course-preview-banner")
-      refute html =~ ~s(id="instructor-preview-header")
+      html = conn |> get(~p"/sections/#{section.slug}/learn") |> html_response(200)
+      assert_student_only_shell(html, "learn")
       refute html =~ ~s(id="preview-view-selector")
 
-      instructor_conn =
-        conn
-        |> recycle()
-        |> log_in_user(instructor)
-        |> get(~p"/sections/#{section.slug}/instructor/learn")
-
-      assert redirected_to(instructor_conn) == ~p"/sections/#{section.slug}/learn"
+      redirected = get(conn, ~p"/sections/#{section.slug}/instructor/learn")
+      assert URI.parse(redirected_to(redirected)).path == ~p"/sections/#{section.slug}/learn"
     end
 
     test "Instructor View redirects admins to student delivery", %{
       section: section,
-      page: page,
-      student: student
+      page: page
     } do
-      admin = author_fixture(%{system_role_id: Oli.Accounts.SystemRole.role_id().system_admin})
+      admin = admin()
+      student = insert(:user)
 
       for {path, delivery_path} <- [
             {~p"/sections/#{section.slug}/instructor/learn", ~p"/sections/#{section.slug}/learn"},
@@ -111,6 +95,40 @@ defmodule OliWeb.Delivery.Student.FullCoursePreviewShellTest do
                )
 
       assert to == ~p"/sections/#{section.slug}"
+    end
+  end
+
+  describe "management features" do
+    test "exports, bulk enrollment and scheduling are closed, also for admins", %{
+      section: section
+    } do
+      conn = log_in_author(build_conn(), admin())
+      # Exports and enrollment need the context on POST requests.
+      token = get(conn, ~p"/sections/#{section.slug}/learn").assigns.preview_token
+      with_token = &put_req_header(&1, "x-torus-preview-context", token)
+
+      assert conn |> get(~p"/sections/#{section.slug}/grades/export") |> response(403)
+
+      assert conn
+             |> with_token.()
+             |> post(~p"/sections/#{section.slug}/enrollments/export")
+             |> response(403)
+
+      assert conn
+             |> with_token.()
+             |> post(~p"/sections/#{section.slug}/enrollments", %{})
+             |> response(403)
+
+      assert conn
+             |> with_token.()
+             |> get(~p"/api/v1/scheduling/#{section.slug}")
+             |> response(401)
+
+      # The authoring model of an activity, with its answers.
+      assert conn
+             |> with_token.()
+             |> get(~p"/api/v1/storage/course/#{section.slug}/resource/1?mode=preview")
+             |> response(403)
     end
   end
 
@@ -152,6 +170,9 @@ defmodule OliWeb.Delivery.Student.FullCoursePreviewShellTest do
       refute html_response(conn, 200) =~ "full-course-preview-banner"
     end
   end
+
+  defp admin,
+    do: author_fixture(%{system_role_id: Oli.Accounts.SystemRole.role_id().system_admin})
 
   defp assert_student_only_shell(html, path) do
     assert html =~ ~s(id="full-course-preview-banner"), path
