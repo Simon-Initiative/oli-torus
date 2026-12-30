@@ -11,6 +11,7 @@ defmodule OliWeb.Components.PaymentCodes.CodeTableModel do
     * `:section_path` - a function from a code row to the path of that course section's Manage
       page, or nil
     * `:sort_by` and `:sort_order` - the initial sort, by payment code ascending by default
+    * `:highlight` - the search text whose matches the Payment code column marks, or nil
 
   Codes that were not redeemed leave both redemption cells empty. A student or course section
   that is no longer available is shown as text, without a link.
@@ -18,7 +19,6 @@ defmodule OliWeb.Components.PaymentCodes.CodeTableModel do
 
   use Phoenix.Component
 
-  alias OliWeb.Common.FormatDateTime
   alias OliWeb.Common.Table.{ColumnSpec, SortableTableModel}
   alias OliWeb.Components.PaymentCodes
 
@@ -30,7 +30,7 @@ defmodule OliWeb.Components.PaymentCodes.CodeTableModel do
     column_specs = [
       %ColumnSpec{
         name: :code,
-        label: "Payment Code",
+        label: "Payment code",
         render_fn: &__MODULE__.render_code/3,
         th_class: "whitespace-nowrap"
       },
@@ -42,13 +42,14 @@ defmodule OliWeb.Components.PaymentCodes.CodeTableModel do
       },
       %ColumnSpec{
         name: :redeemed_by,
-        label: "Redeemed By",
+        label: "Redeemed by",
         render_fn: &__MODULE__.render_redeemed_by/3,
-        th_class: "whitespace-nowrap"
+        th_class: "whitespace-nowrap",
+        td_class: "py-[17px]"
       },
       %ColumnSpec{
         name: :redeemed_for,
-        label: "Redeemed For",
+        label: "Redeemed for",
         render_fn: &__MODULE__.render_redeemed_for/3,
         th_class: "whitespace-nowrap"
       }
@@ -67,7 +68,9 @@ defmodule OliWeb.Components.PaymentCodes.CodeTableModel do
         data: %{
           ctx: Keyword.get(opts, :ctx),
           student_path: Keyword.fetch!(opts, :student_path),
-          section_path: Keyword.fetch!(opts, :section_path)
+          section_path: Keyword.fetch!(opts, :section_path),
+          # Built once here; every row of the page shares it.
+          highlight: opts |> Keyword.get(:highlight) |> PaymentCodes.highlight_pattern()
         }
       )
 
@@ -76,12 +79,23 @@ defmodule OliWeb.Components.PaymentCodes.CodeTableModel do
 
   @doc false
   def render_code(assigns, code, _spec) do
-    assigns = Map.merge(assigns, %{code: code})
+    assigns =
+      Map.merge(assigns, %{
+        segments: PaymentCodes.highlight_segments(code.code, assigns[:highlight])
+      })
 
     ~H"""
-    <span class="font-semibold whitespace-nowrap">{@code.code}</span>
+    <span class="font-bold whitespace-nowrap" phx-no-format><.code_part :for={{part, matched?} <- @segments} part={part} matched={matched?} /></span>
     """
   end
+
+  attr :part, :string, required: true
+  attr :matched, :boolean, required: true
+
+  defp code_part(%{matched: true} = assigns),
+    do: ~H|<mark class="underline decoration-2 underline-offset-2">{@part}</mark>|
+
+  defp code_part(assigns), do: ~H|{@part}|
 
   @doc false
   def render_status(assigns, code, _spec) do
@@ -99,7 +113,7 @@ defmodule OliWeb.Components.PaymentCodes.CodeTableModel do
     redeemed_on =
       case code.redeemed_on do
         nil -> nil
-        date -> FormatDateTime.date(date, ctx: assigns[:ctx], precision: :date)
+        date -> PaymentCodes.format_date(date, assigns.ctx)
       end
 
     assigns =
@@ -110,16 +124,16 @@ defmodule OliWeb.Components.PaymentCodes.CodeTableModel do
       })
 
     ~H"""
-    <div class="flex flex-col">
+    <div class="flex flex-col gap-1">
       <.link
         :if={@path}
         href={@path}
-        class="text-Text-text-link underline [overflow-wrap:anywhere] hover:no-underline"
+        class="font-bold text-Text-text-link underline [overflow-wrap:anywhere] hover:no-underline"
       >
         {@code.student.name}
       </.link>
-      <span :if={!@path} class="[overflow-wrap:anywhere]">{@code.student.name}</span>
-      <span :if={@redeemed_on} class="text-sm text-Text-text-medium">{@redeemed_on}</span>
+      <span :if={!@path} class="font-bold [overflow-wrap:anywhere]">{@code.student.name}</span>
+      <span :if={@redeemed_on} class="text-sm leading-4 text-Text-text-low">{@redeemed_on}</span>
     </div>
     """
   end
@@ -134,11 +148,11 @@ defmodule OliWeb.Components.PaymentCodes.CodeTableModel do
     <.link
       :if={@path}
       href={@path}
-      class="text-Text-text-link underline [overflow-wrap:anywhere] hover:no-underline"
+      class="font-bold text-Text-text-link underline [overflow-wrap:anywhere] hover:no-underline"
     >
       {@code.section.title}
     </.link>
-    <span :if={!@path} class="[overflow-wrap:anywhere]">{@code.section.title}</span>
+    <span :if={!@path} class="font-bold [overflow-wrap:anywhere]">{@code.section.title}</span>
     """
   end
 end

@@ -394,6 +394,9 @@ defmodule OliWeb.Dev.DesignTokensLive do
   defp primitive_code(OliWeb.Components.DesignTokens.Primitives.Button, assigns),
     do: button_code(assigns)
 
+  defp primitive_code(OliWeb.Components.DesignTokens.Primitives.Toolbar, assigns),
+    do: toolbar_code(assigns)
+
   defp primitive_code(module, assigns), do: generic_primitive_code(module, assigns)
 
   defp generic_primitive_code(module, assigns) do
@@ -417,6 +420,16 @@ defmodule OliWeb.Dev.DesignTokensLive do
   # "Disabled" preview column for other primitives would be misleading.
   defp primitive_supports_disabled?(OliWeb.Components.DesignTokens.Primitives.Button), do: true
   defp primitive_supports_disabled?(_module), do: false
+
+  defp toolbar_code(assigns) do
+    id = assigns |> Map.new() |> Map.get(:id, "toolbar")
+
+    """
+    <Toolbar.toolbar id="#{id}" class="w-full sm:w-auto">
+      <SearchBar.search_bar aria_label="Search" />
+    </Toolbar.toolbar>\
+    """
+  end
 
   defp button_code(assigns) do
     assigns = Map.new(assigns)

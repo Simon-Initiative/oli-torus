@@ -7,7 +7,11 @@ defmodule OliWeb.PaymentCodeBatchDownloadTest do
   alias Oli.Delivery.Paywall
   alias Oli.Delivery.Paywall.Payment
   alias Oli.Repo
+  alias OliWeb.Components.PaymentCodes
+  alias OliWeb.Components.PaymentCodes.SearchToken
   alias NimbleCSV.RFC4180, as: CSVParser
+
+  setup [:setup_tags]
 
   setup do
     template =
@@ -43,6 +47,8 @@ defmodule OliWeb.PaymentCodeBatchDownloadTest do
     do: ~p"/authoring/products/#{template.slug}/payments/batches/#{batch_id}/download?#{params}"
 
   describe "an admin downloading a batch" do
+    @describetag isolation: "repeatable read"
+
     setup [:admin_conn]
 
     test "receives every code of the batch as CSV named after the template and batch", %{
@@ -190,6 +196,72 @@ defmodule OliWeb.PaymentCodeBatchDownloadTest do
                "The batch could not be downloaded. Try again."
     end
 
+    test "a download with a text search exports exactly the matching codes", %{
+      conn: conn,
+      admin: admin,
+      template: template
+    } do
+      batch = create_batch(template, admin, 25, "Searched")
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+      matches =
+        for encoded <- ["EF92QTAA", "EF92QTBB", "EF92QTCC"] do
+          Repo.insert!(%Payment{
+            type: :deferred,
+            code: Base32Crockford.decode!(encoded),
+            generation_date: now,
+            amount: Money.new(10, "USD"),
+            section_id: template.id,
+            payment_code_batch_id: batch.id
+          })
+        end
+
+      search = SearchToken.encode(" ef92-qt ", {admin.id, template.id})
+      response = get(conn, download_path(template, batch.id, %{payment_code_search: search}))
+
+      assert response.status == 200
+      [_headers | rows] = CSVParser.parse_string(response.resp_body, skip_headers: false)
+
+      assert rows |> Enum.map(&hd/1) |> Enum.sort() ==
+               matches |> Enum.map(&Payment.to_human_readable(&1.code)) |> Enum.sort()
+
+      for no_search <- [%{}, %{payment_code_search: ""}] do
+        unfiltered = get(conn, download_path(template, batch.id, no_search))
+        assert length(CSVParser.parse_string(unfiltered.resp_body)) == 28
+      end
+    end
+
+    test "a search that does not read back exports nothing and asks to search again", %{
+      conn: conn,
+      admin: admin,
+      template: template
+    } do
+      batch = create_batch(template, admin, 3, "Expired")
+      other_admin = insert(:author)
+      other_template = insert(:section, type: :blueprint, amount: Money.new(1, "USD"))
+      day_ago = System.system_time(:second) - 24 * 60 * 60
+      return = "/authoring/products/#{template.slug}/payments/batches/#{batch.id}"
+
+      for search <- [
+            SearchToken.encode("ef92", {admin.id, template.id}, signed_at: day_ago),
+            SearchToken.encode("ef92", {other_admin.id, template.id}),
+            SearchToken.encode("ef92", {admin.id, other_template.id}),
+            # A link from before searches were tokens: the text itself.
+            "ef92"
+          ] do
+        response =
+          get(
+            conn,
+            download_path(template, batch.id, %{payment_code_search: search, return: return})
+          )
+
+        assert redirected_to(response) == return
+
+        assert Phoenix.Flash.get(response.assigns.flash, :error) ==
+                 "That download link has expired. Search again to download its codes."
+      end
+    end
+
     test "a section that is not a template is not found", %{conn: conn, admin: admin} do
       course = insert(:section, type: :enrollable)
       template = insert(:section, type: :blueprint, amount: Money.new(1, "USD"))
@@ -222,5 +294,31 @@ defmodule OliWeb.PaymentCodeBatchDownloadTest do
     response = get(conn, download_path(template, batch.id))
 
     assert redirected_to(response) =~ "/authors/log_in"
+  end
+
+  test "request and LiveView logs redact payment code searches only, also inside a return path" do
+    code = "QP92-QTAA-ZA11"
+    search = PaymentCodes.search_param()
+
+    assert Phoenix.Logger.filter_values(%{
+             search => code,
+             ("batches_" <> search) => code,
+             "return" => "/authoring/products/t/payments?batches_#{search}=#{code}",
+             "url" =>
+               "https://torus.test/authoring/products/t/payments/batches/1?#{search}=#{code}"
+           }) == %{
+             search => "[FILTERED]",
+             ("batches_" <> search) => "[FILTERED]",
+             "return" => "[FILTERED]",
+             "url" => "[FILTERED]"
+           }
+
+    # Other pages' searches stay readable in the logs.
+    other = %{
+      "text_search" => "fall 2026",
+      "url" => "https://torus.test/sections?text_search=fall"
+    }
+
+    assert Phoenix.Logger.filter_values(other) == other
   end
 end
