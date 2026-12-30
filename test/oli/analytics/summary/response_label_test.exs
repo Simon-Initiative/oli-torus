@@ -278,6 +278,56 @@ defmodule Oli.Analytics.Summary.ResponseLabelTest do
              |> ResponseLabel.build("oli_adaptive")
   end
 
+  test "adaptive point arrays preserve array order and sort object keys" do
+    response = %{
+      "points" => %{
+        "path" => "screen|stage.simulation.points",
+        "value" => [[%{"y" => 2.5, "x" => 1.25}, %{"x" => 0, "y" => 1}]]
+      }
+    }
+
+    expected = ~s([[{"x":1.25,"y":2.5},{"x":0,"y":1}]])
+
+    assert %ResponseLabel{response: ^expected, label: ^expected} =
+             adaptive_attempt("simulation", "janus-capi-iframe", response)
+             |> ResponseLabel.build("oli_adaptive")
+  end
+
+  test "adaptive text takes precedence over structured stage state" do
+    response = %{
+      "text" => %{"path" => "screen|stage.simulation.text", "value" => "typed answer"},
+      "points" => %{
+        "path" => "screen|stage.simulation.points",
+        "value" => [[%{"x" => 1.25, "y" => 2.5}]]
+      }
+    }
+
+    assert %ResponseLabel{response: "typed answer", label: "typed answer"} =
+             adaptive_attempt("simulation", "janus-capi-iframe", response)
+             |> ResponseLabel.build("oli_adaptive")
+  end
+
+  test "adaptive flat scalar lists retain their comma-separated labels" do
+    response = %{
+      "tags" => %{"path" => "screen|stage.simulation.tags", "value" => ["red", 2, false]}
+    }
+
+    assert %ResponseLabel{response: "red, 2, false", label: "red, 2, false"} =
+             adaptive_attempt("simulation", "janus-capi-iframe", response)
+             |> ResponseLabel.build("oli_adaptive")
+  end
+
+  test "adaptive structured values that cannot be encoded fall back to the input" do
+    response = %{
+      "points" => %{"path" => "screen|stage.simulation.points", "value" => [{:unsupported, 1}]},
+      "input" => "saved answer"
+    }
+
+    assert %ResponseLabel{response: "saved answer", label: "saved answer"} =
+             adaptive_attempt("simulation", "janus-capi-iframe", response)
+             |> ResponseLabel.build("oli_adaptive")
+  end
+
   test "custom dnd" do
     assert %ResponseLabel{response: "part1", label: "A"} =
              attempt_with_response("part1")
