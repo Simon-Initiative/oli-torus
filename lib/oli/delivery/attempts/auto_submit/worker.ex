@@ -2,8 +2,11 @@ defmodule Oli.Delivery.Attempts.AutoSubmit.Worker do
   use Oban.Worker, queue: :auto_submit, max_attempts: 5
 
   alias Oli.Delivery.Attempts.AutoSubmit.Worker
-  alias Oli.Delivery.Attempts.Core.{ResourceAttempt, ResourceAccess}
+  alias Oli.Delivery.Attempts.Core
+  alias Oli.Delivery.Attempts.Core.ResourceAttempt
+  alias Oli.Repo
   alias Oli.Delivery.Attempts.PageLifecycle.{FinalizationSummary, FinalizationContext}
+  alias Oli.Delivery.Attempts.PageLifecycle.GradeUpdateWorker
   alias Oli.Delivery.Experiments.RewardHandoff
   alias Oli.Delivery.Settings
   alias Oli.Delivery.Sections
@@ -12,160 +15,147 @@ defmodule Oli.Delivery.Attempts.AutoSubmit.Worker do
   require Logger
 
   @moduledoc """
-  An Oban worker driven page attempts auto submission creator.
+  Schedules and performs automatic submission of graded page attempts.
+
+  A job may already be running when an instructor extends an assessment.
+  If the attempt now points to a replacement job, the old job exits without
+  touching the new schedule. Only the linked job can submit once the cutoff
+  has passed.
+
+  If the attempt has no linked job or the job ran early, check the current
+  cutoff under lock. Schedule a replacement if submission is still mandatory.
+  If the instructor now allows late work, leave the attempt open without a job.
   """
 
   @impl Oban.Worker
   def perform(%Oban.Job{
-        args: %{
-          "attempt_guid" => resource_attempt_guid,
-          "section_slug" => section_slug,
-          "datashop_session_id" => datashop_session_id
-        }
+        id: id,
+        args:
+          %{"attempt_guid" => guid, "section_slug" => slug, "datashop_session_id" => session_id} =
+            args
       }) do
-    Oli.Repo.transaction(fn _ ->
-      case Oli.Delivery.Attempts.Core.get_resource_attempt_by(attempt_guid: resource_attempt_guid) do
-        nil ->
-          Oli.Repo.rollback({:not_found})
+    fn ->
+      context = FinalizationContext.lock(slug, guid, session_id)
+      attempt = context.resource_attempt
 
-        resource_attempt ->
-          resource_access = Oli.Repo.get(ResourceAccess, resource_attempt.resource_access_id)
+      cond do
+        attempt.lifecycle_state != :active or not attempt.revision.graded ->
+          :ok
 
-          context = %FinalizationContext{
-            resource_attempt: resource_attempt,
-            section_slug: section_slug,
-            datashop_session_id: datashop_session_id,
-            effective_settings:
-              Oli.Delivery.Settings.get_combined_settings(
-                resource_attempt.revision,
-                resource_access.section_id,
-                resource_access.user_id
-              )
-          }
+        attempt.auto_submit_job_id not in [nil, id] ->
+          :ok
 
-          Logger.info(
-            "Auto submit: got resource attempt for guid #{resource_attempt_guid} and section slug #{section_slug}"
-          )
+        true ->
+          case Settings.InProgressDeadlines.check_expiry(attempt, context.effective_settings) do
+            {:expired, _} when not is_nil(attempt.auto_submit_job_id) ->
+              # The executing job must not cancel itself during Graded.finalize/1.
+              {:ok, detached} = Core.update_resource_attempt(attempt, %{auto_submit_job_id: nil})
+              finalize(%{context | resource_attempt: detached})
 
-          case Graded.finalize(context) do
-            {:ok,
-             %FinalizationSummary{
-               resource_access: resource_access,
-               part_attempt_guids: part_attempt_guids,
-               lifecycle_state: :evaluated
-             }} ->
-              Logger.info(
-                "Auto submit: finalized as :evaluated for guid #{resource_attempt_guid} and section slug #{section_slug}"
-              )
+            {:expired, cutoff} ->
+              replace_job(attempt, args, cutoff)
 
-              section = Sections.get_section_by(slug: section_slug)
-              user = Oli.Accounts.get_user!(resource_access.user_id)
-
-              case RewardHandoff.record_if_active_thompson(
-                     resource_attempt.id,
-                     resource_access.section_id
-                   ) do
-                :ok ->
-                  :ok
-
-                {:error, reason} ->
-                  Oli.Repo.rollback({:reward_processing_failed, reason})
-              end
-
-              Oli.Delivery.Snapshots.Worker.perform_now(part_attempt_guids, section_slug)
-
-              Logger.info(
-                "Auto submit: snapshots created for guid #{resource_attempt_guid} and section slug #{section_slug}"
-              )
-
-              if section.grade_passback_enabled do
-                Logger.info(
-                  "Auto submit: gradepassback STARTED for guid #{resource_attempt_guid} and section slug #{section_slug}"
-                )
-
-                result =
-                  Oli.Grading.send_score_to_lms(
-                    section,
-                    user,
-                    resource_access,
-                    Oli.Delivery.Attempts.PageLifecycle.GradeUpdateWorker.access_token_provider(
-                      section
-                    )
-                  )
-
-                Logger.info(
-                  "Auto submit: gradepassback FINISHED for guid #{resource_attempt_guid} and section slug #{section_slug}"
-                )
-
-                result
-              else
-                Logger.info(
-                  "Auto submit: gradepassback NOT ENABLED for guid #{resource_attempt_guid} and section slug #{section_slug}"
-                )
-
-                :ok
-              end
-
-            {:ok, _} ->
-              Logger.info(
-                "Auto submit: finalized not as :evaluated for guid #{resource_attempt_guid} and section slug #{section_slug}"
-              )
-
-              :ok
-
-            {:error, :already_submitted} ->
-              Logger.info(
-                "Auto submit: was already finalized for guid #{resource_attempt_guid} and section slug #{section_slug}"
-              )
-
-              section = Sections.get_section_by(slug: section_slug)
-              user = Oli.Accounts.get_user!(resource_access.user_id)
-
-              if section.grade_passback_enabled do
-                Logger.info(
-                  "Auto submit: gradepassback STARTED for guid #{resource_attempt_guid} and section slug #{section_slug}"
-                )
-
-                result =
-                  Oli.Grading.send_score_to_lms(
-                    section,
-                    user,
-                    resource_access,
-                    Oli.Delivery.Attempts.PageLifecycle.GradeUpdateWorker.access_token_provider(
-                      section
-                    )
-                  )
-
-                Logger.info(
-                  "Auto submit: gradepassback FINISHED for guid #{resource_attempt_guid} and section slug #{section_slug}"
-                )
-
-                result
-              else
-                Logger.info(
-                  "Auto submit: gradepassback NOT ENABLED for guid #{resource_attempt_guid} and section slug #{section_slug}"
-                )
-
-                :ok
-              end
-
-            {:error, error} ->
-              Logger.info(
-                "Auto submit: error #{inspect(error)} during finalization for guid #{resource_attempt_guid} and section slug #{section_slug}"
-              )
-
-              Oli.Repo.rollback(error)
+            {:continue, timing, _now} ->
+              replace_job(attempt, args, timing.cutoff)
           end
       end
-    end)
+    end
+    |> Repo.transaction()
+    |> broadcast_grade_update()
+  end
+
+  # Subscribers hear about the grade job only once it and the grade are committed.
+  defp broadcast_grade_update({:ok, {:grade_update, section_id, resource_access_id, job}}) do
+    GradeUpdateWorker.broadcast_queued(section_id, resource_access_id, job)
+    {:ok, :ok}
+  end
+
+  defp broadcast_grade_update(result), do: result
+
+  defp replace_job(attempt, args, cutoff) do
+    id =
+      case cutoff do
+        nil ->
+          nil
+
+        date ->
+          Worker.new(args, scheduled_at: add_slack(date)) |> Oban.insert!() |> Map.fetch!(:id)
+      end
+
+    {:ok, _} = Core.update_resource_attempt(attempt, %{auto_submit_job_id: id})
+    :ok
+  end
+
+  defp finalize(
+         %FinalizationContext{resource_attempt: resource_attempt, section_slug: section_slug} =
+           context
+       ) do
+    resource_attempt_guid = resource_attempt.attempt_guid
+
+    case Graded.finalize(context) do
+      {:ok,
+       %FinalizationSummary{
+         resource_access: resource_access,
+         part_attempt_guids: part_attempt_guids,
+         lifecycle_state: :evaluated
+       }} ->
+        Logger.info(
+          "Auto submit: finalized as :evaluated for guid #{resource_attempt_guid} and section slug #{section_slug}"
+        )
+
+        case RewardHandoff.record_if_active_thompson(
+               resource_attempt.id,
+               resource_access.section_id
+             ) do
+          :ok ->
+            :ok
+
+          {:error, reason} ->
+            Oli.Repo.rollback({:reward_processing_failed, reason})
+        end
+
+        Oli.Delivery.Snapshots.Worker.perform_now(part_attempt_guids, section_slug)
+
+        Logger.info(
+          "Auto submit: snapshots created for guid #{resource_attempt_guid} and section slug #{section_slug}"
+        )
+
+        # A separate job sends the grade after this commits, so a slow LMS never holds
+        # the attempt lock.
+        section = Sections.get_section_by(slug: section_slug)
+
+        case section.grade_passback_enabled do
+          true ->
+            {:ok, job} = GradeUpdateWorker.enqueue(section.id, resource_access.id, :inline)
+            {:grade_update, section.id, resource_access.id, job}
+
+          false ->
+            :ok
+        end
+
+      {:ok, _} ->
+        Logger.info(
+          "Auto submit: finalized not as :evaluated for guid #{resource_attempt_guid} and section slug #{section_slug}"
+        )
+
+        :ok
+
+      {:error, error} ->
+        Logger.info(
+          "Auto submit: error #{inspect(error)} during finalization for guid #{resource_attempt_guid} and section slug #{section_slug}"
+        )
+
+        Oli.Repo.rollback(error)
+    end
   end
 
   @doc """
-  Possibly schedules a finalization auto submit for a resource attempt. If the resource attempt
-  is not eligible for auto submit, then no job is scheduled. If the resource attempt is eligible
-  for auto submit, then a job is scheduled for the deadline and {:ok, job} is returned. If the
-  resource attempt is already past the deadline or if there is no deadline or late_submit == :allow
-  then {:ok, :not_scheduled} is returned.
+  Schedules a backup submission one minute after the effective deadline and
+  returns `{:ok, job_id}`. The extra minute gives the browser time to submit
+  and cancel the job. It does not extend the student's cutoff.
+
+  Returns `{:ok, :not_scheduled}` if the deadline has passed, there is no
+  deadline, or late submissions are allowed.
   """
   def maybe_schedule_auto_submit(
         effective_settings,
@@ -181,8 +171,6 @@ defmodule Oli.Delivery.Attempts.AutoSubmit.Worker do
       if DateTime.compare(deadline, DateTime.utc_now()) == :lt do
         {:ok, :not_scheduled}
       else
-        # we schedule the auto submit job 1 minute past the actual deadline to allow for a client side
-        # auto submit to take place and cancel this job.
         deadline_with_slack = add_slack(deadline)
 
         {:ok, job} =

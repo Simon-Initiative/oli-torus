@@ -50,7 +50,7 @@ columns an event sets; omitted columns are `NULL`, `{}`, or `[]`.
 | Authentication | `user_logged_in`, `author_logged_in`, `user_logged_out`, `author_logged_out`, `session_revoked` |
 | Account | `account_created`, `account_updated`, `account_locked`, `account_unlocked`, `author_account_link_changed`, `account_identity_linked`, `account_identity_unlinked`, `account_permissions_changed`, `section_creation_rights_changed`, `account_recovery_requested`, `account_credential_recovered`, `user_deleted`, `author_deleted`, `author_role_changed`, `preview_user_reset`, `account_internal_flag_changed` |
 | Project | `project_created`, `project_duplicated`, `project_imported`, `project_deleted`, `project_collaborator_changed`, `project_published` |
-| Assessment settings | `assessment_settings_changed`, `assessment_setting_changed` |
+| Assessment settings | `assessment_settings_changed`, `assessment_setting_changed`, `in_progress_time_extended` |
 | Student exceptions | `student_exception_created`, `student_exception_updated`, `student_exception_deleted` |
 | DOT and activation points | `dot_settings_changed`, `activation_settings_changed`, `instructor_ai_recommendation_changed` |
 | Remix | `section_remix_saved` |
@@ -1237,8 +1237,8 @@ Example:
 | Affected person | none |
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
-| Change fields | `allow_hints`, `assessment_mode`, `batch_scoring`, `end_date`, `explanation_strategy`, `feedback_mode`, `feedback_scheduled_date`, `grace_period`, `late_policy`, `late_start`, `late_submit`, `max_attempts`, `password` (secret), `replacement_strategy`, `retake_mode`, `review_submission`, `scoring_strategy_id`, `secure_delivery`, `start_date`, `time_limit` |
-| Detail keys | none |
+| Change fields | `allow_hints`, `assessment_mode`, `batch_scoring`, `end_date`, `explanation_strategy`, `feedback_mode`, `feedback_scheduled_date`, `grace_period`, `late_policy`, `late_start`, `late_submit`, `max_attempts`, `password` (secret), `replacement_strategy`, `retake_mode`, `review_submission`, `scheduling_type`, `scoring_strategy_id`, `secure_delivery`, `start_date`, `time_limit` |
+| Detail keys | `in_progress_attempts` |
 | Reference roles | none |
 | Status | active |
 
@@ -1260,6 +1260,7 @@ Example:
   "section_id": 301,
   "resource_id": 4512,
   "changes": {"max_attempts":{"after":3,"before":1,"operation":"set"},"time_limit":{"after":45,"before":0,"operation":"set","unit":"minutes"}},
+  "details": {"in_progress_attempts":{"extended":0,"shortened":12,"unchanged":3}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "assessment:4512:settings_changed",
@@ -1306,6 +1307,49 @@ Example:
 }
 ```
 
+### `in_progress_time_extended`
+
+**In-progress time extended.** An instructor added minutes to every attempt in progress on one assessment; the settings did not change.
+
+| Rule | Value |
+| --- | --- |
+| Actors | `user`, `author` |
+| Entity types | `resource` |
+| Required columns | `section_id`, `resource_id` |
+| At least one of | none |
+| Affected person | none |
+| Outcomes | `succeeded` |
+| No-op policy | `lifecycle` (written without changes) |
+| Change fields | `allow_hints`, `assessment_mode`, `batch_scoring`, `end_date`, `explanation_strategy`, `feedback_mode`, `feedback_scheduled_date`, `grace_period`, `late_policy`, `late_start`, `late_submit`, `max_attempts`, `password` (secret), `replacement_strategy`, `retake_mode`, `review_submission`, `scheduling_type`, `scoring_strategy_id`, `secure_delivery`, `start_date`, `time_limit` |
+| Detail keys | `minutes`, `in_progress_attempts` |
+| Reference roles | none |
+| Status | active |
+
+Example:
+
+```json
+{
+  "inserted_at": "2026-10-29T14:05:08.123456Z",
+  "occurred_at": "2026-10-29T14:05:08.123456Z",
+  "schema_version": 2,
+  "event_type": "in_progress_time_extended",
+  "outcome": "succeeded",
+  "actor_type": "user",
+  "user_id": 41,
+  "actor_snapshot": {"email":"grace.hopper@example.edu","id":41,"name":"Grace Hopper"},
+  "entity_type": "resource",
+  "entity_id": "4512",
+  "entity_snapshot": {"id":4512,"title":"Unit 1 Quiz"},
+  "section_id": 301,
+  "resource_id": 4512,
+  "details": {"in_progress_attempts":{"extended":28,"shortened":0,"unchanged":2},"minutes":20},
+  "source": "ui",
+  "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
+  "event_key": "assessment:4512:time_extended",
+  "search_text": "Grace Hopper grace.hopper@example.edu Unit 1 Quiz"
+}
+```
+
 ## Student exceptions
 
 ### `student_exception_created`
@@ -1322,7 +1366,7 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `lifecycle` (written without changes) |
 | Change fields | `assessment_mode`, `batch_scoring`, `end_date`, `explanation_strategy`, `feedback_mode`, `feedback_scheduled_date`, `grace_period`, `late_policy`, `late_start`, `late_submit`, `max_attempts`, `password` (secret), `replacement_strategy`, `retake_mode`, `review_submission`, `scoring_strategy_id`, `start_date`, `time_limit` |
-| Detail keys | none |
+| Detail keys | `in_progress_attempt` |
 | Reference roles | none |
 | Status | active |
 
@@ -1345,6 +1389,7 @@ Example:
   "section_id": 301,
   "resource_id": 4512,
   "changes": {"end_date":{"after":"2026-11-05T23:59:00Z","operation":"set"}},
+  "details": {"in_progress_attempt":{"change":"extended","cutoff":"2026-11-06T00:09:00Z","previous_cutoff":"2026-11-05T20:10:00Z"}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "exception:77:created",
@@ -1366,7 +1411,7 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
 | Change fields | `assessment_mode`, `batch_scoring`, `end_date`, `explanation_strategy`, `feedback_mode`, `feedback_scheduled_date`, `grace_period`, `late_policy`, `late_start`, `late_submit`, `max_attempts`, `password` (secret), `replacement_strategy`, `retake_mode`, `review_submission`, `scoring_strategy_id`, `start_date`, `time_limit` |
-| Detail keys | none |
+| Detail keys | `in_progress_attempt` |
 | Reference roles | none |
 | Status | active |
 
@@ -1389,6 +1434,7 @@ Example:
   "section_id": 301,
   "resource_id": 4512,
   "changes": {"max_attempts":{"after":3,"before":2,"operation":"set"},"password":{"changed":true,"operation":"set","redacted":true}},
+  "details": {"in_progress_attempt":{"change":"unchanged","cutoff":"2026-11-05T20:10:00Z","previous_cutoff":"2026-11-05T20:10:00Z"}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "exception:77:updated",
@@ -1410,7 +1456,7 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `lifecycle` (written without changes) |
 | Change fields | `assessment_mode`, `batch_scoring`, `end_date`, `explanation_strategy`, `feedback_mode`, `feedback_scheduled_date`, `grace_period`, `late_policy`, `late_start`, `late_submit`, `max_attempts`, `password` (secret), `replacement_strategy`, `retake_mode`, `review_submission`, `scoring_strategy_id`, `start_date`, `time_limit` |
-| Detail keys | none |
+| Detail keys | `in_progress_attempt` |
 | Reference roles | none |
 | Status | active |
 
@@ -1433,6 +1479,7 @@ Example:
   "section_id": 301,
   "resource_id": 4512,
   "changes": {"max_attempts":{"before":3,"operation":"set"}},
+  "details": {"in_progress_attempt":{"change":"shortened","cutoff":"2026-11-05T20:10:00Z","previous_cutoff":null}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "exception:77:deleted",
@@ -3240,7 +3287,7 @@ Example:
 | Outcomes | `succeeded` |
 | No-op policy | `skip` (an event with no changes is not written) |
 | Change fields | `end_date`, `end_datetime`, `graded_resource_policy`, `manually_scheduled`, `minimum_percentage`, `parent_id`, `removed_from_schedule`, `scheduling_type`, `source_resource_id`, `start_date`, `start_datetime`, `type` |
-| Detail keys | none |
+| Detail keys | `in_progress_attempts` |
 | Reference roles | none |
 | Status | active |
 
@@ -3262,6 +3309,7 @@ Example:
   "section_id": 301,
   "resource_id": 4512,
   "changes": {"scheduling_type":{"after":"due_by","before":"read_by","operation":"set"}},
+  "details": {"in_progress_attempts":{"extended":8,"shortened":0,"unchanged":2}},
   "source": "ui",
   "operation_id": "6f1c2a9e-4b7d-4c1e-9a53-2d8e7f0b1c34",
   "event_key": "schedule:4512:changed",

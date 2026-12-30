@@ -3003,6 +3003,22 @@ defmodule Oli.Delivery.SectionsTest do
       # Insert active resource attempt for Page 4
       initiate_resource_attempt(page_4, user, section, ~U[2024-04-22 23:00:00Z])
 
+      # A newer attempt on the same revision in another section must not leak into this one
+      other_section_access =
+        insert(:resource_access,
+          user: user,
+          section: insert(:section),
+          resource: page_4.resource
+        )
+
+      insert(:resource_attempt,
+        resource_access: other_section_access,
+        revision: page_4,
+        lifecycle_state: :evaluated,
+        extended_minutes: 30,
+        updated_at: DateTime.utc_now() |> DateTime.add(1, :day) |> DateTime.truncate(:second)
+      )
+
       [last_page, second_last_page] =
         Sections.get_last_completed_or_started_assignments(section, user.id, 2)
 
@@ -3012,6 +3028,7 @@ defmodule Oli.Delivery.SectionsTest do
       assert last_page.score == 5.0
       assert last_page.out_of == 10.0
       assert last_page.last_attempt_state == :active
+      assert last_page.last_attempt_extended_minutes == 0
 
       # Returns Page 3 since it is the second last completed page
       assert second_last_page.slug == page_3.slug
@@ -3074,6 +3091,23 @@ defmodule Oli.Delivery.SectionsTest do
       assert Enum.any?(result, fn {id, %{state: state}} ->
                id == page_2.resource_id and state == :active
              end)
+    end
+
+    test "includes the minutes the latest attempt was extended by", %{
+      section: section,
+      user: user,
+      page_2: page_2
+    } do
+      Oli.Repo.update_all(
+        from(a in Oli.Delivery.Attempts.Core.ResourceAttempt,
+          where: a.lifecycle_state == :active
+        ),
+        set: [extended_minutes: 20]
+      )
+
+      result = Map.new(Sections.get_last_attempt_per_page_id(section.slug, user.id))
+
+      assert %{state: :active, extended_minutes: 20} = result[page_2.resource_id]
     end
 
     test "returns an empty list when there are no attempts for the user", %{section: section} do

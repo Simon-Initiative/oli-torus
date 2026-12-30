@@ -172,10 +172,15 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
        ],
        [
          {:assessment_settings_changed, "Assessment settings changed",
-          "Section-level settings of one assessment were changed.", []},
+          "Section-level settings of one assessment were changed.",
+          detail_keys: ~w(in_progress_attempts)},
          {:assessment_setting_changed, "Assessment setting changed (history)",
           "Migrated history of one assessment setting change; never written by the application.",
-          v1_only: true}
+          v1_only: true, change_fields: Map.delete(Fields.assessment_settings(), :scheduling_type)},
+         {:in_progress_time_extended, "In-progress time extended",
+          "An instructor added minutes to every attempt in progress on one assessment; " <>
+            "the settings did not change.",
+          no_op: :lifecycle, detail_keys: ~w(minutes in_progress_attempts)}
        ]},
       {:student_exceptions, "Student exceptions",
        [
@@ -189,13 +194,13 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
        [
          {:student_exception_created, "Student exception created",
           "An instructor or admin created a per-student override for one assessment.",
-          no_op: :lifecycle},
+          no_op: :lifecycle, detail_keys: ~w(in_progress_attempt)},
          {:student_exception_updated, "Student exception updated",
           "An instructor or admin changed an existing per-student override (dates, attempts, " <>
-            "time limit, password) for one assessment.", []},
+            "time limit, password) for one assessment.", detail_keys: ~w(in_progress_attempt)},
          {:student_exception_deleted, "Student exception deleted",
           "A per-student override was removed; the student falls back to section settings.",
-          no_op: :lifecycle}
+          no_op: :lifecycle, detail_keys: ~w(in_progress_attempt)}
        ]},
       {:dot_activation, "DOT and activation points",
        [
@@ -407,7 +412,8 @@ defmodule Oli.Auditing.EventCatalog.Definitions do
          {:prerequisite_changed, "Prerequisite changed",
           "A prerequisite between resources was created, changed, or removed.", []},
          {:curriculum_schedule_changed, "Schedule changed",
-          "Scheduled dates of curriculum items were changed.", []}
+          "Scheduled dates of curriculum items were changed.",
+          detail_keys: ~w(in_progress_attempts)}
        ]},
       {:support_configuration, "Support configuration",
        [

@@ -54,14 +54,12 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion do
               </div>
             </button>
             <button
+              id="submit_answers"
               phx-click="finalize_attempt"
               class="w-[187.52px] h-[30px] px-5 py-2.5 bg-[#0062f2] rounded-md shadow justify-center items-center gap-2.5 inline-flex"
             >
               <div class="justify-end items-center gap-2 flex">
-                <div
-                  id="submit_answers"
-                  class="opacity-90 text-right text-white text-sm font-semibold leading-[14px] whitespace-nowrap"
-                >
+                <div class="opacity-90 text-right text-white text-sm font-semibold leading-[14px] whitespace-nowrap">
                   Yes, Finish The Attempt
                 </div>
               </div>

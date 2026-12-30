@@ -75,7 +75,11 @@ export const scheduleAppFlushChanges = createAsyncThunk(
         .join(', '),
     );
     try {
-      await updateSchedule(state.scheduler.sectionSlug, updates);
+      const response = await updateSchedule(state.scheduler.sectionSlug, updates);
+      if (response.refused) {
+        window.dispatchEvent(new Event('schedule-update-failed'));
+        return thunkAPI.rejectWithValue(response.refused);
+      }
       window.dispatchEvent(new Event('schedule-updated'));
     } catch (e) {
       console.error(e);
@@ -84,6 +88,20 @@ export const scheduleAppFlushChanges = createAsyncThunk(
     }
   },
 );
+
+/** Saves and then shows `url` in a new tab, which is closed again if nothing was saved. */
+export const saveAndOpenView = async (dispatch: (action: any) => any, url: string) => {
+  // Opened during the click: browsers block a tab opened after waiting for the save
+  const tab = window.open('', '_blank');
+  const result = await dispatch(scheduleAppFlushChanges());
+
+  if (!tab) return;
+  if (scheduleAppFlushChanges.fulfilled.match(result)) {
+    tab.location.href = url;
+  } else {
+    tab.close();
+  }
+};
 
 export const scheduleAppStartup = createAsyncThunk(
   'schedule/startup',

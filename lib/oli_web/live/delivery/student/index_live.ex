@@ -1420,7 +1420,7 @@ defmodule OliWeb.Delivery.Student.IndexLive do
       lesson.last_attempt_state,
       lesson.settings.time_limit,
       lesson.settings.late_submit,
-      lesson.end_date
+      lesson.settings.end_date
     )
   end
 
@@ -1429,7 +1429,8 @@ defmodule OliWeb.Delivery.Student.IndexLive do
       lesson.last_attempt_started_at,
       lesson.settings.time_limit,
       lesson.settings.late_submit,
-      lesson.end_date
+      lesson.settings.end_date,
+      lesson.last_attempt_extended_minutes
     )
   end
 

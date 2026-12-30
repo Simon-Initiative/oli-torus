@@ -48,6 +48,19 @@ export interface ScheduleUpdate {
   removed_from_schedule: boolean;
 }
 
+/** An exam whose new dates were refused, with its saved schedule. */
+export interface RefusedExam {
+  id: number;
+  title: string;
+  start_date: StringDate | null;
+  end_date: StringDate | null;
+  scheduling_type: SchedulingType;
+  manually_scheduled: boolean;
+  removed_from_schedule: boolean;
+  cut_off: string[];
+  marked_late: string[];
+}
+
 export const updateSchedule = async (sectionSlug: string, updates: ScheduleUpdate[]) => {
   const response = await fetch(apiUrl(sectionSlug), {
     method: 'PUT',
@@ -57,6 +70,10 @@ export const updateSchedule = async (sectionSlug: string, updates: ScheduleUpdat
     body: JSON.stringify({ updates }),
   });
   const data = await response.json();
+  // Nothing was saved: students are taking these exams and would lose time
+  if (data.error === 'shortens_in_progress') {
+    return { refused: data.exams as RefusedExam[] };
+  }
   if (!data.result || data.result !== 'success') {
     throw new Error('Could not update schedule ' + response);
   }

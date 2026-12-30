@@ -1,86 +1,177 @@
+import type { DeadlineReply } from 'data/persistence/page_lifecycle';
+import {
+  NOTICE_MS,
+  extensionNotice,
+  recallDeadline as recall,
+  rememberDeadline as remember,
+} from 'utils/deadline_notice';
+import { delaySubmission } from './delayed_submit';
+
+/** A pushed deadline change. Grace and the attempt are present when LessonLive pushes it. */
+export type DeadlineUpdate = DeadlineReply & {
+  gracePeriodInMins?: number | null;
+  attemptGuid?: string;
+};
+
+const MINUTE_MS = 60000;
+
+// LiveView removes the timer element before dispatching the push that removed the
+// deadline, so only this window listener sees that change.
+if (typeof window !== 'undefined') {
+  window.addEventListener('phx:deadline_changed', (event: Event) => {
+    const update = (event as CustomEvent<DeadlineUpdate>).detail;
+    if (update && update.deadline === null) remember(update.attemptGuid, null);
+  });
+}
+
+/**
+ * Runs the LiveView countdown for timed and end-date-only assessments.
+ *
+ * An instructor can move the deadline while the page is open. LessonLive pushes
+ * `deadline_changed` with the new absolute deadline, and the hook restarts the
+ * countdown. The extension shown to the student is measured from the last deadline
+ * this hook applied, not from the edit, so a browser that missed an update still
+ * shows the full change once. Replaying the same deadline shows nothing.
+ *
+ * If the countdown still reaches zero before an extension arrives, clicking Submit
+ * Answers would look like a voluntary early submission. Send the auto flag so
+ * LessonLive checks the current cutoff and can return updated timing to restore
+ * the form and resume the countdown.
+ */
 export const CountdownTimer = {
   mounted() {
-    const {
-      timerId,
-      submitButtonId,
-      timeOutInMins,
-      startTimeInMs,
-      effectiveTimeInMs,
-      gracePeriodInMins,
-      autoSubmit,
-    } = this.el.dataset;
+    const { effectiveTimeInMs, gracePeriodInMins, autoSubmit, submitButtonId, attemptGuid } =
+      this.el.dataset;
+    // The end-date timer has no grace attribute and only shows the final five minutes.
+    const timed = gracePeriodInMins !== undefined;
+    let grace = Number(gracePeriodInMins || 0) * MINUTE_MS;
+    let automatic = autoSubmit === 'true';
+    // Server-clock deadline last applied, for comparing instants across updates
+    let applied: number | null = effectiveTimeInMs ? Number(effectiveTimeInMs) : null;
+    let running = false;
+    // Whether a server push has placed the deadline on this device's clock yet
+    let synced = false;
+    let interval: ReturnType<typeof setInterval> | undefined;
+    let noticeTimeout: ReturnType<typeof setTimeout> | undefined;
+    let cancel: (() => void) | undefined;
+    let destroyed = false;
 
-    // Parse the dataset values
-    const parsedTimeOutInMs = parseInt(timeOutInMins, 10) * 60 * 1000;
-    const parsedStartTimeInMs = parseInt(startTimeInMs, 10);
-    const parsedEffectiveTimeInMs = parseInt(effectiveTimeInMs, 10);
-    const parsedGracePeriodInMs = parseInt(gracePeriodInMins, 10) * 60 * 1000;
-    const parsedAutoSubmit = autoSubmit === 'true';
+    // The notice lives beside the countdown so it is announced and visible even
+    // while the end-date countdown is hidden.
+    const display = document.createElement('span');
+    const notice = document.createElement('span');
+    notice.setAttribute('role', 'status');
+    notice.setAttribute('aria-live', 'polite');
+    notice.className = 'block text-base';
+    this.el.replaceChildren(display, notice);
 
-    countdownTimer(
-      timerId,
-      submitButtonId,
-      parsedTimeOutInMs,
-      parsedStartTimeInMs,
-      parsedEffectiveTimeInMs,
-      parsedGracePeriodInMs,
-      parsedAutoSubmit,
-    );
+    const stop = () => {
+      clearInterval(interval);
+      running = false;
+      cancel?.();
+      cancel = undefined;
+    };
+
+    // Minutes and seconds like the countdown, so the notice compares with it at a glance.
+    const announceExtension = (from: number | null | undefined, to: number | null) => {
+      const text = extensionNotice(from, to);
+      if (!text) return;
+      clearTimeout(noticeTimeout);
+      notice.textContent = text;
+      noticeTimeout = setTimeout(() => (notice.textContent = ''), NOTICE_MS);
+    };
+
+    const start = (deadline: number) => {
+      stop();
+      running = true;
+
+      const tick = () => {
+        const now = Date.now();
+        if (now < deadline) {
+          const visible = timed ? now < deadline - grace : deadline - now < 300000;
+          display.textContent = visible ? formatTimerMessage(deadline - grace, now) : '';
+          return;
+        }
+
+        clearInterval(interval);
+        running = false;
+        display.textContent = automatic ? '' : 'This is a late submission';
+        const button = document.getElementById(submitButtonId);
+        if (!automatic || !(button instanceof HTMLButtonElement) || button.disabled) return;
+
+        cancel = delaySubmission(button, (restore) => {
+          this.pushEvent('finalize_attempt', { auto: true }, (reply: DeadlineReply | null) => {
+            if (destroyed || !reply || !('deadline' in reply)) return;
+            restore();
+            cancel = undefined;
+            apply(reply);
+          });
+        });
+      };
+      interval = setInterval(tick, 1000);
+      tick();
+    };
+
+    const apply = (update: DeadlineUpdate) => {
+      // The end-date timer counts down to the deadline with grace already included,
+      // as it always has, so a pushed grace only applies to the timed display.
+      const newGrace =
+        !timed || update.gracePeriodInMins == null ? grace : update.gracePeriodInMins * MINUTE_MS;
+      const same =
+        update.deadline === applied && update.autoSubmit === automatic && newGrace === grace;
+      // Edge case: the device clock is off. The initial data attribute is a server
+      // instant, so mounting counts down against the device clock: with a clock two
+      // minutes fast, a 30-minute exam shows 28 minutes and auto-submits two minutes
+      // early. The first push carries serverTime, so apply it even when the deadline
+      // is unchanged; that corrects the countdown. Later identical pushes are replays.
+      if (same && running && synced) return;
+      synced = true;
+
+      announceExtension(applied, update.deadline);
+      applied = update.deadline;
+      remember(attemptGuid, applied);
+      automatic = update.autoSubmit;
+      grace = newGrace;
+
+      if (update.deadline === null) {
+        stop();
+        display.textContent = '';
+        return;
+      }
+
+      // Translate the remaining duration to the device clock, which may be off.
+      start(Date.now() + (update.deadline - update.serverTime));
+    };
+
+    this.handleEvent('deadline_changed', apply);
+
+    this.stopTimer = () => {
+      destroyed = true;
+      stop();
+      clearTimeout(noticeTimeout);
+    };
+    // A replaced element starts from fresh data; compare with what this tab last showed.
+    announceExtension(recall(attemptGuid), applied);
+    remember(attemptGuid, applied);
+    if (applied === null) return;
+    // Elixir already accounts for an earlier due date, student exceptions and
+    // grace. Recomputing from the original limit can undo an extension on mount.
+    start(applied);
+  },
+  destroyed() {
+    this.stopTimer();
   },
 };
 
-function countdownTimer(
-  timerId: string,
-  submitButtonId: string,
-  timeOutInMs: number,
-  startTimeInMs: number,
-  effectiveTimeInMs: number,
-  gracePeriodInMs: number,
-  autoSubmit: boolean,
-) {
-  const endTimeInMs = startTimeInMs + timeOutInMs; // Calculates the end of the time limit period
-  const graceEndTimeInMs = endTimeInMs + gracePeriodInMs; // Calculates grace period end time
-  const now = new Date().getTime();
-
-  if (now < effectiveTimeInMs) {
-    const interval = setInterval(function () {
-      const now = new Date().getTime();
-
-      if (now < endTimeInMs) {
-        // We are still within the time limit
-        const timerMessage = formatTimerMessage(endTimeInMs, now);
-        update(timerId, timerMessage);
-      } else if (now >= endTimeInMs && now < graceEndTimeInMs) {
-        // We are within the grace period
-        update(timerId, '');
-      } else {
-        // Both the time limit and grace period have expired
-        clearInterval(interval);
-        update(timerId, '');
-
-        autoSubmit ? do_auto_submit(submitButtonId) : update(timerId, 'This is a late submission');
-      }
-    }, 1000);
-  } else {
-    autoSubmit ? do_auto_submit(submitButtonId) : update(timerId, 'This is a late submission');
-  }
-}
-
-function do_auto_submit(submitButtonId: string) {
-  const submitButton = document.getElementById(submitButtonId);
-  submitButton ? submitButton.click() : console.error('Submit button not found');
-}
-
-function update(id: string, content: string) {
-  const element = document.getElementById(id);
-  element ? (element.innerHTML = content) : console.error('Element with id ' + id + ' not found');
-}
-
 export function formatTimerMessage(realDeadlineInMs: number, now: number) {
-  const distance = realDeadlineInMs - now;
+  return 'Time remaining: ' + formatDuration(realDeadlineInMs - now) + ' ';
+}
+
+/** Formats a duration as the countdown shows it, for example "28m 5s". */
+export function formatDuration(distance: number) {
   const minutes = Math.floor(distance / (1000 * 60));
   const seconds = Math.floor((distance % (1000 * 60)) / 1000);
-  return 'Time remaining: ' + minutes + 'm ' + seconds + 's ';
+  return minutes + 'm ' + seconds + 's';
 }
 
 export function hasExpired(realDeadlineInMs: number, now: number) {

@@ -2,8 +2,11 @@ defmodule OliWeb.SchedulingControllerTest do
   use OliWeb.ConnCase
   use Oban.Testing, repo: Oli.Repo
 
+  import Oli.Factory
+
   alias Oli.Seeder
   alias Oli.Delivery.Sections
+  alias OliWeb.Common.Utils
   alias OliWeb.Router.Helpers, as: Routes
 
   defp again(conn, user) do
@@ -58,6 +61,79 @@ defmodule OliWeb.SchedulingControllerTest do
         assert {event.actor_type, event.user_id, event.source} == {:user, user.id, :api}
         assert event.changes["end_date"]["after"] =~ "2024-01-02"
       end
+    end
+
+    test "refuses a schedule that takes time away from a student taking an exam", %{
+      conn: conn,
+      map: map
+    } do
+      user = map.teacher
+      index = Routes.scheduling_path(conn, :index, map.section.slug)
+      update = Routes.scheduling_path(conn, :update, map.section.slug)
+
+      %{"resources" => resources} = conn |> get(index) |> json_response(200)
+      [exam, other | _] = Enum.filter(resources, &(&1["resource_type_id"] == 1))
+      due = DateTime.utc_now() |> DateTime.add(2, :day) |> DateTime.truncate(:second)
+
+      {:ok, _} =
+        Sections.get_section_resource(map.section.id, exam["resource_id"])
+        |> put_section_resource_fields(%{
+          graded: true,
+          scheduling_type: :due_by,
+          end_date: due,
+          late_submit: :disallow
+        })
+
+      Oli.Delivery.DepotCoordinator.clear(
+        Oli.Delivery.Sections.SectionResourceDepot.depot_desc(),
+        map.section.id
+      )
+
+      student = insert(:user, given_name: "Ana", family_name: "Lopez")
+
+      access =
+        insert(:resource_access,
+          section: map.section,
+          user: student,
+          resource: Oli.Repo.get!(Oli.Resources.Resource, exam["resource_id"])
+        )
+
+      insert(:resource_attempt,
+        resource_access: access,
+        revision: insert(:revision, graded: true)
+      )
+
+      %{"resources" => saved} = conn |> again(user) |> get(index) |> json_response(200)
+      find = fn list, id -> Enum.find(list, &(&1["id"] == id)) end
+
+      # The scheduler sends local times
+      earlier =
+        due
+        |> DateTime.add(-1, :day)
+        |> DateTime.shift_zone!("America/New_York")
+        |> Calendar.strftime("%Y-%m-%d %H:%M:%S")
+
+      updates = [
+        Map.put(find.(saved, exam["id"]), "end_date", earlier),
+        Map.put(find.(saved, other["id"]), "end_date", "2030-01-02")
+      ]
+
+      conn = conn |> again(user) |> put(update, %{"updates" => updates})
+
+      assert %{"result" => "error", "error" => "shortens_in_progress", "exams" => [refused]} =
+               json_response(conn, 409)
+
+      assert refused ==
+               saved
+               |> find.(exam["id"])
+               |> Map.take(
+                 ~w(id title start_date end_date scheduling_type manually_scheduled removed_from_schedule)
+               )
+               |> Map.merge(%{"cut_off" => [Utils.name(student)], "marked_late" => []})
+
+      # The whole save is rolled back, the unrelated page included
+      %{"resources" => after_save} = conn |> again(user) |> get(index) |> json_response(200)
+      assert after_save == saved
     end
 
     test "can access and clear scheduled resources", %{

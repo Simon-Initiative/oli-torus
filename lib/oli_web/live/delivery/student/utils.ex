@@ -23,6 +23,25 @@ defmodule OliWeb.Delivery.Student.Utils do
   alias OliWeb.Common.SessionContext
   alias Oli.Experiments.XAPI.Attributions, as: ExperimentAttributions
 
+  @doc """
+  Builds the timing shared by LiveView hooks and the adaptive React client.
+
+  Both timestamps are Unix milliseconds. Subtracting `serverTime` from `deadline`
+  gives the remaining duration even when the device clock is off.
+
+  If the instructor removes the only time limit, `deadline` becomes nil and the
+  client stops the timer. If the instructor allows late work instead, the deadline
+  stays in place and `autoSubmit` becomes false. The student can keep working
+  after the deadline, but their submission may be marked late.
+  """
+  def deadline_reply(timing, now) do
+    %{
+      deadline: timing.deadline && DateTime.to_unix(timing.deadline, :millisecond),
+      autoSubmit: timing.auto_submit,
+      serverTime: DateTime.to_unix(now, :millisecond)
+    }
+  end
+
   attr :page_context, Oli.Delivery.Page.PageContext
   attr :ctx, SessionContext
   attr :objectives, :list
@@ -1116,6 +1135,8 @@ defmodule OliWeb.Delivery.Student.Utils do
     - `time_limit`: The time limit in minutes for the attempt.
     - `late_submit`: The policy for late submission, either `:allow` or `:disallow`.
     - `end_date`: The `DateTime` representing the end date of the resource.
+    - `extended_minutes`: Minutes an instructor added to the attempt with "Extend time", added
+      to the result whichever limit binds.
 
     ## Returns:
     - The effective expiration date for the attempt, which is the earlier of the time limit expiration and the end date (for the case late submissions are not allowed).
@@ -1128,9 +1149,27 @@ defmodule OliWeb.Delivery.Student.Utils do
         iex> effective_attempt_expiration_date(~U[2024-05-12T00:00:00Z], 15, :disallow, ~U[2024-05-12T00:30:00Z])
         ~U[2024-05-12 00:15:00Z]
   """
-  @spec effective_attempt_expiration_date(DateTime.t(), integer(), atom(), DateTime.t()) ::
-          DateTime.t()
-  def effective_attempt_expiration_date(inserted_at, time_limit, late_submit, end_date) do
+  @spec effective_attempt_expiration_date(
+          DateTime.t(),
+          integer(),
+          atom(),
+          DateTime.t(),
+          non_neg_integer()
+        ) :: DateTime.t() | nil
+  def effective_attempt_expiration_date(
+        inserted_at,
+        time_limit,
+        late_submit,
+        end_date,
+        extended_minutes \\ 0
+      ) do
+    case expiration_date(inserted_at, time_limit, late_submit, end_date) do
+      nil -> nil
+      date -> DateTime.add(date, extended_minutes, :minute)
+    end
+  end
+
+  defp expiration_date(inserted_at, time_limit, late_submit, end_date) do
     case {inserted_at, time_limit, late_submit, end_date} do
       {_inserted_at, 0, :disallow, end_date} ->
         end_date
@@ -1141,9 +1180,11 @@ defmodule OliWeb.Delivery.Student.Utils do
       {inserted_at, time_limit, :disallow, end_date} when time_limit > 0 ->
         datetime_with_limit = Timex.shift(inserted_at, minutes: time_limit)
 
-        if DateTime.compare(datetime_with_limit, end_date) == :lt,
-          do: datetime_with_limit,
-          else: end_date
+        # without an end date only the time limit applies
+        case end_date && DateTime.compare(datetime_with_limit, end_date) do
+          result when result in [nil, :lt] -> datetime_with_limit
+          _ -> end_date
+        end
     end
   end
 

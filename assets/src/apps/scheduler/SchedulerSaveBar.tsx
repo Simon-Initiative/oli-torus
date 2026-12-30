@@ -9,6 +9,7 @@ import React, {
 } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { debounce } from 'lodash';
+import { SAVE_BUTTON_ID } from './RefusedSaveDialog';
 import {
   dateWithTimeLabel,
   dateWithoutTimeLabel,
@@ -269,6 +270,7 @@ export const ScheduleSaveBar: React.FC<SaveIndicatorProps> = ({ onSave }) => {
               You have unsaved changes
             </div>
             <button
+              id={SAVE_BUTTON_ID}
               className="bg-delivery-primary px-5 py-3 text-delivery-body rounded-md text-ellipsis overflow-hidden whitespace-nowrap h-12"
               onClick={onSave}
             >

@@ -89,7 +89,7 @@ defmodule Oli.Delivery.Settings.AuditedStudentExceptionsTest do
       assert is_nil(updated_attempt.auto_submit_job_id)
     end
 
-    test "creates an auto submit job when an exception changes late policy to disallow", %{
+    test "rejects an exception that disallows late submission in the middle of an attempt", %{
       section: section,
       user1: user,
       graded_page1: graded_page1,
@@ -114,23 +114,34 @@ defmodule Oli.Delivery.Settings.AuditedStudentExceptionsTest do
       attempt = Core.get_resource_attempt_by(attempt_guid: attempt.attempt_guid)
       assert is_nil(attempt.auto_submit_job_id)
 
-      assert {:ok, _updated_exception} =
+      assert {:error, {:shortens_in_progress, _}} =
                set_exception(section, resource_id, user.id, %{
                  late_policy: :disallow_late_start_and_late_submit
                })
 
       updated_attempt = Core.get_resource_attempt_by(attempt_guid: attempt.attempt_guid)
-      refute is_nil(updated_attempt.auto_submit_job_id)
+      assert is_nil(updated_attempt.auto_submit_job_id)
+    end
 
+    test "creates the missing auto submit job when an exception gives more time", %{
+      section: section,
+      user1: user,
+      graded_page1: graded_page1,
+      attempt1: attempt
+    } do
+      resource_id = graded_page1.resource.id
+      new_due_date = DateTime.utc_now() |> DateTime.add(2, :day) |> DateTime.truncate(:second)
+
+      assert {:ok, 1} =
+               Oli.Delivery.Settings.AutoSubmitCustodian.cancel(section.id, resource_id, user.id)
+
+      assert {:ok, _exception} =
+               set_exception(section, resource_id, user.id, %{due_date: new_due_date})
+
+      updated_attempt = Core.get_resource_attempt_by(attempt_guid: attempt.attempt_guid)
       new_job = Repo.get!(Oban.Job, updated_attempt.auto_submit_job_id)
       assert new_job.state == "scheduled"
-
-      effective_settings = Settings.get_combined_settings(updated_attempt)
-
-      expected_deadline =
-        Settings.determine_effective_deadline(updated_attempt, effective_settings)
-
-      assert DateTime.compare(new_job.scheduled_at, Worker.add_slack(expected_deadline)) == :eq
+      assert DateTime.compare(new_job.scheduled_at, Worker.add_slack(new_due_date)) == :eq
     end
   end
 

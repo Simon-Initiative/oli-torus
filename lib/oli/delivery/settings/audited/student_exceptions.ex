@@ -15,12 +15,8 @@ defmodule Oli.Delivery.Settings.Audited.StudentExceptions do
 
   alias Ecto.Multi
   alias Oli.Auditing.{Changes, Command, Context, EntityId}
-  alias Oli.Delivery.Attempts.AutoSubmit.Worker
-  alias Oli.Delivery.Attempts.Core
-  alias Oli.Delivery.Sections
-  alias Oli.Delivery.Sections.Section
-  alias Oli.Delivery.Settings
-  alias Oli.Delivery.Settings.{AutoSubmitCustodian, StudentException}
+  alias Oli.Delivery.Sections.{Section, SectionResource}
+  alias Oli.Delivery.Settings.{InProgressDeadlines, StudentException, TimeReductionGuard}
   alias Oli.Delivery.Settings.Audited.Support
 
   @supported_attrs [
@@ -48,22 +44,30 @@ defmodule Oli.Delivery.Settings.Audited.StudentExceptions do
 
   # Create or update
 
+  @doc "Writes an override and reconciles the student's open attempts in the same transaction."
   def set(%Context{} = context, %Section{} = section, resource_id, user_id, attrs, opts) do
     with {:ok, attrs} <- normalize(attrs) do
       required = Keyword.get(opts, :required, [])
 
-      Command.run(:exception, fn multi ->
+      Command.run(:result, fn multi ->
         multi
+        |> lock_resource(section.id, resource_id)
         |> Multi.run(:before, fn _repo, _changes ->
           {:ok, lock(section.id, resource_id, [user_id]) |> List.first()}
         end)
         |> Multi.run(:exception, fn repo, %{before: before} ->
           write(repo, section, before, resource_id, user_id, attrs, required)
         end)
-        |> Multi.run(:event, fn _repo, %{before: before, exception: exception} ->
-          record(context, [set_proposal(before, exception)])
+        |> Multi.run(:result, fn repo,
+                                 %{resource: resource, before: before, exception: exception} ->
+          reconcile(repo, section, resource, [{user_id, before, exception}], exception)
+        end)
+        |> Multi.run(:event, fn _repo,
+                                %{before: before, exception: exception, result: {_, _, effects}} ->
+          record(context, [set_proposal(before, exception, effects)])
         end)
       end)
+      |> publish()
     end
   end
 
@@ -76,23 +80,31 @@ defmodule Oli.Delivery.Settings.Audited.StudentExceptions do
     |> repo.insert()
   end
 
-  defp write(repo, section, %StudentException{} = before, _resource_id, _user_id, attrs, required) do
-    with :ok <- maybe_maintain_auto_submit(section, before, attrs) do
-      before |> StudentException.changeset(attrs, required) |> repo.update()
-    end
+  defp write(
+         repo,
+         _section,
+         %StudentException{} = before,
+         _resource_id,
+         _user_id,
+         attrs,
+         required
+       ) do
+    before |> StudentException.changeset(attrs, required) |> repo.update()
   end
 
-  defp set_proposal(nil, exception),
-    do: proposal(exception, :created, Changes.diff(nil, overrides(exception), policy()))
+  defp set_proposal(nil, exception, effects),
+    do: proposal(exception, :created, Changes.diff(nil, overrides(exception), policy()), effects)
 
-  defp set_proposal(before, exception),
-    do: proposal(exception, :updated, Changes.diff(before, exception, policy()))
+  defp set_proposal(before, exception, effects),
+    do: proposal(exception, :updated, Changes.diff(before, exception, policy()), effects)
 
   # Removal
 
+  @doc "Restores inherited deadlines for the students whose overrides were removed."
   def remove(%Context{} = context, %Section{} = section, resource_id, user_ids) do
-    Command.run(:removed, fn multi ->
+    Command.run(:result, fn multi ->
       multi
+      |> lock_resource(section.id, resource_id)
       |> Multi.run(:before, fn _repo, _changes ->
         {:ok, lock(section.id, resource_id, user_ids)}
       end)
@@ -101,14 +113,79 @@ defmodule Oli.Delivery.Settings.Audited.StudentExceptions do
         {count, _} = repo.delete_all(from(se in StudentException, where: se.id in ^ids))
         {:ok, count}
       end)
-      |> Multi.run(:event, fn _repo, %{before: rows} ->
+      |> Multi.run(:result, fn repo, %{resource: resource, before: rows, removed: count} ->
+        reconcile(repo, section, resource, Enum.map(rows, &{&1.user_id, &1, nil}), count)
+      end)
+      |> Multi.run(:event, fn _repo, %{before: rows, result: {_, _, effects}} ->
         record(
           context,
-          Enum.map(rows, &proposal(&1, :deleted, Changes.diff(overrides(&1), nil, policy())))
+          Enum.map(
+            rows,
+            &proposal(&1, :deleted, Changes.diff(overrides(&1), nil, policy()), effects)
+          )
         )
       end)
     end)
+    |> publish()
   end
+
+  # Lock the resource before exceptions and attempts, including when the exception
+  # does not exist yet. This serializes the write with starts and section edits.
+  defp lock_resource(multi, section_id, resource_id) do
+    Multi.run(multi, :resource, fn repo, _ ->
+      query =
+        from sr in SectionResource,
+          where: sr.section_id == ^section_id and sr.resource_id == ^resource_id,
+          lock: "FOR NO KEY UPDATE"
+
+      {:ok, repo.one(query)}
+    end)
+  end
+
+  # Runs before the audit so each event can carry its student's open-attempt effect.
+  defp reconcile(repo, section, resource, changes, result) do
+    previous =
+      for {id, old, new} <- changes,
+          InProgressDeadlines.timing_changed?(
+            old || %StudentException{},
+            new || %StudentException{}
+          ),
+          into: %{},
+          do: {id, old}
+
+    case resource && map_size(previous) > 0 do
+      true ->
+        # A SERIALIZABLE start may already have a snapshot that predates the
+        # exception. A lock alone would let it read stale overrides after waiting.
+        # A new row version makes its FOR SHARE retry without changing settings.
+        from(sr in SectionResource,
+          where: sr.id == ^resource.id,
+          update: [set: [updated_at: sr.updated_at]]
+        )
+        |> repo.update_all([])
+
+        # Time reduction guard
+        check = &TimeReductionGuard.check/1
+
+        with {:ok, summary, effects} <-
+               InProgressDeadlines.reconcile_exceptions(section, resource, previous, check) do
+          {:ok, {result, summary, effects}}
+        end
+
+      _ ->
+        {:ok, {result, nil, %{}}}
+    end
+  end
+
+  defp publish({:ok, {result, summary, _effects}}) do
+    maybe_broadcast(summary)
+    {:ok, result}
+  end
+
+  defp publish(error), do: error
+
+  defp maybe_broadcast(nil), do: :ok
+  defp maybe_broadcast(summary), do: InProgressDeadlines.broadcast(summary)
 
   # Reads and events
 
@@ -131,7 +208,7 @@ defmodule Oli.Delivery.Settings.Audited.StudentExceptions do
     end
   end
 
-  defp proposal(%StudentException{} = exception, verb, changes) do
+  defp proposal(%StudentException{} = exception, verb, changes, effects) do
     %{section_id: section_id, resource_id: resource_id, user_id: user_id} = exception
 
     %{
@@ -142,9 +219,31 @@ defmodule Oli.Delivery.Settings.Audited.StudentExceptions do
       scope: %{section_id: section_id, resource_id: resource_id},
       affected: {:user, user_id},
       event_key: "student_exception:#{section_id}:#{resource_id}:#{user_id}:#{verb}",
+      details: effect_details(effects, user_id),
       changes: changes
     }
   end
+
+  # Present only when the student's timing changed while they had an open attempt.
+  # Both cutoffs give the net extension; nil means no mandatory cutoff.
+  defp effect_details(effects, user_id) do
+    case Map.fetch(effects, user_id) do
+      {:ok, effect} ->
+        %{
+          "in_progress_attempt" => %{
+            "change" => Atom.to_string(effect.change),
+            "previous_cutoff" => iso8601(effect.previous_cutoff),
+            "cutoff" => iso8601(effect.cutoff)
+          }
+        }
+
+      :error ->
+        %{}
+    end
+  end
+
+  defp iso8601(nil), do: nil
+  defp iso8601(%DateTime{} = instant), do: DateTime.to_iso8601(instant)
 
   # The overrides an exception sets: the fields with a value.
   defp overrides(%StudentException{} = exception) do
@@ -212,107 +311,4 @@ defmodule Oli.Delivery.Settings.Audited.StudentExceptions do
   end
 
   defp normalize_late_policy(attrs), do: attrs
-
-  # Auto-submit maintenance of an update, inside its transaction
-
-  defp maybe_maintain_auto_submit(_section, _student_exception, attrs)
-       when not is_map_key(attrs, :end_date) and not is_map_key(attrs, :late_policy) and
-              not is_map_key(attrs, :late_submit) and not is_map_key(attrs, :grace_period) and
-              not is_map_key(attrs, :time_limit),
-       do: :ok
-
-  defp maybe_maintain_auto_submit(section, student_exception, attrs) do
-    case active_attempt(section, student_exception) do
-      nil ->
-        :ok
-
-      attempt ->
-        old_settings = Settings.get_combined_settings(attempt)
-        new_settings = new_effective_settings(section, student_exception, attempt, attrs)
-
-        old_deadline = Settings.determine_effective_deadline(attempt, old_settings)
-        new_deadline = Settings.determine_effective_deadline(attempt, new_settings)
-
-        old_needs_auto_submit = needs_auto_submit?(old_settings, old_deadline)
-        new_needs_auto_submit = needs_auto_submit?(new_settings, new_deadline)
-
-        cond do
-          new_needs_auto_submit and is_nil(attempt.auto_submit_job_id) ->
-            schedule_auto_submit(section, attempt, new_settings)
-
-          new_needs_auto_submit and
-              (not old_needs_auto_submit or deadline_changed?(old_deadline, new_deadline)) ->
-            case AutoSubmitCustodian.adjust(
-                   section.id,
-                   student_exception.resource_id,
-                   old_deadline || new_deadline,
-                   new_deadline,
-                   student_exception.user_id
-                 ) do
-              {:ok, _count} -> :ok
-              error -> error
-            end
-
-          not new_needs_auto_submit and not is_nil(attempt.auto_submit_job_id) ->
-            case AutoSubmitCustodian.cancel(
-                   section.id,
-                   student_exception.resource_id,
-                   student_exception.user_id
-                 ) do
-              {:ok, _count} -> :ok
-              error -> error
-            end
-
-          true ->
-            :ok
-        end
-    end
-  end
-
-  defp active_attempt(section, student_exception) do
-    case Core.get_latest_resource_attempt(
-           student_exception.resource_id,
-           section.slug,
-           student_exception.user_id
-         ) do
-      %{lifecycle_state: :active} = attempt -> attempt
-      _ -> nil
-    end
-  end
-
-  defp new_effective_settings(section, student_exception, attempt, attrs) do
-    updated_exception =
-      student_exception
-      |> StudentException.changeset(attrs)
-      |> Ecto.Changeset.apply_changes()
-
-    section_resource = Sections.get_section_resource(section.id, student_exception.resource_id)
-
-    Settings.combine(attempt.revision, section_resource, updated_exception)
-  end
-
-  defp needs_auto_submit?(effective_settings, deadline) do
-    effective_settings.late_submit == :disallow and not is_nil(deadline)
-  end
-
-  defp deadline_changed?(nil, nil), do: false
-  defp deadline_changed?(nil, _), do: true
-  defp deadline_changed?(_, nil), do: true
-
-  defp deadline_changed?(old_deadline, new_deadline) do
-    DateTime.compare(old_deadline, new_deadline) != :eq
-  end
-
-  defp schedule_auto_submit(section, attempt, effective_settings) do
-    case Worker.maybe_schedule_auto_submit(effective_settings, section.slug, attempt, nil) do
-      {:ok, :not_scheduled} ->
-        :ok
-
-      {:ok, auto_submit_job_id} ->
-        case Core.update_resource_attempt(attempt, %{auto_submit_job_id: auto_submit_job_id}) do
-          {:ok, _attempt} -> :ok
-          error -> error
-        end
-    end
-  end
 end

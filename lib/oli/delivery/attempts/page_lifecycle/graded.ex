@@ -66,6 +66,9 @@ defmodule Oli.Delivery.Attempts.PageLifecycle.Graded do
       # current attempt, we need to start a new attempt to pick up the new page revision.
       if page_revision.id !== latest_resource_attempt.revision_id and
            !effective_settings.batch_scoring do
+        settings = Settings.lock_for_attempt_start(page_revision, section_slug, user.id)
+        visit_context = %{visit_context | effective_settings: settings}
+
         # We have to mark the current attempt as :evaluated so that we can start a new one
         now = DateTime.utc_now()
 

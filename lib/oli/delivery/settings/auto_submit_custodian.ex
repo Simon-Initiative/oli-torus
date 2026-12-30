@@ -172,35 +172,27 @@ defmodule Oli.Delivery.Settings.AutoSubmitCustodian do
     |> Repo.all()
   end
 
-  # bulk change the auto_submit_job_id for a set of resource attempts from the
-  # old job id to the newly scheduled job id
   defp update_job_ids(entries, new_jobs) do
-    {values, params, _} =
-      Enum.zip(entries, new_jobs)
-      |> Enum.reduce({[], [], 0}, fn {%{attempt_id: attempt_id}, %{id: job_id}},
-                                     {values, params, i} ->
-        {
-          values ++ ["($#{i + 1}::bigint, $#{i + 2}::bigint)"],
-          params ++ [attempt_id, job_id],
-          i + 2
-        }
-      end)
+    link_jobs(Enum.zip_with(entries, new_jobs, fn entry, job -> {entry.attempt_id, job.id} end))
+  end
 
-    values = Enum.join(values, ",")
+  @doc "Links or clears auto-submit jobs for {attempt_id, job_id} pairs in one statement."
+  def link_jobs([]), do: :ok
 
-    sql = """
-      UPDATE resource_attempts
-      SET
-        auto_submit_job_id = batch_values.auto_submit_job_id,
-        updated_at = NOW()
-      FROM (
-          VALUES
-          #{values}
-      ) AS batch_values (id, auto_submit_job_id)
-      WHERE resource_attempts.id = batch_values.id
-    """
+  def link_jobs(pairs) do
+    {attempt_ids, job_ids} = Enum.unzip(pairs)
 
-    {:ok, _} = Ecto.Adapters.SQL.query(Oli.Repo, sql, params)
+    Repo.query!(
+      """
+      UPDATE resource_attempts AS a
+      SET auto_submit_job_id = batch.job_id, updated_at = NOW()
+      FROM unnest($1::bigint[], $2::bigint[]) AS batch(id, job_id)
+      WHERE a.id = batch.id
+      """,
+      [attempt_ids, job_ids]
+    )
+
+    :ok
   end
 
   # Clear the auto_submit_job_id for a set of resource attempts

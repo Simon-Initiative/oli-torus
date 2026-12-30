@@ -18,9 +18,12 @@ defmodule Oli.Delivery.Sections.Audited.Schedule do
   alias Oli.Delivery.Sections.{Scheduling, Section, SectionCache, SectionResource}
   alias Oli.Delivery.Sections.SectionResourceDepot
   alias Oli.Delivery.Sections.Audited.Support
+  alias Oli.Delivery.Settings.InProgressDeadlines
+  alias Oli.Delivery.Settings.TimeReductionGuard
   alias Oli.Repo
   alias Oli.Resources.Revision
 
+  @doc "Reconciles open attempts using the schedule actually returned by the update."
   def update(%Context{} = context, %Section{} = section, updates, timezone) do
     with false <- Repo.in_transaction?(),
          {:ok, sql, params, ids} <-
@@ -29,8 +32,10 @@ defmodule Oli.Delivery.Sections.Audited.Schedule do
         with {:ok, _section} <- Support.lock_section(section.id),
              before = schedule(section.id, :id, ids),
              {:ok, result} <- write_schedule(sql, section.id, params),
-             :ok <- record(context, section.id, before, written(result, before)) do
-          result.num_rows
+             after_write = written(result, before),
+             {:ok, summary, counts} <- reconcile(section, before, after_write),
+             :ok <- record(context, section.id, before, after_write, counts) do
+          {result.num_rows, summary}
         else
           {:error, reason} -> Repo.rollback(reason)
         end
@@ -42,13 +47,14 @@ defmodule Oli.Delivery.Sections.Audited.Schedule do
 
       # Nothing to write: the caches are cleared, as before, and nothing is recorded
       {:ok, :empty} ->
-        invalidate({:ok, 0}, section)
+        invalidate({:ok, {0, nil}}, section)
 
       {:error, _reason} = error ->
         error
     end
   end
 
+  @doc "Clears dates and recomputes any remaining individual or time-limit cutoffs."
   def clear(%Context{} = context, %Section{} = section) do
     case Repo.in_transaction?() do
       true ->
@@ -59,8 +65,10 @@ defmodule Oli.Delivery.Sections.Audited.Schedule do
           with {:ok, _section} <- Support.lock_section(section.id),
                before = schedule(section.id, :dated, nil),
                {count, rows} <- clear_dates(Map.keys(before)),
-               :ok <- record(context, section.id, before, cleared(rows, before)) do
-            count
+               after_write = cleared(rows, before),
+               {:ok, summary, counts} <- reconcile(section, before, after_write),
+               :ok <- record(context, section.id, before, after_write, counts) do
+            {count, summary}
           else
             {:error, reason} -> Repo.rollback(reason)
           end
@@ -96,13 +104,44 @@ defmodule Oli.Delivery.Sections.Audited.Schedule do
     end)
   end
 
-  defp invalidate({:ok, _count} = result, section) do
+  # A start-date shift can move the end date too. Compare the persisted schedule
+  # against the locked settings so time limits and student overrides still apply.
+  # Runs before the audit so each event can carry its open-attempt counts.
+  defp reconcile(section, before, after_write) do
+    # Time reduction guard: nothing of the schedule is saved if any change takes time away
+    InProgressDeadlines.reconcile_bulk(
+      section,
+      pairs(before, after_write),
+      &TimeReductionGuard.check/1
+    )
+  end
+
+  defp pairs(before, after_write) do
+    for {id, schedule} <- after_write do
+      resource = Map.fetch!(before, id)
+      {resource, Map.merge(resource, schedule)}
+    end
+  end
+
+  defp invalidate({:ok, {count, summary}}, section) do
     SectionCache.clear(section.slug)
     DepotCoordinator.clear(SectionResourceDepot.depot_desc(), section.id)
-    result
+    maybe_broadcast(summary)
+    {:ok, count}
   end
 
   defp invalidate(error, _section), do: error
+
+  # Open-attempt counts only when the change could move a cutoff, as for settings edits.
+  defp impact_details(old, new, counts) do
+    case InProgressDeadlines.timing_changed?(old, Map.merge(old, new)) do
+      true -> InProgressDeadlines.audit_details(Map.get(counts, old.resource_id))
+      false -> %{}
+    end
+  end
+
+  defp maybe_broadcast(nil), do: :ok
+  defp maybe_broadcast(summary), do: InProgressDeadlines.broadcast(summary)
 
   # The schedule the `UPDATE` returned, by ID, loaded into the schedule's types (so it compares
   # with the before-state) and completed with the resource and title, which it does not change.
@@ -135,21 +174,11 @@ defmodule Oli.Delivery.Sections.Audited.Schedule do
       order_by: sr.id,
       # Only the section resources: the revision is on the nullable side of the join
       lock: "FOR NO KEY UPDATE OF s0",
-      select:
-        {sr.id,
-         %{
-           resource_id: sr.resource_id,
-           title: coalesce(sr.title, rev.title),
-           scheduling_type: sr.scheduling_type,
-           start_date: sr.start_date,
-           end_date: sr.end_date,
-           manually_scheduled: sr.manually_scheduled,
-           removed_from_schedule: sr.removed_from_schedule
-         }}
+      select: {sr, coalesce(sr.title, rev.title)}
     )
     |> schedule_filter(filter, ids)
     |> Repo.all()
-    |> Map.new()
+    |> Map.new(fn {resource, title} -> {resource.id, %{resource | title: title}} end)
   end
 
   defp schedule_filter(query, :id, ids), do: from(sr in query, where: sr.id in ^ids)
@@ -157,7 +186,7 @@ defmodule Oli.Delivery.Sections.Audited.Schedule do
   defp schedule_filter(query, :dated, _ids),
     do: from(sr in query, where: not is_nil(sr.start_date) or not is_nil(sr.end_date))
 
-  defp record(context, section_id, before, after_write) do
+  defp record(context, section_id, before, after_write, counts) do
     proposals =
       Enum.flat_map(before, fn {id, old} ->
         new = Map.fetch!(after_write, id)
@@ -176,6 +205,7 @@ defmodule Oli.Delivery.Sections.Audited.Schedule do
                    %{title: new.title}},
                 scope: %{section_id: section_id, resource_id: new.resource_id},
                 event_key: "schedule:#{new.resource_id}:changed",
+                details: impact_details(old, new, counts),
                 changes: changes
               }
             ]

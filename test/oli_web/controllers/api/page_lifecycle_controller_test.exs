@@ -43,6 +43,74 @@ defmodule OliWeb.PageLifecycleTest do
     end
   end
 
+  describe "graded finalization" do
+    setup [:setup_session]
+
+    test "retrying an automatic submission after a lost response confirms the original submission",
+         %{conn: conn, map: map} do
+      params = assert_finalization(conn, map, :expired)
+      original = Oli.Repo.reload!(map.ungraded_page_user1_attempt1)
+
+      assert %{"commandResult" => "failure", "reason" => "already_submitted"} =
+               post(conn, Routes.page_lifecycle_path(conn, :transition), params)
+               |> json_response(200)
+
+      assert Oli.Repo.reload!(original) == original
+    end
+
+    for mode <- [:early, :expired, :intentional, :unbounded] do
+      test "finalize #{mode}", %{conn: conn, map: map} do
+        assert_finalization(conn, map, unquote(mode))
+      end
+    end
+  end
+
+  defp assert_finalization(conn, map, mode) do
+    page = map.ungraded_page.revision
+    {:ok, _} = Oli.Resources.update_revision(page, %{graded: true})
+    attempt = map.ungraded_page_user1_attempt1
+    sr = Oli.Delivery.Sections.get_section_resource(map.section.id, page.resource_id)
+    minutes = if mode == :expired, do: -10, else: 10
+
+    deadline =
+      DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.add(minutes, :minute)
+
+    policy = if mode == :unbounded, do: :allow, else: :disallow
+
+    {:ok, _} =
+      put_section_resource_fields(sr, %{
+        end_date: deadline,
+        scheduling_type: :due_by,
+        late_submit: policy
+      })
+
+    params = %{
+      "action" => "finalize",
+      "attempt_guid" => attempt.attempt_guid,
+      "section_slug" => map.section.slug,
+      "revision_slug" => page.slug
+    }
+
+    params = if mode == :intentional, do: params, else: Map.put(params, "auto", true)
+
+    result =
+      post(conn, Routes.page_lifecycle_path(conn, :transition), params) |> json_response(200)
+
+    case mode do
+      m when m in [:early, :unbounded] ->
+        assert result["reason"] == "deadline_changed"
+        assert result["deadline"] == DateTime.to_unix(deadline, :millisecond)
+        assert result["autoSubmit"] == (policy == :disallow)
+        assert Oli.Repo.reload!(attempt).lifecycle_state == :active
+
+      _ ->
+        assert result["commandResult"] == "success"
+        refute Oli.Repo.reload!(attempt).lifecycle_state == :active
+    end
+
+    params
+  end
+
   defp assert_progress(progress, guid) do
     assert Core.get_resource_access_from_guid(guid).progress == progress
   end

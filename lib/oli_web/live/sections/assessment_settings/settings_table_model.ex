@@ -5,6 +5,7 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTableModel do
   alias OliWeb.Common.FormatDateTime
   alias OliWeb.Sections.AssessmentSettings.Tooltips
   alias OliWeb.Icons
+  alias OliWeb.Components.Tooltip
   alias Phoenix.LiveView.JS
 
   use Phoenix.Component
@@ -190,6 +191,7 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTableModel do
         on_edit_password: on_edit_password,
         on_no_edit_password: on_no_edit_password,
         edit_password_id: edit_password_id,
+        on_extend_time: Keyword.get(opts, :on_extend_time),
         return_to: Keyword.fetch!(opts, :return_to)
       }
     )
@@ -214,7 +216,10 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTableModel do
   def render_assessment_column(assigns, assessment, _) do
     assigns =
       Map.merge(assigns, %{
+        id: assessment.resource_id,
         name: assessment.name,
+        in_progress_count: Map.get(assessment, :in_progress_count, 0),
+        extended_minutes: Map.get(assessment, :in_progress_extended_minutes, 0),
         href:
           PreviewRoutes.lesson_path(
             assigns.section_slug,
@@ -226,12 +231,52 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTableModel do
     ~H"""
     <div class="pr-4">
       <a
+        id={"assessment_link_#{@id}"}
+        data-focus={JS.focus()}
         href={@href}
         class="text-Text-text-high hover:text-Text-text-high hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-Text-text-link"
         aria-label={"Open #{@name} in Instructor View"}
       >
         {@name}
       </a>
+      <div
+        :if={@in_progress_count > 0 and @on_extend_time}
+        id={"in_progress_#{@id}"}
+        class="mt-1 flex items-center gap-1 text-sm text-Text-text-low whitespace-nowrap"
+      >
+        <span>{@in_progress_count} in progress</span>
+        <span aria-hidden="true">·</span>
+        <span :if={@extended_minutes > 0}>up to +{@extended_minutes} min added</span>
+        <Tooltip.render
+          id={"extra_time_help_#{@id}"}
+          label={"About extra time for #{@name}"}
+          position="bottom"
+          trigger_class="inline-flex h-6 w-6 items-center justify-center rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-Text-text-link"
+        >
+          <:trigger><Icons.info /></:trigger>
+          <:content>
+            <div class="flex flex-col gap-2 whitespace-normal">
+              <p class="font-semibold">Extra time for students taking this exam now.</p>
+              <p>Added time goes on top of each student's deadline and can't be undone.</p>
+              <p>
+                Example: you add 20 minutes after a power outage. A student due at 11:00 now has
+                until 11:20. A student who starts afterwards gets the regular time.
+              </p>
+            </div>
+          </:content>
+        </Tooltip.render>
+        <span aria-hidden="true">·</span>
+        <button
+          type="button"
+          class="py-1 text-Text-text-link hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-Text-text-link"
+          data-setting={"extend_time-#{@id}"}
+          aria-label={"Extend time for #{@name}"}
+          phx-click={@on_extend_time}
+          phx-value-assessment_id={@id}
+        >
+          Extend time
+        </button>
+      </div>
     </div>
     """
   end
@@ -247,6 +292,7 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTableModel do
     <button
       class="hover:underline whitespace-nowrap"
       type="button"
+      data-setting={"start_date-#{@id}"}
       phx-click={edit_date_and_show_modal(@on_edit_date, "available_date")}
       phx-value-assessment_id={@id}
     >
@@ -271,6 +317,7 @@ defmodule OliWeb.Sections.AssessmentSettings.SettingsTableModel do
     <button
       class="hover:underline whitespace-nowrap"
       type="button"
+      data-setting={"end_date-#{@id}"}
       phx-click={edit_date_and_show_modal(@on_edit_date, "due_date")}
       phx-value-assessment_id={@id}
     >

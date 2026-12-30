@@ -16,6 +16,13 @@ defmodule OliWeb.Endpoint do
     longpoll: false
   )
 
+  # Adaptive exam timers. Session auth (CSRF-checked) also covers secure assessment
+  # sessions, which have no client token for the socket above.
+  socket("/v1/deadline", OliWeb.DeadlineSocket,
+    websocket: [connect_info: [session: @session_options]],
+    longpoll: false
+  )
+
   socket("/live", Phoenix.LiveView.Socket,
     websocket: [connect_info: [:user_agent, session: @session_options]]
   )

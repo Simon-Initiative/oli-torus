@@ -2090,6 +2090,37 @@ defmodule OliWeb.Delivery.Student.IndexLiveTest do
              )
 
       assert has_element?(view, third_assignment <> ~s{div[data-role=details]}, "Completed")
+
+      # A student exception moves the due date, so it limits the countdown
+      resource = Sections.get_section_resource(section.id, page_4.resource_id)
+
+      {:ok, resource} =
+        put_section_resource_fields(resource, %{
+          late_submit: :disallow,
+          end_date: ~U[2024-04-23 00:00:00Z]
+        })
+
+      exception =
+        insert(:delivery_setting,
+          user: user,
+          section: section,
+          resource: page_4.resource,
+          end_date: ~U[2024-04-22 21:30:00Z]
+        )
+
+      countdown = second_assignment <> ~s{div[data-role=details] div[data-role=countdown]}
+
+      {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}")
+      view |> element("#latest_tab") |> render_click()
+      assert has_element?(view, countdown, "00:30:00")
+
+      # Without any due date only the time limit applies
+      Oli.Repo.delete!(exception)
+      {:ok, _} = put_section_resource_fields(resource, %{end_date: nil})
+
+      {:ok, view, _html} = live(conn, ~p"/sections/#{section.slug}")
+      view |> element("#latest_tab") |> render_click()
+      assert has_element?(view, countdown, "01:15:00")
     end
 
     test "omits curriculum prefixes in my assignments when numbering is disabled", %{

@@ -40,6 +40,8 @@ describe('ScheduleGrid sticky header', () => {
     dirty: [],
     sectionSlug: '',
     errorMessage: null,
+    refusedExams: [],
+    notice: null,
     weekdays: [false, true, true, true, true, true, false],
     preferredSchedulingTime: { hour: 23, minute: 59, second: 59 },
     showRemoved: false,
