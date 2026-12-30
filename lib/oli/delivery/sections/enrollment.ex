@@ -7,6 +7,7 @@ defmodule Oli.Delivery.Sections.Enrollment do
     belongs_to :section, Oli.Delivery.Sections.Section
     belongs_to :most_recently_visited_resource, Oli.Resources.Resource
 
+    field :role_overridden, :boolean, default: false
     field :state, :map, default: %{}
 
     field :status, Ecto.Enum,

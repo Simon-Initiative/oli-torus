@@ -100,28 +100,6 @@ defmodule OliWeb.Delivery.StudentDashboard.StudentDashboardLive do
   end
 
   @impl Phoenix.LiveView
-  def handle_params(%{"active_tab" => "actions"} = params, _, socket) do
-    enrollment = Sections.get_enrollment(socket.assigns.section.slug, socket.assigns.student.id)
-
-    user_role_id =
-      if is_nil(enrollment), do: nil, else: Sections.get_user_role_from_enrollment(enrollment)
-
-    socket =
-      socket
-      |> assign(params: params, active_tab: String.to_existing_atom(params["active_tab"]))
-      |> assign_new(:enrollment_info, fn ->
-        %{
-          enrollment: enrollment,
-          user_role_id: user_role_id,
-          bypassed_by_user_id: (socket.assigns.current_user || socket.assigns.current_author).id,
-          is_suspended?: is_nil(enrollment)
-        }
-      end)
-
-    {:noreply, socket}
-  end
-
-  @impl Phoenix.LiveView
   def handle_params(params, _, socket) do
     {:noreply,
      assign(socket,
@@ -219,11 +197,12 @@ defmodule OliWeb.Delivery.StudentDashboard.StudentDashboardLive do
     ~H"""
     <div class="container mx-auto">
       <.live_component
-        id="actions_table"
+        id={"actions-#{@section.id}-#{@student.id}"}
         module={OliWeb.Components.Delivery.Actions}
         user={@student}
         section={@section}
-        enrollment_info={@enrollment_info}
+        role_editor_actor={unless @preview_mode, do: @role_editor_actor}
+        bypassed_by_user_id={(@current_user || @current_author).id}
         is_admin={@is_admin}
         actor={audit_actor(assigns)}
       />

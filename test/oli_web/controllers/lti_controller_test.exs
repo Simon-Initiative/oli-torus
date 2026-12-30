@@ -797,6 +797,71 @@ defmodule OliWeb.LtiControllerTest do
       refute Oli.Repo.get_by(User, email: another_lti_user.email).name == new_name
     end
 
+    test "signed LMS launches use the assigned Instructor role until the override is cleared", %{
+      conn: conn,
+      registration: registration,
+      deployment: deployment,
+      institution: institution
+    } do
+      jwk = jwk_fixture()
+      cache_keyset_for_registration(registration, jwk)
+      signer = Joken.Signer.create("RS256", %{"pem" => jwk.pem}, %{"kid" => jwk.kid})
+
+      section =
+        insert(:section,
+          type: :enrollable,
+          institution: institution,
+          lti_1p3_deployment: deployment
+        )
+
+      user =
+        insert(:user,
+          independent_learner: false,
+          sub: Oli.Lti.TestHelpers.security_detail_data()["sub"],
+          lti_institution_id: institution.id
+        )
+
+      instructor = ContextRoles.get_role(:context_instructor)
+      learner = ContextRoles.get_role(:context_learner)
+      actor = insert(:user)
+      Sections.enroll(actor.id, section.id, [instructor])
+      {:ok, enrollment} = Sections.enroll(user.id, section.id, [learner])
+      {:ok, _} = Sections.RoleDesignation.change_role(actor, section.id, user.id, instructor.id)
+
+      launch = fn ->
+        state = UUID.uuid4()
+        conn = init_launch_session(conn, state)
+
+        claims =
+          Oli.Lti.TestHelpers.all_default_claims()
+          |> Map.drop(["iss", "aud"])
+          |> put_in(
+            ["https://purl.imsglobal.org/spec/lti/claim/context", "id"],
+            section.context_id
+          )
+          |> Map.put("https://purl.imsglobal.org/spec/lti/claim/roles", [learner.uri])
+
+        {:ok, claims} =
+          Joken.Config.default_claims(iss: registration.issuer, aud: registration.client_id)
+          |> Joken.generate_claims(claims)
+
+        {:ok, id_token, _} = Joken.encode_and_sign(claims, signer)
+        post(conn, Routes.lti_path(conn, :launch, %{state: state, id_token: id_token}))
+      end
+
+      assert redirected_to(launch.()) == "/sections/#{section.slug}/manage"
+      assert Oli.Repo.reload!(enrollment).role_overridden
+
+      {:ok, cleared} =
+        Sections.RoleDesignation.change_role(actor, section.id, user.id, :clear_override)
+
+      assert Enum.map(cleared.context_roles, & &1.id) == [instructor.id]
+      assert redirected_to(launch.()) == "/sections/#{section.slug}"
+      enrollment = enrollment |> Oli.Repo.reload!() |> Oli.Repo.preload(:context_roles)
+      assert Enum.map(enrollment.context_roles, & &1.id) == [learner.id]
+      refute enrollment.role_overridden
+    end
+
     test "launch does not re-enroll a suspended learner", %{
       conn: conn,
       registration: registration,

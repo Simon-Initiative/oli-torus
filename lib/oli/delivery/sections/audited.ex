@@ -12,9 +12,8 @@ defmodule Oli.Delivery.Sections.Audited do
 
   Enrollment commands that a person uses to give a role (`invite_to_section/4`,
   `change_enrollment_role/4`, `enroll_users/4`) take `:student` or `:instructor` and map it
-  to the LTI context role, so no application path grants another context role. Granting
-  another role means extending these commands and deciding its event. LTI launches keep
-  the roles the platform sends (`provision_lti_enrollment/4`), and `Sections.enroll/4`
+  to the LTI context role. The manual editor uses `designate_role/4` to support Facilitator
+  and LMS overrides. LTI launches respect overrides and otherwise use the platform roles (`provision_lti_enrollment/4`), and `Sections.enroll/4`
   stays available for setup without recording.
 
   Each command writes its change and its audit events in one transaction, so a change is never
@@ -204,6 +203,12 @@ defmodule Oli.Delivery.Sections.Audited do
     do: Lifecycle.teardown_section(context, section)
 
   def teardown_section(_context, _section), do: {:error, :invalid_request}
+
+  @doc "Saves allowed section details with deployment and Facilitator checks."
+  defdelegate update_details(section, attrs, actor, allowed), to: SectionSettings
+
+  @doc "Applies an authorized manual role designation or clears an LMS override."
+  defdelegate designate_role(actor, section_id, user_id, choice), to: Enrollments
 
   @doc """
   Writes the keys of `attrs` (atom or string keys, as a form submits them) named in `allowed`

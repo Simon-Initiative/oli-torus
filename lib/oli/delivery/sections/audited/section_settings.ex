@@ -71,13 +71,28 @@ defmodule Oli.Delivery.Sections.Audited.SectionSettings do
   def delete_survey(context, section),
     do: write(context, section, %{required_survey_resource_id: nil})
 
-  defp write(context, section, attrs) do
+  @doc "Saves section details with deployment and Facilitator validation under the section lock."
+  def update_details(section, attrs, actor, allowed) do
+    case allowed -- settings_fields() do
+      [] ->
+        attrs = SectionFields.take(attrs, allowed)
+
+        write(Context.for_actor(actor, source: :ui), section, attrs, fn current, attrs ->
+          Sections.section_details_changeset(current, attrs, actor, section.uses_facilitator)
+        end)
+
+      _ ->
+        {:error, :invalid_request}
+    end
+  end
+
+  defp write(context, section, attrs, changeset \\ &Sections.settings_changeset/2) do
     result =
       Command.run(:section, fn multi ->
         multi
         |> Multi.run(:before, fn _repo, _changes -> Support.lock_section(section.id) end)
         |> Multi.run(:section, fn repo, %{before: before} ->
-          before |> Sections.settings_changeset(attrs) |> repo.update()
+          before |> changeset.(attrs) |> repo.update()
         end)
         |> Multi.run(:events, fn _repo, %{before: before, section: updated} ->
           case Support.record_many(context, proposals(before, updated)) do

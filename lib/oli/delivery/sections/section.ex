@@ -36,6 +36,7 @@ defmodule Oli.Delivery.Sections.Section do
     field(:description, :string)
     field(:context_id, :string)
     field(:slug, :string)
+    field(:uses_facilitator, :boolean, default: false)
     field(:open_and_free, :boolean, default: false)
     field(:requires_enrollment, :boolean, default: false)
     field(:analytics_version, Ecto.Enum, values: [:v1, :v2], default: :v2)
