@@ -114,4 +114,15 @@ defmodule OliWeb.Components.Delivery.AdaptiveIFrameTest do
     assert iframe =~
              ~s(src="/authoring/project/authoring_project/preview_fullscreen/adaptive-page?preview_sequence_id=screen_sequence_123")
   end
+
+  test "delivery/4 names the iframe with the escaped page title" do
+    title = ~s(Forces & "Motion" <script>)
+    page_revision = %Revision{slug: "adaptive-page", title: title, content: %{}}
+
+    iframe =
+      AdaptiveIFrame.delivery("adaptive_section", page_revision, page_revision.content, nil)
+
+    assert iframe =~ ~s(title="Forces &amp; &quot;Motion&quot; &lt;script&gt;")
+    assert iframe |> Floki.parse_fragment!() |> Floki.attribute("iframe", "title") == [title]
+  end
 end
