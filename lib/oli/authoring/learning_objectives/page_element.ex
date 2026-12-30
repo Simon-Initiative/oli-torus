@@ -32,7 +32,7 @@ defmodule Oli.Authoring.LearningObjectives.PageElement do
         }
 
   @doc """
-  Returns objectives attached to activities in the current page's container scope.
+  Returns objectives attached to pages or their activities in the current page's container scope.
 
   The `hierarchy` should come from `AuthoringResolver.full_hierarchy/1` for the
   same project and working publication. Traversing that hierarchy lets us reuse
@@ -46,10 +46,20 @@ defmodule Oli.Authoring.LearningObjectives.PageElement do
           [map()]
         ) :: [resolved_objective()]
   def resolve(project_slug, page_resource_id, %HierarchyNode{} = hierarchy, objective_revisions) do
-    hierarchy
-    |> scope_container_for_page(page_resource_id)
-    |> descendant_page_activity_ids()
-    |> related_objectives_by_activity(project_slug)
+    pages =
+      hierarchy
+      |> scope_container_for_page(page_resource_id)
+      |> descendant_pages()
+
+    related_by_objective =
+      pages
+      |> Enum.flat_map(fn page -> page.revision.activity_refs || [] end)
+      |> Enum.uniq()
+      |> related_objectives_by_activity(project_slug)
+
+    pages
+    |> Enum.flat_map(fn page -> Revision.page_objective_ids(page.revision.objectives) end)
+    |> Enum.reduce(related_by_objective, &Map.put_new(&2, &1, []))
     |> build_objective_payload(objective_revisions)
   end
 
@@ -93,15 +103,6 @@ defmodule Oli.Authoring.LearningObjectives.PageElement do
 
   defp container?(%HierarchyNode{revision: %Revision{resource_type_id: @container_id}}), do: true
   defp container?(_), do: false
-
-  defp descendant_page_activity_ids(%HierarchyNode{} = container) do
-    container
-    |> descendant_pages()
-    |> Enum.flat_map(fn %HierarchyNode{revision: %Revision{activity_refs: activity_refs}} ->
-      activity_refs || []
-    end)
-    |> Enum.uniq()
-  end
 
   defp descendant_pages(%HierarchyNode{revision: %Revision{resource_type_id: @page_id}} = node),
     do: [node]

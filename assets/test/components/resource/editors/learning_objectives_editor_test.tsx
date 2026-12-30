@@ -251,7 +251,7 @@ describe('LearningObjectivesEditor', () => {
 
     expect(
       screen.getByText(
-        'Learners will be introduced to the learning objectives attached to activities in the container you place this page (ex. entire course, unit, module, or section).',
+        'Learners will be introduced to the learning objectives attached to pages or activities in the container you place this page (ex. entire course, unit, module, or section).',
       ),
     ).toBeInTheDocument();
     expect(screen.getByLabelText('Include sub-objectives')).toBeChecked();
@@ -273,7 +273,7 @@ describe('LearningObjectivesEditor', () => {
 
     expect(
       screen.getByText(
-        'Learners will receive a proficiency summary regarding the learning objectives attached to activities in the container you place this page (ex. entire course, unit, module, or section).',
+        'Learners will receive a proficiency summary regarding the learning objectives attached to pages or activities in the container you place this page (ex. entire course, unit, module, or section).',
       ),
     ).toBeInTheDocument();
     expect(
@@ -737,7 +737,7 @@ describe('LearningObjectivesEditor', () => {
 
     expect(warning).toHaveTextContent('Warning');
     expect(warning).toHaveTextContent(
-      'There are no learning objectives attached to activities in this container.',
+      'There are no learning objectives attached to pages or activities in this container.',
     );
     expect(warning).toHaveClass('bg-Fill-Accent-fill-accent-orange');
     expect(

@@ -43,22 +43,28 @@ defmodule Oli.Authoring.LearningObjectives.PageElementTest do
       {:ok, seeds: seeds}
     end
 
-    test "returns activity-attached objectives from the current container recursively", %{
-      seeds: seeds
-    } do
+    test "returns page- and activity-attached objectives from the current container recursively",
+         %{
+           seeds: seeds
+         } do
       %{project: project, publication: publication, resources: resources} = seeds
 
       resolved =
         resolve_for_page(project.slug, publication.id, resources.page_resource_2.id)
 
       assert Enum.map(resolved, & &1.resource_id) == [
+               resources.obj_resource_b.id,
                resources.obj_resource_c.id,
                resources.obj_resource_c1.id,
                resources.obj_resource_d.id
              ]
 
       refute Enum.any?(resolved, &(&1.resource_id == resources.obj_resource_a.id))
-      refute Enum.any?(resolved, &(&1.resource_id == resources.obj_resource_b.id))
+      page_objective_id = resources.obj_resource_b.id
+
+      assert %{directly_matched: true, related_activity_ids: []} =
+               Enum.find(resolved, &(&1.resource_id == page_objective_id))
+
       refute Enum.any?(resolved, &(&1.resource_id == resources.obj_resource_e.id))
       refute Enum.any?(resolved, &(&1.resource_id == resources.obj_resource_f.id))
     end
@@ -167,6 +173,7 @@ defmodule Oli.Authoring.LearningObjectives.PageElementTest do
         PageEditor.create_context(project.slug, revisions.page_revision_2.slug, author)
 
       assert Enum.map(context.learningObjectives, & &1.resource_id) == [
+               resources.obj_resource_b.id,
                resources.obj_resource_c.id,
                resources.obj_resource_c1.id
              ]

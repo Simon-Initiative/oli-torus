@@ -2,6 +2,7 @@ defmodule OliWeb.ResourceControllerTest do
   use OliWeb.ConnCase
 
   alias Oli.Authoring.Editing.PageEditor
+  alias Oli.Authoring.Editing.ObjectiveEditor
   alias Oli.Repo
 
   setup [:project_seed]
@@ -129,6 +130,53 @@ defmodule OliWeb.ResourceControllerTest do
   end
 
   describe "preview" do
+    test "renders page-tagged objectives in Introduction and Summary", %{
+      conn: conn,
+      project: project,
+      revision1: page,
+      author: author
+    } do
+      {:ok, %{revision: objective}} =
+        ObjectiveEditor.add_new(%{title: "Objective tagged only on the page"}, author, project)
+
+      blocks =
+        Enum.map(["introduction", "summary"], fn mode ->
+          %{
+            "type" => "learning_objectives",
+            "id" => mode,
+            "mode" => mode,
+            "include_sub_objectives" => true,
+            "learning_objectives" => []
+          }
+        end)
+
+      {:ok, page} =
+        Oli.Resources.update_revision(page, %{
+          objectives: %{"attached" => [objective.resource_id]},
+          content: %{"model" => blocks}
+        })
+
+      html =
+        conn
+        |> get(Routes.resource_path(conn, :preview, project.slug, page.slug))
+        |> html_response(200)
+        |> Floki.parse_document!()
+
+      assert Floki.find(html, ".learning-objectives-element h2")
+             |> Enum.map(&Floki.text/1) == [
+               "Learning Objectives",
+               "Learning Objective Summary"
+             ]
+
+      assert Floki.find(
+               html,
+               ".learning-objectives-element .learning-objectives-delivery__objective-title"
+             )
+             |> Enum.map(&Floki.text/1) == [objective.title, objective.title]
+
+      refute Floki.text(html) =~ "Learning Objectives You're Applying"
+    end
+
     test "renders an advanced lesson preview", %{
       conn: conn,
       project: project,
