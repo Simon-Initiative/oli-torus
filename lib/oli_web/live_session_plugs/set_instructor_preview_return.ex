@@ -6,6 +6,7 @@ defmodule OliWeb.LiveSessionPlugs.SetInstructorPreviewReturn do
     routes for section instructors and admins (Student Preview), `nil` for everyone else.
   - `instructor_preview_return`: the original Return destination resolved from `return_to`.
   - `preview_switch_path`: the same page in the other view, refreshed on every `handle_params`.
+  - `guidance_dismiss_path`: where to dismiss the selector's first-use guidance; `nil` hides it.
 
   Learners and template previews get no preview context, so they never see the preview header.
   """
@@ -13,7 +14,7 @@ defmodule OliWeb.LiveSessionPlugs.SetInstructorPreviewReturn do
   import Phoenix.Component, only: [assign: 2, assign: 3]
   import Phoenix.LiveView, only: [attach_hook: 4]
 
-  alias OliWeb.Delivery.Instructor.{PreviewReturn, PreviewViewSwitch}
+  alias OliWeb.Delivery.Instructor.{PreviewReturn, PreviewViewGuidance, PreviewViewSwitch}
 
   def on_mount(:default, :not_mounted_at_router, _session, socket) do
     {:cont, socket}
@@ -27,7 +28,10 @@ defmodule OliWeb.LiveSessionPlugs.SetInstructorPreviewReturn do
       {preview_view, %{slug: section_slug}} ->
         {:cont,
          socket
-         |> assign(preview_view: preview_view)
+         |> assign(
+           preview_view: preview_view,
+           guidance_dismiss_path: PreviewViewGuidance.dismiss_path(preview_view, socket.assigns)
+         )
          |> maybe_assign_return(params, section_slug)
          |> assign(:preview_switch_path, nil)
          |> attach_hook(:preview_view_switch, :handle_params, fn _params, uri, socket ->

@@ -31,6 +31,11 @@
     z-index: 1040;
   }
 
+  /* Keyboard focus raises the page header over the preview guidance, which can cover it. */
+  .adaptive-preview-shell .headerContainer:has(:focus-visible) {
+    z-index: 1061;
+  }
+
   .adaptive-preview-shell .back-button {
     top: var(--instructor-preview-offset) !important;
     z-index: 1041;
@@ -52,6 +57,7 @@
   <OliWeb.Components.Delivery.Layouts.instructor_preview_header
     view={@preview_view}
     switch_path={assigns[:preview_switch_path]}
+    guidance_dismiss_path={assigns[:guidance_dismiss_path]}
     return_context={OliWeb.Components.Delivery.Layouts.preview_return_context(assigns)}
     static
   />

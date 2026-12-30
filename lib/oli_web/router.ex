@@ -1730,6 +1730,7 @@ defmodule OliWeb.Router do
     ])
 
     get("/container/:revision_slug", PageDeliveryController, :container_preview)
+    post("/view_guidance/dismiss", PreviewViewGuidanceController, :dismiss)
 
     live_session :instructor_preview_lesson,
       root_layout: {OliWeb.LayoutView, :delivery},
