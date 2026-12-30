@@ -84,12 +84,26 @@ defmodule OliWeb.PreviewContext do
       there is no real user (a legacy session of a shared hidden instructor counts as none), or, on an Instructor View route or a preview entry link (see
       `entry_path/1`) (`instructor_view: true`), when the real user is not an instructor of
       the section. Otherwise returns `:none`.
+    * A project preview section (`type: :preview`) always needs a context: without a token,
+      one is established for the logged-in author when `remint: true` is given, whoever else
+      is logged in; otherwise `{:error, :missing_context}` is returned.
 
   Returns `{:ok, context, token, :existing | :new}`, `:none` or `{:error, reason}`.
   """
   @spec resolve(String.t() | nil, Author.t() | nil, User.t() | nil, Section.t() | nil, keyword()) ::
           {:ok, Context.t(), String.t(), :existing | :new} | :none | {:error, atom()}
   def resolve(token, author, real_user, section, opts \\ [])
+
+  def resolve(nil, author, _real_user, %Section{type: :preview} = section, opts) do
+    case Keyword.get(opts, :remint, false) do
+      true ->
+        establish(author, section)
+
+      false ->
+        log_rejection(:missing_context, author, section)
+        {:error, :missing_context}
+    end
+  end
 
   def resolve(nil, author, real_user, section, opts) do
     case establish?(author, real_user, section, Keyword.get(opts, :instructor_view, false)) do
@@ -170,6 +184,11 @@ defmodule OliWeb.PreviewContext do
   @spec real_user(map()) :: User.t() | nil
   def real_user(%{preview_context: %Context{}} = assigns), do: assigns[:real_user]
   def real_user(assigns), do: assigns[:current_user]
+
+  @doc "The id of the section the request's preview context belongs to, or `nil` without one."
+  @spec section_id(map()) :: pos_integer() | nil
+  def section_id(%{preview_context: %Context{section: %Section{id: id}}}), do: id
+  def section_id(_assigns), do: nil
 
   @doc """
   Applies the context to the socket, like `apply_to_conn/3`. `real_user` must already be
@@ -259,7 +278,8 @@ defmodule OliWeb.PreviewContext do
   Validates `token` for the logged-in `author`: the author must own the token's current preview
   user and may still preview `section`. Requests that name no section (activity, state and
   lifecycle APIs, the user socket) are checked against the section the token was issued for,
-  so a revoked access is rejected on them too.
+  so a revoked access is rejected on them too. A project preview section only accepts a token
+  issued for it.
 
   Returns `{:ok, %Oli.Delivery.PreviewContext{}}` or `{:error, reason}`.
   """
@@ -273,6 +293,9 @@ defmodule OliWeb.PreviewContext do
       Context.validate(author, user_id, section)
     end
   end
+
+  defp token_section(%Section{type: :preview, id: id}, section_id) when id != section_id,
+    do: {:error, :section_mismatch}
 
   defp token_section(%Section{} = section, _section_id), do: {:ok, section}
 

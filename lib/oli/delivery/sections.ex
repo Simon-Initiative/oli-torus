@@ -382,7 +382,8 @@ defmodule Oli.Delivery.Sections do
   end
 
   @doc """
-  Determines the user roles (student / instructor) in a given section
+  Determines the user roles (student / instructor) in a given section. A project preview
+  section always answers student (see `delivery_context_roles/2`).
   """
   def get_user_roles(%User{id: user_id}, section_slug) do
     from(
@@ -392,16 +393,33 @@ defmodule Oli.Delivery.Sections do
       where:
         e.user_id == ^user_id and s.slug == ^section_slug and s.status == :active and
           e.status == :enrolled,
-      preload: :context_roles
+      preload: :context_roles,
+      select: {e, s.type}
     )
     |> Repo.one()
+    |> case do
+      nil -> []
+      {enrollment, type} -> delivery_context_roles(type, enrollment.context_roles)
+    end
     |> reduce_to_roles(%{is_instructor?: false, is_student?: false})
   end
 
-  defp reduce_to_roles(nil, roles), do: roles
+  @doc """
+  Returns the context roles that apply when a user enrolled with `context_roles` uses a
+  section of the given type.
 
-  defp reduce_to_roles(%Enrollment{} = enrollment, roles) do
-    Enum.reduce(enrollment.context_roles, roles, fn context_role, acum ->
+  A project preview section (`:preview`) shows the course as a student, so any enrollment in it
+  acts as a learner, including an admin's preview user, whose stored enrollment keeps the
+  instructor role. Every other section returns the roles unchanged.
+  """
+  @spec delivery_context_roles(atom(), [struct()]) :: [struct()]
+  def delivery_context_roles(:preview, [_ | _]),
+    do: EctoProvider.Marshaler.to([ContextRoles.get_role(:context_learner)])
+
+  def delivery_context_roles(_section_type, context_roles), do: context_roles
+
+  defp reduce_to_roles(context_roles, roles) do
+    Enum.reduce(context_roles, roles, fn context_role, acum ->
       case context_role do
         %Lti_1p3.DataProviders.EctoProvider.ContextRole{id: id} when id in @instructor_role_ids ->
           Map.put(acum, :is_instructor?, true)
@@ -730,17 +748,21 @@ defmodule Oli.Delivery.Sections do
 
   """
   def list_enrollments(section_slug) do
-    query =
-      from(
-        e in Enrollment,
-        join: s in Section,
-        on: e.section_id == s.id,
-        where: s.slug == ^section_slug and s.status == :active and e.status == :enrolled,
-        preload: [:user, :context_roles],
-        select: e
-      )
+    section_slug
+    |> active_enrollments_query()
+    |> Repo.all()
+  end
 
-    Repo.all(query)
+  defp active_enrollments_query(section_slug) do
+    from(
+      e in Enrollment,
+      join: s in Section,
+      as: :section,
+      on: e.section_id == s.id,
+      where: s.slug == ^section_slug and s.status == :active and e.status == :enrolled,
+      preload: [:user, :context_roles],
+      select: e
+    )
   end
 
   @doc """
@@ -1215,14 +1237,15 @@ defmodule Oli.Delivery.Sections do
   @doc """
   Gets all sections that have any resource that belongs to a given project
   (The section could have been created using the given project as a base project,
-  or have been created from another project and then adding resources of the given one by remixing the course)
+  or have been created from another project and then adding resources of the given one by remixing the course).
+  Full Course Preview sections are excluded.
   """
   def get_sections_containing_resources_of_given_project(project_id) do
     from(
       s in Section,
       join: spp in SectionsProjectsPublications,
       on: s.id == spp.section_id,
-      where: spp.project_id == ^project_id and s.status == :active,
+      where: spp.project_id == ^project_id and s.status == :active and s.type != :preview,
       distinct: [s],
       select: s
     )
@@ -1470,17 +1493,23 @@ defmodule Oli.Delivery.Sections do
   Creates a Section whose learning-model selection is copied from a trusted Project or Section.
 
   The persisted source value takes precedence over any value present in `attrs`.
+
+  `base` is the struct the section is built from. It defaults to `%Section{}`; trusted
+  callers pass a base struct to set fields that attributes cannot, such as the
+  `:preview` type.
   """
-  def create_section_from_source(attrs, %Project{} = source),
-    do: create_section_from_trusted_source(attrs, source.learning_model_version)
+  def create_section_from_source(attrs, source, base \\ %Section{})
 
-  def create_section_from_source(attrs, %Section{} = source),
-    do: create_section_from_trusted_source(attrs, source.learning_model_version)
+  def create_section_from_source(attrs, %Project{} = source, %Section{} = base),
+    do: create_section_from_trusted_source(attrs, source.learning_model_version, base)
 
-  defp create_section_from_trusted_source(attrs, learning_model_version) do
+  def create_section_from_source(attrs, %Section{} = source, %Section{} = base),
+    do: create_section_from_trusted_source(attrs, source.learning_model_version, base)
+
+  defp create_section_from_trusted_source(attrs, learning_model_version, base) do
     attrs = normalize_unnumbered_unit_ids_param(attrs)
 
-    %Section{}
+    base
     |> Section.changeset(attrs)
     |> Section.trusted_learning_model_changeset(%{
       learning_model_version: learning_model_version
@@ -1717,9 +1746,15 @@ defmodule Oli.Delivery.Sections do
 
   @doc """
   Returns the set of all instructors with :context_instructor or :context_content_developer role in the given section.
+
+  A project preview section has none: an admin's preview user acts as a learner in it (see
+  `delivery_context_roles/2`).
   """
   def fetch_instructors(section_slug) do
-    list_enrollments(section_slug)
+    section_slug
+    |> active_enrollments_query()
+    |> where([section: s], s.type != :preview)
+    |> Repo.all()
     |> Enum.filter(fn e ->
       contains_instructor_role?(e.context_roles)
     end)

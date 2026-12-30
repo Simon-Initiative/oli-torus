@@ -27,7 +27,8 @@ defmodule Oli.Delivery.Sections.Section do
   ]
 
   schema "sections" do
-    field(:type, Ecto.Enum, values: [:enrollable, :blueprint], default: :enrollable)
+    # :preview marks the shared Full Course Preview section of a project (current or retired).
+    field(:type, Ecto.Enum, values: [:enrollable, :blueprint, :preview], default: :enrollable)
 
     field(:registration_open, :boolean, default: false)
     field(:start_date, :utc_datetime)
@@ -254,7 +255,9 @@ defmodule Oli.Delivery.Sections.Section do
     |> validate_positive_money()
     |> enforce_minimum_price()
     |> validate_dates_consistency(:start_date, :end_date)
+    |> validate_preview_type_unchanged()
     |> unique_constraint(:context_id, name: :sections_active_context_id_unique_index)
+    |> unique_constraint(:base_project_id, name: :sections_one_active_preview_per_project)
     |> check_constraint(:learning_model_version, name: :sections_learning_model_version_check)
     |> Slug.update_never("sections")
     |> validate_length(:title, max: 255)
@@ -320,6 +323,18 @@ defmodule Oli.Delivery.Sections.Section do
 
   defp has_grace_period?(changeset),
     do: get_field(changeset, :has_grace_period) and get_field(changeset, :requires_payment)
+
+  # The :preview type is never accepted from attributes, whether creating or updating:
+  # ProjectPreview creates preview sections from a `%Section{type: :preview}` base struct,
+  # and no section can become, or stop being, a preview section through input.
+  defp validate_preview_type_unchanged(changeset) do
+    case {changeset.data.type, get_change(changeset, :type)} do
+      {_type, nil} -> changeset
+      {:preview, _new} -> add_error(changeset, :type, "cannot change for a preview section")
+      {_type, :preview} -> add_error(changeset, :type, "cannot be set to preview")
+      _ -> changeset
+    end
+  end
 
   defp is_product?(changeset), do: get_field(changeset, :type) == :blueprint
 end

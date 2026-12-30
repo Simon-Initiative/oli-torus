@@ -18,6 +18,7 @@ defmodule OliWeb.LiveSessionPlugs.SetPreviewMode do
      assign(socket,
        instructor_view: instructor_view,
        template_preview_mode: template_preview_mode,
+       full_course_preview_mode: match?(%{section: %{type: :preview}}, socket.assigns),
        template_preview_exit_path:
          if(template_preview_mode, do: ~p"/authoring/template_preview/exit", else: nil)
      )}

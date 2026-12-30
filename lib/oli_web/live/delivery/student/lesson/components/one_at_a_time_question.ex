@@ -6,6 +6,7 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion do
 
   alias Oli.Delivery.Attempts.Core
   alias Oli.Delivery.Attempts.ActivityLifecycle.Evaluate
+  alias Oli.Delivery.PreviewContext
   alias Oli.Delivery.Attempts.ActivityLifecycle.Utils
   alias Oli.Delivery.Attempts.Scoring
   alias Oli.Resources.ScoringStrategy
@@ -287,7 +288,8 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion do
 
   @doc "Revalidates the current credential before component callbacks (parent hooks do not run here)."
   def handle_event(event, params, socket) do
-    with :ok <-
+    with :ok <- authorize_preview(socket.assigns[:ctx]),
+         :ok <-
            OliWeb.LiveSessionPlugs.SecureAssessment.authorize(
              socket,
              socket.assigns[:secure_route_params] || %{}
@@ -295,6 +297,12 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion do
          :ok <- authorize_question(event, params, socket) do
       handle_authorized_event(event, params, socket)
     else
+      {:error, :preview_unavailable} ->
+        {:noreply,
+         socket
+         |> put_flash(:error, "Reopen the preview from the project to continue.")
+         |> redirect(to: ~p"/workspaces/student")}
+
       {:error, :learner_login_required} ->
         {:noreply, Phoenix.LiveView.redirect(socket, to: "/users/log_in")}
 
@@ -302,6 +310,15 @@ defmodule OliWeb.Delivery.Student.Lesson.Components.OneAtATimeQuestion do
         {:noreply, Phoenix.LiveView.redirect(socket, to: "/secure-assessment/restricted")}
     end
   end
+
+  defp authorize_preview(%{section: %{type: :preview} = section, author: author, user: user}) do
+    case PreviewContext.revalidate(author, user, section) do
+      {:ok, _context} -> :ok
+      {:error, _reason} -> {:error, :preview_unavailable}
+    end
+  end
+
+  defp authorize_preview(_ctx), do: :ok
 
   defp authorize_question("submit_selected_question", %{"attempt_guid" => guid}, socket) do
     with %{token_id: _} = session <- socket.assigns[:user_session],

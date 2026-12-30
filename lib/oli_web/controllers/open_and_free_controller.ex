@@ -24,7 +24,7 @@ defmodule OliWeb.OpenAndFreeController do
 
   # Only instructors and LMS admins of the section may view or edit it.
   defp authorize_section(%Plug.Conn{params: %{"id" => id}} = conn, _opts) do
-    section = Sections.get_section_preloaded!(id)
+    section = get_section!(id)
     user = conn.assigns.current_user
 
     case Sections.is_instructor?(user, section.slug) or Sections.is_admin?(user, section.slug) do
@@ -312,6 +312,14 @@ defmodule OliWeb.OpenAndFreeController do
   ###
   ### Helpers
   ###
+
+  # A project's Full Course Preview section is managed by ProjectPreview, never here.
+  defp get_section!(id) do
+    case Sections.get_section_preloaded!(id) do
+      %Section{type: :preview} -> raise Ecto.NoResultsError, queryable: Section
+      section -> section
+    end
+  end
 
   defp to_atom_keys(map) do
     Map.keys(map)

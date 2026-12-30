@@ -16,14 +16,20 @@
 
 <% student_preview_header? = assigns[:preview_view] == :student and not OliWeb.Components.SecureAssessment.restrict_navigation?(@conn.assigns[:user_session]) %>
 <% gating_preview_revealed? = student_preview_header? and assigns[:gating_preview] == :revealed %>
+<% full_course_preview_banner? = assigns[:full_course_preview_mode] == true and not Map.get(@revision.content, "displayApplicationChrome", false) and not OliWeb.Components.SecureAssessment.restrict_navigation?(@conn.assigns[:user_session]) %>
 <% container_class =
-  case {student_preview_header?, gating_preview_revealed?} do
-    {true, true} -> ~s( class="adaptive-preview-shell pt-20 gating-preview-revealed")
-    {true, false} -> ~s( class="adaptive-preview-shell pt-20")
+  case {student_preview_header?, gating_preview_revealed?, full_course_preview_banner?} do
+    {true, true, _} -> ~s( class="adaptive-preview-shell pt-20 gating-preview-revealed")
+    {true, false, _} -> ~s( class="adaptive-preview-shell pt-20")
+    {false, _, true} -> ~s( class="adaptive-full-course-preview-shell")
     _ -> ""
   end %>
 <%= if student_preview_header? do %>
   <%= render(OliWeb.PageDeliveryView, "_adaptive_preview_header.html", assigns) %>
+<% end %>
+
+<%= if full_course_preview_banner? do %>
+  <%= OliWeb.Components.Delivery.Layouts.adaptive_full_course_preview_banner(%{}) %>
 <% end %>
 
 <div id="delivery_container"<%= raw(container_class) %>>

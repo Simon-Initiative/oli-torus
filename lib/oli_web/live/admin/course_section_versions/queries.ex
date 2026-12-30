@@ -22,7 +22,7 @@ defmodule OliWeb.Admin.CourseSectionVersions.Queries do
         sections =
           from(s in Section,
             where:
-              s.status == :active and
+              s.status == :active and s.type != :preview and
                 (s.base_project_id == ^project.id or s.id in subquery(remixed_section_ids)),
             order_by: [asc: s.title, asc: s.slug],
             select: %{

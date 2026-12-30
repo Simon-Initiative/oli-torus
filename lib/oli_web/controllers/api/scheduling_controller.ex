@@ -238,7 +238,9 @@ defmodule OliWeb.Api.SchedulingController do
   end
 
   # Restrict access to enrolled instructors, LMS admins, or system
-  # (authoring) admins
+  # (authoring) admins. A project preview has no schedule to manage.
+  defp can_access_section?(_conn, %{type: :preview}), do: false
+
   defp can_access_section?(conn, section) do
     Sections.is_instructor?(conn.assigns.current_user, section.slug) or
       Accounts.at_least_content_admin?(conn.assigns.current_author) or

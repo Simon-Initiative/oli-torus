@@ -1,6 +1,10 @@
 <div class="text-center my-5">
   <h2>Section Not Found</h2>
 
-  <p>The section you are trying to view does not exist.</p>
+  <%= if assigns[:retired_preview?] do %>
+    <p>Reopen the preview from the project to continue.</p>
+  <% else %>
+    <p>The section you are trying to view does not exist.</p>
+  <% end %>
 
 </div>

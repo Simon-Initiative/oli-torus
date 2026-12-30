@@ -135,7 +135,12 @@ defmodule Oli.Publishing.Audited do
                edition: edition,
                major: major,
                minor: minor
-             }) do
+             }),
+
+           # Schedule the update of the project's Full Course Preview section in this same
+           # transaction, so it exists exactly when the publication does.
+           {:ok, _job} <-
+             Oli.Delivery.ProjectPreview.schedule_sync(project.id, publication.id) do
         {:ok, %{publication: publication, previous: latest_published_publication}}
       end
     end

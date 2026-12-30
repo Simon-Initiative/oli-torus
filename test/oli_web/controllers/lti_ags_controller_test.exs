@@ -666,6 +666,52 @@ defmodule OliWeb.Api.LtiAgsControllerTest do
     end
   end
 
+  describe "retired preview line items" do
+    setup [:setup_section, :setup_token]
+
+    test "a line item issued before Reset Preview cannot read or write after retirement", %{
+      conn: conn,
+      section: section,
+      student_1: student_1,
+      unscored_page: unscored_page,
+      lti_activity: lti_activity
+    } do
+      {resource_attempt, activity_attempt, _part_attempt} =
+        setup_activity_attempt(section, unscored_page, student_1, lti_activity, 2.0)
+
+      section
+      |> Ecto.Changeset.change(type: :preview, status: :deleted)
+      |> Oli.Repo.update!()
+
+      assert conn
+             |> get(
+               ~p"/lti/lineitems/#{resource_attempt.attempt_guid}/#{lti_activity.resource_id}/results",
+               user_id: student_1.sub
+             )
+             |> response(400)
+
+      assert conn
+             |> post(
+               ~p"/lti/lineitems/#{resource_attempt.attempt_guid}/#{lti_activity.resource_id}/scores",
+               %{
+                 "userId" => student_1.sub,
+                 "activityProgress" => "Initialized",
+                 "gradingProgress" => "NotReady"
+               }
+             )
+             |> response(400)
+
+      assert Oli.Delivery.Attempts.Core.get_activity_attempt_by(
+               attempt_guid: activity_attempt.attempt_guid
+             ).lifecycle_state == activity_attempt.lifecycle_state
+
+      assert [_only_attempt] =
+               Oli.Delivery.Attempts.Core.ActivityAttempt
+               |> Oli.Repo.all()
+               |> Enum.filter(&(&1.resource_attempt_id == resource_attempt.id))
+    end
+  end
+
   describe "post_score/2" do
     setup [:setup_section, :setup_token]
 

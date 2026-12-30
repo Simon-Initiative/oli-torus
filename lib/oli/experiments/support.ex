@@ -100,7 +100,8 @@ defmodule Oli.Experiments.Support do
     )
     |> where(
       [section, spp],
-      spp.project_id == ^scope.project_id and section.status == :active
+      spp.project_id == ^scope.project_id and section.status == :active and
+        section.type != :preview
     )
     |> maybe_filter_section_institution(scope.institution_id)
     |> distinct([section], section.id)

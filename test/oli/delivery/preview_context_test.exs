@@ -9,7 +9,9 @@ defmodule Oli.Delivery.PreviewContextTest do
   alias Oli.Accounts.{SystemRole, User}
   alias Oli.Auditing.Context, as: AuditContext
   alias Oli.Delivery.Attempts.Core.ResourceAccess
+  alias Oli.Delivery.Audience
   alias Oli.Delivery.PreviewContext
+  alias Oli.Delivery.Sections
   alias Oli.Delivery.Sections.{Enrollment, EnrollmentContextRole}
   alias Oli.Repo
 
@@ -21,6 +23,13 @@ defmodule Oli.Delivery.PreviewContextTest do
     project = insert(:project, authors: [author])
     section = insert(:section, base_project: project, type: :blueprint, status: :active)
     %{author: author, section: section}
+  end
+
+  defp project_preview do
+    author = insert(:author)
+    project = insert(:project, authors: [author])
+    section = insert(:section, base_project: project, type: :preview, status: :active)
+    %{author: author, project: project, section: section}
   end
 
   defp enrollable_section, do: insert(:section, type: :enrollable)
@@ -45,6 +54,35 @@ defmodule Oli.Delivery.PreviewContextTest do
     test "rejects regular authors on enrollable sections" do
       assert {:error, :unauthorized} =
                PreviewContext.authorize(insert(:author), enrollable_section())
+    end
+
+    test "lets only authors of the project and admins preview a project preview" do
+      %{author: author, project: project, section: section} = project_preview()
+
+      assert :ok = PreviewContext.authorize(author, section)
+      assert :ok = PreviewContext.authorize(admin(), section)
+      assert {:error, :unauthorized} = PreviewContext.authorize(insert(:author), section)
+
+      Repo.delete_all(from(ap in "authors_projects", where: ap.project_id == ^project.id))
+      assert {:error, :unauthorized} = PreviewContext.authorize(author, section)
+    end
+
+    test "rejects locked authors, retired sections and deleted projects, also for admins" do
+      %{author: author, project: project, section: section} = project_preview()
+
+      locked = %{author | locked_at: DateTime.utc_now()}
+      assert {:error, :unauthorized} = PreviewContext.authorize(locked, section)
+
+      for actor <- [author, admin()] do
+        assert {:error, :unauthorized} =
+                 PreviewContext.authorize(actor, %{section | status: :deleted})
+      end
+
+      Repo.update!(Ecto.Changeset.change(project, status: :deleted))
+
+      for actor <- [author, admin()] do
+        assert {:error, :unauthorized} = PreviewContext.authorize(actor, section)
+      end
     end
 
     test "rejects a missing author" do
@@ -177,6 +215,61 @@ defmodule Oli.Delivery.PreviewContextTest do
 
       assert {:error, :provisioning_failed} = PreviewContext.establish(author, section)
       assert preview_user_count(author) == 0
+    end
+  end
+
+  describe "roles inside a project preview" do
+    test "stay learner for every author, while the enrollment keeps the role rule" do
+      %{author: author, section: section} = project_preview()
+      template_admin = admin()
+
+      for {actor, stored_role} <- [
+            {author, :context_learner},
+            {template_admin, :context_instructor}
+          ] do
+        {:ok, %{preview_user: first}} = PreviewContext.establish(actor, section)
+
+        {:ok, _replacement} =
+          AccountsAudited.reset_preview_user(AuditContext.for_actor(actor, source: :ui), actor)
+
+        {:ok, %{preview_user: replacement}} = PreviewContext.establish(actor, section)
+        refute replacement.id == first.id
+
+        for user <- [first, replacement] do
+          assert enrollment_roles(user, section) == [stored_role]
+
+          assert Sections.get_user_roles(user, section.slug) == %{
+                   is_instructor?: false,
+                   is_student?: true
+                 }
+
+          refute Sections.has_instructor_role?(user, section.slug)
+          refute Sections.is_instructor?(user, section.slug)
+          assert Audience.audience_role(user, section.slug) == :student
+        end
+      end
+    end
+
+    test "keep the instructor role in an ordinary section" do
+      author = admin()
+      section = enrollable_section()
+      {:ok, %{preview_user: user}} = PreviewContext.establish(author, section)
+
+      assert Sections.is_instructor?(user, section.slug)
+      assert %{is_instructor?: true} = Sections.get_user_roles(user, section.slug)
+      assert Audience.audience_role(user, section.slug) == :instructor
+    end
+
+    test "are empty without an enrollment" do
+      %{section: section} = project_preview()
+      user = insert(:user)
+
+      refute Sections.is_instructor?(user, section.slug)
+
+      assert Sections.get_user_roles(user, section.slug) == %{
+               is_instructor?: false,
+               is_student?: false
+             }
     end
   end
 

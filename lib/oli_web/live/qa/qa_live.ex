@@ -4,9 +4,8 @@ defmodule OliWeb.Qa.QaLive do
   """
   use OliWeb, :live_view
 
-  import Phoenix.HTML.Link
-
   alias OliWeb.Common.{Utils}
+  alias OliWeb.Projects.ReviewCards
   alias Oli.Authoring.Course
   alias Oli.Qa
   alias OliWeb.Qa.WarningFilter
@@ -30,11 +29,14 @@ defmodule OliWeb.Qa.QaLive do
 
     subscribe(project.slug)
 
+    working_publication = Oli.Publishing.project_working_publication(project.slug)
+
     {:ok,
-     assign(
-       socket,
-       State.initialize_state(ctx, project, read_current_review(project))
-     )}
+     socket
+     |> assign(
+       State.initialize_state(ctx, project, read_current_review(project, working_publication))
+     )
+     |> assign(publication: ReviewCards.publication_state(project, working_publication))}
   end
 
   # spin up subscriptions for running of reviews and dismissal of warnings
@@ -44,7 +46,14 @@ defmodule OliWeb.Qa.QaLive do
     Subscriber.subscribe_to_warning_new(project_slug)
   end
 
-  def read_current_review(project) do
+  @doc """
+  Returns the active warnings, the parent pages of the activities they refer to, and the reviews
+  of the project. Pass `working_publication` when it is already loaded, to avoid fetching it again.
+  """
+  def read_current_review(project),
+    do: read_current_review(project, Oli.Publishing.project_working_publication(project.slug))
+
+  def read_current_review(project, working_publication) do
     warnings = Qa.Warnings.list_active_warnings(project.id)
     qa_reviews = Qa.Reviews.list_reviews(project.id)
 
@@ -54,9 +63,7 @@ defmodule OliWeb.Qa.QaLive do
         r.resource_type_id == Oli.Resources.ResourceType.id_for_activity()
       end)
       |> Enum.map(fn r -> r.resource_id end)
-      |> Oli.Publishing.determine_parent_pages(
-        Oli.Publishing.project_working_publication(project.slug).id
-      )
+      |> Oli.Publishing.determine_parent_pages(working_publication.id)
 
     {warnings, parent_pages, qa_reviews}
   end
@@ -144,26 +151,11 @@ defmodule OliWeb.Qa.QaLive do
   def render(assigns) do
     ~H"""
     <div class="container review">
-      <div class="grid grid-cols-12">
-        <div class="col-span-12">
-          <p>
-            Run an automated review before publishing to check for broken links and other common issues that may be present in your course.
-          </p>
-
-          <button
-            class="btn btn-primary mt-3"
-            id="button-publish"
-            phx-click="review"
-            phx-disable-with="Reviewing..."
-          >
-            Run Review
-          </button>
-
-          <%= link to: Routes.resource_path(OliWeb.Endpoint, :preview, @project.slug), class: "btn btn-outline-primary mt-3 ml-2", target: "preview-#{@project.slug}" do %>
-            Preview Course <i class="fas fa-external-link-alt ml-1"></i>
-          <% end %>
-        </div>
-      </div>
+      <ReviewCards.render
+        project={@project}
+        publication={@publication}
+        publish_path={~p"/authoring/project/#{@project.slug}/publish"}
+      />
 
       <%= if !Enum.empty?(@qa_reviews) do %>
         <div class="grid grid-cols-12 mt-4">
@@ -185,6 +177,7 @@ defmodule OliWeb.Qa.QaLive do
                     active={MapSet.member?(@filters, type)}
                     type={type}
                     warnings={Map.get(@warnings_by_type, type)}
+                    id={"filter-#{type}"}
                   />
                 <% end %>
               </div>

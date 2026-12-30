@@ -1497,7 +1497,8 @@ defmodule OliWeb.PageDeliveryController do
 
     section = conn.assigns.section
 
-    is_admin? = Accounts.at_least_content_admin?(author)
+    # A project preview is reviewed as a student, so the author's admin role does not apply.
+    is_admin? = section.type != :preview and Accounts.at_least_content_admin?(author)
 
     if is_admin? or
          PageLifecycle.can_access_attempt?(attempt_guid, user, section) do

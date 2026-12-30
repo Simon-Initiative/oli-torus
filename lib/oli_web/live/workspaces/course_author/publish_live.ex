@@ -87,7 +87,9 @@ defmodule OliWeb.Workspaces.CourseAuthor.PublishLive do
   @impl Phoenix.LiveView
   def render(assigns) do
     ~H"""
-    <h2 id="header_id" class="pb-2">Publish</h2>
+    <h2 id="header_id" class="mt-5 mb-3 text-2xl font-semibold leading-8 text-Text-text-high">
+      Publish
+    </h2>
     {render_modal(assigns)}
     <div class="publish">
       <div class="flex flex-row">

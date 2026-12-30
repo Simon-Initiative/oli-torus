@@ -183,6 +183,21 @@ defmodule OliWeb.Components.Delivery.LayoutsTest do
       assert html =~ "border-[#8ab8e5]"
     end
 
+    test "renders the Full Course Preview banner with an Exit preview that closes the tab" do
+      html =
+        render_component(&Layouts.template_preview_banner/1, %{full_course_preview_mode: true})
+
+      assert html =~ ~s(id="full-course-preview-banner")
+      assert html =~ ~s(aria-labelledby="full-course-preview-label")
+      assert html =~ ~s(id="full-course-preview-label")
+      assert html =~ "Preview Mode"
+      assert html =~ "Exit preview"
+      assert html =~ ~s(type="button")
+      assert html =~ ~s(onclick="window.close\(\)")
+      refute html =~ "template-preview-banner"
+      refute html =~ ~s(data-method="delete")
+    end
+
     test "does not render when template preview mode is inactive" do
       assert render_component(&Layouts.template_preview_banner/1, %{
                template_preview_mode: false,

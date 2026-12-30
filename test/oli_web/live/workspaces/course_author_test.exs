@@ -451,8 +451,8 @@ defmodule OliWeb.Workspaces.CourseAuthorTest do
                "Run an automated review before publishing to check for broken links and other common issues that may be present in your course."
              )
 
-      assert has_element?(view, "button", "Run Review")
-      assert has_element?(view, "a", "Preview Course")
+      assert has_element?(view, "button", "Run review")
+      assert has_element?(view, "h3", "Full Course Preview")
     end
 
     test "all activities menu is shown correctly", %{
@@ -471,7 +471,7 @@ defmodule OliWeb.Workspaces.CourseAuthorTest do
       project: project
     } do
       {:ok, view, _html} = live(conn, ~p"/workspaces/course_author/#{project.slug}/publish")
-      assert has_element?(view, "h5", "Publication Details")
+      assert has_element?(view, "p", "Publish your project to give instructors access")
 
       assert has_element?(
                view,

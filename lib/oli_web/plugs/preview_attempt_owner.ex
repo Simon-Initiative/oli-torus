@@ -2,7 +2,8 @@ defmodule OliWeb.Plugs.PreviewAttemptOwner do
   @moduledoc """
   Rejects (403) a request that names an attempt owned by a preview user unless the request
   carries a validated preview context for that same user (see `OliWeb.Plugs.PreviewContext`).
-  It never falls back to the session's learner.
+  It never falls back to the session's learner. An attempt of a project preview section also
+  needs the context of that same section.
 
   Options name the params that hold attempt guids, as a single guid or a list:
 
@@ -23,12 +24,12 @@ defmodule OliWeb.Plugs.PreviewAttemptOwner do
   Lets the request through, or halts it with 403 as described in the module doc.
   """
   def call(conn, opts) do
-    owner_ids =
+    owners =
       Enum.flat_map([:activity, :resource], fn kind ->
-        PreviewContext.preview_attempt_owner_ids(kind, guids(conn.params, opts[kind]))
+        PreviewContext.preview_attempt_owners(kind, guids(conn.params, opts[kind]))
       end)
 
-    case Enum.all?(owner_ids, &(&1 == context_user_id(conn))) do
+    case Enum.all?(owners, &owned_by_context?(&1, conn.assigns[:preview_context])) do
       true ->
         conn
 
@@ -47,8 +48,14 @@ defmodule OliWeb.Plugs.PreviewAttemptOwner do
     |> Enum.filter(&is_binary/1)
   end
 
-  defp context_user_id(%{assigns: %{preview_context: %PreviewContext{preview_user: user}}}),
-    do: user.id
+  defp owned_by_context?(
+         %{section_type: :preview} = owner,
+         %PreviewContext{preview_user: user, section: section}
+       ),
+       do: owner.user_id == user.id and owner.section_id == section.id
 
-  defp context_user_id(_conn), do: nil
+  defp owned_by_context?(owner, %PreviewContext{preview_user: user}),
+    do: owner.user_id == user.id
+
+  defp owned_by_context?(_owner, _context), do: false
 end

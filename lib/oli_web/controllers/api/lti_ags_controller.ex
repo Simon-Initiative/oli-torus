@@ -6,6 +6,7 @@ defmodule OliWeb.Api.LtiAgsController do
   alias Oli.Delivery.Attempts.Core
   alias Oli.Delivery.Attempts.Core.{ClientEvaluation, ActivityAttempt, ResourceAttempt}
   alias Oli.Delivery.Attempts.ActivityLifecycle.ApplyClientEvaluation
+  alias Oli.Delivery.ProjectPreview
 
   require Logger
 
@@ -179,12 +180,14 @@ defmodule OliWeb.Api.LtiAgsController do
          user_id,
          opts \\ []
        ) do
-    case Core.get_latest_activity_attempt_from_page_attempt(
-           page_attempt_guid,
-           activity_resource_id,
-           user_id
-         ) do
-      nil ->
+    # A line item issued before Reset Preview must not reach the retired section.
+    case not ProjectPreview.retired_progress?(page_attempt_guid) and
+           Core.get_latest_activity_attempt_from_page_attempt(
+             page_attempt_guid,
+             activity_resource_id,
+             user_id
+           ) do
+      falsy when falsy in [nil, false] ->
         {:error, "No activity attempt found for page attempt guid: #{page_attempt_guid}"}
 
       {resource_attempt, activity_attempt} ->

@@ -1320,6 +1320,66 @@ defmodule Oli.PublishingTest do
       assert {:added, _} = diff[r4_revision.resource_id]
     end
 
+    test "count_publication_changes/2 counts the same changes as diff_publications/2", %{
+      project: project
+    } do
+      # {published revision, working revision}: nil means absent, :deleted is a deleted revision
+      cases = [
+        {"no changes", [{:a, :a}], 0},
+        {"changed", [{:a, :a}, {:b, :c}], 1},
+        {"added", [{:a, :a}, {nil, :b}], 1},
+        {"deleted", [{:a, :a}, {:b, :deleted}], 1},
+        {"removed", [{:a, :a}, {:b, nil}], 1},
+        {"restored", [{:deleted, :b}], 1},
+        {"deleted in both", [{:a, :a}, {:deleted, :deleted}], 0},
+        {"combined", [{:a, :a}, {:b, :c}, {nil, :d}, {:e, :deleted}, {:deleted, :deleted}], 3}
+      ]
+
+      for {name, resources, expected} <- cases do
+        published = insert(:publication, project: project, published: DateTime.utc_now())
+        working = insert(:publication, project: project, published: nil)
+
+        for {published_key, working_key} <- resources do
+          resource = insert(:resource)
+          published_revision = insert_revision(resource, published_key)
+
+          working_revision =
+            case working_key do
+              ^published_key when published_key != :deleted -> published_revision
+              _ -> insert_revision(resource, working_key)
+            end
+
+          publish_revision(published, published_revision)
+          publish_revision(working, working_revision)
+        end
+
+        assert Publishing.count_publication_changes(published, working) == expected, name
+
+        assert map_size(Publishing.diff_publications(published, working).changes) == expected,
+               name
+      end
+    end
+
+    defp insert_revision(_resource, nil), do: nil
+
+    defp insert_revision(resource, key),
+      do:
+        insert(:revision,
+          resource: resource,
+          resource_type_id: ResourceType.id_for_page(),
+          deleted: key == :deleted
+        )
+
+    defp publish_revision(_publication, nil), do: nil
+
+    defp publish_revision(publication, revision) do
+      insert(:published_resource,
+        publication: publication,
+        resource: revision.resource,
+        revision: revision
+      )
+    end
+
     test "available_publications/2 returns the publications",
          %{
            project: project,

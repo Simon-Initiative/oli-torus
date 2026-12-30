@@ -11,6 +11,8 @@ defmodule OliWeb.Plugs.PreviewContext do
       route or a preview entry link (`OliWeb.PreviewContext.entry_path/1`) as an admin who is
       not an instructor of the section, gets a new context. LiveViews
       then put the token in the URL (see `OliWeb.LiveSessionPlugs.SetPreviewContext`).
+    * Without a token in a project preview section, an HTML GET enters the preview as the
+      logged-in author and any other request is rejected, even with a real user logged in.
     * Anything else is left unchanged.
   """
 
@@ -48,7 +50,11 @@ defmodule OliWeb.Plugs.PreviewContext do
         PreviewContext.apply_to_conn(conn, context, token)
 
       {:error, _reason} when html_get? ->
+        # A static layout: the plug may run before the delivery layout is set, and the authoring
+        # layout, which would render for a logged-in author, needs assigns that are missing here.
         conn
+        |> put_root_layout({OliWeb.LayoutView, :secure_restricted})
+        |> put_layout(false)
         |> put_view(OliWeb.PageDeliveryView)
         |> put_status(403)
         |> render("not_authorized.html")

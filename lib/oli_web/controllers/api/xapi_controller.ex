@@ -3,6 +3,7 @@ defmodule OliWeb.Api.XAPIController do
   Endpoints to allow client-side posting of xapi statements.
   """
   alias Oli.Analytics.XAPI
+  alias OliWeb.PreviewContext
   require Logger
 
   use OliWeb, :controller
@@ -15,7 +16,7 @@ defmodule OliWeb.Api.XAPIController do
       Map.put(event, "host_name", host_name())
       |> Map.put("key", key)
 
-    case XAPI.construct_bundle(event, current_user.id) do
+    case XAPI.construct_bundle(event, current_user.id, PreviewContext.section_id(conn.assigns)) do
       {:ok, bundle} ->
         XAPI.emit(bundle)
         json(conn, %{"result" => "success"})

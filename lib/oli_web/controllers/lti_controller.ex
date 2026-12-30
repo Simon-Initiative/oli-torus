@@ -6,6 +6,7 @@ defmodule OliWeb.LtiController do
   alias Oli.Auditing.Context
   alias Oli.Delivery.PreviewContext
   alias Oli.Delivery.Sections
+  alias Oli.Delivery.Sections.Section
   alias Oli.Delivery.SecureAssessments
   alias Oli.Institutions
   alias Oli.Institutions.PendingRegistration
@@ -430,12 +431,12 @@ defmodule OliWeb.LtiController do
                   {context, configuration}
                 )
 
-              %{"section" => section_slug, "resource_id" => activity_resource_id} ->
+              %{"section" => _, "resource_id" => activity_resource_id} ->
                 build_authorization_for(
                   :delivery,
                   conn,
                   platform_instance,
-                  section_slug,
+                  configuration,
                   activity_resource_id,
                   session_user_id,
                   context
@@ -459,7 +460,8 @@ defmodule OliWeb.LtiController do
               {_section, deployment} ->
                 deployment
 
-              nil ->
+              # A delivery launch: a `%Section{}`, or the `%PreviewContext{}` of a project preview.
+              _delivery ->
                 Oli.Lti.PlatformExternalTools.get_lti_external_tool_activity_deployment_by(
                   platform_instance_id: platform_instance.id
                 )
@@ -527,8 +529,8 @@ defmodule OliWeb.LtiController do
     end
   end
 
-  # Rechecks the initiating account and deployment for section configuration and
-  # authoring. Ordinary delivery keeps its existing path without configuration context.
+  # Rechecks the initiating account and deployment for configuration and authoring,
+  # and resolves the current section for delivery.
   defp authorize_configuration(
          conn,
          %{"configure_deep_linking" => "true"} = context,
@@ -571,7 +573,26 @@ defmodule OliWeb.LtiController do
     end
   end
 
-  defp authorize_configuration(_conn, _context, _user_id, _params), do: {:ok, nil}
+  defp authorize_configuration(conn, %{"section" => slug}, user_id, _params) do
+    case Sections.get_section_by_slug(slug) do
+      # A project preview only launches as the logged-in author's current preview user, never as
+      # the learner logged in to the browser. Retired previews fail the same check.
+      %Section{type: :preview} = section ->
+        case PreviewContext.validate(conn.assigns[:current_author], user_id, section) do
+          {:ok, context} -> {:ok, context}
+          {:error, _reason} -> {:error, :configuration_unavailable}
+        end
+
+      %Section{} = section ->
+        {:ok, section}
+
+      nil ->
+        {:error, :configuration_unavailable}
+    end
+  end
+
+  defp authorize_configuration(_conn, _context, _user_id, _params),
+    do: {:error, :configuration_unavailable}
 
   # Regular authoring needs no configuration request token. Deep Linking must
   # recover and validate the request captured after the editor's pending saves.
@@ -695,14 +716,13 @@ defmodule OliWeb.LtiController do
          :delivery,
          conn,
          platform_instance,
-         section_slug,
+         configuration,
          activity_resource_id,
          user_id,
          _launch_context
        ) do
     author = conn.assigns[:current_author]
-    section = Sections.get_section_by_slug(section_slug)
-    user = delivery_launch_user(conn, user_id, section)
+    {section, user} = delivery_launch_identity(conn, user_id, configuration)
 
     context_roles = Lti_1p3.Roles.Lti_1p3_User.get_context_roles(user, section.slug)
     platform_roles = Lti_1p3.Roles.Lti_1p3_User.get_platform_roles(user)
@@ -710,7 +730,7 @@ defmodule OliWeb.LtiController do
     roles =
       context_roles ++
         platform_roles ++
-        if Oli.Accounts.is_admin?(author),
+        if section.type != :preview and Oli.Accounts.is_admin?(author),
           do: [
             PlatformRoles.get_role(:system_administrator),
             PlatformRoles.get_role(:institution_administrator)
@@ -831,18 +851,30 @@ defmodule OliWeb.LtiController do
      :deep_linking_request}
   end
 
+  # A project preview launches only as the preview user that `authorize_configuration/4` already
+  # validated. It is not validated again, so no later change can switch it to another user.
+  defp delivery_launch_identity(
+         _conn,
+         _user_id,
+         %PreviewContext{section: section, preview_user: preview_user}
+       ),
+       do: {section, Oli.Repo.preload(preview_user, :platform_roles)}
+
   # The login hint names the user who started the launch. In a Student Preview tab that is the
   # logged-in author's preview user, which the browser session never holds (a real learner may be
   # logged in to the same browser), so the hint's user launches when the author may still preview
   # the section as that user. Any other launch uses the session's user, as before.
-  defp delivery_launch_user(conn, user_id, section) do
-    case PreviewContext.validate(conn.assigns[:current_author], user_id, section) do
-      {:ok, %PreviewContext{preview_user: preview_user}} ->
-        Oli.Repo.preload(preview_user, :platform_roles)
+  defp delivery_launch_identity(conn, user_id, %Section{} = section) do
+    user =
+      case PreviewContext.validate(conn.assigns[:current_author], user_id, section) do
+        {:ok, %PreviewContext{preview_user: preview_user}} ->
+          Oli.Repo.preload(preview_user, :platform_roles)
 
-      {:error, _reason} ->
-        conn.assigns[:current_user] || Accounts.get_user!(user_id, preload: [:platform_roles])
-    end
+        {:error, _reason} ->
+          conn.assigns[:current_user] || Accounts.get_user!(user_id, preload: [:platform_roles])
+      end
+
+    {section, user}
   end
 
   # Produces the tool-facing identity and roles for either account namespace.

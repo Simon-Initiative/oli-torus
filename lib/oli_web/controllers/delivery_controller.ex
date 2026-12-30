@@ -1033,6 +1033,10 @@ defmodule OliWeb.DeliveryController do
 
   defp ensure_instructor_access(conn) do
     case conn.assigns[:section] do
+      # The Full Course Preview section has no instructor data to export.
+      %Sections.Section{type: :preview} ->
+        {:error, :not_found}
+
       %Sections.Section{} = section ->
         if authorized_instructor?(conn, section) do
           {:ok, section}

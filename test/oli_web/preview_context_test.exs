@@ -220,6 +220,61 @@ defmodule OliWeb.PreviewContextTest do
     end
   end
 
+  describe "project preview sections" do
+    setup do
+      author = insert(:author)
+      project = insert(:project, authors: [author])
+      preview = insert(:section, type: :preview, base_project: project)
+      %{member: author, preview: preview}
+    end
+
+    test "start a context for the logged-in author, whoever else is logged in", %{
+      member: member,
+      preview: preview
+    } do
+      for real_user <- [nil, insert(:user)] do
+        assert {:ok, context, _token, :new} =
+                 PreviewContext.resolve(nil, member, real_user, preview, remint: true)
+
+        assert context.preview_user.preview_owner_author_id == member.id
+      end
+    end
+
+    @tag capture_log: true
+    test "reject a missing context when a page cannot start one", %{
+      member: member,
+      preview: preview
+    } do
+      learner = insert(:user)
+      Sections.enroll(learner.id, preview.id, [ContextRoles.get_role(:context_learner)])
+
+      assert {:error, :missing_context} = PreviewContext.resolve(nil, member, learner, preview)
+
+      assert {:error, :unauthorized} =
+               PreviewContext.resolve(nil, nil, learner, preview, remint: true)
+
+      assert {:error, :unauthorized} =
+               PreviewContext.resolve(nil, insert(:author), learner, preview, remint: true)
+    end
+
+    @tag capture_log: true
+    test "only accept a token issued for the same section", %{member: member, preview: preview} do
+      other_project = insert(:project, authors: [member])
+      other = insert(:section, type: :preview, base_project: other_project)
+      {:ok, context} = Context.establish(member, other)
+      token = PreviewContext.sign(context)
+
+      assert {:ok, _context} = PreviewContext.validate(token, member, other)
+      assert {:error, :section_mismatch} = PreviewContext.validate(token, member, preview)
+
+      assert {:ok, %{section: %{id: id}}, new_token, :new} =
+               PreviewContext.resolve(token, member, nil, preview, remint: true)
+
+      assert id == preview.id
+      refute new_token == token
+    end
+  end
+
   describe "with_token/2" do
     test "sets the param and keeps the rest of the query" do
       assert PreviewContext.with_token(
