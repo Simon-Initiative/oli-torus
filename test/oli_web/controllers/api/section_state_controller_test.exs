@@ -1,7 +1,11 @@
 defmodule OliWeb.ExtrinsicStateControllerTest do
   use OliWeb.ConnCase
 
+  import Ecto.Query
+
   alias Oli.Delivery.Sections
+  alias Oli.Delivery.Sections.Enrollment
+  alias Oli.Repo
   alias Oli.Seeder
   alias Lti_1p3.Roles.ContextRoles
 
@@ -70,6 +74,39 @@ defmodule OliWeb.ExtrinsicStateControllerTest do
       assert length(Map.keys(keys)) == 1
 
       assert Map.get(keys, "one") == "1"
+    end
+
+    test "reads and updates state for an enrollment whose state is NULL", %{
+      conn: conn,
+      section: section,
+      user: user
+    } do
+      {:ok, enrollment} =
+        Sections.enroll(user.id, section.id, [ContextRoles.get_role(:context_learner)])
+
+      {1, _} =
+        Enrollment
+        |> where([e], e.id == ^enrollment.id)
+        |> Repo.update_all(set: [state: nil])
+
+      conn =
+        get(conn, Routes.section_state_path(conn, :read, section.slug) <> "?keys[]=one")
+
+      assert json_response(conn, 200) == %{}
+
+      conn = again(conn, user)
+
+      conn = put(conn, Routes.section_state_path(conn, :upsert, section.slug), %{"one" => "1"})
+
+      assert json_response(conn, 200)
+      assert Repo.get!(Enrollment, enrollment.id).state == %{"one" => "1"}
+
+      conn = again(conn, user)
+
+      conn =
+        delete(conn, Routes.section_state_path(conn, :delete, section.slug) <> "?keys[]=one")
+
+      assert json_response(conn, 200)
     end
 
     test "not found when not enrolled in section", %{
