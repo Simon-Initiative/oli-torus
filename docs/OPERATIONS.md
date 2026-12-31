@@ -86,6 +86,7 @@ the down migration reconstructs confidence using the active Hill parameters.
 - feature rollout and scoped flags: `docs/design-docs/scoped_feature_flags.md`
 - audit log partitioned storage (migration, rollback, partition maintenance): `docs/runbooks/audit-log/partitioned-storage.md`
 - experiment reward-handoff monitoring: `docs/runbooks/appsignal/experiment-reward-handoff.md`
+- dataset exports: `docs/runbooks/dataset-exports.md`
 - runtime configuration: `config/runtime.exs`
 
 ## GenAI health, capacity and rollout

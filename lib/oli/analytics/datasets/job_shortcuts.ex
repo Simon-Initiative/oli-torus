@@ -1,4 +1,4 @@
-defmodule OliWeb.Workspaces.CourseAuthor.Datasets.JobShortcuts do
+defmodule Oli.Analytics.Datasets.JobShortcuts do
   alias Oli.Analytics.Datasets.JobConfig
 
   @shortcuts [

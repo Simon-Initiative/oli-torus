@@ -3,6 +3,7 @@
 import Config
 
 config :oli, :analytics, Oli.Analytics.Config.load_from_env!()
+config :oli, :dataset_generation, Oli.Analytics.Datasets.Settings.load_from_env!()
 
 get_env_as_string = fn key, default ->
   System.get_env(key, default)
@@ -516,8 +517,7 @@ if runtime_env in [:prod, :preview, :playwright] do
     use_deprecated_api: get_env_as_boolean.("BLOB_STORAGE_USE_DEPRECATED_API", "true")
 
   config :oli, :dataset_generation,
-    enabled: System.get_env("EMR_DATASET_ENABLED", "false") == "true",
-    emr_aplication_name: System.get_env("EMR_DATASET_APPLICATION_NAME", "csv_job"),
+    emr_application_name: System.get_env("EMR_DATASET_APPLICATION_NAME", "csv_job"),
     execution_role:
       System.get_env(
         "EMR_DATASET_EXECUTION_ROLE",
