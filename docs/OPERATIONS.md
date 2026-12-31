@@ -52,10 +52,10 @@ release of LKT-AOA.
 
 ## Proficiency Confidence
 
-LKT-AOA confidence uses the Hill curve `n^s / (n^s + m^s)`, where `n` is the
-number of unique activity parts attempted for the learner/objective, `m` is the
-midpoint (confidence 0.5), and `s` controls steepness. Repeated attempts on the
-same part do not increase `n`.
+LKT-AOA confidence for objectives without sub-objectives uses the Hill curve
+`n^s / (n^s + m^s)`, where `n` is the number of unique activity parts the learner
+attempted for the objective, `m` is the midpoint (confidence 0.5), and `s`
+controls steepness. Repeated attempts on the same part count once toward `n`.
 
 | Environment variable | Default | Constraint |
 | --- | --- | --- |
@@ -67,10 +67,15 @@ They replace the exponential curve's `LKT_AOA_CONFIDENCE_SATURATION` setting,
 which is no longer used. The Low/Medium/High thresholds remain 0.4 and 0.8;
 the defaults first reach Medium at 5 unique parts and High at 8.
 
-Confidence is calculated on read from the persisted unique-part count, before
-parent or class aggregation. No confidence value is stored in `learning_states`.
-After a restart, fresh reads use the new settings for existing learners without
-a backfill or another attempt; already-loaded dashboard views need refreshing.
+Direct-objective confidence is calculated on read from the persisted unique-part
+count. For a parent objective, confidence is the share of its sub-objectives on
+which the learner has made at least three attempts. Every associated sub-objective
+counts toward that share. A learner with zero attempts across the sub-objectives
+has no confidence value for that parent.
+
+No confidence value is stored in `learning_states`. After a restart, fresh reads
+use the new Hill settings for existing learners without a backfill or another
+attempt. Already-loaded dashboard views need refreshing.
 
 Deploy the confidence-column removal with the corresponding application version;
 older versions still reference that column. Stop older instances before applying

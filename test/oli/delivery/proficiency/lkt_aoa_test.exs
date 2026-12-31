@@ -3,6 +3,7 @@ defmodule Oli.Delivery.Proficiency.LktAoaTest do
 
   import Oli.Factory
 
+  alias Oli.Delivery.Metrics
   alias Oli.Delivery.Proficiency.LktAoa
   alias Oli.Delivery.Sections.SectionResourceDepot
   alias Oli.Delivery.Sections.SectionResourceMigration
@@ -94,7 +95,7 @@ defmodule Oli.Delivery.Proficiency.LktAoaTest do
 
     for {score, expected} <- [{0.4, "Low"}, {0.5, "Medium"}, {0.8, "Medium"}, {0.81, "High"}] do
       assert Oli.Delivery.Proficiency.label_for_score(naive, score) == expected
-      assert Oli.Delivery.Metrics.confidence_label(score) == expected
+      assert Metrics.confidence_label(score) == expected
     end
   end
 
@@ -195,7 +196,7 @@ defmodule Oli.Delivery.Proficiency.LktAoaTest do
 
     estimate = estimates[parent.id][user.id]
     assert_in_delta estimate.score, 0.65, 1.0e-12
-    assert_in_delta estimate.confidence, (1 / 126 + 3 * (27 / 152)) / 4, 1.0e-12
+    assert estimate.confidence == 0.5
     assert estimate.attempt_count == 4
     assert estimate.label == :medium
   end
@@ -239,15 +240,17 @@ defmodule Oli.Delivery.Proficiency.LktAoaTest do
     objective_section_resource(section, project, parent, children: Enum.map(child_srs, & &1.id))
 
     cases = [
-      {[1, 1, 1], :not_enough_information},
-      {[2, 2, 0], :not_enough_information},
-      {[3, 0, 0], :high},
-      {[3, 2, 0], :high},
-      {[0, 0, 0], :not_enough_information}
+      {[1, 1, 1], :not_enough_information, 0.0, "Low"},
+      {[2, 2, 0], :not_enough_information, 0.0, "Low"},
+      {[3, 0, 0], :high, 1 / 3, "Low"},
+      {[100, 2, 0], :high, 1 / 3, "Low"},
+      {[100, 3, 0], :high, 2 / 3, "Medium"},
+      {[100, 3, 3], :high, 1.0, "High"},
+      {[0, 0, 0], :not_enough_information, nil, nil}
     ]
 
     users =
-      Enum.map(cases, fn {counts, _label} ->
+      Enum.map(cases, fn {counts, _label, _confidence, _confidence_label} ->
         user = insert(:user)
 
         for {child, count} <- Enum.zip(children, counts), count > 0 do
@@ -266,10 +269,15 @@ defmodule Oli.Delivery.Proficiency.LktAoaTest do
     assert {:ok, estimates} =
              LktAoa.estimates_for_objectives(section, user_ids, [parent.id], [])
 
-    for {user, {counts, expected_label}} <- Enum.zip(users, cases) do
+    for {user, {counts, expected_label, confidence, confidence_label}} <- Enum.zip(users, cases) do
       estimate = estimates[parent.id][user.id]
       assert estimate.label == expected_label
       assert estimate.attempt_count == Enum.sum(counts)
+      assert estimate.confidence == confidence
+
+      if confidence_label do
+        assert Metrics.confidence_label(estimate.confidence) == confidence_label
+      end
 
       case expected_label do
         :not_enough_information -> assert estimate.score == nil
@@ -281,9 +289,9 @@ defmodule Oli.Delivery.Proficiency.LktAoaTest do
              LktAoa.objective_aggregates(section, [parent.id], user_ids: user_ids)
 
     aggregate = aggregates[parent.id]
-    assert aggregate.distribution == %{high: 2, not_enough_information: 3}
-    assert aggregate.contributing_count == 2
-    assert aggregate.coverage == %{defined: 2, total: 5}
+    assert aggregate.distribution == %{high: 4, not_enough_information: 3}
+    assert aggregate.contributing_count == 4
+    assert aggregate.coverage == %{defined: 4, total: 7}
     assert_in_delta aggregate.numeric_score, 0.9, 1.0e-12
   end
 
