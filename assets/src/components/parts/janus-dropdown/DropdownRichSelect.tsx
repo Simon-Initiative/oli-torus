@@ -8,6 +8,8 @@ export interface DropdownRichSelectProps {
   /** 1-based index, or <= 0 when showing prompt / none */
   selectedIndex: number;
   disabled: boolean;
+  /** Render the closed control only (authoring canvas): the menu never opens. */
+  readOnly?: boolean;
   onChange: (oneBasedIndex: number) => void;
   style?: React.CSSProperties;
   className?: string;
@@ -64,6 +66,7 @@ export const DropdownRichSelect: React.FC<DropdownRichSelectProps> = ({
   optionLabels,
   selectedIndex,
   disabled,
+  readOnly = false,
   onChange,
   style,
   className,
@@ -93,12 +96,16 @@ export const DropdownRichSelect: React.FC<DropdownRichSelectProps> = ({
 
   const showPromptInButton = selectedIndex <= 0;
   const triggerHtml = showPromptInButton ? sanitizedPrompt : sanitized[selectedIndex - 1] ?? '';
+  const triggerContent = (
+    <span
+      className="flex-grow-1 janus-rich-dropdown-option-inner text-truncate"
+      dangerouslySetInnerHTML={{ __html: triggerHtml || '\u00a0' }}
+    />
+  );
 
   const getDefaultActiveIndex = () => {
-    if (hasPrompt) {
-      return selectedIndex <= 0 ? 0 : selectedIndex;
-    }
-    // Without prompt, ensure we always point to a real option.
+    // Always a real option (or none). The prompt row (index 0) can't be picked and has no
+    // highlight, so it must never become the active row.
     if (selectedIndex > 0) {
       return selectedIndex;
     }
@@ -159,8 +166,12 @@ export const DropdownRichSelect: React.FC<DropdownRichSelectProps> = ({
           background-color: gray;
           color: #fff;
         }
-        .janus-dropdown-rich-menu li.is-prompt {
+        .janus-dropdown-rich-menu li.is-prompt,
+        .janus-dropdown-rich-menu li.is-prompt:hover,
+        .janus-dropdown-rich-menu li.is-prompt.is-active {
+          background-color: transparent;
           color: #6c757d;
+          cursor: default;
         }
         .janus-dropdown-rich-menu .janus-rich-dropdown-option-inner p {
           display: inline;
@@ -168,120 +179,123 @@ export const DropdownRichSelect: React.FC<DropdownRichSelectProps> = ({
         }
       `}</style>
 
-      <button
-        type="button"
-        id={`${id}-select`}
-        className="janus-dropdown-rich-trigger"
-        role="combobox"
-        style={triggerStyle}
-        disabled={disabled}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-controls={`${id}-listbox`}
-        aria-disabled={disabled}
-        aria-autocomplete="none"
-        aria-activedescendant={
-          activeIndex <= -1
-            ? undefined
-            : activeIndex === 0
-            ? `${id}-option-prompt`
-            : `${id}-option-${activeIndex}`
-        }
-        onClick={() => !disabled && setOpen((o) => !o)}
-        onKeyDown={(e) => {
-          if (disabled) {
-            return;
+      {readOnly ? (
+        // Never opens, so it is not a control: no button role, focus or handlers. Mouse events
+        // bubble to the canvas for part drag/select.
+        <div
+          id={`${id}-select`}
+          className="janus-dropdown-rich-trigger"
+          style={{ ...triggerStyle, cursor: 'inherit', userSelect: 'none' }}
+        >
+          {triggerContent}
+        </div>
+      ) : (
+        <button
+          type="button"
+          id={`${id}-select`}
+          className="janus-dropdown-rich-trigger"
+          role="combobox"
+          style={triggerStyle}
+          disabled={disabled}
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          aria-controls={`${id}-listbox`}
+          aria-disabled={disabled}
+          aria-autocomplete="none"
+          aria-activedescendant={
+            activeIndex <= -1
+              ? undefined
+              : activeIndex === 0
+              ? `${id}-option-prompt`
+              : `${id}-option-${activeIndex}`
           }
-
-          if (e.key === 'Escape') {
-            if (open) {
-              e.preventDefault();
-              setOpen(false);
-            }
-            return;
-          }
-
-          if (e.key === 'Tab') {
-            if (open) {
-              setOpen(false);
-            }
-            return;
-          }
-
-          // Open interactions.
-          if (!open) {
-            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-              e.preventDefault();
-              const base = getDefaultActiveIndex();
-              if (e.key === 'ArrowDown') {
-                const next = hasPrompt ? (base === 0 ? 1 : base + 1) : base + 1;
-                setActiveIndex(Math.min(next, totalOptions || 1));
-              } else {
-                const prev = hasPrompt ? base - 1 : base - 1;
-                const min = hasPrompt ? 0 : 1;
-                setActiveIndex(Math.max(prev, min));
-              }
-              setOpen(true);
+          onClick={() => !disabled && setOpen((o) => !o)}
+          onKeyDown={(e) => {
+            if (disabled) {
               return;
             }
+
+            if (e.key === 'Escape') {
+              if (open) {
+                e.preventDefault();
+                setOpen(false);
+              }
+              return;
+            }
+
+            if (e.key === 'Tab') {
+              if (open) {
+                setOpen(false);
+              }
+              return;
+            }
+
+            // Open interactions.
+            if (!open) {
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                const base = getDefaultActiveIndex();
+                if (e.key === 'ArrowDown') {
+                  const next = selectedIndex <= 0 ? base : base + 1;
+                  setActiveIndex(Math.min(next, totalOptions || -1));
+                } else {
+                  setActiveIndex(Math.max(base - 1, totalOptions > 0 ? 1 : -1));
+                }
+                setOpen(true);
+                return;
+              }
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setOpen(true);
+                return;
+              }
+              return;
+            }
+
+            // Navigation/selection when open.
+            if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              const base = activeIndex < 0 ? getDefaultActiveIndex() : activeIndex;
+              setActiveIndex(Math.min(base + 1, totalOptions || -1));
+              return;
+            }
+
+            if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              const base = activeIndex < 0 ? getDefaultActiveIndex() : activeIndex;
+              setActiveIndex(Math.max(base - 1, totalOptions > 0 ? 1 : -1));
+              return;
+            }
+
+            if (e.key === 'Home') {
+              e.preventDefault();
+              setActiveIndex(totalOptions > 0 ? 1 : -1);
+              return;
+            }
+
+            if (e.key === 'End') {
+              e.preventDefault();
+              setActiveIndex(totalOptions || -1);
+              return;
+            }
+
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
-              setOpen(true);
-              return;
+              const base = activeIndex < 0 ? getDefaultActiveIndex() : activeIndex;
+              if (base < 1 && hasPrompt) {
+                setOpen(false);
+                return;
+              }
+              if (base > 0 && base <= totalOptions) {
+                onChange(base);
+                setOpen(false);
+              }
             }
-            return;
-          }
-
-          // Navigation/selection when open.
-          if (e.key === 'ArrowDown') {
-            e.preventDefault();
-            const base = activeIndex < 0 ? getDefaultActiveIndex() : activeIndex;
-            const next = base + 1;
-            const max = hasPrompt ? totalOptions : totalOptions;
-            setActiveIndex(Math.min(next, max));
-            return;
-          }
-
-          if (e.key === 'ArrowUp') {
-            e.preventDefault();
-            const base = activeIndex < 0 ? getDefaultActiveIndex() : activeIndex;
-            const prev = base - 1;
-            const min = hasPrompt ? 0 : 1;
-            setActiveIndex(Math.max(prev, min));
-            return;
-          }
-
-          if (e.key === 'Home') {
-            e.preventDefault();
-            setActiveIndex(hasPrompt ? 0 : totalOptions > 0 ? 1 : -1);
-            return;
-          }
-
-          if (e.key === 'End') {
-            e.preventDefault();
-            setActiveIndex(hasPrompt ? totalOptions : totalOptions);
-            return;
-          }
-
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            const base = activeIndex < 0 ? getDefaultActiveIndex() : activeIndex;
-            if (base === 0 && hasPrompt) {
-              setOpen(false);
-              return;
-            }
-            if (base > 0 && base <= totalOptions) {
-              onChange(base);
-              setOpen(false);
-            }
-          }
-        }}
-      >
-        <span
-          className="flex-grow-1 janus-rich-dropdown-option-inner text-truncate"
-          dangerouslySetInnerHTML={{ __html: triggerHtml || '\u00a0' }}
-        />
-      </button>
+          }}
+        >
+          {triggerContent}
+        </button>
+      )}
 
       {open ? (
         <ul
